@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -22,6 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
@@ -30,6 +32,7 @@ import (
 
 type parityEnv struct {
 	baseURL     string
+	docURL      string
 	projectsDir string
 	binPath     string
 	httpClient  *http.Client
@@ -90,6 +93,12 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 	}
 	baseURL := "http://" + ln.Addr().String()
 
+	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Official React, Next.js & Studio E2E documentation."))
+	}))
+	t.Cleanup(docSrv.Close)
+
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(baseURL))
 	app := httpapi.New(svc, httpapi.Options{
 		Sandbox:      sandbox,
@@ -97,6 +106,7 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 		Events:       bus,
 		Migrations:   repo,
 		QueryHistory: repo,
+		Governance:   governance.NewService(&governance.ResearchFetcher{AllowTestHost: true}),
 		ProjectsDir:  projectsDir,
 		LoginLimit:   100,
 		TokenLimit:   100,
@@ -109,7 +119,14 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpClient := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	httpClient := &http.Client{
+		Jar:     jar,
+		Timeout: 10 * time.Second,
+		Transport: &mcpTaskTransport{
+			base:   http.DefaultTransport,
+			taskID: "e2e-parity-task",
+		},
+	}
 
 	u, err := svc.Authenticate(ctx, config.DefaultAdminEmail, adminPass)
 	if err != nil {
@@ -133,9 +150,10 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 	}
 	t.Cleanup(func() { _ = httpSession.Close() })
 
-	// Connect real standalone `mawam mcp` stdio subprocess pointing at the same PROJECTS_DIR.
+	// Connect real standalone stdio MCP subprocess pointing at the same PROJECTS_DIR.
 	stdioMCPClient := mcp.NewClient(&mcp.Implementation{Name: "studio-parity-stdio", Version: "1.0.0"}, nil)
-	cmd := exec.Command(binPath, "mcp", "--projects-dir", projectsDir)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperStdioMCPProcess$")
+	cmd.Env = append(os.Environ(), "MAWAM_TEST_STDIO_HELPER=1", "MAWAM_TEST_STDIO_PROJECTS_DIR="+projectsDir, "MAWAM_TEST_STDIO_USER_ID="+u.ID)
 	cmd.Stderr = os.Stderr
 	stdioSession, err := stdioMCPClient.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
@@ -145,6 +163,7 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 
 	return &parityEnv{
 		baseURL:     baseURL,
+		docURL:      docSrv.URL + "/docs",
 		projectsDir: projectsDir,
 		binPath:     binPath,
 		httpClient:  httpClient,
@@ -257,6 +276,7 @@ func doPutWithIfMatch(t *testing.T, client *http.Client, url, origin, ifMatch st
 func seedInventoryProject(t *testing.T, env *parityEnv) string {
 	t.Helper()
 	const pid = "inventory-app"
+	admitE2EProjectCreate(t, env, pid, "lowcode")
 	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
 		"id": pid, "name": "Inventory", "kind": "fullstack", "stackId": "nextjs", "frameworkId": "nextjs",
 	})
@@ -368,12 +388,14 @@ func seedInventoryProject(t *testing.T, env *parityEnv) string {
 		"projectId": pid, "containerId": "scr-items", "action": "insert", "parentId": "w-form",
 		"widget": map[string]any{"id": "w-save", "type": "button", "name": "SaveBtn", "props": map[string]any{"label": `"Save"`, "onClick": "act-save-click"}},
 	})
-	mustCallTool(t, env.httpMCP, "ui_upsert_screen", map[string]any{
+	res := mustCallTool(t, env.httpMCP, "ui_upsert_screen", map[string]any{
 		"projectId": pid, "id": "scr-item-detail", "name": "ItemDetail", "route": "/items/detail", "access": "signedIn",
 		"widgets": []any{
 			map[string]any{"id": "w-badge-2", "type": "blockInstance", "name": "DetailBadge", "props": map[string]any{"blockId": "blk-item-badge"}},
 		},
 	})
+	rev := fmt.Sprintf("%.0f", res["version"].(float64))
+	admitE2EProjectRev(t, env.stdioMCP, "e2e-stdio-task", env.docURL, pid, "lowcode", rev)
 	return pid
 }
 
@@ -413,6 +435,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 	t.Run("LC-B01_PartialScreenRename", func(t *testing.T) {
 		before := mustCallTool(t, env.httpMCP, "project_get_element", map[string]any{"projectId": pid, "elementId": "scr-items"})
 		mustCallTool(t, env.httpMCP, "ui_upsert_screen", map[string]any{"projectId": pid, "id": "scr-items", "name": "ItemCatalog"})
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		mustCallTool(t, env.stdioMCP, "ui_upsert_screen", map[string]any{"projectId": pid, "id": "scr-items", "name": "ItemList"})
 		after := mustCallTool(t, env.stdioMCP, "project_get_element", map[string]any{"projectId": pid, "elementId": "scr-items"})
 		if after["name"] != "ItemList" || after["access"] != "signedIn" || after["route"] != "/items" || after["folderId"] != "fld-ui" {
@@ -429,7 +452,9 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 
 	// LC-B02: Rename reusable block mounted on 2 screens and explicitly clear 1 handler via "".
 	t.Run("LC-B02_BlockRenameAndSingleHandlerClear", func(t *testing.T) {
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		mustCallTool(t, env.stdioMCP, "ui_upsert_block", map[string]any{"projectId": pid, "id": "blk-item-badge", "name": "ItemStatusBadge"})
+		admitCurrentE2EProject(t, env, env.httpMCP, pid)
 		mustCallTool(t, env.httpMCP, "ui_upsert_block", map[string]any{
 			"projectId": pid, "id": "blk-item-badge", "handlers": map[string]any{"onDestroy": ""},
 		})
@@ -464,6 +489,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 		staleVer := int64(proj["version"].(float64))
 
 		// Advance revision via stdio MCP.
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		upd := mustCallTool(t, env.stdioMCP, "project_update_settings", map[string]any{
 			"projectId": pid, "name": "Inventory MCP Winner",
 		})
@@ -495,6 +521,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 
 	// LC-B04: Concurrent race between HTTP MCP and standalone stdio `mawam mcp`.
 	t.Run("LC-B04_ConcurrentCrossProcessRace", func(t *testing.T) {
+		admitBothE2ETransports(t, env, pid)
 		outline := mustCallTool(t, env.httpMCP, "project_get_outline", map[string]any{"projectId": pid})
 		baseVer := versionOfOut(outline)
 		layoutPath := filepath.Join(env.projectsDir, pid, "layout.json")
@@ -606,6 +633,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 
 	// LC-B05: Standalone stdio project_verify_publish is strictly codegen_only.
 	t.Run("LC-B05_StdioVerifyPublishCodegenOnly", func(t *testing.T) {
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		out := mustCallTool(t, env.stdioMCP, "project_verify_publish", map[string]any{"projectId": pid})
 		if out["verified"] != false || out["publishReady"] != false || out["verificationStatus"] != "codegen_only" {
 			t.Fatalf("unexpected stdio verify output: %+v", out)
@@ -626,6 +654,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 
 	// LC-B06: Hard invalid ref rejected without version bump; incomplete draft allowed & blocks publish.
 	t.Run("LC-B06_ValidationRejectionAndDraftBlock", func(t *testing.T) {
+		admitBothE2ETransports(t, env, pid)
 		beforeVer := versionOfOut(mustCallTool(t, env.httpMCP, "project_get_outline", map[string]any{"projectId": pid}))
 		errMsg := expectToolError(t, env.stdioMCP, "ui_upsert_screen", map[string]any{
 			"projectId": pid, "id": "scr-bad-ref", "name": "BadRef", "route": "/bad",
@@ -647,10 +676,12 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 		if versionOfOut(draftOut) != beforeVer+1 {
 			t.Fatalf("expected draft save to bump version")
 		}
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		pubOut := mustCallTool(t, env.stdioMCP, "project_verify_publish", map[string]any{"projectId": pid})
 		if pubOut["verificationStatus"] != "blocked_by_validation" || pubOut["publishReady"] != false {
 			t.Fatalf("expected blocked_by_validation for draft, got %+v", pubOut)
 		}
+		admitCurrentE2EProject(t, env, env.httpMCP, pid)
 		mustCallTool(t, env.httpMCP, "project_delete_element", map[string]any{"projectId": pid, "elementId": "scr-draft"})
 	})
 
@@ -665,11 +696,13 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 			"node": map[string]any{"id": "n-log", "type": "log", "name": "AuditLog", "x": 560, "y": 60, "props": map[string]any{"message": `"saved"`}},
 		})
 		// patch_node
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		mustCallTool(t, env.stdioMCP, "logic_mutate_flow", map[string]any{
 			"projectId": pid, "flowId": "srv-save-item", "action": "patch_node",
 			"nodeId": "n-log", "name": "AuditSaved", "props": map[string]any{"message": `"item saved"`},
 		})
 		// move_node
+		admitCurrentE2EProject(t, env, env.httpMCP, pid)
 		mustCallTool(t, env.httpMCP, "logic_mutate_flow", map[string]any{
 			"projectId": pid, "flowId": "srv-save-item", "action": "move_node",
 			"nodeId": "n-log", "x": 580, "y": 40,
@@ -687,6 +720,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 			"edge": map[string]any{"id": "e-log-end", "from": "n-log", "port": "out", "to": "n-end"},
 		})
 		// remove_node (with reconnect)
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		mustCallTool(t, env.stdioMCP, "logic_mutate_flow", map[string]any{
 			"projectId": pid, "flowId": "srv-save-item", "action": "remove_node", "nodeId": "n-log", "reconnect": true,
 		})
@@ -711,6 +745,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 
 	// LC-B11: A new SSE subscriber catches up to a stdio write made while disconnected.
 	t.Run("LC-B11_CrossProcessSSELiveSync", func(t *testing.T) {
+		admitCurrentE2EProject(t, env, env.httpMCP, pid)
 		sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer sseCancel()
 
@@ -728,6 +763,7 @@ func TestStudioMCPInventoryParityE2E(t *testing.T) {
 			t.Fatalf("local HTTP baseline event mismatch: %+v (want project=%s version=%d)", warmupEvent, pid, warmupVersion)
 		}
 
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		connectedUpdate := mustCallTool(t, env.stdioMCP, "ui_mutate_widget_tree", map[string]any{
 			"projectId": pid, "containerId": "scr-items", "action": "update", "widgetId": "w-save",
 			"patch": map[string]any{"props": map[string]any{"label": `"Save Connected"`}},

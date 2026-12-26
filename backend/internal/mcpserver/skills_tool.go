@@ -123,8 +123,8 @@ func registerSkillsTools(s *mcp.Server, deps Dependencies) {
 		items := make([]skillMetadata, 0, len(cat.Skills))
 		for _, entry := range cat.Skills {
 			if filter != "" && filter != "all" && entry.Mode != filter {
-				if !(filter == skills.ModeLowCode && (entry.Mode == skills.ModeUniversal || entry.Mode == skills.ModeShared)) &&
-					!(filter == skills.ModeHighCode && (entry.Mode == skills.ModeUniversal || entry.Mode == skills.ModeShared)) {
+				isSharedOrUniversal := entry.Mode == skills.ModeUniversal || entry.Mode == skills.ModeShared
+				if (filter != skills.ModeLowCode && filter != skills.ModeHighCode) || !isSharedOrUniversal {
 					continue
 				}
 			}

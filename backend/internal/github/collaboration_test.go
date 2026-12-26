@@ -343,43 +343,43 @@ func TestCollaborationFaultInjectionAndRecovery(t *testing.T) {
 	truncateMainTree := false
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/login/oauth/access_token":
+		switch r.URL.Path {
+		case "/login/oauth/access_token":
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ghu_fault", "expires_in": 28800, "refresh_token": "ghr_fault"})
-		case r.URL.Path == "/user":
+		case "/user":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 505, "login": "alice", "name": "Alice"})
-		case r.URL.Path == "/user/installations":
+		case "/user/installations":
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "installations": []map[string]any{{"id": 1, "account": map[string]any{"login": "alice", "type": "User"}}}})
-		case r.URL.Path == "/user/installations/1/repositories" || r.URL.Path == "/repos/alice/app":
+		case "/user/installations/1/repositories", "/repos/alice/app":
 			repoObj := map[string]any{"id": 77, "name": "app", "full_name": "alice/app", "private": true, "default_branch": "main", "owner": map[string]string{"login": "alice", "type": "User"}, "permissions": map[string]bool{"push": true}}
 			if strings.HasPrefix(r.URL.Path, "/user/installations") {
 				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "repositories": []any{repoObj}})
 			} else {
 				_ = json.NewEncoder(w).Encode(repoObj)
 			}
-		case r.URL.Path == "/repos/alice/app/git/ref/heads/main":
+		case "/repos/alice/app/git/ref/heads/main":
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "head-main"}})
-		case r.URL.Path == "/repos/alice/app/git/ref/heads/feat":
+		case "/repos/alice/app/git/ref/heads/feat":
 			sha := "head-feat"
 			if commitCalls > 0 {
 				sha = "head-reverted"
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": sha}})
-		case r.URL.Path == "/repos/alice/app/git/trees/head-main":
+		case "/repos/alice/app/git/trees/head-main":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-main", "truncated": truncateMainTree, "tree": []map[string]any{{"path": "old.txt", "mode": "100644", "type": "blob", "sha": "b-old", "size": 4}}})
-		case r.URL.Path == "/repos/alice/app/git/trees/head-feat":
+		case "/repos/alice/app/git/trees/head-feat":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-feat", "tree": []map[string]any{{"path": "new.txt", "mode": "100644", "type": "blob", "sha": "b-new", "size": 4}}})
-		case r.URL.Path == "/repos/alice/app/git/trees/head-reverted":
+		case "/repos/alice/app/git/trees/head-reverted":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-rev", "tree": []map[string]any{{"path": "old.txt", "mode": "100644", "type": "blob", "sha": "b-old", "size": 4}}})
-		case r.URL.Path == "/repos/alice/app/git/blobs/b-old":
+		case "/repos/alice/app/git/blobs/b-old":
 			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("old\n"))})
-		case r.URL.Path == "/repos/alice/app/git/blobs/b-new":
+		case "/repos/alice/app/git/blobs/b-new":
 			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("new\n"))})
-		case r.URL.Path == "/repos/alice/app/commits/head-feat":
+		case "/repos/alice/app/commits/head-feat":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sha": "head-feat", "commit": map[string]any{"message": "feat"}, "parents": []map[string]string{{"sha": "head-main"}},
 			})
-		case r.URL.Path == "/graphql":
+		case "/graphql":
 			commitCalls++
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"createCommitOnBranch": map[string]any{"commit": map[string]any{"oid": "head-reverted"}}}})
 		default:
@@ -524,37 +524,37 @@ func TestCollaborationWriteAheadAndAlternateMutationsBlocked(t *testing.T) {
 	remoteHead := "head-feat"
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/login/oauth/access_token":
+		switch r.URL.Path {
+		case "/login/oauth/access_token":
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ghu_wal", "expires_in": 28800, "refresh_token": "ghr_wal"})
-		case r.URL.Path == "/user":
+		case "/user":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 505, "login": "alice", "name": "Alice"})
-		case r.URL.Path == "/user/installations":
+		case "/user/installations":
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "installations": []map[string]any{{"id": 1, "account": map[string]any{"login": "alice", "type": "User"}}}})
-		case r.URL.Path == "/user/installations/1/repositories" || r.URL.Path == "/repos/alice/app":
+		case "/user/installations/1/repositories", "/repos/alice/app":
 			repoObj := map[string]any{"id": 77, "name": "app", "full_name": "alice/app", "private": true, "default_branch": "main", "owner": map[string]string{"login": "alice", "type": "User"}, "permissions": map[string]bool{"push": true}}
 			if strings.HasPrefix(r.URL.Path, "/user/installations") {
 				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "repositories": []any{repoObj}})
 			} else {
 				_ = json.NewEncoder(w).Encode(repoObj)
 			}
-		case r.URL.Path == "/repos/alice/app/git/ref/heads/main":
+		case "/repos/alice/app/git/ref/heads/main":
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "head-main"}})
-		case r.URL.Path == "/repos/alice/app/git/ref/heads/feat":
+		case "/repos/alice/app/git/ref/heads/feat":
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": remoteHead}})
-		case r.URL.Path == "/repos/alice/app/git/trees/head-main":
+		case "/repos/alice/app/git/trees/head-main":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-main", "tree": []map[string]any{{"path": "old.txt", "mode": "100644", "type": "blob", "sha": "b-old", "size": 4}}})
-		case r.URL.Path == "/repos/alice/app/git/trees/head-feat":
+		case "/repos/alice/app/git/trees/head-feat":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-feat", "tree": []map[string]any{{"path": "new.txt", "mode": "100644", "type": "blob", "sha": "b-new", "size": 4}}})
-		case r.URL.Path == "/repos/alice/app/git/trees/head-other":
+		case "/repos/alice/app/git/trees/head-other":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-oth", "tree": []map[string]any{{"path": "other.txt", "mode": "100644", "type": "blob", "sha": "b-new", "size": 4}}})
-		case r.URL.Path == "/repos/alice/app/git/blobs/b-old":
+		case "/repos/alice/app/git/blobs/b-old":
 			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("old\n"))})
-		case r.URL.Path == "/repos/alice/app/git/blobs/b-new":
+		case "/repos/alice/app/git/blobs/b-new":
 			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("new\n"))})
-		case r.URL.Path == "/repos/alice/app/commits/head-feat":
+		case "/repos/alice/app/commits/head-feat":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "head-feat", "commit": map[string]any{"message": "feat"}, "parents": []map[string]string{{"sha": "head-main"}}})
-		case r.URL.Path == "/graphql":
+		case "/graphql":
 			if failGraphQL {
 				w.WriteHeader(http.StatusBadGateway)
 				return

@@ -58,6 +58,7 @@ func TestStudioMCPCatalogAndValidationParityE2E(t *testing.T) {
 			t.Fatalf("unexpected REST error entry: %+v", restErr)
 		}
 
+		admitBothE2ETransports(t, env, pid)
 		// Trigger an invalid structural ref (invalid_parameter_type) via HTTP MCP and stdio MCP.
 		httpMsg := expectToolError(t, env.httpMCP, "ui_upsert_screen", map[string]any{
 			"projectId": pid, "id": "scr-parity-bad", "name": "ParityBad", "route": "/parity-bad",
@@ -114,6 +115,7 @@ func TestStudioMCPCatalogAndValidationParityE2E(t *testing.T) {
 			},
 		})
 		// Partial rename via stdio must preserve positions and relationshipRoutes.
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		mustCallTool(t, env.stdioMCP, "data_upsert_entity_diagram", map[string]any{
 			"projectId": pid, "id": "diag-main", "name": "Inventory Schema ERD",
 		})
@@ -132,10 +134,12 @@ func TestStudioMCPCatalogAndValidationParityE2E(t *testing.T) {
 
 	// LC-09: Standalone SQL query mutation & partial-update preservation across HTTP/stdio.
 	t.Run("LC-09_SqlQueryRoundTrip", func(t *testing.T) {
+		admitCurrentE2EProject(t, env, env.httpMCP, pid)
 		mustCallTool(t, env.httpMCP, "data_upsert_sql_query", map[string]any{
 			"projectId": pid, "id": "sql-low-stock", "name": "LowStockItems",
 			"sql": "SELECT sku, qty FROM items WHERE qty < 10", "schema": "public", "readOnly": true,
 		})
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		mustCallTool(t, env.stdioMCP, "data_upsert_sql_query", map[string]any{
 			"projectId": pid, "id": "sql-low-stock", "name": "LowStockReport",
 		})
@@ -176,12 +180,14 @@ func TestStudioMCPCatalogAndValidationParityE2E(t *testing.T) {
 
 	// LC-35: Reusable UI component definition mutation & negative validation across HTTP/stdio.
 	t.Run("LC-35_UIComponentRoundTrip", func(t *testing.T) {
+		admitCurrentE2EProject(t, env, env.httpMCP, pid)
 		mustCallTool(t, env.httpMCP, "ui_upsert_component", map[string]any{
 			"projectId": pid, "id": "cmp-status-pill", "name": "StatusPill",
 			"widget": "text", "shadcn": "badge",
 			"props":   map[string]any{"text": `"Active"`},
 			"classes": "rounded-full px-2 py-0.5 text-xs bg-primary text-primary-foreground",
 		})
+		admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 		mustCallTool(t, env.stdioMCP, "ui_upsert_component", map[string]any{
 			"projectId": pid, "id": "cmp-status-pill", "name": "StockStatusPill",
 		})

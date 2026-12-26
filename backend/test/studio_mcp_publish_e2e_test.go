@@ -4,13 +4,97 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
+
+type mcpTaskTransport struct {
+	base   http.RoundTripper
+	taskID string
+}
+
+func (m *mcpTaskTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasPrefix(r.URL.Path, "/mcp") {
+		r = r.Clone(r.Context())
+		r.Header.Set("X-Mawam-Task-Id", m.taskID)
+	}
+	return m.base.RoundTrip(r)
+}
+
+func admitE2EProjectCreate(t *testing.T, env *parityEnv, pid, mode string) {
+	t.Helper()
+	fRes := mustCallTool(t, env.httpMCP, "research_fetch", map[string]any{"taskId": "e2e-parity-task", "url": env.docURL})
+	mustCallTool(t, env.httpMCP, "research_register_evidence", map[string]any{
+		"taskId": "e2e-parity-task", "creationIntent": pid, "authoringMode": mode,
+		"retrievalIds": []string{fRes["retrievalId"].(string)}, "versionSection": "React 19",
+		"relevance": "E2E parity docs", "decisionSummary": "E2E project creation",
+	})
+}
+
+func admitE2EProjectRev(t *testing.T, sess *mcp.ClientSession, taskID, docURL, pid, mode, baseRev string) {
+	t.Helper()
+	fRes := mustCallTool(t, sess, "research_fetch", map[string]any{"taskId": taskID, "url": docURL})
+	mustCallTool(t, sess, "research_register_evidence", map[string]any{
+		"taskId": taskID, "projectId": pid, "authoringMode": mode, "baseRevision": baseRev,
+		"retrievalIds": []string{fRes["retrievalId"].(string)}, "versionSection": "React 19",
+		"relevance": "E2E parity docs", "decisionSummary": "E2E parity mutations",
+	})
+}
+
+func admitCurrentE2EProject(t *testing.T, env *parityEnv, sess *mcp.ClientSession, pid string) {
+	t.Helper()
+	taskID := "e2e-parity-task"
+	if sess == env.stdioMCP {
+		taskID = "e2e-stdio-task"
+	}
+	outline := mustCallTool(t, sess, "project_get_outline", map[string]any{"projectId": pid})
+	rev := fmt.Sprintf("%.0f", outline["version"].(float64))
+	admitE2EProjectRev(t, sess, taskID, env.docURL, pid, "lowcode", rev)
+}
+
+func admitBothE2ETransports(t *testing.T, env *parityEnv, pid string) {
+	t.Helper()
+	admitCurrentE2EProject(t, env, env.httpMCP, pid)
+	admitCurrentE2EProject(t, env, env.stdioMCP, pid)
+}
+
+func TestHelperStdioMCPProcess(t *testing.T) {
+	if os.Getenv("MAWAM_TEST_STDIO_HELPER") != "1" {
+		return
+	}
+	projectsDir := os.Getenv("MAWAM_TEST_STDIO_PROJECTS_DIR")
+	fileProjects, err := store.NewFileProjectStore(projectsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID := os.Getenv("MAWAM_TEST_STDIO_USER_ID")
+	ctx := mcpserver.WithAuthScope(context.Background(), mcpserver.AuthScope{
+		UserID: userID, CredentialID: "stdio:e2e-stdio-task", IsOwnerSession: true, TaskID: "e2e-stdio-task",
+	})
+	if err := mcpserver.RunStdio(ctx, mcpserver.Dependencies{
+		Projects:          fileProjects,
+		Events:            studio.NewEventBus(),
+		ProjectsDir:       projectsDir,
+		Governance:        governance.NewService(&governance.ResearchFetcher{AllowTestHost: true}),
+		EnforceGovernance: true,
+		Version:           "e2e-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 type publishSandboxStub struct {
 	httpapi.Sandbox
@@ -46,6 +130,7 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 	sandbox := &publishSandboxStub{}
 	env := startParityEnvWithSandbox(t, sandbox)
 	const pid = "publish-frontend"
+	admitE2EProjectCreate(t, env, pid, "lowcode")
 	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
 		"id": pid, "name": "Publish Frontend", "kind": "frontend", "stackId": "react", "frameworkId": "react",
 	})
@@ -90,6 +175,7 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 		}},
 	})
 
+	admitCurrentE2EProject(t, env, env.stdioMCP, pid)
 	stdio := mustCallTool(t, env.stdioMCP, "project_verify_publish", map[string]any{"projectId": pid})
 	stdioStatuses := publishStatuses(t, stdio)
 	if stdio["verified"] != false || stdio["publishReady"] != false || stdio["verificationStatus"] != "codegen_only" {
@@ -177,6 +263,7 @@ func TestMCPVerifyPublishAcrossRealHTTPAndStdioTransportsE2E(t *testing.T) {
 		t.Fatalf("HTTP publish did not invoke the sandbox verifier for the screen route: calls=%d stack=%q routes=%v", verifyCalls, lastStack, lastRoutes)
 	}
 
+	admitE2EProjectCreate(t, env, "publish-fullstack", "lowcode")
 	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
 		"id": "publish-fullstack", "name": "Publish Full-stack", "kind": "fullstack", "stackId": "nextjs", "frameworkId": "nextjs",
 	})
@@ -219,6 +306,7 @@ func TestStudioAndHTTPMCPPublishParityE2E(t *testing.T) {
 	env := startParityEnvWithSandbox(t, sandbox)
 
 	// Create an imported database project
+	admitE2EProjectCreate(t, env, "parity-db", "lowcode")
 	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
 		"id": "parity-db", "name": "Parity DB", "kind": "database", "stackId": "postgres", "frameworkId": "postgres",
 	})
@@ -232,6 +320,7 @@ func TestStudioAndHTTPMCPPublishParityE2E(t *testing.T) {
 
 	// Create a backend Node.js project importing parity-db
 	const pid = "parity-backend"
+	admitE2EProjectCreate(t, env, pid, "lowcode")
 	mustCallTool(t, env.httpMCP, "project_create", map[string]any{
 		"id": pid, "name": "Parity Backend", "kind": "backend", "stackId": "nodejs", "frameworkId": "express",
 	})

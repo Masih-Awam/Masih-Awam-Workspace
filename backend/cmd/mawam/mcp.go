@@ -19,14 +19,19 @@ import (
 
 type mcpFlags struct {
 	projectsDir string
+	taskID      string
 }
 
 func parseMCPFlags(args []string) (mcpFlags, error) {
 	var f mcpFlags
 	fsFlags := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fsFlags.StringVar(&f.projectsDir, "projects-dir", "", "Workspace projects directory override")
+	fsFlags.StringVar(&f.taskID, "task-id", "", "Explicit governance task ID for stdio MCP mutations")
 	if err := fsFlags.Parse(args); err != nil {
 		return f, err
+	}
+	if strings.TrimSpace(f.taskID) == "" {
+		f.taskID = strings.TrimSpace(os.Getenv("MAWAM_TASK_ID"))
 	}
 	return f, nil
 }
@@ -62,6 +67,14 @@ func runMCPWithContext(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if taskID := strings.TrimSpace(f.taskID); taskID != "" {
+		ctx = mcpserver.WithAuthScope(ctx, mcpserver.AuthScope{
+			UserID:         "stdio",
+			CredentialID:   "stdio:" + taskID,
+			IsOwnerSession: true,
+			TaskID:         taskID,
+		})
+	}
 	return mcpserver.RunStdio(ctx, mcpserver.Dependencies{
 		Projects:          fileProjects,
 		Events:            studio.NewEventBus(),

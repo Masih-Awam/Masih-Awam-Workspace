@@ -44,6 +44,7 @@ func TestStudioWidgetAndActionRoundTripE2E(t *testing.T) {
 		client *mcp.ClientSession
 	}{{"HTTP", env.httpMCP}, {"stdio", env.stdioMCP}} {
 		t.Run(tc.name, func(t *testing.T) {
+			admitCurrentE2EProject(t, env, tc.client, pid)
 			before := reload(t)
 			msg := expectToolError(t, tc.client, "data_upsert_entity", map[string]any{
 				"projectId": pid, "name": "BadReference", "attributes": []any{map[string]any{"id": "bad-ref", "name": "itemId", "dataType": "entityRef", "refEntityId": "ent-item"}},
@@ -155,6 +156,7 @@ func TestIdentifierRefValidationParityAndPublishBlockE2E(t *testing.T) {
 	}
 	checkBlocked := func(label string, client *mcp.ClientSession) {
 		t.Helper()
+		admitCurrentE2EProject(t, env, client, pid)
 		out := mustCallTool(t, client, "project_verify_publish", map[string]any{"projectId": pid})
 		if out["verificationStatus"] != "blocked_by_validation" {
 			t.Fatalf("%s: expected blocked_by_validation, got %v", label, out["verificationStatus"])
@@ -210,6 +212,7 @@ func TestIdentifierRefValidationParityAndPublishBlockE2E(t *testing.T) {
 		t.Fatalf("restore PUT failed: %d %s", code, body)
 	}
 	for label, client := range map[string]*mcp.ClientSession{"HTTP valid": env.httpMCP, "stdio valid": env.stdioMCP} {
+		admitCurrentE2EProject(t, env, client, pid)
 		out := mustCallTool(t, client, "project_verify_publish", map[string]any{"projectId": pid})
 		if out["verificationStatus"] == "blocked_by_validation" {
 			t.Fatalf("%s: valid target should not be blocked_by_validation: %v", label, out)

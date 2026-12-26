@@ -170,7 +170,7 @@ func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
 		if hdr.Typeflag == tar.TypeDir {
 			continue
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg {
 			return nil, fmt.Errorf("unsafe tar entry type %v for %q", hdr.Typeflag, hdr.Name)
 		}
 		clean := path.Clean(strings.TrimPrefix(hdr.Name, "./"))

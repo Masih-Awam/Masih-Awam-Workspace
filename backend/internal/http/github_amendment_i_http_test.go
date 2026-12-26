@@ -235,33 +235,33 @@ func TestGitHubRecoveryEndpointEndToEnd(t *testing.T) {
 	failGraphQL := false
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/login/oauth/access_token":
+		switch r.URL.Path {
+		case "/login/oauth/access_token":
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ghu_rec", "expires_in": 28800, "refresh_token": "ghr_rec"})
-		case r.URL.Path == "/user":
+		case "/user":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 505, "login": "owner-gh", "name": "Owner GH"})
-		case r.URL.Path == "/user/installations":
+		case "/user/installations":
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "installations": []map[string]any{{"id": 1, "account": map[string]any{"login": "owner-gh", "type": "User"}}}})
-		case r.URL.Path == "/user/installations/1/repositories" || r.URL.Path == "/repos/owner-gh/demo":
+		case "/user/installations/1/repositories", "/repos/owner-gh/demo":
 			repoObj := map[string]any{"id": 88, "name": "demo", "full_name": "owner-gh/demo", "private": true, "default_branch": "main", "owner": map[string]string{"login": "owner-gh", "type": "User"}, "permissions": map[string]bool{"push": true}}
 			if strings.HasPrefix(r.URL.Path, "/user/installations") {
 				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "repositories": []any{repoObj}})
 			} else {
 				_ = json.NewEncoder(w).Encode(repoObj)
 			}
-		case r.URL.Path == "/repos/owner-gh/demo/git/ref/heads/main":
+		case "/repos/owner-gh/demo/git/ref/heads/main":
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "head-2"}})
-		case r.URL.Path == "/repos/owner-gh/demo/git/trees/head-1":
+		case "/repos/owner-gh/demo/git/trees/head-1":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t1", "tree": []map[string]any{{"path": "README.md", "mode": "100644", "type": "blob", "sha": "b1", "size": 5}}})
-		case r.URL.Path == "/repos/owner-gh/demo/git/trees/head-2":
+		case "/repos/owner-gh/demo/git/trees/head-2":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t2", "tree": []map[string]any{{"path": "README.md", "mode": "100644", "type": "blob", "sha": "b2", "size": 5}}})
-		case r.URL.Path == "/repos/owner-gh/demo/git/blobs/b1":
+		case "/repos/owner-gh/demo/git/blobs/b1":
 			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("# V1\n"))})
-		case r.URL.Path == "/repos/owner-gh/demo/git/blobs/b2":
+		case "/repos/owner-gh/demo/git/blobs/b2":
 			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("# V2\n"))})
-		case r.URL.Path == "/repos/owner-gh/demo/commits/head-2":
+		case "/repos/owner-gh/demo/commits/head-2":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "head-2", "commit": map[string]any{"message": "v2"}, "parents": []map[string]string{{"sha": "head-1"}}})
-		case r.URL.Path == "/graphql":
+		case "/graphql":
 			if failGraphQL {
 				w.WriteHeader(http.StatusBadGateway)
 				return
