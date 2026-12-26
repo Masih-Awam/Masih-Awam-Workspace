@@ -26,6 +26,7 @@ import {
 } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
 import { GitHubDeviceConnectCard } from "@/components/GitHubDeviceConnectCard";
+import { GitHubRepoCombobox } from "@/components/GitHubRepoCombobox";
 
 interface Props {
   open: boolean;
@@ -211,30 +212,17 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
             </div>
 
             <div className="space-y-1">
-              <Label className="text-[11px]">Filter Repositories</Label>
-              <Input placeholder="Search repositories..." value={query} onChange={(e) => setQuery(e.target.value)} className="h-8 text-xs" />
-            </div>
-
-            <div className="space-y-1">
               <Label className="text-[11px]">Repository</Label>
-              <Select
+              <GitHubRepoCombobox
+                repos={repos}
                 value={selectedRepo}
-                disabled={repos.length === 0}
-                onValueChange={(v) => {
+                onSearchChange={setQuery}
+                onChange={(v) => {
                   setSelectedRepo(v);
                   const found = repos.find((r) => r.fullName === v);
                   if (found) setBranch(found.defaultBranch);
                 }}
-              >
-                <SelectTrigger className="h-8 w-full text-xs">
-                  <SelectValue placeholder={repos.length === 0 ? "No accessible repositories" : "Select repository"} />
-                </SelectTrigger>
-                <SelectContent>
-                  {repos.map((r) => (
-                    <SelectItem key={r.id} value={r.fullName}>{r.fullName} {r.private ? "(Private)" : "(Public)"}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-2">

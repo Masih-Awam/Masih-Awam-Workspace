@@ -35,6 +35,7 @@ import {
 import { useGitHubStore } from "@/store/github-store";
 import { GitHubDeviceConnectCard } from "./GitHubDeviceConnectCard";
 import { GitHubGrantsSection } from "./GitHubGrantsSection";
+import { GitHubRepoCombobox } from "./GitHubRepoCombobox";
 
 interface Props {
   projectId: string;
@@ -427,7 +428,7 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
           <div className="space-y-1.5">
             <Label className="text-[11px]">GitHub Account / Organization</Label>
             <Select value={selectedInst} onValueChange={setSelectedInst}>
-              <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select account" /></SelectTrigger>
+              <SelectTrigger className="h-8 w-full text-xs"><SelectValue placeholder="Select account" /></SelectTrigger>
               <SelectContent>
                 {installations.map((i) => (
                   <SelectItem key={i.id} value={String(i.id)}>{i.account} ({i.accountType})</SelectItem>
@@ -439,14 +440,7 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
           {linkMode === "existing" ? (
             <div className="space-y-2">
               <Label className="text-[11px]">Repository</Label>
-              <Select value={selectedRepo} onValueChange={setSelectedRepo}>
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select repository" /></SelectTrigger>
-                <SelectContent>
-                  {repos.map((r) => (
-                    <SelectItem key={r.id} value={r.fullName}>{r.fullName} {r.private ? "(Private)" : "(Public)"}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <GitHubRepoCombobox repos={repos} value={selectedRepo} onChange={setSelectedRepo} />
               <Button type="button" size="xs" disabled={busy || !selectedRepo} onClick={() => void handleLinkExisting()}>
                 Link Repository
               </Button>
