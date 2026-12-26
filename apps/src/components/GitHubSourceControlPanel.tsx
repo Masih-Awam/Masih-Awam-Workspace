@@ -220,6 +220,8 @@ export function GitHubSourceControlPanel({
         expectedLocalRevision: status.localRevision,
         expectedRemoteHead: status.remoteHeadSha ?? "",
         expectEmptyRemote: !status.remoteHeadSha,
+        expectedRepoId: status.binding.repoId,
+        expectedBranch: status.binding.branch,
         confirmDeletions,
         confirmSensitive,
         allowNonEmptyRemote,
@@ -253,6 +255,8 @@ export function GitHubSourceControlPanel({
       const res = await pullGitHubApi(projectId, {
         expectedLocalRevision: status.localRevision,
         expectedRemoteHead: status.remoteHeadSha,
+        expectedRepoId: status.binding.repoId,
+        expectedBranch: status.binding.branch,
         dirtyLocal,
         resolution,
       });
@@ -271,7 +275,7 @@ export function GitHubSourceControlPanel({
     setBusy(true);
     setActionError(null);
     try {
-      await switchProjectGitHubBranchApi(projectId, branch, dirtyLocal);
+      await switchProjectGitHubBranchApi(projectId, branch, dirtyLocal, status?.binding?.repoId);
       setStagedPaths([]);
       await refresh();
       onSynced?.();
@@ -287,9 +291,9 @@ export function GitHubSourceControlPanel({
     setBusy(true);
     setActionError(null);
     try {
-      const br = await createProjectGitHubBranchApi(projectId, name, status?.binding?.branch);
+      const br = await createProjectGitHubBranchApi(projectId, name, status?.binding?.branch, status?.binding?.repoId);
       await listProjectGitHubBranchesApi(projectId).then(setBranches).catch(() => {});
-      await switchProjectGitHubBranchApi(projectId, br.name, dirtyLocal);
+      await switchProjectGitHubBranchApi(projectId, br.name, dirtyLocal, status?.binding?.repoId);
       setStagedPaths([]);
       await refresh();
       setActionNotice(`Created and switched to branch ${br.name}.`);
@@ -311,6 +315,7 @@ export function GitHubSourceControlPanel({
         title,
         head: status.binding.branch,
         base,
+        expectedRepoId: status.binding.repoId,
       });
       setActionNotice(`Opened PR #${pr.number}.`);
       return pr.htmlUrl;
@@ -610,7 +615,15 @@ export function GitHubSourceControlPanel({
               onUnstageAll={() => setStagedPaths([])}
               onOpenFileDiff={onOpenFileDiff}
               onResolveConflict={onResolveConflict}
-              onDiscardFile={onDiscardFile ? (p) => void onDiscardFile(p) : undefined}
+              onDiscardFile={onDiscardFile ? (p) => {
+                setBusy(true);
+                setActionError(null);
+                setActionNotice(null);
+                void Promise.resolve(onDiscardFile(p))
+                  .then(() => setActionNotice(`Discarded local changes on ${p}.`))
+                  .catch((err) => setActionError(err instanceof Error ? err.message : "Failed to discard file changes."))
+                  .finally(() => setBusy(false));
+              } : undefined}
             />
           </div>
         ) : null}

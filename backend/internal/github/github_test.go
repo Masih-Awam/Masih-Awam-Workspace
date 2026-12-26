@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -340,17 +339,26 @@ func (f *fakeGitHubServer) handleRepoRoutes(w http.ResponseWriter, r *http.Reque
 					typ = "commit"
 				}
 			}
-			sum := sha256.Sum256(content)
 			entries = append(entries, map[string]any{
-				"path": p, "mode": mode, "type": typ, "sha": fmt.Sprintf("%x", sum[:8]) + ":" + sha + ":" + p, "size": len(content),
+				"path": p, "mode": mode, "type": typ, "sha": gitBlobSHA1(content), "size": len(content),
 			})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"sha": sha, "truncated": truncated, "tree": entries})
 	case strings.HasPrefix(sub, "git/blobs/"):
 		blobID := strings.TrimPrefix(sub, "git/blobs/")
-		parts := strings.SplitN(blobID, ":", 3)
+		var content []byte
 		f.mu.Lock()
-		content := repo.commits[parts[1]][parts[2]]
+		for _, files := range repo.commits {
+			for _, c := range files {
+				if gitBlobSHA1(c) == blobID {
+					content = c
+					break
+				}
+			}
+			if content != nil {
+				break
+			}
+		}
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"encoding": "base64",
@@ -562,7 +570,7 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 	}
 
 	pushRes, err := svc.CommitAndPush(ctx, "user-alice", "hc-1", CommitPushRequest{
-		Message: "initial commit", ExpectedLocalRev: 2, ExpectEmptyRemote: true,
+		Message: "initial commit", ExpectedLocalRev: 2, ExpectEmptyRemote: true, ExpectedRepoID: created.Repository.ID,
 	})
 	if err != nil || pushRes.CommitSHA == "" {
 		t.Fatalf("empty repo bootstrap CommitAndPush failed: %+v %v", pushRes, err)
@@ -584,23 +592,23 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 	repoState.branches["main"] = "concurrent999"
 
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-1", CommitPushRequest{
-		Message: "race", ExpectedLocalRev: 2, ExpectedRemoteHead: pushRes.CommitSHA,
+		Message: "race", ExpectedLocalRev: 2, ExpectedRemoteHead: pushRes.CommitSHA, ExpectedRepoID: created.Repository.ID,
 	}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict on concurrent remote update, got %v", err)
 	}
 
 	// Diverged remote cannot be pushed even if caller passes new remote head without pulling
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-1", CommitPushRequest{
-		Message: "force-ish", ExpectedLocalRev: 2, ExpectedRemoteHead: "concurrent999",
+		Message: "force-ish", ExpectedLocalRev: 2, ExpectedRemoteHead: "concurrent999", ExpectedRepoID: created.Repository.ID,
 	}); !errors.Is(err, ErrDiverged) {
 		t.Fatalf("expected ErrDiverged when remote has unpulled commits, got %v", err)
 	}
 
 	// Dirty local blocks pull; clean pull brings README.md & unrelated-doc.md
-	if _, err := svc.Pull(ctx, "user-alice", "hc-1", PullRequestParams{DirtyLocal: true, ExpectedLocalRev: 2, ExpectedRemoteHead: "concurrent999"}); !errors.Is(err, ErrDirtyLocal) {
+	if _, err := svc.Pull(ctx, "user-alice", "hc-1", PullRequestParams{DirtyLocal: true, ExpectedLocalRev: 2, ExpectedRemoteHead: "concurrent999", ExpectedRepoID: created.Repository.ID}); !errors.Is(err, ErrDirtyLocal) {
 		t.Fatalf("expected ErrDirtyLocal, got %v", err)
 	}
-	pullRes, err := svc.Pull(ctx, "user-alice", "hc-1", PullRequestParams{ExpectedLocalRev: 2, ExpectedRemoteHead: "concurrent999"})
+	pullRes, err := svc.Pull(ctx, "user-alice", "hc-1", PullRequestParams{ExpectedLocalRev: 2, ExpectedRemoteHead: "concurrent999", ExpectedRepoID: created.Repository.ID})
 	if err != nil || pullRes.CommitSHA != "concurrent999" {
 		t.Fatalf("Pull failed: %+v %v", pullRes, err)
 	}
@@ -612,7 +620,7 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "main.go", Content: "package main\n// v2\n"}},
 	})
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-1", CommitPushRequest{
-		Message: "blocked", ExpectedLocalRev: pullRes.LocalRev + 1, ExpectedRemoteHead: "concurrent999",
+		Message: "blocked", ExpectedLocalRev: pullRes.LocalRev + 1, ExpectedRemoteHead: "concurrent999", ExpectedRepoID: created.Repository.ID,
 	}); !errors.Is(err, ErrProtectedBranch) {
 		t.Fatalf("expected ErrProtectedBranch, got %v", err)
 	}
@@ -621,7 +629,7 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 		t.Fatalf("CreateBranch failed: %v", err)
 	}
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-1", CommitPushRequest{
-		Message: "on branch", ExpectedLocalRev: pullRes.LocalRev + 1, ExpectedRemoteHead: "concurrent999",
+		Message: "on branch", ExpectedLocalRev: pullRes.LocalRev + 1, ExpectedRemoteHead: "concurrent999", ExpectedRepoID: created.Repository.ID,
 	}); err != nil {
 		t.Fatalf("CommitAndPush on feature branch failed: %v", err)
 	}
@@ -640,9 +648,9 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 		Data: `{"id":"lc-1","name":"LC One","kind":"frontend","stackId":"react","authoringMode":"lowcode","version":1,"elements":[]}`,
 	}
 	_ = svc.projects.CreateProject(ctx, lcProj)
-	_, _ = svc.CreateRepository(ctx, "user-alice", "lc-1", CreateRepoRequest{Name: "lc-bundle"})
+	lcCreated, _ := svc.CreateRepository(ctx, "user-alice", "lc-1", CreateRepoRequest{Name: "lc-bundle"})
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "lc-1", CommitPushRequest{
-		Message: "push bundle", ExpectedLocalRev: 1, ExpectEmptyRemote: true,
+		Message: "push bundle", ExpectedLocalRev: 1, ExpectEmptyRemote: true, ExpectedRepoID: lcCreated.Repository.ID,
 	}); err != nil {
 		t.Fatalf("Low-Code CommitAndPush failed: %v", err)
 	}
@@ -659,7 +667,7 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 	// Account mismatch is rejected when user reconnects with a different GitHub account
 	_, _ = svc.CompleteOAuth(ctx, "user-alice", "code_bob", "v")
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-1", CommitPushRequest{
-		Message: "wrong account", ExpectedLocalRev: pullRes.LocalRev + 1, ExpectedRemoteHead: "concurrent999",
+		Message: "wrong account", ExpectedLocalRev: pullRes.LocalRev + 1, ExpectedRemoteHead: "concurrent999", ExpectedRepoID: created.Repository.ID,
 	}); !errors.Is(err, ErrAccountMismatch) {
 		t.Fatalf("expected ErrAccountMismatch after account switch, got %v", err)
 	}
@@ -707,7 +715,7 @@ func TestFailClosedInstallationSwitchBranchWorkflowAndExecutable(t *testing.T) {
 		t.Fatalf("LinkProject failed: %v", err)
 	}
 	// Initial pull without overwrite_local must be rejected
-	if _, err := svc.Pull(ctx, "user-alice", "hc-2", PullRequestParams{ExpectedLocalRev: 1, ExpectedRemoteHead: "base1"}); !errors.Is(err, ErrDiverged) {
+	if _, err := svc.Pull(ctx, "user-alice", "hc-2", PullRequestParams{ExpectedLocalRev: 1, ExpectedRemoteHead: "base1", ExpectedRepoID: 602}); !errors.Is(err, ErrDiverged) {
 		t.Fatalf("expected ErrDiverged on initial pull over non-empty local, got %v", err)
 	}
 	// SwitchBranch with unsynced local is rejected unless allowUnsynced=true, and resets baseline
@@ -723,13 +731,13 @@ func TestFailClosedInstallationSwitchBranchWorkflowAndExecutable(t *testing.T) {
 	b.Branch = "nonexistent"
 	_ = svc.repo.UpsertGitHubBinding(ctx, b)
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-2", CommitPushRequest{
-		Message: "should fail", ExpectedLocalRev: 1, ExpectEmptyRemote: true,
+		Message: "should fail", ExpectedLocalRev: 1, ExpectEmptyRemote: true, ExpectedRepoID: 602,
 	}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for missing branch on non-empty repo, got %v", err)
 	}
 	// IncludeGenerated fails closed
 	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-2", CommitPushRequest{
-		Message: "gen", ExpectedLocalRev: 1, ExpectEmptyRemote: true, IncludeGenerated: true,
+		Message: "gen", ExpectedLocalRev: 1, ExpectEmptyRemote: true, ExpectedRepoID: 602, IncludeGenerated: true,
 	}); !errors.Is(err, ErrUnsupportedEntry) {
 		t.Fatalf("expected ErrUnsupportedEntry when IncludeGenerated=true, got %v", err)
 	}

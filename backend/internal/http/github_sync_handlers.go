@@ -90,13 +90,14 @@ func (s *server) projectGitHubCreateBranch(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
 	var body struct {
-		Branch     string `json:"branch"`
-		FromBranch string `json:"fromBranch,omitempty"`
+		Branch         string `json:"branch"`
+		FromBranch     string `json:"fromBranch,omitempty"`
+		ExpectedRepoID int64  `json:"expectedRepoId,omitempty"`
 	}
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	br, err := s.github.CreateBranch(c.UserContext(), user.ID, p.ID, body.Branch, body.FromBranch, user.ID, "", nil)
+	br, err := s.github.CreateBranchPinned(c.UserContext(), user.ID, p.ID, body.Branch, body.FromBranch, body.ExpectedRepoID, user.ID, "", nil)
 	if err != nil {
 		return githubProblem(c, err)
 	}
@@ -113,14 +114,15 @@ func (s *server) projectGitHubSwitchBranch(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
 	var body struct {
-		Branch        string `json:"branch"`
-		DirtyLocal    bool   `json:"dirtyLocal,omitempty"`
-		AllowUnsynced bool   `json:"allowUnsynced,omitempty"`
+		Branch         string `json:"branch"`
+		DirtyLocal     bool   `json:"dirtyLocal,omitempty"`
+		AllowUnsynced  bool   `json:"allowUnsynced,omitempty"`
+		ExpectedRepoID int64  `json:"expectedRepoId,omitempty"`
 	}
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	binding, err := s.github.SwitchBranch(c.UserContext(), user.ID, p.ID, body.Branch, body.DirtyLocal, body.AllowUnsynced)
+	binding, err := s.github.SwitchBranchPinned(c.UserContext(), user.ID, p.ID, body.Branch, body.ExpectedRepoID, body.DirtyLocal, body.AllowUnsynced)
 	if err != nil {
 		return githubProblem(c, err)
 	}
@@ -243,9 +245,16 @@ func (s *server) issueGitHubGrant(c *fiber.Ctx) error {
 	req.ConnectionUserID = user.ID
 	req.GitHubUserID = st.Connection.User.ID
 	if st.Binding != nil {
+		req.InstallationID = st.Binding.InstallationID
 		req.RepoID = st.Binding.RepoID
 		if strings.TrimSpace(req.Branch) == "" {
 			req.Branch = st.Binding.Branch
+		}
+		if req.Operation == "create_branch" && strings.TrimSpace(req.BaseBranch) == "" {
+			req.BaseBranch = st.Binding.Branch
+		}
+		if req.Operation == "create_pr" && strings.TrimSpace(req.BaseBranch) == "" {
+			req.BaseBranch = st.Binding.DefaultBranch
 		}
 		if req.Operation == "commit_push" || req.Operation == "pull" {
 			if req.ExpectedLocalRev <= 0 {
@@ -294,7 +303,9 @@ func (s *server) projectGitHubFileDiff(c *fiber.Ctx) error {
 	if targetPath == "" {
 		return writeProblem(c, fiber.StatusBadRequest, "missing_path", "path query parameter is required.")
 	}
-	diff, err := s.github.ProjectFileDiff(c.UserContext(), user.ID, p.ID, targetPath)
+	expectedRemoteHead := strings.TrimSpace(c.Query("expectedRemoteHead"))
+	expectedLocalRev, _ := strconv.ParseInt(strings.TrimSpace(c.Query("expectedLocalRevision")), 10, 64)
+	diff, err := s.github.ProjectFileDiffPinned(c.UserContext(), user.ID, p.ID, targetPath, expectedRemoteHead, expectedLocalRev)
 	if err != nil {
 		return githubProblem(c, err)
 	}

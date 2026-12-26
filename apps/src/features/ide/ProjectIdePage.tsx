@@ -226,13 +226,14 @@ export function ProjectIdePage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setSidebarTab, sidebarTab]);
 
+  const dirty = hasUnsavedChanges(openTabs);
   const {
     conflictPath,
     setConflictPath,
     openFileDiff: handleOpenGitHubDiff,
     discardFile: handleDiscardGitHubFile,
     refreshAfterResolve,
-  } = useIdeGitHubActions(project?.id, mode, revision, () => setWorkspaceTab("code"));
+  } = useIdeGitHubActions(project?.id, mode, revision, dirty, () => setWorkspaceTab("code"));
 
   const activeTab = useMemo(
     () => openTabs.find((t) => t.path === activeTabPath) ?? null,
@@ -275,7 +276,6 @@ export function ProjectIdePage() {
     () => snapshots.find((s) => s.generationId === selectedGenerationId) ?? null,
     [snapshots, selectedGenerationId],
   );
-  const dirty = hasUnsavedChanges(openTabs);
 
   if (!project) {
     if (projectsStatus === "unknown" || projectsStatus === "loading") {
@@ -776,7 +776,7 @@ export function ProjectIdePage() {
       />
 
       <QuickOpenDialog open={quickOpen} files={tree} onOpenChange={setQuickOpen} onSelect={(p) => void openFile(p)} />
-      <GitHubConflictResolver open={Boolean(conflictPath)} projectId={project.id} filePath={conflictPath} revision={revision} onClose={() => setConflictPath(null)} onResolved={refreshAfterResolve} />
+      <GitHubConflictResolver open={Boolean(conflictPath)} projectId={project.id} filePath={conflictPath} revision={revision} dirtyLocal={dirty} authoringMode={mode} onClose={() => setConflictPath(null)} onResolved={refreshAfterResolve} />
     </div>
   );
 }

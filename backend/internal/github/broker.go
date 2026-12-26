@@ -265,6 +265,7 @@ func (s *Service) CompleteOAuthWithBearer(ctx context.Context, userID, bearerTok
 	}
 	unlock := s.lockUserRefresh(userID)
 	defer unlock()
+	s.CancelDeviceFlowsForUser(userID)
 
 	prevConn, prevErr := s.repo.GetGitHubConnection(ctx, userID)
 
@@ -304,6 +305,7 @@ func (s *Service) CompleteOAuthWithBearer(ctx context.Context, userID, bearerTok
 func (s *Service) DisconnectWithBearer(ctx context.Context, userID, bearerToken string) error {
 	unlock := s.lockUserRefresh(userID)
 	defer unlock()
+	s.CancelDeviceFlowsForUser(userID)
 	s.cancelUserOperations(userID)
 	if s.onAuthRevoked != nil {
 		s.onAuthRevoked(userID)

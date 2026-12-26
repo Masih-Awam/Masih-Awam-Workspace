@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
@@ -112,6 +113,9 @@ func TestDeviceFlowLifecycleCrossUserAndRefreshWithoutSecret(t *testing.T) {
 	})
 	_ = ghSrv
 
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	svc.SetDeviceFlowClockForTest(func() time.Time { return now })
+
 	st, err := svc.ConnectionStatus(ctx, "user-alice")
 	if err != nil || !st.Configured || st.Connected || st.AuthMode != "device" {
 		t.Fatalf("unexpected initial device status: %+v err=%v", st, err)
@@ -123,6 +127,7 @@ func TestDeviceFlowLifecycleCrossUserAndRefreshWithoutSecret(t *testing.T) {
 	}
 
 	// Cross-user isolation: Bob cannot poll Alice's flowId.
+	now = now.Add(6 * time.Second)
 	bobPoll, err := svc.PollDeviceFlow(ctx, "user-bob", start.FlowID)
 	if err != nil || bobPoll.Status != "expired" {
 		t.Fatalf("expected Bob poll of Alice flow to fail closed as expired, got %+v err=%v", bobPoll, err)
@@ -132,10 +137,12 @@ func TestDeviceFlowLifecycleCrossUserAndRefreshWithoutSecret(t *testing.T) {
 	if err != nil || p1.Status != "pending" {
 		t.Fatalf("expected pending on step 1, got %+v err=%v", p1, err)
 	}
+	now = now.Add(6 * time.Second)
 	p2, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID)
 	if err != nil || p2.Status != "pending" || p2.Interval != 10 {
 		t.Fatalf("expected slow_down interval 10 on step 2, got %+v err=%v", p2, err)
 	}
+	now = now.Add(11 * time.Second)
 	p3, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID)
 	if err != nil || p3.Status != "connected" || p3.Connection == nil || p3.Connection.User == nil || p3.Connection.User.Login != "alice-device" {
 		t.Fatalf("expected connected on step 3, got %+v err=%v", p3, err)
@@ -225,10 +232,13 @@ func TestImportHighCodePersistsFrontendMetadata(t *testing.T) {
 		}
 	})
 
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	svc.SetDeviceFlowClockForTest(func() time.Time { return now })
 	start, err := svc.StartDeviceFlow(ctx, "user-alice")
 	if err != nil {
 		t.Fatalf("StartDeviceFlow failed: %v", err)
 	}
+	now = now.Add(6 * time.Second)
 	if _, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID); err != nil {
 		t.Fatalf("PollDeviceFlow failed: %v", err)
 	}
@@ -337,10 +347,13 @@ func TestSelectiveCommitPushAndProjectFileDiff(t *testing.T) {
 		}
 	})
 
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	svc.SetDeviceFlowClockForTest(func() time.Time { return now })
 	start, err := svc.StartDeviceFlow(ctx, "user-alice")
 	if err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(6 * time.Second)
 	if _, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID); err != nil {
 		t.Fatal(err)
 	}
@@ -422,10 +435,13 @@ func TestProjectStatusUsesZeroBlobFetchesAndFileDiffFetchesOneBlob(t *testing.T)
 		}
 	})
 
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	svc.SetDeviceFlowClockForTest(func() time.Time { return now })
 	start, err := svc.StartDeviceFlow(ctx, "user-alice")
 	if err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(6 * time.Second)
 	if _, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID); err != nil {
 		t.Fatal(err)
 	}

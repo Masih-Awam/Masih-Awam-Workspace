@@ -114,6 +114,11 @@ func (s *server) ssoCallback(c *fiber.Ctx) error {
 func (s *server) apiLogout(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
+	if s.github != nil {
+		if sessHash := s.activeSessionHash(c); sessHash != "" {
+			s.github.CancelDeviceFlowsForSession(sessHash)
+		}
+	}
 	var idTokenHint string
 	if sess, ok := s.readSSOSession(c); ok {
 		idTokenHint = sess.IDToken

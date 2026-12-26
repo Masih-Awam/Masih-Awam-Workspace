@@ -49,6 +49,7 @@ type CommitPushRequest struct {
 	ExpectedRemoteHead  string              `json:"expectedRemoteHead"`
 	ExpectEmptyRemote   bool                `json:"expectEmptyRemote,omitempty"`
 	ExpectedRepoID      int64               `json:"expectedRepoId,omitempty"`
+	ExpectedBranch      string              `json:"expectedBranch,omitempty"`
 	ConfirmDeletions    bool                `json:"confirmDeletions,omitempty"`
 	ConfirmSensitive    bool                `json:"confirmSensitive,omitempty"`
 	AllowNonEmptyRemote bool                `json:"allowNonEmptyRemote,omitempty"`
@@ -75,6 +76,7 @@ type PullRequestParams struct {
 	ExpectedLocalRev   int64               `json:"expectedLocalRevision"`
 	ExpectedRemoteHead string              `json:"expectedRemoteHead"`
 	ExpectedRepoID     int64               `json:"expectedRepoId,omitempty"`
+	ExpectedBranch     string              `json:"expectedBranch,omitempty"`
 	DirtyLocal         bool                `json:"dirtyLocal,omitempty"`
 	Resolution         string              `json:"resolution,omitempty"` // "" | "overwrite_local"
 	ActorID            string              `json:"-"`
@@ -259,8 +261,14 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	if err != nil {
 		return CommitPushResult{}, err
 	}
+	if req.Authorize == nil && req.ExpectedRepoID <= 0 {
+		return CommitPushResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_repo", Message: "expectedRepoId is required for safe commit & push."}
+	}
 	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
 		return CommitPushResult{}, ErrRepoIdentityChanged
+	}
+	if strings.TrimSpace(req.ExpectedBranch) != "" && req.ExpectedBranch != binding.Branch {
+		return CommitPushResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_branch_changed", Message: "Bound branch changed concurrently. Refresh before pushing."}
 	}
 
 	localFiles, localRev, localDigest, localWarnings, err := s.loadLocalPortableTree(ctx, p, req.IncludeGenerated || binding.IncludeGenerated)
@@ -321,8 +329,8 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		}
 	}
 
-	// Retry reconciliation: if remote already has our exact managed tree, reconcile binding without duplicate commit.
-	if headSHA != "" && binding.LastSyncedCommitSHA != headSHA && treesEqualForManaged(localFiles, remoteFiles, binding.ManagedPaths) {
+	// Retry reconciliation: if remote already has our exact managed tree (full commit only), reconcile binding without duplicate commit.
+	if req.Paths == nil && headSHA != "" && binding.LastSyncedCommitSHA != headSHA && treesEqualForManaged(localFiles, remoteFiles, binding.ManagedPaths) {
 		now := s.now()
 		binding.LastSyncedCommitSHA = headSHA
 		binding.LastSyncedLocalRev = localRev
@@ -355,17 +363,19 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		}
 	}
 
-	selectedPaths := make(map[string]struct{}, len(req.Paths))
-	for _, rawPath := range req.Paths {
-		norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/"), "/")
-		if norm != "" {
-			selectedPaths[norm] = struct{}{}
-		}
+	selectedPaths, isSubset, selErr := resolveSelectedPaths(req.Paths, localFiles, remoteFiles, binding.ManagedPaths)
+	if selErr != nil {
+		return CommitPushResult{}, selErr
+	}
+	mode := domain.NormalizeAuthoringMode(p.AuthoringMode)
+	if bundleErr := ensureLowCodeBundleComplete(mode, isSubset, selectedPaths, localFiles, remoteFiles, binding.ManagedPaths); bundleErr != nil {
+		return CommitPushResult{}, bundleErr
 	}
 
 	additions := make([]CommitFileChange, 0)
+	additionPaths := make(map[string]struct{})
 	for pathKey, content := range localFiles {
-		if len(selectedPaths) > 0 {
+		if isSubset {
 			if _, ok := selectedPaths[pathKey]; !ok {
 				continue
 			}
@@ -373,12 +383,13 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		prev, exists := remoteFiles[pathKey]
 		if !exists || !bytes.Equal(prev, content) {
 			additions = append(additions, CommitFileChange{Path: pathKey, Content: content})
+			additionPaths[pathKey] = struct{}{}
 		}
 	}
 	// Only delete export-allowed paths previously managed by Workspace; never delete unrelated or workflow files.
 	deletions := make([]string, 0)
 	for _, managedPath := range binding.ManagedPaths {
-		if len(selectedPaths) > 0 {
+		if isSubset {
 			if _, ok := selectedPaths[managedPath]; !ok {
 				continue
 			}
@@ -400,12 +411,21 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 			Message:    fmt.Sprintf("Confirm deletion of %d tracked file(s) before committing and pushing.", len(deletions)),
 		}
 	}
-	if len(localWarnings) > 0 && !req.ConfirmSensitive {
+	relevantWarnings := localWarnings
+	if isSubset {
+		relevantWarnings = make([]SnapshotWarning, 0, len(localWarnings))
+		for _, w := range localWarnings {
+			if _, ok := additionPaths[w.Path]; ok {
+				relevantWarnings = append(relevantWarnings, w)
+			}
+		}
+	}
+	if len(relevantWarnings) > 0 && !req.ConfirmSensitive {
 		return CommitPushResult{}, &ProviderError{
 			Sentinel:   ErrPolicyBlocked,
 			StatusCode: http.StatusPreconditionRequired,
 			Code:       "github_confirm_sensitive",
-			Message:    fmt.Sprintf("Review and confirm %d sensitive content warning(s) before committing and pushing.", len(localWarnings)),
+			Message:    fmt.Sprintf("Review and confirm %d sensitive content warning(s) before committing and pushing.", len(relevantWarnings)),
 		}
 	}
 	if len(additions) == 0 && len(deletions) == 0 {
@@ -428,13 +448,23 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		return CommitPushResult{}, err
 	}
 
+	committedManaged := buildCommittedManagedTree(localFiles, remoteFiles, binding.ManagedPaths, additions, deletions)
+	committedDigest := ComputeTreeDigest(committedManaged)
+	if mode == domain.AuthoringModeLowCode {
+		committedDigest = ComputeLowCodeCanonicalDigest(committedManaged)
+	}
+
 	now := s.now()
 	binding.LastSyncedCommitSHA = commitRes.CommitSHA
 	binding.LastSyncedLocalRev = localRev
-	binding.LastSyncedDigest = localDigest
+	binding.LastSyncedDigest = committedDigest
 	binding.LastSyncedAt = &now
-	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(localFiles))
-	binding.Status = "in_sync"
+	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(committedManaged))
+	if committedDigest == localDigest {
+		binding.Status = "in_sync"
+	} else {
+		binding.Status = "outgoing"
+	}
 	binding.LastError = ""
 	binding.UpdatedAt = now
 	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
@@ -470,8 +500,14 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	if err != nil {
 		return PullResult{}, err
 	}
+	if req.Authorize == nil && req.ExpectedRepoID <= 0 {
+		return PullResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_repo", Message: "expectedRepoId is required for safe pull."}
+	}
 	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
 		return PullResult{}, ErrRepoIdentityChanged
+	}
+	if strings.TrimSpace(req.ExpectedBranch) != "" && req.ExpectedBranch != binding.Branch {
+		return PullResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_branch_changed", Message: "Bound branch changed concurrently. Refresh before pulling."}
 	}
 	localFiles, localRev, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
 	if err != nil {

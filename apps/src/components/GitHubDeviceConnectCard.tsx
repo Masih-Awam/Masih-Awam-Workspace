@@ -79,6 +79,16 @@ export function GitHubDeviceConnectCard({ onConnected, onCancel }: GitHubDeviceC
   const handleCopyAndOpen = async () => {
     if (!flow) return;
     try {
+      const parsed = new URL(flow.verificationUri);
+      if (parsed.protocol !== "https:" || parsed.hostname !== "github.com" || !parsed.pathname.startsWith("/login/device")) {
+        setError("GitHub returned an unexpected verification URL.");
+        return;
+      }
+    } catch {
+      setError("GitHub returned an invalid verification URL.");
+      return;
+    }
+    try {
       await navigator.clipboard.writeText(flow.userCode);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);

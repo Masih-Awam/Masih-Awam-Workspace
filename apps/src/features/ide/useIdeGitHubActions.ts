@@ -8,7 +8,8 @@ import { useIdeStore } from "@/store/ide-store";
 export function useIdeGitHubActions(
   projectId: string | undefined,
   mode: AuthoringMode,
-  revision: number,
+  _revision: number,
+  dirtyLocal: boolean,
   onOpenCodeTab: () => void,
 ) {
   const enterProject = useIdeStore((s) => s.enterProject);
@@ -18,36 +19,55 @@ export function useIdeGitHubActions(
 
   const openFileDiff = async (targetPath: string) => {
     if (!projectId) return;
-    try {
-      const diff = await getProjectGitHubFileDiffApi(projectId, targetPath);
-      onOpenCodeTab();
-      openCustomDiff({
-        title: `${targetPath} (GitHub Remote ↔ Local)`,
-        path: targetPath,
-        original: diff.binary ? "[Binary file]" : diff.remoteContent,
-        modified: diff.binary ? "[Binary file]" : diff.localContent,
-      });
-    } catch {
-      // Errors are surfaced inside GitHubSourceControlPanel.
-    }
+    const status = useGitHubStore.getState().projectStatuses[projectId];
+    const diff = await getProjectGitHubFileDiffApi(projectId, targetPath, {
+      expectedRemoteHead: status?.remoteHeadSha,
+      expectedLocalRevision: status?.localRevision,
+    });
+    const headSuffix = diff.remoteHeadSha ? ` · ${diff.remoteHeadSha.slice(0, 7)}` : "";
+    onOpenCodeTab();
+    openCustomDiff({
+      title: `${targetPath} (GitHub Remote${headSuffix} ↔ Local r${diff.localRevision})`,
+      path: targetPath,
+      original: diff.binary ? "[Binary file]" : diff.remoteContent,
+      modified: diff.binary ? "[Binary file]" : diff.localContent,
+    });
   };
 
   const discardFile = async (targetPath: string) => {
-    if (!projectId || mode !== "highcode") return;
-    const diff = await getProjectGitHubFileDiffApi(projectId, targetPath);
+    if (!projectId) return;
+    if (mode !== "highcode") {
+      throw new Error("File-level discard is only supported in High-Code projects.");
+    }
+    if (dirtyLocal) {
+      throw new Error("Save or discard unsaved editor buffers before discarding file changes.");
+    }
+    const status = useGitHubStore.getState().projectStatuses[projectId];
+    const diff = await getProjectGitHubFileDiffApi(projectId, targetPath, {
+      expectedRemoteHead: status?.remoteHeadSha,
+      expectedLocalRevision: status?.localRevision,
+    });
+    if (diff.binary) {
+      throw new Error("Cannot discard binary file in the browser editor. Use Pull to restore from GitHub.");
+    }
+    if (diff.status === "unchanged") {
+      await loadGitHubStatus(projectId);
+      return;
+    }
     const op =
       diff.status === "added"
         ? ({ op: "delete", path: targetPath } as const)
         : ({ op: "upsert", path: targetPath, content: diff.remoteContent } as const);
     const res = await applySourceChangesetApi(
       projectId,
-      revision,
+      diff.localRevision,
       `Discard local changes on ${targetPath}`,
       [op],
     );
-    if (res.ok) {
-      await Promise.all([enterProject(projectId, mode), loadGitHubStatus(projectId)]);
+    if (!res.ok) {
+      throw new Error(res.message);
     }
+    await Promise.all([enterProject(projectId, mode), loadGitHubStatus(projectId)]);
   };
 
   const refreshAfterResolve = async () => {

@@ -69,6 +69,7 @@ type oauthTokenResponse struct {
 	ExpiresIn             int64  `json:"expires_in"`
 	RefreshToken          string `json:"refresh_token"`
 	RefreshTokenExpiresIn int64  `json:"refresh_token_expires_in"`
+	Interval              int    `json:"interval,omitempty"`
 	Error                 string `json:"error"`
 	ErrorDescription      string `json:"error_description"`
 }

@@ -61,6 +61,7 @@ func TestBrowserGitHubFlows(t *testing.T) {
 	defer bus.Close()
 	srcSvc := sourcefiles.NewService(projDir, bus)
 
+	var committed bool
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -86,9 +87,22 @@ func TestBrowserGitHubFlows(t *testing.T) {
 		case "/repos/alice/demo-app/branches":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "main", "protected": false, "commit": map[string]string{"sha": "head111"}}})
 		case "/repos/alice/demo-app/git/ref/heads/main":
-			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Git Repository is empty."})
+			if !committed {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "Git Repository is empty."})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/main", "object": map[string]string{"sha": "commit_browser_1"}})
+		case "/repos/alice/demo-app/git/trees/commit_browser_1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":       "commit_browser_1",
+				"truncated": false,
+				"tree": []any{
+					map[string]any{"path": "README.md", "mode": "100644", "type": "blob", "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "size": 43},
+				},
+			})
 		case "/repos/alice/demo-app/contents/README.md":
+			committed = true
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": "commit_browser_1", "html_url": "https://github.com/alice/demo-app/commit/commit_browser_1"}})
 		default:

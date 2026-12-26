@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, Loader2 } from "lucide-react";
-import { getProjectGitHubFileDiffApi, type GitHubFileDiff } from "@/adapters/github-api";
+import { AlertTriangle, ArrowDownToLine, Loader2 } from "lucide-react";
+import { getProjectGitHubFileDiffApi, pullGitHubApi, type GitHubFileDiff } from "@/adapters/github-api";
 import { applySourceChangesetApi } from "@/adapters/ide-api";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,12 +11,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { IdeDiffView } from "@/features/ide/IdeDiffView";
+import { useGitHubStore } from "@/store/github-store";
 
 interface Props {
   open: boolean;
   projectId: string;
   filePath: string | null;
   revision: number;
+  dirtyLocal?: boolean;
+  authoringMode?: "highcode" | "lowcode";
   onClose: () => void;
   onResolved: (filePath: string) => Promise<void> | void;
 }
@@ -25,13 +28,15 @@ export function GitHubConflictResolver({
   open,
   projectId,
   filePath,
-  revision,
+  dirtyLocal = false,
+  authoringMode = "highcode",
   onClose,
   onResolved,
 }: Props) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [diff, setDiff] = useState<GitHubFileDiff | null>(null);
   const [layout, setLayout] = useState<"split" | "unified">("split");
 
@@ -39,12 +44,18 @@ export function GitHubConflictResolver({
     if (!open || !filePath) {
       setDiff(null);
       setError(null);
+      setNotice(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void getProjectGitHubFileDiffApi(projectId, filePath)
+    setNotice(null);
+    const status = useGitHubStore.getState().projectStatuses[projectId];
+    void getProjectGitHubFileDiffApi(projectId, filePath, {
+      expectedRemoteHead: status?.remoteHeadSha,
+      expectedLocalRevision: status?.localRevision,
+    })
       .then((res) => {
         if (!cancelled) setDiff(res);
       })
@@ -59,43 +70,60 @@ export function GitHubConflictResolver({
     };
   }, [filePath, open, projectId]);
 
-  const applyContentAndResolve = async (nextContent: string | null, label: string) => {
-    if (!filePath) return;
+  const handleApplyIncomingFile = async () => {
+    if (!filePath || !diff || diff.binary || dirtyLocal || authoringMode !== "highcode") return;
     setSaving(true);
     setError(null);
+    setNotice(null);
     try {
-      if (nextContent !== null) {
-        const res = await applySourceChangesetApi(
-          projectId,
-          revision,
-          `Resolve conflict on ${filePath} (${label})`,
-          [{ op: "upsert", path: filePath, content: nextContent }],
-        );
-        if (!res.ok) {
-          setError(res.message);
-          return;
-        }
+      const op =
+        diff.status === "added"
+          ? ({ op: "delete", path: filePath } as const)
+          : ({ op: "upsert", path: filePath, content: diff.remoteContent } as const);
+      const res = await applySourceChangesetApi(
+        projectId,
+        diff.localRevision,
+        `Apply incoming GitHub file for ${filePath}`,
+        [op],
+      );
+      if (!res.ok) {
+        setError(res.message);
+        return;
       }
       await onResolved(filePath);
-      onClose();
+      setNotice("Updated local file to match remote. Branch divergence still requires Force Pull or creating a new branch.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply conflict resolution.");
+      setError(err instanceof Error ? err.message : "Failed to apply incoming file.");
     } finally {
       setSaving(false);
     }
   };
 
-  const handleAcceptBoth = () => {
-    if (!diff) return;
-    const merged = [
-      "<<<<<<< Local (Current)",
-      diff.localContent,
-      "=======",
-      diff.remoteContent,
-      ">>>>>>> Remote (Incoming)",
-    ].join("\n");
-    void applyContentAndResolve(merged, "keep both");
+  const handleForcePull = async () => {
+    if (!filePath || !diff || !diff.remoteHeadSha || dirtyLocal) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await pullGitHubApi(projectId, {
+        expectedLocalRevision: diff.localRevision,
+        expectedRemoteHead: diff.remoteHeadSha,
+        expectedRepoId: diff.repoId,
+        expectedBranch: diff.branch,
+        dirtyLocal: Boolean(dirtyLocal),
+        resolution: "overwrite_local",
+      });
+      await onResolved(filePath);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Force Pull failed.");
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const canApplyIncoming =
+    !loading && !saving && Boolean(diff) && !diff?.binary && !dirtyLocal && authoringMode === "highcode";
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
@@ -104,15 +132,31 @@ export function GitHubConflictResolver({
           <DialogTitle className="flex items-center gap-2 text-base">
             <AlertTriangle className="size-4 text-destructive" />
             Resolve Conflict: <span className="font-mono text-sm">{filePath}</span>
+            {diff && (
+              <span className="font-mono text-xs font-normal text-muted-foreground">
+                (r{diff.localRevision}
+                {diff.remoteHeadSha ? ` · ${diff.remoteHeadSha.slice(0, 7)}` : ""})
+              </span>
+            )}
           </DialogTitle>
           <DialogDescription>
-            Compare Incoming (GitHub Remote) against Current (Workspace Local) and choose how to resolve this file.
+            Compare Incoming (GitHub Remote) against Current (Workspace Local). To preserve local changes on a diverged branch, keep local and create a new branch; to accept remote state, apply the incoming file or Force Pull.
           </DialogDescription>
         </DialogHeader>
 
+        {dirtyLocal && (
+          <div role="alert" className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+            Save or discard unsaved editor buffers before applying remote changes.
+          </div>
+        )}
         {error && (
-          <div className="rounded border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+          <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
             {error}
+          </div>
+        )}
+        {notice && (
+          <div role="status" className="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+            {notice}
           </div>
         )}
 
@@ -121,29 +165,29 @@ export function GitHubConflictResolver({
             <Button
               type="button"
               size="xs"
-              variant="outline"
-              disabled={loading || saving || !diff}
-              onClick={() => void applyContentAndResolve(null, "accept current")}
-            >
-              <Check className="size-3" /> Accept Current (Local)
-            </Button>
-            <Button
-              type="button"
-              size="xs"
               variant="secondary"
-              disabled={loading || saving || !diff || Boolean(diff.binary)}
-              onClick={() => diff && void applyContentAndResolve(diff.remoteContent, "accept incoming")}
+              disabled={!canApplyIncoming}
+              onClick={() => void handleApplyIncomingFile()}
             >
-              Accept Incoming (Remote)
+              {diff?.status === "added" ? "Delete Local File (Match Remote)" : "Apply Incoming File"}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive"
+              disabled={loading || saving || !diff?.remoteHeadSha || dirtyLocal}
+              onClick={() => void handleForcePull()}
+            >
+              <ArrowDownToLine className="size-3" /> Force Pull Branch (Overwrite Local)
             </Button>
             <Button
               type="button"
               size="xs"
               variant="outline"
-              disabled={loading || saving || !diff || Boolean(diff.binary)}
-              onClick={handleAcceptBoth}
+              disabled={saving}
+              onClick={onClose}
             >
-              Accept Both
+              Keep Local (Close)
             </Button>
           </div>
 
@@ -164,7 +208,7 @@ export function GitHubConflictResolver({
             </div>
           ) : diff?.binary ? (
             <div className="flex h-full items-center justify-center p-6 text-xs text-muted-foreground">
-              Binary file conflict cannot be previewed as text. Choose Accept Current or Pull to overwrite with remote.
+              Binary file conflict cannot be previewed as text. Use Force Pull Branch to overwrite with remote, or Keep Local and create a new branch.
             </div>
           ) : diff ? (
             <IdeDiffView original={diff.remoteContent} modified={diff.localContent} layout={layout} />

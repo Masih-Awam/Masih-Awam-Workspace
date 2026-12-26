@@ -292,11 +292,86 @@ func (s *Service) DetectRepositoryMode(ctx context.Context, userID, owner, repo,
 	return "highcode", nil
 }
 
+func (s *Service) ensureProjectUnlinkedForBinding(ctx context.Context, userID, projectID string) error {
+	p, err := s.projects.ProjectByID(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if p.OwnerID != "" && p.OwnerID != userID {
+		return ErrForbidden
+	}
+	existing, bErr := s.repo.GetGitHubBinding(ctx, projectID)
+	if bErr == nil && existing != nil {
+		return &ProviderError{
+			Sentinel:   ErrConflict,
+			StatusCode: http.StatusConflict,
+			Code:       "github_project_already_linked",
+			Message:    "Project is already linked to a GitHub repository. Unlink it first.",
+		}
+	}
+	if bErr != nil && !errors.Is(bErr, domain.ErrNotFound) {
+		return bErr
+	}
+	return nil
+}
+
+func (s *Service) linkResolvedRepo(ctx context.Context, userID, projectID string, repo Repository, branch, linkIntent string, includeGenerated bool) (domain.GitHubProjectBinding, error) {
+	if !ValidBranchName(branch) {
+		return domain.GitHubProjectBinding{}, ErrInvalidInput
+	}
+	intent := strings.TrimSpace(linkIntent)
+	if intent == "" {
+		intent = "sync"
+	}
+	if intent != "sync" && intent != "export" && intent != "import" {
+		return domain.GitHubProjectBinding{}, ErrInvalidInput
+	}
+	if err := s.ensureProjectUnlinkedForBinding(ctx, userID, projectID); err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+	conn, err := s.repo.GetGitHubConnection(ctx, userID)
+	if err != nil {
+		return domain.GitHubProjectBinding{}, ErrNotConnected
+	}
+	now := s.now()
+	binding := domain.GitHubProjectBinding{
+		ProjectID:        projectID,
+		UserID:           userID,
+		GitHubUserID:     conn.GitHubUserID,
+		InstallationID:   repo.Installation,
+		RepoID:           repo.ID,
+		Owner:            repo.Owner,
+		RepoName:         repo.Name,
+		FullName:         repo.FullName,
+		Private:          repo.Private,
+		DefaultBranch:    repo.DefaultBranch,
+		Branch:           branch,
+		LinkIntent:       intent,
+		IncludeGenerated: includeGenerated,
+		Status:           "linked",
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	if err := s.repo.UpsertGitHubBinding(ctx, &binding); err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+	_ = s.recordAudit(ctx, projectID, userID, userID, "", "link", repo.ID, branch, 0, "", "", "ok", "Linked repository "+repo.FullName)
+	return binding, nil
+}
+
 // CreateRepository creates a personal or organization repository (private by default) and optionally links projectID.
 // If creation succeeds but linking fails, it returns the created repository so the caller can recover without duplicate creation.
 func (s *Service) CreateRepository(ctx context.Context, userID, projectID string, req CreateRepoRequest) (CreateRepoResult, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
+	if projectID != "" {
+		unlock := s.lockProject(projectID)
+		defer unlock()
+		if err := s.ensureProjectUnlinkedForBinding(ctx, userID, projectID); err != nil {
+			return CreateRepoResult{}, err
+		}
+	}
+
 	tok, conn, err := s.getValidToken(ctx, userID)
 	if err != nil {
 		return CreateRepoResult{}, err
@@ -325,6 +400,12 @@ func (s *Service) CreateRepository(ctx context.Context, userID, projectID string
 		if branch == "" {
 			branch = repo.DefaultBranch
 		}
+		resolvedInstID, instErr := resolveInstallationID(ctx, s.provider, tok, repo.ID, req.InstallationID)
+		if instErr != nil {
+			res.Warning = fmt.Sprintf("Repository %s was created on GitHub, but linking failed: %s", repo.FullName, instErr.Error())
+			return res, nil
+		}
+		repo.Installation = resolvedInstID
 		binding, linkErr := s.linkResolvedRepo(ctx, userID, projectID, repo, branch, "export", false)
 		if linkErr != nil {
 			res.Warning = fmt.Sprintf("Repository %s was created on GitHub, but linking failed: %s", repo.FullName, linkErr.Error())
@@ -349,6 +430,11 @@ func (s *Service) ListBranches(ctx context.Context, userID, projectID string) ([
 
 // CreateBranch creates a new branch on GitHub from the current branch head and switches the binding to it.
 func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch, fromBranch, actorID, credID string, authorize AuthorizeTargetFunc) (Branch, error) {
+	return s.CreateBranchPinned(ctx, userID, projectID, newBranch, fromBranch, 0, actorID, credID, authorize)
+}
+
+// CreateBranchPinned creates a new branch on GitHub after verifying expectedRepoID if provided.
+func (s *Service) CreateBranchPinned(ctx context.Context, userID, projectID, newBranch, fromBranch string, expectedRepoID int64, actorID, credID string, authorize AuthorizeTargetFunc) (Branch, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
 	unlock := s.lockProject(projectID)
@@ -357,6 +443,9 @@ func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch
 	_, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return Branch{}, err
+	}
+	if expectedRepoID > 0 && expectedRepoID != binding.RepoID {
+		return Branch{}, ErrRepoIdentityChanged
 	}
 	baseBranch := strings.TrimSpace(fromBranch)
 	if baseBranch == "" {
@@ -372,6 +461,7 @@ func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch
 			InstallationID: instID,
 			RepoID:         binding.RepoID,
 			Branch:         newBranch,
+			BaseBranch:     baseBranch,
 			RemoteHead:     fromSHA,
 		}); authErr != nil {
 			return Branch{}, authErr
@@ -400,6 +490,11 @@ func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch
 
 // SwitchBranch switches the project binding to another existing branch if no dirty or unsynced changes exist.
 func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch string, dirtyLocal, allowUnsynced bool) (domain.GitHubProjectBinding, error) {
+	return s.SwitchBranchPinned(ctx, userID, projectID, branch, 0, dirtyLocal, allowUnsynced)
+}
+
+// SwitchBranchPinned switches the bound branch after verifying expectedRepoID if provided.
+func (s *Service) SwitchBranchPinned(ctx context.Context, userID, projectID, branch string, expectedRepoID int64, dirtyLocal, allowUnsynced bool) (domain.GitHubProjectBinding, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
 	unlock := s.lockProject(projectID)
@@ -414,6 +509,9 @@ func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch st
 	p, binding, tok, _, _, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return domain.GitHubProjectBinding{}, err
+	}
+	if expectedRepoID > 0 && expectedRepoID != binding.RepoID {
+		return domain.GitHubProjectBinding{}, ErrRepoIdentityChanged
 	}
 	localFiles, _, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
 	if err != nil {
@@ -458,6 +556,9 @@ func (s *Service) CreatePullRequest(ctx context.Context, userID, projectID strin
 	if err != nil {
 		return PullRequest{}, err
 	}
+	if req.ExpectedRepoID > 0 && req.ExpectedRepoID != binding.RepoID {
+		return PullRequest{}, ErrRepoIdentityChanged
+	}
 	if strings.TrimSpace(req.Head) == "" {
 		req.Head = binding.Branch
 	}
@@ -470,6 +571,7 @@ func (s *Service) CreatePullRequest(ctx context.Context, userID, projectID strin
 			InstallationID: instID,
 			RepoID:         binding.RepoID,
 			Branch:         req.Head,
+			BaseBranch:     req.Base,
 		}); authErr != nil {
 			return PullRequest{}, authErr
 		}
@@ -491,6 +593,8 @@ type FileDiffDTO struct {
 	RemoteContent string `json:"remoteContent"`
 	RemoteHeadSHA string `json:"remoteHeadSha,omitempty"`
 	LocalRevision int64  `json:"localRevision"`
+	Branch        string `json:"branch,omitempty"`
+	RepoID        int64  `json:"repoId,omitempty"`
 }
 
 func isBinaryContent(b []byte) bool {
@@ -538,6 +642,12 @@ func computeDiffsFromTreeSHAs(localFiles map[string][]byte, remoteEntries map[st
 
 // ProjectFileDiff returns the local vs remote content for a single exportable file path.
 func (s *Service) ProjectFileDiff(ctx context.Context, userID, projectID, targetPath string) (FileDiffDTO, error) {
+	return s.ProjectFileDiffPinned(ctx, userID, projectID, targetPath, "", 0)
+}
+
+// ProjectFileDiffPinned returns the local vs remote content for a single exportable file path,
+// rejecting stale local revisions or remote branch heads when expected values are provided.
+func (s *Service) ProjectFileDiffPinned(ctx context.Context, userID, projectID, targetPath, expectedRemoteHead string, expectedLocalRev int64) (FileDiffDTO, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
 
@@ -559,6 +669,14 @@ func (s *Service) ProjectFileDiff(ctx context.Context, userID, projectID, target
 	if err != nil {
 		return FileDiffDTO{}, err
 	}
+	if expectedLocalRev > 0 && expectedLocalRev != localRev {
+		return FileDiffDTO{}, &ProviderError{
+			Sentinel:   ErrConflict,
+			StatusCode: http.StatusConflict,
+			Code:       "github_stale_diff_state",
+			Message:    "Local project revision changed since status was loaded. Refresh Source Control and try again.",
+		}
+	}
 
 	headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
 	isEmpty := errors.Is(hErr, ErrEmptyRepo)
@@ -567,6 +685,14 @@ func (s *Service) ProjectFileDiff(ctx context.Context, userID, projectID, target
 	}
 	if isEmpty {
 		headSHA = ""
+	}
+	if strings.TrimSpace(expectedRemoteHead) != "" && expectedRemoteHead != headSHA {
+		return FileDiffDTO{}, &ProviderError{
+			Sentinel:   ErrConflict,
+			StatusCode: http.StatusConflict,
+			Code:       "github_stale_diff_state",
+			Message:    "Remote branch head changed since status was loaded. Refresh Source Control and try again.",
+		}
 	}
 
 	var remoteBytes []byte
@@ -618,6 +744,8 @@ func (s *Service) ProjectFileDiff(ctx context.Context, userID, projectID, target
 		Binary:        binary,
 		RemoteHeadSHA: headSHA,
 		LocalRevision: localRev,
+		Branch:        binding.Branch,
+		RepoID:        binding.RepoID,
 	}
 	if !binary {
 		out.LocalContent = string(localBytes)

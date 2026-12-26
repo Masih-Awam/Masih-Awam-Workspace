@@ -119,7 +119,7 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 	// 2. Issue strictly bound grants and exercise link + commit_push via external MCP client
 	linkGrant, err := grants.Issue(execbroker.IssueGitHubGrantRequest{
 		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
-		GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "link",
+		GitHubUserID: 505, InstallationID: 1, RepoID: 77, Branch: "main", Operation: "link",
 	}, "user-1")
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 
 	pushGrant, err := grants.Issue(execbroker.IssueGitHubGrantRequest{
 		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
-		GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "commit_push", ExpectedLocalRev: 1, ExpectEmptyRemote: true,
+		GitHubUserID: 505, InstallationID: 1, RepoID: 77, Branch: "main", Operation: "commit_push", ExpectedLocalRev: 1, ExpectEmptyRemote: true,
 	}, "user-1")
 	if err != nil {
 		t.Fatal(err)
@@ -164,19 +164,36 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 		t.Fatal("expected replayed github_commit_push grant to be denied")
 	}
 
-	// Repo ID mismatch on github_link_repository must be denied inside the operation boundary
+	// Repo ID mismatch and Installation ID mismatch on github_link_repository must be denied inside the operation boundary
+	_ = projStore.CreateProject(ctx, &domain.Project{
+		ID: "mcp-p2", Name: "MCP P2", Kind: "general", StackID: "go", AuthoringMode: "highcode", OwnerID: "user-1",
+		Data: `{"id":"mcp-p2","name":"MCP P2","kind":"general","stackId":"go","authoringMode":"highcode","ownerId":"user-1","version":1,"elements":[]}`,
+	})
 	badLinkGrant, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
-		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
-		GitHubUserID: 505, RepoID: 9999, Branch: "main", Operation: "link",
+		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p2", ConnectionUserID: "user-1",
+		GitHubUserID: 505, InstallationID: 1, RepoID: 9999, Branch: "main", Operation: "link",
 	}, "user-1")
 	if badRes, bErr := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "github_link_repository",
 		Arguments: map[string]any{
-			"projectId": "mcp-p1", "grantId": badLinkGrant.ID, "installationId": 1, "repoId": 77,
+			"projectId": "mcp-p2", "grantId": badLinkGrant.ID, "installationId": 1, "repoId": 77,
 			"owner": "mcp-user", "repo": "app-repo", "branch": "main",
 		},
 	}); bErr == nil && (badRes == nil || !badRes.IsError) {
 		t.Fatal("expected repoId mismatch on github_link_repository to be denied")
+	}
+	badInstGrant, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p2", ConnectionUserID: "user-1",
+		GitHubUserID: 505, InstallationID: 999, RepoID: 77, Branch: "main", Operation: "link",
+	}, "user-1")
+	if badRes, bErr := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "github_link_repository",
+		Arguments: map[string]any{
+			"projectId": "mcp-p2", "grantId": badInstGrant.ID, "installationId": 1, "repoId": 77,
+			"owner": "mcp-user", "repo": "app-repo", "branch": "main",
+		},
+	}); bErr == nil && (badRes == nil || !badRes.IsError) {
+		t.Fatal("expected installationId mismatch on github_link_repository to be denied")
 	}
 
 	// 3. Restricted project-only token cannot call account-wide github_list_repositories
@@ -202,11 +219,11 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 		t.Fatal("expected restricted project token to be denied github_list_repositories")
 	}
 
-	// 4. MCP agents cannot self-assert owner confirmation flags or overwrite_local
+	// 4. MCP agents cannot self-assert owner confirmation flags or overwrite_local, and baseBranch is enforced
 	for _, flag := range []string{"confirmSensitive", "confirmDeletions", "allowNonEmptyRemote"} {
 		g, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
 			ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
-			GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "commit_push", ExpectedLocalRev: 1, ExpectedRemoteHead: "commit111",
+			GitHubUserID: 505, InstallationID: 1, RepoID: 77, Branch: "main", Operation: "commit_push", ExpectedLocalRev: 1, ExpectedRemoteHead: "commit111",
 		}, "user-1")
 		args := map[string]any{
 			"projectId": "mcp-p1", "grantId": g.ID, "message": "override",
@@ -219,7 +236,7 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 	}
 	pullGrant, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
 		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
-		GitHubUserID: 505, RepoID: 77, Branch: "main", Operation: "pull", ExpectedLocalRev: 1, ExpectedRemoteHead: "commit111",
+		GitHubUserID: 505, InstallationID: 1, RepoID: 77, Branch: "main", Operation: "pull", ExpectedLocalRev: 1, ExpectedRemoteHead: "commit111",
 	}, "user-1")
 	if pullRes, pErr := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "github_pull",
@@ -229,5 +246,17 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 		},
 	}); pErr == nil && (pullRes == nil || !pullRes.IsError) {
 		t.Fatal("expected MCP github_pull with overwrite_local to be denied")
+	}
+	prGrant, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
+		GitHubUserID: 505, InstallationID: 1, RepoID: 77, Branch: "main", BaseBranch: "main", Operation: "create_pr",
+	}, "user-1")
+	if prRes, prErr := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "github_create_pull_request",
+		Arguments: map[string]any{
+			"projectId": "mcp-p1", "grantId": prGrant.ID, "title": "Sneaky PR", "head": "main", "base": "production",
+		},
+	}); prErr == nil && (prRes == nil || !prRes.IsError) {
+		t.Fatal("expected MCP github_create_pull_request with mismatched base branch to be denied")
 	}
 }

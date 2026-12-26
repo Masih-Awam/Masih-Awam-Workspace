@@ -676,6 +676,10 @@ func (s *Service) LinkProject(ctx context.Context, userID, projectID string, req
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureProjectUnlinkedForBinding(ctx, userID, projectID); err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+
 	tok, conn, err := s.getValidToken(ctx, userID)
 	if err != nil {
 		return domain.GitHubProjectBinding{}, err
@@ -707,54 +711,6 @@ func (s *Service) LinkProject(ctx context.Context, userID, projectID string, req
 		}
 	}
 	return s.linkResolvedRepo(ctx, userID, projectID, repo, branch, req.LinkIntent, req.IncludeGenerated)
-}
-
-func (s *Service) linkResolvedRepo(ctx context.Context, userID, projectID string, repo Repository, branch, linkIntent string, includeGenerated bool) (domain.GitHubProjectBinding, error) {
-	if !ValidBranchName(branch) {
-		return domain.GitHubProjectBinding{}, ErrInvalidInput
-	}
-	intent := strings.TrimSpace(linkIntent)
-	if intent == "" {
-		intent = "sync"
-	}
-	if intent != "sync" && intent != "export" && intent != "import" {
-		return domain.GitHubProjectBinding{}, ErrInvalidInput
-	}
-	p, err := s.projects.ProjectByID(ctx, projectID)
-	if err != nil {
-		return domain.GitHubProjectBinding{}, err
-	}
-	if p.OwnerID != "" && p.OwnerID != userID {
-		return domain.GitHubProjectBinding{}, ErrForbidden
-	}
-	conn, err := s.repo.GetGitHubConnection(ctx, userID)
-	if err != nil {
-		return domain.GitHubProjectBinding{}, ErrNotConnected
-	}
-	now := s.now()
-	binding := domain.GitHubProjectBinding{
-		ProjectID:        projectID,
-		UserID:           userID,
-		GitHubUserID:     conn.GitHubUserID,
-		InstallationID:   repo.Installation,
-		RepoID:           repo.ID,
-		Owner:            repo.Owner,
-		RepoName:         repo.Name,
-		FullName:         repo.FullName,
-		Private:          repo.Private,
-		DefaultBranch:    repo.DefaultBranch,
-		Branch:           branch,
-		LinkIntent:       intent,
-		IncludeGenerated: includeGenerated,
-		Status:           "linked",
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	}
-	if err := s.repo.UpsertGitHubBinding(ctx, &binding); err != nil {
-		return domain.GitHubProjectBinding{}, err
-	}
-	_ = s.recordAudit(ctx, projectID, userID, userID, "", "link", repo.ID, branch, 0, "", "", "ok", "Linked repository "+repo.FullName)
-	return binding, nil
 }
 
 // UnlinkProject removes the GitHub binding from projectID without deleting local or remote content.

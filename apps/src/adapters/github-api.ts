@@ -204,12 +204,13 @@ export async function createProjectGitHubBranchApi(
   projectId: string,
   branch: string,
   fromBranch?: string,
+  expectedRepoId?: number,
 ): Promise<GitHubBranch> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/branches`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ branch, fromBranch }),
+    body: JSON.stringify({ branch, fromBranch, expectedRepoId }),
   });
   return parseJsonOrThrow<GitHubBranch>(res);
 }
@@ -218,12 +219,13 @@ export async function switchProjectGitHubBranchApi(
   projectId: string,
   branch: string,
   dirtyLocal: boolean,
+  expectedRepoId?: number,
 ): Promise<GitHubProjectBinding> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/branch`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ branch, dirtyLocal }),
+    body: JSON.stringify({ branch, dirtyLocal, expectedRepoId }),
   });
   return parseJsonOrThrow<GitHubProjectBinding>(res);
 }
@@ -236,13 +238,20 @@ export interface GitHubFileDiff {
   remoteContent: string;
   remoteHeadSha?: string;
   localRevision: number;
+  branch?: string;
+  repoId?: number;
 }
 
 export async function getProjectGitHubFileDiffApi(
   projectId: string,
   path: string,
+  opts?: { expectedRemoteHead?: string; expectedLocalRevision?: number },
 ): Promise<GitHubFileDiff> {
   const params = new URLSearchParams({ path });
+  if (opts?.expectedRemoteHead) params.set("expectedRemoteHead", opts.expectedRemoteHead);
+  if (opts?.expectedLocalRevision && opts.expectedLocalRevision > 0) {
+    params.set("expectedLocalRevision", String(opts.expectedLocalRevision));
+  }
   const res = await fetch(
     `/api/v1/projects/${encodeURIComponent(projectId)}/github/file-diff?${params.toString()}`,
     { credentials: "same-origin" },
@@ -257,6 +266,8 @@ export async function commitPushGitHubApi(
     expectedLocalRevision: number;
     expectedRemoteHead: string;
     expectEmptyRemote?: boolean;
+    expectedRepoId?: number;
+    expectedBranch?: string;
     confirmDeletions?: boolean;
     confirmSensitive?: boolean;
     allowNonEmptyRemote?: boolean;
@@ -278,6 +289,8 @@ export async function pullGitHubApi(
   input: {
     expectedLocalRevision: number;
     expectedRemoteHead?: string;
+    expectedRepoId?: number;
+    expectedBranch?: string;
     dirtyLocal: boolean;
     resolution?: "overwrite_local";
   },
@@ -293,7 +306,7 @@ export async function pullGitHubApi(
 
 export async function createGitHubPullRequestApi(
   projectId: string,
-  input: { title: string; body?: string; head?: string; base?: string },
+  input: { title: string; body?: string; head?: string; base?: string; expectedRepoId?: number },
 ): Promise<{ number: number; title: string; htmlUrl: string }> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/pull-requests`, {
     method: "POST",

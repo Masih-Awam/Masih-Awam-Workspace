@@ -180,7 +180,11 @@ func (s *server) githubDeviceStart(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub integration is unavailable.")
 	}
-	res, err := s.github.StartDeviceFlow(c.UserContext(), user.ID)
+	sessHash := s.activeSessionHash(c)
+	if sessHash == "" {
+		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Active browser session required for GitHub Device Flow.")
+	}
+	res, err := s.github.StartDeviceFlowForSession(c.UserContext(), user.ID, sessHash)
 	if err != nil {
 		return githubProblem(c, err)
 	}
@@ -196,13 +200,17 @@ func (s *server) githubDevicePoll(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub integration is unavailable.")
 	}
+	sessHash := s.activeSessionHash(c)
+	if sessHash == "" {
+		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Active browser session required for GitHub Device Flow.")
+	}
 	var body struct {
 		FlowID string `json:"flowId"`
 	}
 	if err := json.Unmarshal(c.Body(), &body); err != nil || strings.TrimSpace(body.FlowID) == "" {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "flowId is required.")
 	}
-	res, err := s.github.PollDeviceFlow(c.UserContext(), user.ID, body.FlowID)
+	res, err := s.github.PollDeviceFlowForSession(c.UserContext(), user.ID, sessHash, body.FlowID)
 	if err != nil {
 		return githubProblem(c, err)
 	}

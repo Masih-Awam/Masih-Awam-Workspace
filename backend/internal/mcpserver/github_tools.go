@@ -163,6 +163,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 					ProjectID:        in.ProjectID,
 					ConnectionUserID: scope.UserID,
 					GitHubUserID:     target.GitHubUserID,
+					InstallationID:   target.InstallationID,
 					RepoID:           target.RepoID,
 					Branch:           target.Branch,
 					Operation:        "link",
@@ -196,8 +197,10 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 				ProjectID:        in.ProjectID,
 				ConnectionUserID: scope.UserID,
 				GitHubUserID:     target.GitHubUserID,
+				InstallationID:   target.InstallationID,
 				RepoID:           target.RepoID,
 				Branch:           target.Branch,
+				BaseBranch:       target.BaseBranch,
 				Operation:        "create_branch",
 			})
 			return gErr
@@ -241,6 +244,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 					ProjectID:          in.ProjectID,
 					ConnectionUserID:   scope.UserID,
 					GitHubUserID:       target.GitHubUserID,
+					InstallationID:     target.InstallationID,
 					RepoID:             target.RepoID,
 					Branch:             target.Branch,
 					Operation:          "commit_push",
@@ -269,7 +273,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.PullResult{}, execbroker.ErrGrantDenied
 		}
-		if strings.TrimSpace(in.Resolution) == "overwrite_local" {
+		if strings.TrimSpace(in.Resolution) != "" {
 			return nil, githubsvc.PullResult{}, execbroker.ErrGrantDenied
 		}
 		res, err := deps.GitHub.Pull(ctx, scope.UserID, in.ProjectID, githubsvc.PullRequestParams{
@@ -286,6 +290,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 					ProjectID:          in.ProjectID,
 					ConnectionUserID:   scope.UserID,
 					GitHubUserID:       target.GitHubUserID,
+					InstallationID:     target.InstallationID,
 					RepoID:             target.RepoID,
 					Branch:             target.Branch,
 					Operation:          "pull",
@@ -326,8 +331,10 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 				ProjectID:        in.ProjectID,
 				ConnectionUserID: scope.UserID,
 				GitHubUserID:     target.GitHubUserID,
+				InstallationID:   target.InstallationID,
 				RepoID:           target.RepoID,
 				Branch:           target.Branch,
+				BaseBranch:       target.BaseBranch,
 				Operation:        "create_pr",
 			})
 			return gErr

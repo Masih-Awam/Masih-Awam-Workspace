@@ -28,8 +28,10 @@ type GitHubGrant struct {
 	ProjectID          string     `json:"projectId"`
 	ConnectionUserID   string     `json:"connectionUserId"`
 	GitHubUserID       int64      `json:"githubUserId"`
+	InstallationID     int64      `json:"installationId"`
 	RepoID             int64      `json:"repoId"`
 	Branch             string     `json:"branch"`
+	BaseBranch         string     `json:"baseBranch,omitempty"`
 	Operation          string     `json:"operation"` // "link" | "create_branch" | "commit_push" | "pull" | "create_pr"
 	ExpectedLocalRev   int64      `json:"expectedLocalRevision,omitempty"`
 	ExpectedRemoteHead string     `json:"expectedRemoteHead,omitempty"`
@@ -49,8 +51,10 @@ type IssueGitHubGrantRequest struct {
 	ProjectID          string `json:"projectId"`
 	ConnectionUserID   string `json:"connectionUserId"`
 	GitHubUserID       int64  `json:"githubUserId"`
+	InstallationID     int64  `json:"installationId"`
 	RepoID             int64  `json:"repoId"`
 	Branch             string `json:"branch"`
+	BaseBranch         string `json:"baseBranch,omitempty"`
 	Operation          string `json:"operation"`
 	ExpectedLocalRev   int64  `json:"expectedLocalRevision,omitempty"`
 	ExpectedRemoteHead string `json:"expectedRemoteHead,omitempty"`
@@ -66,8 +70,10 @@ type AuthorizeGitHubGrantRequest struct {
 	ProjectID          string
 	ConnectionUserID   string
 	GitHubUserID       int64
+	InstallationID     int64
 	RepoID             int64
 	Branch             string
+	BaseBranch         string
 	Operation          string
 	ExpectedLocalRev   int64
 	ExpectedRemoteHead string
@@ -207,11 +213,14 @@ func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (
 	if strings.TrimSpace(req.ActorID) == "" || strings.TrimSpace(req.CredentialID) == "" || strings.TrimSpace(req.ProjectID) == "" || strings.TrimSpace(req.ConnectionUserID) == "" {
 		return GitHubGrant{}, fmt.Errorf("%w: actorId, credentialId, projectId, and connectionUserId are required", ErrGrantDenied)
 	}
-	if req.GitHubUserID <= 0 || req.RepoID <= 0 || strings.TrimSpace(req.Branch) == "" {
-		return GitHubGrant{}, fmt.Errorf("%w: githubUserId, repoId, and branch are required", ErrGrantDenied)
+	if req.GitHubUserID <= 0 || req.InstallationID <= 0 || req.RepoID <= 0 || strings.TrimSpace(req.Branch) == "" {
+		return GitHubGrant{}, fmt.Errorf("%w: githubUserId, installationId, repoId, and branch are required", ErrGrantDenied)
 	}
 	if !validGitHubGrantOp(req.Operation) {
 		return GitHubGrant{}, fmt.Errorf("%w: unsupported github grant operation %q", ErrGrantDenied, req.Operation)
+	}
+	if (req.Operation == "create_branch" || req.Operation == "create_pr") && strings.TrimSpace(req.BaseBranch) == "" {
+		return GitHubGrant{}, fmt.Errorf("%w: baseBranch is required for %s", ErrGrantDenied, req.Operation)
 	}
 	if req.Operation == "commit_push" || req.Operation == "pull" {
 		if req.ExpectedLocalRev <= 0 || (strings.TrimSpace(req.ExpectedRemoteHead) == "" && !req.ExpectEmptyRemote) {
@@ -231,8 +240,10 @@ func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (
 		ProjectID:          req.ProjectID,
 		ConnectionUserID:   req.ConnectionUserID,
 		GitHubUserID:       req.GitHubUserID,
+		InstallationID:     req.InstallationID,
 		RepoID:             req.RepoID,
 		Branch:             strings.TrimSpace(req.Branch),
+		BaseBranch:         strings.TrimSpace(req.BaseBranch),
 		Operation:          req.Operation,
 		ExpectedLocalRev:   req.ExpectedLocalRev,
 		ExpectedRemoteHead: strings.TrimSpace(req.ExpectedRemoteHead),
@@ -281,9 +292,13 @@ func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) 
 		s.appendAuditLocked("denied", g, "actor_credential_or_project_mismatch")
 		return GitHubGrant{}, fmt.Errorf("%w: grant actor, credential, or project mismatch", ErrGrantDenied)
 	}
-	if g.GitHubUserID != req.GitHubUserID || g.RepoID != req.RepoID || g.Branch != req.Branch || g.Operation != req.Operation {
+	if g.GitHubUserID != req.GitHubUserID || g.InstallationID != req.InstallationID || g.RepoID != req.RepoID || g.Branch != req.Branch || g.Operation != req.Operation {
 		s.appendAuditLocked("denied", g, "target_identity_mismatch")
-		return GitHubGrant{}, fmt.Errorf("%w: grant GitHub account, repository, branch, or operation mismatch", ErrGrantDenied)
+		return GitHubGrant{}, fmt.Errorf("%w: grant GitHub account, installation, repository, branch, or operation mismatch", ErrGrantDenied)
+	}
+	if (g.Operation == "create_branch" || g.Operation == "create_pr") && g.BaseBranch != req.BaseBranch {
+		s.appendAuditLocked("denied", g, "base_branch_mismatch")
+		return GitHubGrant{}, fmt.Errorf("%w: grant base branch mismatch", ErrGrantDenied)
 	}
 	if g.Operation == "commit_push" || g.Operation == "pull" {
 		if req.ExpectedLocalRev != g.ExpectedLocalRev {

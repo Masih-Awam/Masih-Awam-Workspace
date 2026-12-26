@@ -94,7 +94,7 @@ async function waitForText(substr, timeoutMs = 8000) {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new Error(`Timed out waiting for text: ${substr}\nBody: ${lastBody.slice(0, 600)}`);
+  throw new Error(`Timed out waiting for text: ${substr}\nBody tail: ${lastBody.slice(-800)}`);
 }
 
 try {
@@ -115,35 +115,41 @@ try {
   await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Import from GitHub')).click()`);
   await waitForText("alice/demo-app");
 
-  // 2. High-Code IDE page: GitHub button opens Source Control dialog + real Commit & Push mutation
+  // 2. High-Code IDE page: Source Control sidebar opens + staging + real Commit & Push mutation
   await cdp("Page.navigate", { url: `${baseUrl}/projects/hc-browser-1` });
   const deadline = Date.now() + 8000;
   let foundBtn = false;
   while (Date.now() < deadline) {
-    foundBtn = await evalJS(`Boolean(document.querySelector('[data-testid="github-source-control-trigger"]'))`);
+    foundBtn = await evalJS(`Boolean(document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]'))`);
     if (foundBtn) break;
     await new Promise((r) => setTimeout(r, 150));
   }
   if (!foundBtn) {
     const diag = await evalJS(`JSON.stringify({ url: location.href, text: document.body ? document.body.innerText.slice(0, 400) : '' })`);
-    throw new Error("GitHub trigger not found: " + diag);
+    throw new Error("Source Control sidebar trigger not found: " + diag);
   }
-  await evalJS(`document.querySelector('[data-testid="github-source-control-trigger"]').click()`);
-  const modalBody = await waitForText("alice/demo-app");
-  if (modalBody.includes("ghu_browser_secret_never_leak")) {
+  await evalJS(`document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]').click()`);
+  const sidebarBody = await waitForText("alice/demo-app");
+  if (sidebarBody.includes("ghu_browser_secret_never_leak")) {
     throw new Error("OAuth token leaked into browser DOM");
   }
-  await waitForText("MCP Agent Write Grants");
+  await waitForText("README.md");
   await evalJS(`(() => {
-    const input = document.querySelector('[role="dialog"] input[placeholder*="Commit message"]');
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    setter.call(input, 'feat: initial commit');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const stageBtn = document.querySelector('button[aria-label="Stage README.md"]');
+    if (stageBtn) stageBtn.click();
+    const ta = document.querySelector('textarea[placeholder="Message"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(ta, 'feat: initial commit');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await evalJS(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent.includes('Commit & Push')).click()`);
-  await waitForText("Committed and pushed");
+  await waitForText("Commit & Push (1)");
+  await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Commit & Push')).click()`);
+  // Wait for commit-push + enterProject refresh, then re-open Source Control sidebar to verify updated remote head
+  await new Promise((r) => setTimeout(r, 1200));
+  await evalJS(`document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]')?.click()`);
+  await waitForText("r1 · commit_");
 
-  // 3. Low-Code Studio page: shared GitHub Source Control trigger opens in Low-Code mode
+  // 3. Low-Code Studio page: shared GitHub Source Control trigger opens drawer in Low-Code mode
   await cdp("Page.navigate", { url: `${baseUrl}/projects/lc-browser-1` });
   const lcDeadline = Date.now() + 8000;
   let foundLcBtn = false;
@@ -156,7 +162,7 @@ try {
     throw new Error("Low-Code GitHub trigger not found");
   }
   await evalJS(`document.querySelector('[data-testid="github-source-control-trigger"]').click()`);
-  await waitForText("Connect Existing");
+  await waitForText("GitHub Source Control");
 
   if (consoleErrors.length > 0) {
     throw new Error("Console/runtime errors detected: " + consoleErrors.join("; "));

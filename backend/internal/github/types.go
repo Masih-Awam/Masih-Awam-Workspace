@@ -138,20 +138,22 @@ type Branch struct {
 
 // CreateRepoRequest configures repository creation under a user or organization.
 type CreateRepoRequest struct {
-	Owner       string `json:"owner,omitempty"`
-	OwnerType   string `json:"ownerType,omitempty"` // "user" | "org"
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Private     *bool  `json:"private,omitempty"`
-	Branch      string `json:"branch,omitempty"`
+	InstallationID int64  `json:"installationId,omitempty"`
+	Owner          string `json:"owner,omitempty"`
+	OwnerType      string `json:"ownerType,omitempty"` // "user" | "org"
+	Name           string `json:"name"`
+	Description    string `json:"description,omitempty"`
+	Private        *bool  `json:"private,omitempty"`
+	Branch         string `json:"branch,omitempty"`
 }
 
 // CreatePRRequest configures pull request creation.
 type CreatePRRequest struct {
-	Title string `json:"title"`
-	Body  string `json:"body,omitempty"`
-	Head  string `json:"head"`
-	Base  string `json:"base"`
+	Title          string `json:"title"`
+	Body           string `json:"body,omitempty"`
+	Head           string `json:"head"`
+	Base           string `json:"base"`
+	ExpectedRepoID int64  `json:"expectedRepoId,omitempty"`
 }
 
 // PullRequest represents a created GitHub pull request.
@@ -207,6 +209,7 @@ type AuthorizedTarget struct {
 	InstallationID int64
 	RepoID         int64
 	Branch         string
+	BaseBranch     string
 	LocalRev       int64
 	RemoteHead     string
 	IsEmptyRemote  bool
