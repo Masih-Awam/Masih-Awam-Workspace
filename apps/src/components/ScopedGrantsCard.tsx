@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, ShieldAlert } from "lucide-react";
 import { issueIdeGrantApi, listIdeGrantsApi, revokeIdeGrantApi } from "@/adapters/ide-api";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { IdeExecutionGrant, IdeGrantAuditEvent, IdeMCPCredential } from "@/domain/ide";
@@ -35,6 +36,8 @@ export function ScopedGrantsCard() {
   const [allowVerify, setAllowVerify] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const genRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const toGrantRows = (items: IdeExecutionGrant[]) => {
     const now = new Date().getTime();
@@ -44,34 +47,42 @@ export function ScopedGrantsCard() {
     }));
   };
 
+  const loadGrants = useCallback(async (targetProjectId: string) => {
+    if (!targetProjectId) return;
+    const gen = ++genRef.current;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const res = await listIdeGrantsApi(targetProjectId, ac.signal);
+    if (ac.signal.aborted || gen !== genRef.current) return;
+    setLoadedProjectId(targetProjectId);
+    if (!res.ok) {
+      setGrants([]);
+      setAudit([]);
+      setCredentials([]);
+      setSelectedCredId("");
+      setErrorMsg(res.message);
+      return;
+    }
+    setErrorMsg(null);
+    setGrants(toGrantRows(res.data.grants));
+    setAudit(res.data.audit);
+    setCredentials(res.data.credentials);
+    setSelectedCredId((prev) =>
+      res.data.credentials.some((c) => c.credentialId === prev)
+        ? prev
+        : (res.data.credentials[0]?.credentialId || ""),
+    );
+  }, []);
+
   useEffect(() => {
     if (!projectId) return;
-    let cancelled = false;
-    void listIdeGrantsApi(projectId).then((res) => {
-      if (cancelled) return;
-      setLoadedProjectId(projectId);
-      if (!res.ok) {
-        setGrants([]);
-        setAudit([]);
-        setCredentials([]);
-        setSelectedCredId("");
-        setErrorMsg(res.message);
-        return;
-      }
-      setErrorMsg(null);
-      setGrants(toGrantRows(res.data.grants));
-      setAudit(res.data.audit);
-      setCredentials(res.data.credentials);
-      setSelectedCredId((prev) =>
-        res.data.credentials.some((c) => c.credentialId === prev)
-          ? prev
-          : (res.data.credentials[0]?.credentialId || ""),
-      );
-    });
+    void loadGrants(projectId);
     return () => {
-      cancelled = true;
+      genRef.current++;
+      abortRef.current?.abort();
     };
-  }, [projectId]);
+  }, [projectId, loadGrants]);
 
   if (highCodeProjects.length === 0) return null;
 
@@ -87,17 +98,7 @@ export function ScopedGrantsCard() {
 
   const reload = async () => {
     if (!projectId) return;
-    const res = await listIdeGrantsApi(projectId);
-    if (res.ok) {
-      setGrants(toGrantRows(res.data.grants));
-      setAudit(res.data.audit);
-      setCredentials(res.data.credentials);
-      setSelectedCredId((prev) =>
-        res.data.credentials.some((c) => c.credentialId === prev)
-          ? prev
-          : (res.data.credentials[0]?.credentialId || ""),
-      );
-    }
+    await loadGrants(projectId);
   };
 
   const handleIssue = async () => {
@@ -161,10 +162,13 @@ export function ScopedGrantsCard() {
           <select
             aria-label="Target agent credential"
             value={activeCredId}
+            disabled={!isCurrentProject}
             onChange={(e) => setSelectedCredId(e.target.value)}
             className="h-7 max-w-44 rounded border border-border bg-background px-2 font-mono text-[11px]"
           >
-            {visibleCredentials.length === 0 ? (
+            {!isCurrentProject ? (
+              <option value="">Loading tokens...</option>
+            ) : visibleCredentials.length === 0 ? (
               <option value="">No active MCP token</option>
             ) : (
               visibleCredentials.map((c) => (
@@ -193,10 +197,17 @@ export function ScopedGrantsCard() {
         </label>
       </div>
 
+      {!isCurrentProject && <PanelListSkeleton rows={2} label="Loading scoped execution grants..." />}
+
       {visibleErrorMsg && (
-        <div role="alert" className="flex items-center gap-1.5 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
-          <ShieldAlert className="size-3.5 shrink-0" />
-          <span>{visibleErrorMsg}</span>
+        <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+          <div className="flex items-center gap-1.5">
+            <ShieldAlert className="size-3.5 shrink-0" />
+            <span>{visibleErrorMsg}</span>
+          </div>
+          <Button type="button" size="xs" variant="ghost" onClick={() => void loadGrants(projectId)}>
+            Retry
+          </Button>
         </div>
       )}
 

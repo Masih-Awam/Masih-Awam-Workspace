@@ -157,7 +157,7 @@ function BrowserFrame({ src, alt, urlLabel = "app.workspace.dev", wide = false }
         <div style={{ width: "2.4rem", flexShrink: 0 }} />
       </div>
       <div data-fg-browser-media="1">
-        <img src={src} alt={alt} />
+        <img src={src} alt={alt} loading="lazy" decoding="async" />
       </div>
     </div>
   );
@@ -261,7 +261,7 @@ export function RuntimeFeatureGridView({
         <style data-ma-feature-grid-css="1">{FEATURE_VARIANT_CSS}</style>
         <div data-fg-split-shell="1">
           <div data-fg-photo-mat="1">
-            <img src={imageUrl || DEFAULT_OFFICE_IMG} alt={altText} />
+            <img src={imageUrl || DEFAULT_OFFICE_IMG} alt={altText} loading="lazy" decoding="async" />
           </div>
           <div data-feature-grid-inner="1">{children}</div>
         </div>

@@ -110,21 +110,10 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 		return ProjectStatusDTO{}, err
 	}
 	mode := domain.NormalizeAuthoringMode(p.AuthoringMode)
-	audits, _ := s.repo.ListGitHubAudits(ctx, projectID, 20)
-
-	localFiles, localRev, localDigest, warnings, err := s.loadLocalPortableTree(ctx, p, false)
-	if err != nil {
-		return ProjectStatusDTO{}, err
-	}
-
 	out := ProjectStatusDTO{
 		ProjectID:         projectID,
 		AuthoringMode:     mode,
 		Connection:        connStatus,
-		LocalRevision:     localRev,
-		LocalDigest:       localDigest,
-		Warnings:          sortWarnings(warnings),
-		Audits:            audits,
 		PublishPolicyNote: "GitHub push/PR is development source control and does not replace Publish Verified.",
 	}
 
@@ -157,7 +146,7 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 		return out, nil
 	}
 
-	// Verify stable repository ID and installation authorization fail-closed.
+	// Verify stable repository ID and installation authorization fail-closed before loading local trees/audits.
 	repoMeta, rErr := s.provider.GetRepo(ctx, tok, binding.Owner, binding.RepoName)
 	if rErr != nil {
 		out.SyncState = "denied"
@@ -176,14 +165,7 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	}
 
 	remoteHead, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
-	if hErr != nil {
-		if errors.Is(hErr, ErrEmptyRepo) {
-			out.SyncState = "empty_remote"
-			out.HasLocalChanges = len(localFiles) > 0
-			out.Diffs = computeDiffs(localFiles, map[string][]byte{}, binding.ManagedPaths)
-			out.StatusMessage = "Remote repository is empty; Commit & Push will initialize it."
-			return out, nil
-		}
+	if hErr != nil && !errors.Is(hErr, ErrEmptyRepo) {
 		if errors.Is(hErr, ErrNotFound) {
 			out.SyncState = "denied"
 			out.StatusMessage = fmt.Sprintf("Branch %q was not found on remote.", binding.Branch)
@@ -195,6 +177,24 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 			return out, nil
 		}
 		return ProjectStatusDTO{}, hErr
+	}
+
+	localFiles, localRev, localDigest, warnings, err := s.loadLocalPortableTree(ctx, p, false)
+	if err != nil {
+		return ProjectStatusDTO{}, err
+	}
+	audits, _ := s.repo.ListGitHubAudits(ctx, projectID, 20)
+	out.LocalRevision = localRev
+	out.LocalDigest = localDigest
+	out.Warnings = sortWarnings(warnings)
+	out.Audits = audits
+
+	if errors.Is(hErr, ErrEmptyRepo) {
+		out.SyncState = "empty_remote"
+		out.HasLocalChanges = len(localFiles) > 0
+		out.Diffs = computeDiffs(localFiles, map[string][]byte{}, binding.ManagedPaths)
+		out.StatusMessage = "Remote repository is empty; Commit & Push will initialize it."
+		return out, nil
 	}
 	out.RemoteHeadSHA = remoteHead
 

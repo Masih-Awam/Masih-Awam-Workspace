@@ -19,7 +19,10 @@ import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import type { ExternalPublishState } from "./shell/CodegenPublishPanel";
-import { RunInputsDialog } from "./shell/RunInputsDialog";
+
+const RunInputsDialog = lazy(() =>
+  import("./shell/RunInputsDialog").then((module) => ({ default: module.RunInputsDialog })),
+);
 
 const DatabaseDialog = lazy(() =>
   import("./shell/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
@@ -152,9 +155,9 @@ export function StudioPage() {
   const serviceImportCount = project?.serviceImports?.length ?? 0;
   useEffect(() => {
     if (kind !== "frontend" || serviceImportCount === 0) return;
-    let active = true;
-    void listRuntimeStatusesApi().then((statuses) => {
-      if (!active) return;
+    const ac = new AbortController();
+    void listRuntimeStatusesApi(ac.signal).then((statuses) => {
+      if (ac.signal.aborted) return;
       const store = useProjectsStore.getState();
       const current = store.projects.find((p) => p.id === projectId);
       if (!current) return;
@@ -163,9 +166,7 @@ export function StudioPage() {
         store.replaceProject(synced);
       }
     });
-    return () => {
-      active = false;
-    };
+    return () => ac.abort();
   }, [projectId, kind, serviceImportCount]);
 
   useEffect(() => {
@@ -205,22 +206,25 @@ export function StudioPage() {
   const [publishingApp, setPublishingApp] = useState(false);
   const [appRuntime, setAppRuntime] = useState<{ projectId: string; running: boolean } | null>(null);
 
+  const runtimeCheckId = project?.id ?? "";
+  const runtimeCheckKind = project?.kind ?? "";
+  const runtimeCheckStack = project?.stackId ?? "";
+
   useEffect(() => {
-    if (!project || project.kind !== "frontend" || project.stackId !== "react") return;
-    let active = true;
-    void getRuntimeStatusApi(project.id).then((rt) => {
-      if (!active || !rt) return;
-      setAppRuntime({ projectId: project.id, running: Boolean(rt.running) });
-      if (rt.running && !useMigrationsStore.getState().simulatedPublished[project.id] && !storedPublishedSignature(project.id)) {
-        const sig = projectPublishSignature(project);
-        markSimulatedPublished(project.id, sig);
-        rememberPublishedSignature(project.id, sig);
+    if (!runtimeCheckId || runtimeCheckKind !== "frontend" || runtimeCheckStack !== "react") return;
+    const ac = new AbortController();
+    void getRuntimeStatusApi(runtimeCheckId, ac.signal).then((rt) => {
+      if (ac.signal.aborted || !rt) return;
+      setAppRuntime({ projectId: runtimeCheckId, running: Boolean(rt.running) });
+      const latestProject = useProjectsStore.getState().projects.find((p) => p.id === runtimeCheckId);
+      if (latestProject && rt.running && !useMigrationsStore.getState().simulatedPublished[runtimeCheckId] && !storedPublishedSignature(runtimeCheckId)) {
+        const sig = projectPublishSignature(latestProject);
+        markSimulatedPublished(runtimeCheckId, sig);
+        rememberPublishedSignature(runtimeCheckId, sig);
       }
     });
-    return () => {
-      active = false;
-    };
-  }, [project, markSimulatedPublished]);
+    return () => ac.abort();
+  }, [runtimeCheckId, runtimeCheckKind, runtimeCheckStack, markSimulatedPublished]);
 
   const publishState = useMemo(() => {
     if (!project) return { status: "checking" as const };
@@ -442,7 +446,9 @@ export function StudioPage() {
           />
         </Suspense>
         {publishDialog}
-        <RunInputsDialog />
+        <Suspense fallback={null}>
+          <RunInputsDialog />
+        </Suspense>
       </TooltipProvider>
     );
   }
@@ -480,7 +486,9 @@ export function StudioPage() {
         )}
       </Suspense>
       {publishDialog}
-      <RunInputsDialog />
+      <Suspense fallback={null}>
+        <RunInputsDialog />
+      </Suspense>
     </TooltipProvider>
   );
 }

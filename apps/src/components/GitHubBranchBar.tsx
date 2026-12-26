@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronDown, GitBranch, GitPullRequest, Lock, Plus, Search } from "lucide-react";
+import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -9,6 +10,7 @@ interface Props {
   currentBranch: string;
   defaultBranch: string;
   branches: GitHubBranch[];
+  branchesLoading?: boolean;
   busy: boolean;
   dirtyLocal: boolean;
   onSwitchBranch: (branch: string) => Promise<void>;
@@ -20,6 +22,7 @@ export function GitHubBranchBar({
   currentBranch,
   defaultBranch,
   branches,
+  branchesLoading = false,
   busy,
   dirtyLocal,
   onSwitchBranch,
@@ -100,7 +103,11 @@ export function GitHubBranchBar({
               />
             </div>
             <div className="max-h-48 overflow-y-auto">
-              {filtered.length === 0 ? (
+              {branchesLoading && branches.length === 0 ? (
+                <div className="px-2 py-1.5">
+                  <InlineStatusSkeleton label="Loading branches..." />
+                </div>
+              ) : filtered.length === 0 ? (
                 <p className="px-2 py-2 text-center text-[11px] text-muted-foreground">No matching branches.</p>
               ) : (
                 filtered.map((b) => {

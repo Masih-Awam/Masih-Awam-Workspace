@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Check, Copy, GitBranch, KeyRound, RefreshCw, ShieldCheck, Trash2, Wrench } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Bot, Check, Copy, GitBranch, KeyRound, ShieldCheck, Trash2, Wrench } from "lucide-react";
 import { ensureMcpToken, revokeMcpToken, type McpTokenState } from "@/adapters/mcp-api";
+import { InlineStatusSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,11 +12,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ScopedGrantsCard } from "@/components/ScopedGrantsCard";
-import { WorkspaceGitHubTab } from "@/components/WorkspaceGitHubTab";
-import { WorkspaceToolchainsTab } from "@/components/WorkspaceToolchainsTab";
 import { buildAgentSkillInstallPrompt, normalizeWorkspaceOrigin } from "@/domain/agent-skill-setup";
 import { useAuthStore } from "@/store/auth-store";
+
+const ScopedGrantsCard = lazy(() =>
+  import("@/components/ScopedGrantsCard").then((m) => ({ default: m.ScopedGrantsCard })),
+);
+const WorkspaceGitHubTab = lazy(() =>
+  import("@/components/WorkspaceGitHubTab").then((m) => ({ default: m.WorkspaceGitHubTab })),
+);
+const WorkspaceToolchainsTab = lazy(() =>
+  import("@/components/WorkspaceToolchainsTab").then((m) => ({ default: m.WorkspaceToolchainsTab })),
+);
 
 function maskBearerToken(token: string): string {
   if (token.length <= 16) return `${token.slice(0, 6)}••••`;
@@ -69,30 +77,38 @@ export function WorkspaceSettingsDialog({
     [origin, tokenState],
   );
 
+  const tokenGenRef = useRef(0);
+
   const loadToken = useCallback(async () => {
+    const gen = ++tokenGenRef.current;
     setTokenLoading(true);
     setTokenError(null);
     setRevokedNotice(false);
     try {
       const next = await ensureMcpToken();
+      if (gen !== tokenGenRef.current) return;
       setTokenState(next);
     } catch (err) {
+      if (gen !== tokenGenRef.current) return;
       setTokenError(err instanceof Error ? err.message : "Failed to load MCP Bearer token.");
     } finally {
-      setTokenLoading(false);
+      if (gen === tokenGenRef.current) {
+        setTokenLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || activeTab !== "agent") return;
     let active = true;
     queueMicrotask(() => {
       if (active) void loadToken();
     });
     return () => {
       active = false;
+      tokenGenRef.current++;
     };
-  }, [open, loadToken]);
+  }, [open, activeTab, loadToken]);
 
   useEffect(() => {
     if (!copied) return;
@@ -200,9 +216,8 @@ export function WorkspaceSettingsDialog({
 
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5">
                 {tokenLoading ? (
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
-                    <span>Loading 24h MCP Bearer token...</span>
+                  <div className="w-full">
+                    <InlineStatusSkeleton label="Loading 24h MCP Bearer token..." />
                   </div>
                 ) : hasActiveToken && tokenState?.token ? (
                   <>
@@ -290,16 +305,22 @@ export function WorkspaceSettingsDialog({
                 </p>
               )}
 
-              <ScopedGrantsCard />
+              <Suspense fallback={<PanelListSkeleton rows={3} label="Loading scoped grants..." />}>
+                <ScopedGrantsCard />
+              </Suspense>
             </div>
           </TabsContent>
 
           <TabsContent value="github" className="mt-3">
-            <WorkspaceGitHubTab />
+            <Suspense fallback={<PanelListSkeleton rows={3} label="Loading GitHub settings..." />}>
+              <WorkspaceGitHubTab />
+            </Suspense>
           </TabsContent>
 
           <TabsContent value="toolchains" className="mt-3">
-            <WorkspaceToolchainsTab />
+            <Suspense fallback={<PanelListSkeleton rows={4} label="Loading toolchains..." />}>
+              <WorkspaceToolchainsTab />
+            </Suspense>
           </TabsContent>
 
           <TabsContent value="security" className="mt-3">

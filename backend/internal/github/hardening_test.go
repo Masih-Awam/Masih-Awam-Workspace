@@ -305,3 +305,123 @@ func TestDeviceFlowHardeningPacingConcurrencySessionAndURI(t *testing.T) {
 		t.Fatalf("expected expired after session cancel, got %+v err=%v", afterCancel, err)
 	}
 }
+
+func TestDeviceFlowCancellationDuringUpstreamPollPreventsReconnect(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := store.Open("sqlite", filepath.Join(dir, "dev-race.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(db) })
+	_ = store.Migrate(db)
+	repo := store.NewRepo(db)
+	projStore, _ := store.NewFileProjectStore(dir)
+	bus := studio.NewEventBus()
+	defer bus.Close()
+	srcSvc := sourcefiles.NewService(dir, bus)
+
+	inUserFetch := make(chan struct{})
+	releaseUserFetch := make(chan struct{})
+	var userOnce sync.Once
+	var releaseOnce sync.Once
+	var codeSeq atomic.Int32
+
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login/device/code":
+			n := codeSeq.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dc_" + string(rune('0'+n)),
+				"user_code":        "RACE-1234",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       900,
+				"interval":         5,
+			})
+		case "/login/oauth/access_token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "ghu_stale_token",
+				"refresh_token": "ghr_stale_token",
+				"expires_in":    28800,
+			})
+		case "/user":
+			userOnce.Do(func() { close(inUserFetch) })
+			<-releaseUserFetch
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 808, "login": "alice", "name": "Alice"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghSrv.Close()
+
+	cfg := config.GitHubConfig{ClientID: config.DefaultGitHubAppClientID, AppSlug: config.DefaultGitHubAppSlug}
+	provider := NewTestClient(cfg, ghSrv.URL, ghSrv.URL, nil)
+	var key [32]byte
+	svc := NewService(cfg, provider, repo, projStore, srcSvc, dir, key)
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	svc.SetDeviceFlowClockForTest(func() time.Time { return now })
+
+	// 1. Logout/CancelDeviceFlowsForSession during GetAuthenticatedUser must NOT persist tokens.
+	start1, err := svc.StartDeviceFlowForSession(ctx, "u-race", "sess-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(6 * time.Second)
+	var wg sync.WaitGroup
+	var pollRes DeviceFlowPollDTO
+	var pollErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		pollRes, pollErr = svc.PollDeviceFlowForSession(ctx, "u-race", "sess-a", start1.FlowID)
+	}()
+	<-inUserFetch
+	svc.CancelDeviceFlowsForSession("sess-a")
+	releaseOnce.Do(func() { close(releaseUserFetch) })
+	wg.Wait()
+	if pollErr != nil || pollRes.Status != "expired" {
+		t.Fatalf("expected expired when session cancelled mid-poll, got %+v err=%v", pollRes, pollErr)
+	}
+	st, err := svc.ConnectionStatus(ctx, "u-race")
+	if err != nil || st.Connected {
+		t.Fatalf("expected account to remain disconnected after cancelled poll, got %+v err=%v", st, err)
+	}
+
+	// 2. Starting a second simultaneous flow on the same session supersedes the first flow.
+	f1, err := svc.StartDeviceFlowForSession(ctx, "u-race", "sess-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f2, err := svc.StartDeviceFlowForSession(ctx, "u-race", "sess-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(6 * time.Second)
+	res1, err := svc.PollDeviceFlowForSession(ctx, "u-race", "sess-b", f1.FlowID)
+	if err != nil || res1.Status != "expired" {
+		t.Fatalf("expected superseded flow f1 to be expired, got %+v err=%v", res1, err)
+	}
+	res2, err := svc.PollDeviceFlowForSession(ctx, "u-race", "sess-b", f2.FlowID)
+	if err != nil || res2.Status != "connected" {
+		t.Fatalf("expected active flow f2 to succeed, got %+v err=%v", res2, err)
+	}
+}
+
+func TestProjectStatusDefersLocalTreeWhenUnlinked(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	svc := newTestService(t, f)
+
+	// Unlinked project should return unlinked cleanly without calling loadLocalPortableTree (LocalRevision & LocalDigest stay zero).
+	if err := svc.projects.CreateProject(ctx, &domain.Project{
+		ID: "unlinked-1", Name: "Unlinked", Kind: "frontend", StackID: "react", AuthoringMode: "lowcode", OwnerID: "user-alice",
+		Data: `{"id":"unlinked-1","name":"Unlinked","kind":"frontend","stackId":"react","authoringMode":"lowcode","version":3,"elements":[]}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.ProjectStatus(ctx, "user-alice", "unlinked-1")
+	if err != nil || st.SyncState != "unlinked" || st.Linked || st.LocalRevision != 0 || st.LocalDigest != "" {
+		t.Fatalf("expected unlinked status without local tree loading, got %+v err=%v", st, err)
+	}
+}

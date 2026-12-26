@@ -9,12 +9,21 @@ interface GitHubStoreState {
   projectStatuses: Record<string, GitHubProjectStatus>;
   projectLoading: Record<string, boolean>;
   projectErrors: Record<string, string | null>;
-  loadConnection: () => Promise<void>;
+  loadConnection: (force?: boolean) => Promise<void>;
   disconnect: () => Promise<void>;
-  loadProjectStatus: (projectId: string) => Promise<void>;
+  loadProjectStatus: (projectId: string, force?: boolean) => Promise<void>;
+  invalidate: () => void;
 }
 
-export const useGitHubStore = create<GitHubStoreState>((set) => ({
+let connectionInFlight: Promise<void> | null = null;
+let connectionController: AbortController | null = null;
+let connectionGen = 0;
+
+const projectInFlight = new Map<string, Promise<void>>();
+const projectControllers = new Map<string, AbortController>();
+const projectGens = new Map<string, number>();
+
+export const useGitHubStore = create<GitHubStoreState>((set, get) => ({
   connection: null,
   connectionLoading: false,
   connectionError: null,
@@ -22,25 +31,56 @@ export const useGitHubStore = create<GitHubStoreState>((set) => ({
   projectLoading: {},
   projectErrors: {},
 
-  async loadConnection() {
-    set({ connectionLoading: true, connectionError: null });
-    try {
-      const connection = await getGitHubStatusApi();
-      set({ connection, connectionLoading: false });
-    } catch (err) {
-      set({
-        connectionLoading: false,
-        connectionError: err instanceof Error ? err.message : "Failed to load GitHub status.",
-      });
+  async loadConnection(force = false) {
+    if (!force && connectionInFlight) return connectionInFlight;
+    if (force) {
+      connectionController?.abort();
+      connectionController = null;
     }
+    const gen = ++connectionGen;
+    const ac = new AbortController();
+    connectionController = ac;
+    set({ connectionLoading: true, connectionError: null });
+
+    let task: Promise<void> | null = null;
+    task = (async () => {
+      try {
+        const connection = await getGitHubStatusApi(ac.signal);
+        if (ac.signal.aborted || gen !== connectionGen) return;
+        set({ connection, connectionLoading: false, connectionError: null });
+      } catch (err) {
+        if (ac.signal.aborted || gen !== connectionGen) return;
+        set({
+          connectionLoading: false,
+          connectionError: err instanceof Error ? err.message : "Failed to load GitHub status.",
+        });
+      } finally {
+        if (connectionController === ac) connectionController = null;
+        if (connectionInFlight === task) connectionInFlight = null;
+      }
+    })();
+
+    connectionInFlight = task;
+    return task;
   },
 
   async disconnect() {
+    connectionGen++;
+    connectionController?.abort();
+    connectionController = null;
+    connectionInFlight = null;
+    for (const [id, ac] of projectControllers.entries()) {
+      ac.abort();
+      projectControllers.delete(id);
+      projectGens.set(id, (projectGens.get(id) ?? 0) + 1);
+    }
+    projectInFlight.clear();
+
     set({ connectionLoading: true, connectionError: null });
     try {
       await disconnectGitHubApi();
       const connection = await getGitHubStatusApi();
-      set({ connection, connectionLoading: false, projectStatuses: {} });
+      set({ connection, connectionLoading: false, projectStatuses: {}, projectErrors: {} });
     } catch (err) {
       set({
         connectionLoading: false,
@@ -49,25 +89,71 @@ export const useGitHubStore = create<GitHubStoreState>((set) => ({
     }
   },
 
-  async loadProjectStatus(projectId: string) {
+  async loadProjectStatus(projectId: string, force = false) {
+    if (!projectId) return;
+    const existing = projectInFlight.get(projectId);
+    if (!force && existing) return existing;
+    if (force) {
+      projectControllers.get(projectId)?.abort();
+    }
+    const gen = (projectGens.get(projectId) ?? 0) + 1;
+    projectGens.set(projectId, gen);
+    const ac = new AbortController();
+    projectControllers.set(projectId, ac);
+
     set((s) => ({
       projectLoading: { ...s.projectLoading, [projectId]: true },
       projectErrors: { ...s.projectErrors, [projectId]: null },
     }));
-    try {
-      const status = await getProjectGitHubStatusApi(projectId);
-      set((s) => ({
-        projectStatuses: { ...s.projectStatuses, [projectId]: status },
-        projectLoading: { ...s.projectLoading, [projectId]: false },
-      }));
-    } catch (err) {
-      set((s) => ({
-        projectLoading: { ...s.projectLoading, [projectId]: false },
-        projectErrors: {
-          ...s.projectErrors,
-          [projectId]: err instanceof Error ? err.message : "Failed to load project GitHub status.",
-        },
-      }));
+
+    let task: Promise<void> | null = null;
+    task = (async () => {
+      try {
+        const status = await getProjectGitHubStatusApi(projectId, ac.signal);
+        if (ac.signal.aborted || projectGens.get(projectId) !== gen) return;
+        const prevConn = get().connection;
+        set((s) => ({
+          connection: prevConn ?? status.connection,
+          projectStatuses: { ...s.projectStatuses, [projectId]: status },
+          projectLoading: { ...s.projectLoading, [projectId]: false },
+        }));
+      } catch (err) {
+        if (ac.signal.aborted || projectGens.get(projectId) !== gen) return;
+        set((s) => ({
+          projectLoading: { ...s.projectLoading, [projectId]: false },
+          projectErrors: {
+            ...s.projectErrors,
+            [projectId]: err instanceof Error ? err.message : "Failed to load project GitHub status.",
+          },
+        }));
+      } finally {
+        if (projectControllers.get(projectId) === ac) projectControllers.delete(projectId);
+        if (projectInFlight.get(projectId) === task) projectInFlight.delete(projectId);
+      }
+    })();
+
+    projectInFlight.set(projectId, task);
+    return task;
+  },
+
+  invalidate() {
+    connectionGen++;
+    connectionController?.abort();
+    connectionController = null;
+    connectionInFlight = null;
+    for (const [id, ac] of projectControllers.entries()) {
+      ac.abort();
+      projectControllers.delete(id);
+      projectGens.set(id, (projectGens.get(id) ?? 0) + 1);
     }
+    projectInFlight.clear();
+    set({
+      connection: null,
+      connectionLoading: false,
+      connectionError: null,
+      projectStatuses: {},
+      projectLoading: {},
+      projectErrors: {},
+    });
   },
 }));

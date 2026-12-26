@@ -115,7 +115,7 @@ export function RuntimeUserMenuView({
 
   const avatarEl = (sizeCls = "size-8", roundedCls = "rounded-full") =>
     avatarUrl ? (
-      <img src={avatarUrl} alt={`${userName} avatar`} className={cn(sizeCls, roundedCls, "shrink-0 object-cover")} />
+      <img src={avatarUrl} alt={`${userName} avatar`} loading="lazy" decoding="async" className={cn(sizeCls, roundedCls, "shrink-0 object-cover")} />
     ) : (
       <div className={cn(sizeCls, roundedCls, "flex shrink-0 items-center justify-center bg-primary/15 text-xs font-semibold text-primary")}>
         {initials}

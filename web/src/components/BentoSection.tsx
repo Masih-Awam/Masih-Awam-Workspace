@@ -16,6 +16,8 @@ export function BentoSection() {
           <img
             src="/assets/bento-canvas.jpg"
             alt="Macro view of a matte black architectural cutting mat with emerald precision grid lines and an anodized black metal ruler"
+            loading="lazy"
+            decoding="async"
             className="aspect-[16/8.5] w-full object-cover"
           />
           <div className="border-t border-white/[0.08] px-6 py-5">
@@ -255,6 +257,8 @@ export function BentoSection() {
           <img
             src="/assets/bento-local.jpg"
             alt="Close-up of a matte black aluminum laptop edge with a soft emerald rim reflection on a dark desk"
+            loading="lazy"
+            decoding="async"
             className="aspect-[16/8.5] w-full object-cover"
           />
           <div className="border-t border-white/[0.08] px-6 py-5">

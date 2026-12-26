@@ -1,11 +1,25 @@
-import { Agentation } from "agentation";
+import { Suspense, lazy } from "react";
 import { Navbar } from "@/components/Navbar";
 import { HeroSection } from "@/components/HeroSection";
-import { BentoSection } from "@/components/BentoSection";
-import { WalkthroughSection } from "@/components/WalkthroughSection";
-import { DeepDiveSection } from "@/components/DeepDiveSection";
-import { ClosingSection } from "@/components/ClosingSection";
-import { Footer } from "@/components/Footer";
+
+const BentoSection = lazy(() =>
+  import("@/components/BentoSection").then((m) => ({ default: m.BentoSection })),
+);
+const WalkthroughSection = lazy(() =>
+  import("@/components/WalkthroughSection").then((m) => ({ default: m.WalkthroughSection })),
+);
+const DeepDiveSection = lazy(() =>
+  import("@/components/DeepDiveSection").then((m) => ({ default: m.DeepDiveSection })),
+);
+const ClosingSection = lazy(() =>
+  import("@/components/ClosingSection").then((m) => ({ default: m.ClosingSection })),
+);
+const Footer = lazy(() =>
+  import("@/components/Footer").then((m) => ({ default: m.Footer })),
+);
+const DevAgentation = import.meta.env.MODE === "development"
+  ? lazy(() => import("agentation").then((m) => ({ default: m.Agentation })))
+  : null;
 
 export default function App() {
   return (
@@ -13,13 +27,21 @@ export default function App() {
       <Navbar />
       <main>
         <HeroSection />
-        <BentoSection />
-        <WalkthroughSection />
-        <DeepDiveSection />
-        <ClosingSection />
+        <Suspense fallback={<div className="min-h-[640px] bg-canvas" aria-hidden="true" />}>
+          <BentoSection />
+          <WalkthroughSection />
+          <DeepDiveSection />
+          <ClosingSection />
+        </Suspense>
       </main>
-      <Footer />
-      {import.meta.env.MODE === "development" && <Agentation />}
+      <Suspense fallback={<div className="min-h-[160px] bg-canvas" aria-hidden="true" />}>
+        <Footer />
+      </Suspense>
+      {DevAgentation && (
+        <Suspense fallback={null}>
+          <DevAgentation />
+        </Suspense>
+      )}
     </>
   );
 }

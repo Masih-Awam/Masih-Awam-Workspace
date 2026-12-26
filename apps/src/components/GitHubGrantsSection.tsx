@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import {
   issueProjectGitHubGrantApi,
@@ -7,6 +7,7 @@ import {
   type GitHubGrantRecord,
   type McpCredentialOption,
 } from "@/adapters/github-api";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,25 +27,41 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
   const [credentials, setCredentials] = useState<McpCredentialOption[]>([]);
   const [selectedCred, setSelectedCred] = useState("");
   const [operation, setOperation] = useState<"commit_push" | "pull" | "create_branch" | "create_pr">("commit_push");
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const genRef = useRef(0);
 
   const load = useCallback(async () => {
+    const gen = ++genRef.current;
+    setLoading(true);
+    setError(null);
     try {
       const res = await listProjectGitHubGrantsApi(projectId);
+      if (gen !== genRef.current) return;
       setGrants(res.grants ?? []);
       setCredentials(res.credentials ?? []);
-      if (res.credentials?.length && !selectedCred) {
-        setSelectedCred(res.credentials[0].credentialId);
+      if (res.credentials?.length) {
+        setSelectedCred((prev) =>
+          prev && res.credentials.some((c) => c.credentialId === prev)
+            ? prev
+            : res.credentials[0].credentialId,
+        );
       }
-    } catch {
-      // Non-fatal in UI
+    } catch (err) {
+      if (gen !== genRef.current) return;
+      setError(err instanceof Error ? err.message : "Failed to load GitHub grants.");
+    } finally {
+      if (gen === genRef.current) setLoading(false);
     }
-  }, [projectId, selectedCred]);
+  }, [projectId]);
 
   useEffect(() => {
     if (expanded) void load();
+    return () => {
+      genRef.current++;
+    };
   }, [expanded, load]);
 
   const handleIssue = async () => {
@@ -108,9 +125,16 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
       {expanded && (
         <div className="mt-2.5 space-y-2 border-t border-border pt-2.5">
           {error && (
-            <p role="alert" className="text-[11px] text-destructive">{error}</p>
+            <div role="alert" className="flex items-center justify-between gap-2 text-[11px] text-destructive">
+              <span>{error}</span>
+              <Button type="button" size="xs" variant="ghost" onClick={() => void load()}>
+                Retry
+              </Button>
+            </div>
           )}
-          {credentials.length === 0 ? (
+          {loading && grants.length === 0 && credentials.length === 0 ? (
+            <PanelListSkeleton rows={2} label="Loading GitHub grants..." />
+          ) : credentials.length === 0 ? (
             <p className="text-[11px] text-muted-foreground">
               No active MCP Bearer credentials found. Generate one in Workspace Settings first.
             </p>

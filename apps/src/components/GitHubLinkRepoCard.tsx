@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ExternalLink, Link2 } from "lucide-react";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,7 @@ interface Props {
   repos: GitHubRepository[];
   selectedRepo: string;
   onSelectRepo: (fullName: string) => void;
+  reposLoading?: boolean;
   busy: boolean;
   onLinkExisting: () => Promise<void>;
   onCreateRepo: (input: { name: string; description: string; isPublic: boolean; confirmPublic: boolean }) => Promise<void>;
@@ -37,6 +39,7 @@ export function GitHubLinkRepoCard({
   repos,
   selectedRepo,
   onSelectRepo,
+  reposLoading = false,
   busy,
   onLinkExisting,
   onCreateRepo,
@@ -63,7 +66,9 @@ export function GitHubLinkRepoCard({
         </div>
       </div>
 
-      {installationsLoaded && installations.length === 0 ? (
+      {!installationsLoaded ? (
+        <PanelListSkeleton rows={2} label="Loading GitHub installations..." />
+      ) : installations.length === 0 ? (
         <div className="space-y-2 rounded-md border border-dashed border-border p-3 text-center">
           <p className="text-xs text-muted-foreground">
             Grant repository access to the Masih Awam GitHub App to link or create a repository.
@@ -102,6 +107,7 @@ export function GitHubLinkRepoCard({
                   repos={repos}
                   value={selectedRepo}
                   onChange={onSelectRepo}
+                  loading={reposLoading}
                   placeholder="Search and select repository..."
                 />
               </div>

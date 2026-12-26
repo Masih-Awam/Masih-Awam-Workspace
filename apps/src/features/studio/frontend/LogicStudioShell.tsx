@@ -63,9 +63,13 @@ const TestSuiteEditor = lazy(() =>
 const ToolchainsDialog = lazy(() =>
   import("../shell/ToolchainsDialog").then((module) => ({ default: module.ToolchainsDialog })),
 );
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { BottomPanel } from "../shell/BottomPanel";
-import { DependencyGraphPanel } from "../shell/DependencyGraphPanel";
 import type { ExternalPublishState } from "../shell/CodegenPublishPanel";
+
+const DependencyGraphPanel = lazy(() =>
+  import("../shell/DependencyGraphPanel").then((m) => ({ default: m.DependencyGraphPanel })),
+);
 import { ElementTreeList } from "../shell/ElementTree";
 import { TestTreePanel } from "../shell/TestTreePanel";
 import { UnsavedBar } from "../shell/UnsavedBar";
@@ -472,7 +476,9 @@ export function LogicStudioShell({
                   </aside>
                 )}
                 {effectiveDrawer === "dependencies" && (
-                  <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                  <Suspense fallback={<PanelListSkeleton rows={5} label="Loading dependencies..." />}>
+                    <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                  </Suspense>
                 )}
               </div>
               {!isCompact && (

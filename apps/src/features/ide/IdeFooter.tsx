@@ -8,6 +8,7 @@ interface Props {
   sseStatus: IdeSseStatus;
   capabilities: IdeCapabilityReport | null;
   lspServers: IdeLSPServerStatus[];
+  telemetryLoading?: boolean;
   activeTab: IdeTabState | null;
   cursorPos: { line: number; col: number };
 }
@@ -18,6 +19,7 @@ export function IdeFooter({
   sseStatus,
   capabilities,
   lspServers,
+  telemetryLoading = false,
   activeTab,
   cursorPos,
 }: Props) {
@@ -28,9 +30,11 @@ export function IdeFooter({
         <span className="hidden sm:inline">SSE: {sseStatus}</span>
         <span className="hidden md:inline">
           {mode === "highcode"
-            ? `Sandbox: ${capabilities?.strictReady ? capabilities.sandbox.activeDriver : "blocked"} · LSP: ${
-                lspServers.filter((s) => s.status === "supported").map((s) => s.server).join(", ") || "unavailable"
-              }`
+            ? telemetryLoading && !capabilities
+              ? "Sandbox: checking... · LSP: checking..."
+              : `Sandbox: ${capabilities?.strictReady ? capabilities.sandbox.activeDriver : "blocked"} · LSP: ${
+                  lspServers.filter((s) => s.status === "supported").map((s) => s.server).join(", ") || "unavailable"
+                }`
             : "Read-only artifact browser"}
         </span>
       </div>

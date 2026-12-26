@@ -278,9 +278,11 @@ export async function getIdeJobApi(
   projectId: string,
   jobId: string,
   offset = 0,
+  signal?: AbortSignal,
 ): Promise<ApiResult<IdeJobDetail>> {
   return fetchJSON<IdeJobDetail>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/jobs/${encodeURIComponent(jobId)}?offset=${offset}`,
+    { signal },
   );
 }
 

@@ -197,6 +197,41 @@ func (d *DeviceFlowStore) removeBySession(sessionHash string) {
 	}
 }
 
+func (d *DeviceFlowStore) isActive(flowID, userID, sessionHash string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	d.pruneLocked(now)
+	rec, ok := d.records[flowID]
+	if !ok || rec.UserID != userID || !rec.ExpiresAt.After(now) {
+		return false
+	}
+	if rec.SessionHash != "" && subtle.ConstantTimeCompare([]byte(rec.SessionHash), []byte(sessionHash)) != 1 {
+		return false
+	}
+	return true
+}
+
+func (d *DeviceFlowStore) consumeActiveForUser(flowID, userID, sessionHash string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	d.pruneLocked(now)
+	rec, ok := d.records[flowID]
+	if !ok || rec.UserID != userID || !rec.ExpiresAt.After(now) {
+		return false
+	}
+	if rec.SessionHash != "" && subtle.ConstantTimeCompare([]byte(rec.SessionHash), []byte(sessionHash)) != 1 {
+		return false
+	}
+	for id, item := range d.records {
+		if item.UserID == userID {
+			delete(d.records, id)
+		}
+	}
+	return true
+}
+
 type deviceCodeAPIResp struct {
 	DeviceCode       string `json:"device_code"`
 	UserCode         string `json:"user_code"`
@@ -390,6 +425,9 @@ func (s *Service) PollDeviceFlowForSession(ctx context.Context, userID, sessionH
 	if !s.cfg.UseDeviceFlow() {
 		return DeviceFlowPollDTO{}, ErrUnconfigured
 	}
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+
 	rec, claimState := s.deviceFlows.claimPoll(strings.TrimSpace(flowID), userID, sessionHash)
 	switch claimState {
 	case "expired":
@@ -427,14 +465,27 @@ func (s *Service) PollDeviceFlowForSession(ctx context.Context, userID, sessionH
 		s.deviceFlows.remove(rec.FlowID)
 		return DeviceFlowPollDTO{Status: state}, nil
 	case "connected":
-		s.deviceFlows.removeByUser(userID)
 		unlock := s.lockUserRefresh(userID)
 		defer unlock()
+
+		if ctx.Err() != nil || !s.deviceFlows.isActive(rec.FlowID, userID, sessionHash) {
+			_ = s.provider.RevokeToken(context.Background(), tokens.AccessToken)
+			return DeviceFlowPollDTO{Status: "expired"}, nil
+		}
 
 		prevConn, prevErr := s.repo.GetGitHubConnection(ctx, userID)
 		profile, err := s.provider.GetAuthenticatedUser(ctx, tokens.AccessToken)
 		if err != nil {
+			if errors.Is(err, context.Canceled) || !s.deviceFlows.isActive(rec.FlowID, userID, sessionHash) {
+				_ = s.provider.RevokeToken(context.Background(), tokens.AccessToken)
+				return DeviceFlowPollDTO{Status: "expired"}, nil
+			}
+			s.deviceFlows.finishPoll(rec.FlowID, rec.IntervalSec)
 			return DeviceFlowPollDTO{}, err
+		}
+		if ctx.Err() != nil || !s.deviceFlows.consumeActiveForUser(rec.FlowID, userID, sessionHash) {
+			_ = s.provider.RevokeToken(context.Background(), tokens.AccessToken)
+			return DeviceFlowPollDTO{Status: "expired"}, nil
 		}
 		if prevErr == nil && prevConn.GitHubUserID != 0 && prevConn.GitHubUserID != profile.ID {
 			s.cancelUserOperations(userID)

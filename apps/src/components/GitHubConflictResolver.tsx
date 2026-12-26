@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowDownToLine, Loader2 } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowDownToLine } from "lucide-react";
 import { getProjectGitHubFileDiffApi, pullGitHubApi, type GitHubFileDiff } from "@/adapters/github-api";
 import { applySourceChangesetApi } from "@/adapters/ide-api";
+import { CodeEditorSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,8 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { IdeDiffView } from "@/features/ide/IdeDiffView";
 import { useGitHubStore } from "@/store/github-store";
+
+const IdeDiffView = lazy(() =>
+  import("@/features/ide/IdeDiffView").then((m) => ({ default: m.IdeDiffView })),
+);
 
 interface Props {
   open: boolean;
@@ -39,15 +43,18 @@ export function GitHubConflictResolver({
   const [notice, setNotice] = useState<string | null>(null);
   const [diff, setDiff] = useState<GitHubFileDiff | null>(null);
   const [layout, setLayout] = useState<"split" | "unified">("split");
+  const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  const loadDiff = useCallback(() => {
     if (!open || !filePath) {
       setDiff(null);
       setError(null);
       setNotice(null);
       return;
     }
-    let cancelled = false;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -55,20 +62,25 @@ export function GitHubConflictResolver({
     void getProjectGitHubFileDiffApi(projectId, filePath, {
       expectedRemoteHead: status?.remoteHeadSha,
       expectedLocalRevision: status?.localRevision,
+      signal: ac.signal,
     })
       .then((res) => {
-        if (!cancelled) setDiff(res);
+        if (!ac.signal.aborted) setDiff(res);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load conflict diff.");
+        if (!ac.signal.aborted) setError(err instanceof Error ? err.message : "Failed to load conflict diff.");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!ac.signal.aborted) setLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [filePath, open, projectId]);
+
+  useEffect(() => {
+    loadDiff();
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [loadDiff]);
 
   const handleApplyIncomingFile = async () => {
     if (!filePath || !diff || diff.binary || dirtyLocal || authoringMode !== "highcode") return;
@@ -150,8 +162,11 @@ export function GitHubConflictResolver({
           </div>
         )}
         {error && (
-          <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
-            {error}
+          <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+            <span>{error}</span>
+            <Button type="button" size="xs" variant="ghost" onClick={loadDiff}>
+              Retry
+            </Button>
           </div>
         )}
         {notice && (
@@ -203,15 +218,15 @@ export function GitHubConflictResolver({
 
         <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-border">
           {loading ? (
-            <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Loading diff...
-            </div>
+            <CodeEditorSkeleton label="Loading conflict diff..." />
           ) : diff?.binary ? (
             <div className="flex h-full items-center justify-center p-6 text-xs text-muted-foreground">
               Binary file conflict cannot be previewed as text. Use Force Pull Branch to overwrite with remote, or Keep Local and create a new branch.
             </div>
           ) : diff ? (
-            <IdeDiffView original={diff.remoteContent} modified={diff.localContent} layout={layout} />
+            <Suspense fallback={<CodeEditorSkeleton label="Loading diff viewer..." />}>
+              <IdeDiffView original={diff.remoteContent} modified={diff.localContent} layout={layout} />
+            </Suspense>
           ) : null}
         </div>
       </DialogContent>

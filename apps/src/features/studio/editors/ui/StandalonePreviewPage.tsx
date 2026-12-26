@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
+import { EditorCanvasSkeleton } from "@/components/PageSkeletons";
+import { Button } from "@/components/ui/button";
 import { executeCrypto } from "@/adapters/crypto-executor";
 import { executeEntityAction } from "@/adapters/entity-action-executor";
 import { executeQuery } from "@/adapters/query-executor";
@@ -23,6 +25,7 @@ export function StandalonePreviewPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const projects = useProjectsStore((state) => state.projects);
   const status = useProjectsStore((state) => state.status);
+  const projectsError = useProjectsStore((state) => state.error);
   const loaded = status === "ready";
   const load = useProjectsStore((state) => state.load);
 
@@ -216,10 +219,29 @@ export function StandalonePreviewPage() {
     [project, setSearchParams],
   );
 
-  if (!loaded || !project || !activeScreen) {
+  if (status === "error") {
+    return (
+      <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-sm text-destructive">
+        <span>{projectsError ?? "Failed to load preview."}</span>
+        <Button type="button" size="sm" variant="outline" onClick={() => void load(true)}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+
+  if (!loaded) {
+    return (
+      <div className="flex min-h-screen flex-col bg-background">
+        <EditorCanvasSkeleton />
+      </div>
+    );
+  }
+
+  if (!project || !activeScreen) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
-        {!loaded ? "Loading preview..." : "Screen not found."}
+        Screen not found.
       </div>
     );
   }

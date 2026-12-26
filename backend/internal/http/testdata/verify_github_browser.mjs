@@ -57,6 +57,16 @@ await new Promise((resolve, reject) => {
 let nextId = 1;
 const pending = new Map();
 const consoleErrors = [];
+let currentPhase = "init";
+const phaseRequests = {
+  init: [],
+  projects_initial: [],
+  projects_after_modal: [],
+  hc_ide_initial: [],
+  hc_ide_after_sc: [],
+  lc_studio_initial: [],
+  lc_studio_after_sc: [],
+};
 ws.addEventListener("message", (ev) => {
   const msg = JSON.parse(String(ev.data));
   if (msg.id && pending.has(msg.id)) {
@@ -66,8 +76,30 @@ ws.addEventListener("message", (ev) => {
     else resolve(msg.result);
   } else if (msg.method === "Runtime.exceptionThrown") {
     consoleErrors.push(msg.params?.exceptionDetails?.text || "Runtime exception");
+  } else if (msg.method === "Network.requestWillBeSent") {
+    const url = msg.params?.request?.url;
+    if (url && phaseRequests[currentPhase]) {
+      phaseRequests[currentPhase].push(url);
+    }
   }
 });
+
+function assertNoForbiddenRequests(phase, forbiddenSubstrings) {
+  const urls = phaseRequests[phase] || [];
+  for (const sub of forbiddenSubstrings) {
+    const hit = urls.find((u) => u.includes(sub));
+    if (hit) {
+      throw new Error(`Unexpected eager request in ${phase} matching ${sub}: ${hit}`);
+    }
+  }
+}
+
+function summarizePhase(phase) {
+  const urls = phaseRequests[phase] || [];
+  const api = urls.filter((u) => u.includes("/api/")).map((u) => new URL(u).pathname);
+  const chunks = urls.filter((u) => u.endsWith(".js")).map((u) => new URL(u).pathname.split("/").pop());
+  return { total: urls.length, apiCount: api.length, chunkCount: chunks.length, chunks, api };
+}
 
 function cdp(method, params = {}) {
   const id = nextId++;
@@ -110,12 +142,17 @@ try {
   });
 
   // 1. Projects page: Import from GitHub button opens modal with alice/demo-app
+  currentPhase = "projects_initial";
   await cdp("Page.navigate", { url: `${baseUrl}/projects` });
   await waitForText("Import from GitHub");
+  await new Promise((r) => setTimeout(r, 250));
+  assertNoForbiddenRequests("projects_initial", ["/mcp-token", "/toolchains", "/github/repos", "/github/installations"]);
+  currentPhase = "projects_after_modal";
   await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Import from GitHub')).click()`);
   await waitForText("alice/demo-app");
 
   // 2. High-Code IDE page: Source Control sidebar opens + staging + real Commit & Push mutation
+  currentPhase = "hc_ide_initial";
   await cdp("Page.navigate", { url: `${baseUrl}/projects/hc-browser-1` });
   const deadline = Date.now() + 8000;
   let foundBtn = false;
@@ -128,6 +165,9 @@ try {
     const diag = await evalJS(`JSON.stringify({ url: location.href, text: document.body ? document.body.innerText.slice(0, 400) : '' })`);
     throw new Error("Source Control sidebar trigger not found: " + diag);
   }
+  await new Promise((r) => setTimeout(r, 250));
+  assertNoForbiddenRequests("hc_ide_initial", ["/files/history", "/ide/jobs", "/mcp-token"]);
+  currentPhase = "hc_ide_after_sc";
   await evalJS(`document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]').click()`);
   const sidebarBody = await waitForText("alice/demo-app");
   if (sidebarBody.includes("ghu_browser_secret_never_leak")) {
@@ -150,6 +190,7 @@ try {
   await waitForText("r1 · commit_");
 
   // 3. Low-Code Studio page: shared GitHub Source Control trigger opens drawer in Low-Code mode
+  currentPhase = "lc_studio_initial";
   await cdp("Page.navigate", { url: `${baseUrl}/projects/lc-browser-1` });
   const lcDeadline = Date.now() + 8000;
   let foundLcBtn = false;
@@ -161,12 +202,20 @@ try {
   if (!foundLcBtn) {
     throw new Error("Low-Code GitHub trigger not found");
   }
+  await new Promise((r) => setTimeout(r, 250));
+  assertNoForbiddenRequests("lc_studio_initial", ["/mcp-token", "/migrations", "/dependencies"]);
+  currentPhase = "lc_studio_after_sc";
   await evalJS(`document.querySelector('[data-testid="github-source-control-trigger"]').click()`);
   await waitForText("GitHub Source Control");
 
   if (consoleErrors.length > 0) {
     throw new Error("Console/runtime errors detected: " + consoleErrors.join("; "));
   }
+  console.log("NETWORK_METRICS=" + JSON.stringify({
+    projects_initial: summarizePhase("projects_initial"),
+    hc_ide_initial: summarizePhase("hc_ide_initial"),
+    lc_studio_initial: summarizePhase("lc_studio_initial"),
+  }));
   console.log("GITHUB_BROWSER_VERIFY_OK");
 } finally {
   ws.close();

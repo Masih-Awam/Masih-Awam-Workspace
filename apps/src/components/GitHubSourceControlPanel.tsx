@@ -84,20 +84,22 @@ export function GitHubSourceControlPanel({
   const [grantsOpen, setGrantsOpen] = useState(false);
 
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
   const [installationsLoaded, setInstallationsLoaded] = useState(false);
   const [selectedInst, setSelectedInst] = useState<string>("");
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
+  const [reposLoading, setReposLoading] = useState(false);
   const [selectedRepo, setSelectedRepo] = useState<string>("");
 
   const refresh = useCallback(async () => {
-    await loadProjectStatus(projectId);
+    await loadProjectStatus(projectId, true);
   }, [loadProjectStatus, projectId]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    void loadProjectStatus(projectId);
+  }, [loadProjectStatus, projectId]);
 
   // Keep stagedPaths pruned to currently present diffs.
   useEffect(() => {
@@ -105,37 +107,64 @@ export function GitHubSourceControlPanel({
     setStagedPaths((prev) => prev.filter((p) => diffSet.has(p)));
   }, [status?.diffs]);
 
-  const loadInstallations = useCallback(async () => {
+  const loadInstallations = useCallback(async (signal?: AbortSignal) => {
     try {
-      const list = await listGitHubInstallationsApi();
+      const list = await listGitHubInstallationsApi(signal);
+      if (signal?.aborted) return;
       setInstallations(list);
       setInstallationsLoaded(true);
-      if (list.length > 0 && !selectedInst) {
-        setSelectedInst(String(list[0].id));
+      if (list.length > 0) {
+        setSelectedInst((prev) => (prev && list.some((i) => String(i.id) === prev) ? prev : String(list[0].id)));
       }
     } catch {
+      if (signal?.aborted) return;
       setInstallations([]);
       setInstallationsLoaded(true);
     }
-  }, [selectedInst]);
+  }, []);
 
   useEffect(() => {
     if (!status?.connection.connected) return;
+    const ac = new AbortController();
     if (status.linked) {
-      void listProjectGitHubBranchesApi(projectId).then(setBranches).catch(() => setBranches([]));
-      return;
+      setBranchesLoading(true);
+      void listProjectGitHubBranchesApi(projectId, ac.signal)
+        .then((list) => {
+          if (!ac.signal.aborted) setBranches(list);
+        })
+        .catch(() => {
+          if (!ac.signal.aborted) setBranches([]);
+        })
+        .finally(() => {
+          if (!ac.signal.aborted) setBranchesLoading(false);
+        });
+      return () => ac.abort();
     }
-    void loadInstallations();
+    void loadInstallations(ac.signal);
+    return () => ac.abort();
   }, [loadInstallations, projectId, status?.connection.connected, status?.linked]);
 
   useEffect(() => {
     if (!selectedInst || status?.linked) return;
-    void listGitHubRepositoriesApi(Number(selectedInst))
+    const ac = new AbortController();
+    setReposLoading(true);
+    void listGitHubRepositoriesApi(Number(selectedInst), "", ac.signal)
       .then((list) => {
+        if (ac.signal.aborted) return;
         setRepos(list);
-        if (list.length > 0) setSelectedRepo(list[0].fullName);
+        if (list.length > 0) {
+          setSelectedRepo((prev) => (prev && list.some((r) => r.fullName === prev) ? prev : list[0].fullName));
+        } else {
+          setSelectedRepo("");
+        }
       })
-      .catch(() => setRepos([]));
+      .catch(() => {
+        if (!ac.signal.aborted) setRepos([]);
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setReposLoading(false);
+      });
+    return () => ac.abort();
   }, [selectedInst, status?.linked]);
 
   const handleConnect = () => {
@@ -353,8 +382,15 @@ export function GitHubSourceControlPanel({
       </div>
     );
   }
-  if (loadError) {
-    return <p className="p-3 text-xs text-destructive">{loadError}</p>;
+  if (loadError && !status) {
+    return (
+      <div role="alert" className="space-y-2 p-3 text-xs text-destructive">
+        <p>{loadError}</p>
+        <Button type="button" size="xs" variant="outline" onClick={() => void refresh()}>
+          Retry
+        </Button>
+      </div>
+    );
   }
   if (!status) return null;
 
@@ -466,6 +502,7 @@ export function GitHubSourceControlPanel({
             selectedInst={selectedInst}
             onSelectInst={setSelectedInst}
             repos={repos}
+            reposLoading={reposLoading}
             selectedRepo={selectedRepo}
             onSelectRepo={setSelectedRepo}
             busy={busy}
@@ -532,6 +569,7 @@ export function GitHubSourceControlPanel({
               currentBranch={binding.branch}
               defaultBranch={binding.defaultBranch}
               branches={branches}
+              branchesLoading={branchesLoading}
               busy={busy}
               dirtyLocal={dirtyLocal}
               onSwitchBranch={handleSwitchBranch}

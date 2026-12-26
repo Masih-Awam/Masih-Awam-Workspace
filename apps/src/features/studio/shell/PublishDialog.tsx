@@ -3,6 +3,7 @@ import { CircleAlert, CircleCheck, Loader2, TriangleAlert } from "lucide-react";
 import { publishProjectApi } from "@/adapters/migrations-api";
 import { DialogBody, ScrollableDialogContent } from "@/components/scrollable-dialog";
 import { Badge } from "@/components/ui/badge";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -134,11 +135,7 @@ export function PublishDialog({ project, onClose, onPublished }: Props) {
 
         <DialogBody>
           <div className="grid gap-4">
-          {loading && (
-            <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Inspecting database and computing diff...
-            </div>
-          )}
+          {loading && <PanelListSkeleton rows={4} label="Inspecting database and computing diff..." />}
 
           {error && (
             <p role="alert" className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">

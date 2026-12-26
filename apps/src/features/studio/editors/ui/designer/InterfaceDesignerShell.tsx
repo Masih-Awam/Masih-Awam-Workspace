@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
+import { DialogOverlaySkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { ChevronRight, PanelRightOpen, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isUiElement, type ModelElement, type UiElement } from "@/domain/model";
@@ -16,8 +16,11 @@ import { EditorFor } from "../../EditorFor";
 import { BottomPanel } from "../../../shell/BottomPanel";
 import type { ExternalPublishState } from "../../../shell/CodegenPublishPanel";
 import { ElementTreeList } from "../../../shell/ElementTree";
-import { DependencyGraphPanel } from "../../../shell/DependencyGraphPanel";
 import { TestTreePanel } from "../../../shell/TestTreePanel";
+
+const DependencyGraphPanel = lazy(() =>
+  import("../../../shell/DependencyGraphPanel").then((m) => ({ default: m.DependencyGraphPanel })),
+);
 import { UnsavedBar } from "../../../shell/UnsavedBar";
 
 const ToolchainsDialog = lazy(() =>
@@ -385,7 +388,9 @@ export function InterfaceDesignerShell({
                   </aside>
                 )}
                 {drawer === "dependencies" && (
-                  <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                  <Suspense fallback={<PanelListSkeleton rows={5} label="Loading dependencies..." />}>
+                    <DependencyGraphPanel project={project} onClose={() => setDrawer(null)} />
+                  </Suspense>
                 )}
               </div>
               {!isCompact && (

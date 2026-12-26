@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, GitBranch, RefreshCw, Unplug } from "lucide-react";
+import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { buildGitHubOAuthStartUrl } from "@/domain/github";
@@ -29,9 +30,19 @@ export function WorkspaceGitHubTab() {
 
   if (loading && !connection) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground">
-        <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
-        <span>Checking GitHub connection...</span>
+      <div className="rounded-lg border border-border bg-muted/20 p-4">
+        <InlineStatusSkeleton label="Checking GitHub connection..." />
+      </div>
+    );
+  }
+
+  if (error && !connection) {
+    return (
+      <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-xs text-destructive">
+        <span>{error}</span>
+        <Button type="button" size="xs" variant="outline" onClick={() => void loadConnection(true)}>
+          Retry
+        </Button>
       </div>
     );
   }
@@ -39,8 +50,11 @@ export function WorkspaceGitHubTab() {
   return (
     <div className="space-y-3">
       {error && (
-        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <span>{error}</span>
+          <Button type="button" size="xs" variant="ghost" onClick={() => void loadConnection(true)}>
+            Retry
+          </Button>
         </div>
       )}
 
@@ -81,7 +95,7 @@ export function WorkspaceGitHubTab() {
         <GitHubDeviceConnectCard
           onConnected={() => {
             setDeviceConnectOpen(false);
-            void loadConnection();
+            void loadConnection(true);
           }}
           onCancel={() => setDeviceConnectOpen(false)}
         />

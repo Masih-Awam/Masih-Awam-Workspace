@@ -14,9 +14,11 @@ import {
 } from "lucide-react";
 import { getIdeMakefileApi } from "@/adapters/ide-api";
 import { getIdePreviewLogsApi } from "@/adapters/ide-workloads-api";
+import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IdeVerifyTab } from "@/features/ide/IdeVerifyTab";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type {
   IdeJobDetail,
   IdeJobRecord,
@@ -57,25 +59,35 @@ export function IdeJobsPanel({
 }: IdeJobsPanelProps) {
   const [tab, setTab] = useState<"problems" | "tasks" | "logs" | "verify">("tasks");
   const [makeTargets, setMakeTargets] = useState<IdeMakefileTarget[]>([]);
+  const [targetsLoading, setTargetsLoading] = useState(false);
   const [targetFilter, setTargetFilter] = useState("");
   const [clearedJobId, setClearedJobId] = useState<string | null>(null);
   const [previewLogs, setPreviewLogs] = useState("");
+  const [logsLoading, setLogsLoading] = useState(false);
   const [logsCleared, setLogsCleared] = useState(false);
 
   useEffect(() => {
     if (!projectId) return;
     const controller = new AbortController();
-    void getIdeMakefileApi(projectId, controller.signal).then((res) => {
-      if (res.ok) {
-        setMakeTargets(res.data.targets ?? []);
-      }
-    });
+    setTargetsLoading(true);
+    void getIdeMakefileApi(projectId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && res.ok) {
+          setMakeTargets(res.data.targets ?? []);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTargetsLoading(false);
+      });
     return () => controller.abort();
   }, [projectId, revision]);
 
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (signal?: AbortSignal) => {
     if (!projectId) return;
-    const res = await getIdePreviewLogsApi(projectId, 0);
+    setLogsLoading(true);
+    const res = await getIdePreviewLogsApi(projectId, 0, signal);
+    if (signal?.aborted) return;
+    setLogsLoading(false);
     if (res.ok) {
       setPreviewLogs(res.data.logs);
       setLogsCleared(false);
@@ -84,22 +96,12 @@ export function IdeJobsPanel({
 
   useEffect(() => {
     if (tab !== "logs" || !projectId) return;
-    let cancelled = false;
-    const fetchOnce = () => {
-      void getIdePreviewLogsApi(projectId, 0).then((res) => {
-        if (!cancelled && res.ok) {
-          setPreviewLogs(res.data.logs);
-          setLogsCleared(false);
-        }
-      });
-    };
-    fetchOnce();
-    const timer = window.setInterval(fetchOnce, 5000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [tab, projectId]);
+    const ac = new AbortController();
+    void loadLogs(ac.signal);
+    return () => ac.abort();
+  }, [tab, projectId, loadLogs]);
+
+  useVisibilityPoll(loadLogs, 5000, tab === "logs" && Boolean(projectId));
 
   const scopedTargets = useMemo(() => (projectId ? makeTargets : []), [projectId, makeTargets]);
 
@@ -228,7 +230,11 @@ export function IdeJobsPanel({
               </div>
             )}
             <div className="flex-1 overflow-y-auto p-1.5">
-              {makeTargets.length === 0 ? (
+              {targetsLoading && makeTargets.length === 0 ? (
+                <div className="px-2 py-2">
+                  <InlineStatusSkeleton label="Loading Makefile targets..." />
+                </div>
+              ) : makeTargets.length === 0 ? (
                 <p className="px-2 py-3 text-xs text-muted-foreground">
                   Add a Makefile in project root to run tasks (e.g. build, lint, test).
                 </p>
@@ -370,8 +376,10 @@ export function IdeJobsPanel({
           <pre className="flex-1 overflow-auto bg-background p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
             {logsCleared
               ? "(logs cleared)"
-              : [
-                  previewLogs ? `[preview]\n${previewLogs.trimEnd()}` : "[preview] No preview runtime logs yet.",
+              : logsLoading && !previewLogs && jobs.length === 0
+                ? "Loading preview logs..."
+                : [
+                    previewLogs ? `[preview]\n${previewLogs.trimEnd()}` : "[preview] No preview runtime logs yet.",
                   jobs.length > 0
                     ? `[tasks]\n${jobs.map((j) => `${j.taskId} · ${j.status} (exit ${j.exitCode}) · r${j.revision}`).join("\n")}`
                     : "",

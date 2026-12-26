@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Bot, CheckCircle2, Code2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, ShieldCheck, Terminal, Upload, Wrench, X } from "lucide-react";
 import { fetchToolchainsApi, installToolchainApi, type FetchToolchainsResult, type ToolchainItem } from "@/adapters/codegen-api";
+import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -80,20 +81,47 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
     setToolchainStatus("ready");
   };
 
-  useEffect(() => {
-    let active = true;
-    void fetchToolchainsApi().then((res) => {
-      if (active) applyToolchainsResult(res);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const toolchainGenRef = useRef(0);
+  const toolchainAbortRef = useRef<AbortController | null>(null);
 
-  const retryToolchains = async () => {
+  const loadToolchains = async () => {
+    const gen = ++toolchainGenRef.current;
+    toolchainAbortRef.current?.abort();
+    const ac = new AbortController();
+    toolchainAbortRef.current = ac;
     setToolchainStatus("loading");
     setToolchainCatalogError(null);
-    applyToolchainsResult(await fetchToolchainsApi());
+    const res = await fetchToolchainsApi(ac.signal);
+    if (ac.signal.aborted || gen !== toolchainGenRef.current) return;
+    applyToolchainsResult(res);
+  };
+
+  const hasDatabase = authoringMode === "highcode" ? highCodeUseDb : kind !== null && kind !== "frontend" && kind !== "design";
+  const steps =
+    authoringMode === "highcode"
+      ? (["Type", "Database", "Details"] as const)
+      : kind === "design"
+        ? (["Type", "Details"] as const)
+        : kind === "database"
+          ? (["Type", "Database", "Details"] as const)
+          : hasDatabase
+            ? (["Type", "Stack", "Database", "Details"] as const)
+            : (["Type", "Stack", "Details"] as const);
+  const current = steps[step];
+  const needsNodeToolchain = authoringMode === "lowcode" && (stackId === "nodejs" || kind === "frontend" || kind === "fullstack");
+
+  useEffect(() => {
+    if (!open || current !== "Stack" || !needsNodeToolchain || toolchainStatus === "ready") return;
+    void loadToolchains();
+    return () => {
+      toolchainGenRef.current++;
+      toolchainAbortRef.current?.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, current, needsNodeToolchain]);
+
+  const retryToolchains = async () => {
+    await loadToolchains();
   };
 
   const nodeToolchain = toolchains.find((t) => t.stack === "nodejs");
@@ -123,18 +151,6 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
     reader.readAsDataURL(file);
   };
 
-  const hasDatabase = authoringMode === "highcode" ? highCodeUseDb : kind !== null && kind !== "frontend" && kind !== "design";
-  // A Database project has no language or framework, so it skips the Stack step, and so does Design System.
-  const steps =
-    authoringMode === "highcode"
-      ? (["Type", "Database", "Details"] as const)
-      : kind === "design"
-        ? (["Type", "Details"] as const)
-        : kind === "database"
-          ? (["Type", "Database", "Details"] as const)
-          : hasDatabase
-            ? (["Type", "Stack", "Database", "Details"] as const)
-            : (["Type", "Stack", "Details"] as const);
   // The engine stands in for the stack of a Database project.
   const chosenStackId =
     authoringMode === "highcode"
@@ -144,9 +160,6 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
         : kind === "design"
           ? "tailwind"
           : stackId;
-  const current = steps[step];
-
-  const needsNodeToolchain = authoringMode === "lowcode" && (stackId === "nodejs" || kind === "frontend" || kind === "fullstack");
   const requiredNodeProfiles: string[] =
     kind === "backend"
       ? ["backend"]
@@ -436,9 +449,8 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
 
         {current === "Stack" && needsNodeToolchain && (
           toolchainStatus === "loading" ? (
-            <div role="status" className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-              <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-              <span>Checking Node.js toolchain...</span>
+            <div className="rounded-lg border border-border bg-muted/30 p-3">
+              <InlineStatusSkeleton label="Checking Node.js toolchain..." />
             </div>
           ) : toolchainStatus === "unavailable" ? (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs">

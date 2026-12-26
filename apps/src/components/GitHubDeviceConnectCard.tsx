@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Loader2, X } from "lucide-react";
 import { pollGitHubDeviceFlowApi, startGitHubDeviceFlowApi } from "@/adapters/github-api";
+import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import type { GitHubConnectionStatus, GitHubDeviceFlowStart } from "@/domain/github";
 
@@ -15,22 +16,30 @@ export function GitHubDeviceConnectCard({ onConnected, onCancel }: GitHubDeviceC
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(true);
 
-  const begin = async () => {
+  const mountedRef = useRef(true);
+
+  const begin = useCallback(async () => {
     setStarting(true);
     setError(null);
     try {
       const next = await startGitHubDeviceFlowApi();
+      if (!mountedRef.current) return;
       setFlow(next);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to start GitHub authorization.");
     } finally {
-      setStarting(false);
+      if (mountedRef.current) setStarting(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void begin();
-  }, []);
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [begin]);
 
   useEffect(() => {
     if (!flow) return;
@@ -39,8 +48,10 @@ export function GitHubDeviceConnectCard({ onConnected, onCancel }: GitHubDeviceC
     let timer: number | undefined;
 
     const schedule = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (!active || (typeof document !== "undefined" && document.hidden)) return;
       timer = window.setTimeout(async () => {
-        if (!active) return;
+        if (!active || (typeof document !== "undefined" && document.hidden)) return;
         try {
           const res = await pollGitHubDeviceFlowApi(flow.flowId);
           if (!active) return;
@@ -69,10 +80,26 @@ export function GitHubDeviceConnectCard({ onConnected, onCancel }: GitHubDeviceC
       }, intervalMs);
     };
 
+    const onVis = () => {
+      if (typeof document === "undefined") return;
+      if (document.hidden) {
+        if (timer !== undefined) window.clearTimeout(timer);
+        timer = undefined;
+      } else if (active) {
+        schedule();
+      }
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVis);
+    }
     schedule();
     return () => {
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
+      }
     };
   }, [flow, onConnected]);
 
@@ -100,9 +127,8 @@ export function GitHubDeviceConnectCard({ onConnected, onCancel }: GitHubDeviceC
 
   if (starting) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-        <span>Requesting GitHub authorization code...</span>
+      <div className="rounded-lg border border-border bg-muted/20 p-4">
+        <InlineStatusSkeleton label="Requesting GitHub authorization code..." />
       </div>
     );
   }

@@ -11,6 +11,7 @@ import {
   TriangleAlert,
   Unlock,
 } from "lucide-react";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,11 +68,14 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
   );
   const readOnly = element.readOnly !== false;
 
+  const targetProjectId = targetProject?.id ?? "";
+  const hasTargetDb = Boolean(targetProject?.database);
+
   useEffect(() => {
-    if (targetProject?.database && historyProjectId !== targetProject.id) {
-      void loadHistory(targetProject.id);
+    if (bottomTab === "history" && hasTargetDb && targetProjectId && historyProjectId !== targetProjectId) {
+      void loadHistory(targetProjectId);
     }
-  }, [targetProject, historyProjectId, loadHistory]);
+  }, [bottomTab, hasTargetDb, targetProjectId, historyProjectId, loadHistory]);
 
   const execute = async (sqlText: string, forceReadOnly?: boolean, confirmDestructive = false) => {
     const trimmed = sqlText.trim();
@@ -329,7 +333,9 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
                   {historyError && (
                     <p role="alert" className="text-destructive">{historyError}</p>
                   )}
-                  {!historyLoading && history.length === 0 ? (
+                  {historyLoading && history.length === 0 ? (
+                    <PanelListSkeleton rows={3} label="Loading query history..." />
+                  ) : !historyLoading && history.length === 0 ? (
                     <p className="py-4 text-center text-muted-foreground">No query history yet.</p>
                   ) : (
                     <ul className="space-y-1.5">

@@ -40,9 +40,11 @@ export function getIdePreviewStatusApi(projectId: string, signal?: AbortSignal):
 export function getIdePreviewLogsApi(
   projectId: string,
   offset = 0,
+  signal?: AbortSignal,
 ): Promise<ApiResult<{ logs: string; nextOffset: number; truncated: boolean }>> {
   return fetchJSON<{ logs: string; nextOffset: number; truncated: boolean }>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/preview/logs?offset=${offset}`,
+    { signal },
   );
 }
 

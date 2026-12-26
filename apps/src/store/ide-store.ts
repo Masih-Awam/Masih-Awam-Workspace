@@ -20,92 +20,38 @@ import {
   type IdeDiffViewState,
   type IdeSidebarTab,
   type IdeSseStatus,
+  type IdeState,
 } from "./ide-store-helpers";
 import {
   isTabDirty,
-  type IdeFileEntry,
-  type IdeRevisionMeta,
-  type IdeSearchMatch,
-  type IdeSnapshotSummary,
   type IdeTabState,
 } from "@/domain/ide";
-import type { AuthoringMode } from "@/domain/project";
 
 export type { IdeDiffViewState, IdeSidebarTab, IdeSseStatus };
 
-interface IdeState {
-  projectId: string | null;
-  mode: AuthoringMode;
-  loading: boolean;
-  error: string | null;
-
-  // Low-Code snapshot state
-  snapshots: IdeSnapshotSummary[];
-  selectedGenerationId: string | null;
-  generatingDraft: boolean;
-
-  // High-Code canonical source state
-  revision: number;
-  treeDigest: string;
-  history: IdeRevisionMeta[];
-  saving: boolean;
-
-  // Shared tree, tabs, search, diff
-  tree: IdeFileEntry[];
-  openTabs: IdeTabState[];
-  activeTabPath: string | null;
-  sidebarTab: IdeSidebarTab;
-  searchQuery: string;
-  searchResults: IdeSearchMatch[];
-  searching: boolean;
-  diffView: IdeDiffViewState | null;
-  sseStatus: IdeSseStatus;
-  bannerMessage: string | null;
-
-  enterProject: (projectId: string, mode: AuthoringMode) => Promise<void>;
-  disposeProject: () => void;
-  setSidebarTab: (tab: IdeSidebarTab) => void;
-  setSseStatus: (status: IdeSseStatus) => void;
-  clearBanner: () => void;
-
-  // Low-Code snapshot actions
-  selectSnapshot: (generationId: string) => Promise<void>;
-  generateDraftSnapshot: () => Promise<void>;
-
-  // File & tab actions
-  openFile: (filePath: string) => Promise<void>;
-  closeTab: (filePath: string) => void;
-  setActiveTab: (filePath: string) => void;
-  updateDraft: (filePath: string, content: string) => void;
-
-  // High-Code mutations
-  saveTab: (filePath: string, message?: string) => Promise<boolean>;
-  saveAllDirty: (message?: string) => Promise<boolean>;
-  createFile: (filePath: string, initialContent?: string) => Promise<{ ok: boolean; message?: string }>;
-  renameFile: (oldPath: string, newPath: string) => Promise<{ ok: boolean; message?: string }>;
-  deleteFile: (filePath: string) => Promise<{ ok: boolean; message?: string }>;
-  revertRevision: (targetRevision: number, message?: string) => Promise<{ ok: boolean; message?: string }>;
-
-  // Conflict & diff
-  resolveConflict: (filePath: string, strategy: "reload" | "keep-local") => void;
-  openConflictDiff: (filePath: string) => void;
-  openCustomDiff: (view: IdeDiffViewState) => void;
-  openRevisionDiff: (fromRevision: number, toRevision: number, filePath?: string) => Promise<void>;
-  closeDiffView: () => void;
-
-  // Search & SSE
-  runSearch: (query: string) => Promise<void>;
-  handleSourceUpdated: (revision: number, changedPaths?: string[]) => Promise<void>;
-  reconcileRemote: () => Promise<void>;
-}
-
 let activeController: AbortController | null = null;
+let historyController: AbortController | null = null;
+let snapshotController: AbortController | null = null;
+let diffController: AbortController | null = null;
+let searchController: AbortController | null = null;
 const fileControllers = new Map<string, AbortController>();
 let syncSeq = 0;
+let historySeq = 0;
+let snapshotSeq = 0;
+let diffSeq = 0;
+let searchSeq = 0;
 
 function cancelAllRequests() {
   activeController?.abort();
   activeController = null;
+  historyController?.abort();
+  historyController = null;
+  snapshotController?.abort();
+  snapshotController = null;
+  diffController?.abort();
+  diffController = null;
+  searchController?.abort();
+  searchController = null;
   for (const ctrl of fileControllers.values()) {
     ctrl.abort();
   }
@@ -114,11 +60,16 @@ function cancelAllRequests() {
 
 export const useIdeStore = create<IdeState>((set, get) => ({
   ...INITIAL_IDE_DATA,
+  historyLoading: false,
 
   disposeProject: () => {
     syncSeq++;
+    historySeq++;
+    snapshotSeq++;
+    diffSeq++;
+    searchSeq++;
     cancelAllRequests();
-    set({ ...INITIAL_IDE_DATA });
+    set({ ...INITIAL_IDE_DATA, historyLoading: false });
   },
 
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
@@ -139,10 +90,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     });
 
     if (mode === "highcode") {
-      const [treeRes, histRes] = await Promise.all([
-        getSourceTreeApi(projectId, signal),
-        getSourceHistoryApi(projectId, signal),
-      ]);
+      const treeRes = await getSourceTreeApi(projectId, signal);
       if (signal.aborted || get().projectId !== projectId) return;
       if (!treeRes.ok) {
         set({ loading: false, error: treeRes.message });
@@ -153,7 +101,6 @@ export const useIdeStore = create<IdeState>((set, get) => ({
         revision: treeRes.data.revision,
         treeDigest: treeRes.data.treeDigest,
         tree: treeRes.data.files ?? [],
-        history: histRes.ok ? histRes.data : [],
       });
       const firstFile = treeRes.data.files?.find((f) => !f.binary)?.path ?? treeRes.data.files?.[0]?.path;
       if (firstFile) {
@@ -181,12 +128,27 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     }
   },
 
+  loadHistory: async (projectId) => {
+    if (!projectId || get().mode !== "highcode") return;
+    historyController?.abort();
+    const ctrl = new AbortController();
+    historyController = ctrl;
+    const seq = ++historySeq;
+    set({ historyLoading: true });
+    const res = await getSourceHistoryApi(projectId, ctrl.signal);
+    if (ctrl.signal.aborted || seq !== historySeq || get().projectId !== projectId) return;
+    set({ historyLoading: false, ...(res.ok ? { history: res.data } : {}) });
+  },
+
   selectSnapshot: async (generationId) => {
     const { projectId, mode } = get();
     if (!projectId || mode !== "lowcode") return;
+    snapshotController?.abort();
     const ctrl = new AbortController();
+    snapshotController = ctrl;
+    const seq = ++snapshotSeq;
     const res = await getSnapshotTreeApi(projectId, generationId, ctrl.signal);
-    if (get().projectId !== projectId) return;
+    if (ctrl.signal.aborted || seq !== snapshotSeq || get().projectId !== projectId) return;
     if (!res.ok) {
       set({ error: res.message });
       return;
@@ -615,7 +577,12 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   openRevisionDiff: async (fromRevision, toRevision, filePath) => {
     const { projectId, mode } = get();
     if (!projectId || mode !== "highcode") return;
-    const res = await getSourceDiffApi(projectId, fromRevision, toRevision, filePath);
+    diffController?.abort();
+    const ctrl = new AbortController();
+    diffController = ctrl;
+    const seq = ++diffSeq;
+    const res = await getSourceDiffApi(projectId, fromRevision, toRevision, filePath, ctrl.signal);
+    if (ctrl.signal.aborted || seq !== diffSeq || get().projectId !== projectId) return;
     if (!res.ok) {
       set({ bannerMessage: res.message });
       return;
@@ -626,9 +593,10 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       return;
     }
     const [beforeRes, afterRes] = await Promise.all([
-      fromRevision > 0 ? getSourceFileApi(projectId, targetFile, fromRevision) : Promise.resolve(null),
-      getSourceFileApi(projectId, targetFile, toRevision),
+      fromRevision > 0 ? getSourceFileApi(projectId, targetFile, fromRevision, ctrl.signal) : Promise.resolve(null),
+      getSourceFileApi(projectId, targetFile, toRevision, ctrl.signal),
     ]);
+    if (ctrl.signal.aborted || seq !== diffSeq || get().projectId !== projectId) return;
     set({
       diffView: {
         title: `Diff ${targetFile}: r${fromRevision} -> r${toRevision}`,
@@ -650,19 +618,24 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     const { projectId, mode, selectedGenerationId } = get();
     set({ searchQuery: query });
     const trimmed = query.trim();
+    searchController?.abort();
     if (!projectId || !trimmed) {
+      searchSeq++;
       set({ searchResults: [], searching: false });
       return;
     }
+    const ctrl = new AbortController();
+    searchController = ctrl;
+    const seq = ++searchSeq;
     set({ searching: true });
     const res =
       mode === "highcode"
-        ? await searchSourceFilesApi(projectId, trimmed)
+        ? await searchSourceFilesApi(projectId, trimmed, ctrl.signal)
         : selectedGenerationId
-          ? await searchSnapshotApi(projectId, selectedGenerationId, trimmed)
+          ? await searchSnapshotApi(projectId, selectedGenerationId, trimmed, ctrl.signal)
           : { ok: true as const, data: [] };
 
-    if (get().projectId !== projectId) return;
+    if (ctrl.signal.aborted || seq !== searchSeq || get().projectId !== projectId) return;
     set({
       searching: false,
       searchResults: res.ok ? res.data : [],

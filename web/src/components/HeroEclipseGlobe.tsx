@@ -17,17 +17,10 @@ function layerTransitionStyle(
       transform: "scale(1)",
     };
   }
-  if (currentDepth > targetDepth) {
-    return {
-      transformOrigin: "68% 58%",
-      opacity: 0,
-      transform: "scale(1.42)",
-    };
-  }
   return {
     transformOrigin: "68% 58%",
     opacity: 0,
-    transform: "scale(0.8)",
+    transform: "scale(1.42)",
   };
 }
 
@@ -41,19 +34,23 @@ export function HeroEclipseGlobe({ depth, onAdvance }: HeroEclipseGlobeProps) {
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 overflow-hidden"
       >
-        {HERO_ZOOM_LEVELS.map((level, idx) => (
-          <div
-            key={level.id}
-            className="hero-zoom-layer absolute inset-0"
-            style={layerTransitionStyle(idx, depth)}
-          >
-            <img
-              src={level.src}
-              alt={level.alt}
-              className="h-full w-full object-cover object-center"
-            />
-          </div>
-        ))}
+        {HERO_ZOOM_LEVELS.map((level, idx) =>
+          idx <= depth ? (
+            <div
+              key={level.id}
+              className="hero-zoom-layer absolute inset-0"
+              style={layerTransitionStyle(idx, depth)}
+            >
+              <img
+                src={level.src}
+                alt={level.alt}
+                fetchPriority={idx === 0 ? "high" : "auto"}
+                decoding="async"
+                className="h-full w-full object-cover object-center"
+              />
+            </div>
+          ) : null,
+        )}
 
         {/* Left scrim ensures crisp white typography readability across all zoom depths */}
         <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 to-transparent lg:w-[58%]" />

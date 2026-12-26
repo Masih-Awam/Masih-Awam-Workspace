@@ -42,8 +42,8 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   return body as T;
 }
 
-export async function getGitHubStatusApi(): Promise<GitHubConnectionStatus> {
-  const res = await fetch("/api/v1/github/status", { credentials: "same-origin" });
+export async function getGitHubStatusApi(signal?: AbortSignal): Promise<GitHubConnectionStatus> {
+  const res = await fetch("/api/v1/github/status", { credentials: "same-origin", signal });
   return parseJsonOrThrow<GitHubConnectionStatus>(res);
 }
 
@@ -77,8 +77,8 @@ export async function disconnectGitHubApi(): Promise<void> {
   await parseJsonOrThrow<{ disconnected: boolean }>(res);
 }
 
-export async function listGitHubInstallationsApi(): Promise<GitHubInstallation[]> {
-  const res = await fetch("/api/v1/github/installations", { credentials: "same-origin" });
+export async function listGitHubInstallationsApi(signal?: AbortSignal): Promise<GitHubInstallation[]> {
+  const res = await fetch("/api/v1/github/installations", { credentials: "same-origin", signal });
   const data = await parseJsonOrThrow<{ installations: GitHubInstallation[] }>(res);
   return data.installations ?? [];
 }
@@ -86,11 +86,13 @@ export async function listGitHubInstallationsApi(): Promise<GitHubInstallation[]
 export async function listGitHubRepositoriesApi(
   installationId: number,
   query = "",
+  signal?: AbortSignal,
 ): Promise<GitHubRepository[]> {
   const params = new URLSearchParams({ installationId: String(installationId) });
   if (query.trim()) params.set("q", query.trim());
   const res = await fetch(`/api/v1/github/repositories?${params.toString()}`, {
     credentials: "same-origin",
+    signal,
   });
   const data = await parseJsonOrThrow<{ repositories: GitHubRepository[] }>(res);
   return data.repositories ?? [];
@@ -99,10 +101,12 @@ export async function listGitHubRepositoriesApi(
 export async function listGitHubRepoBranchesApi(
   owner: string,
   repo: string,
+  signal?: AbortSignal,
 ): Promise<GitHubBranch[]> {
   const params = new URLSearchParams({ owner, repo });
   const res = await fetch(`/api/v1/github/repositories/branches?${params.toString()}`, {
     credentials: "same-origin",
+    signal,
   });
   const data = await parseJsonOrThrow<{ branches: GitHubBranch[] }>(res);
   return data.branches ?? [];
@@ -112,11 +116,13 @@ export async function detectGitHubRepoModeApi(
   owner: string,
   repo: string,
   branch: string,
+  signal?: AbortSignal,
 ): Promise<"lowcode" | "highcode"> {
   const params = new URLSearchParams({ owner, repo });
   if (branch.trim()) params.set("branch", branch.trim());
   const res = await fetch(`/api/v1/github/repositories/detect-mode?${params.toString()}`, {
     credentials: "same-origin",
+    signal,
   });
   const data = await parseJsonOrThrow<{ authoringMode: "lowcode" | "highcode" }>(res);
   return data.authoringMode === "lowcode" ? "lowcode" : "highcode";
@@ -162,9 +168,13 @@ export async function importGitHubRepositoryApi(input: {
   return parseJsonOrThrow(res);
 }
 
-export async function getProjectGitHubStatusApi(projectId: string): Promise<GitHubProjectStatus> {
+export async function getProjectGitHubStatusApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<GitHubProjectStatus> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github`, {
     credentials: "same-origin",
+    signal,
   });
   return parseJsonOrThrow<GitHubProjectStatus>(res);
 }
@@ -192,9 +202,13 @@ export async function unlinkProjectGitHubApi(projectId: string): Promise<void> {
   await parseJsonOrThrow(res);
 }
 
-export async function listProjectGitHubBranchesApi(projectId: string): Promise<GitHubBranch[]> {
+export async function listProjectGitHubBranchesApi(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<GitHubBranch[]> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/branches`, {
     credentials: "same-origin",
+    signal,
   });
   const data = await parseJsonOrThrow<{ branches: GitHubBranch[] }>(res);
   return data.branches ?? [];
@@ -245,7 +259,7 @@ export interface GitHubFileDiff {
 export async function getProjectGitHubFileDiffApi(
   projectId: string,
   path: string,
-  opts?: { expectedRemoteHead?: string; expectedLocalRevision?: number },
+  opts?: { expectedRemoteHead?: string; expectedLocalRevision?: number; signal?: AbortSignal },
 ): Promise<GitHubFileDiff> {
   const params = new URLSearchParams({ path });
   if (opts?.expectedRemoteHead) params.set("expectedRemoteHead", opts.expectedRemoteHead);
@@ -254,7 +268,7 @@ export async function getProjectGitHubFileDiffApi(
   }
   const res = await fetch(
     `/api/v1/projects/${encodeURIComponent(projectId)}/github/file-diff?${params.toString()}`,
-    { credentials: "same-origin" },
+    { credentials: "same-origin", signal: opts?.signal },
   );
   return parseJsonOrThrow<GitHubFileDiff>(res);
 }

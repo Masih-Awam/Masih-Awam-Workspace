@@ -19,10 +19,10 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
 
     const { default: DevApp } = await import("@/App");
     render(<DevApp />);
-    expect(screen.getByTestId("agentation-toolbar")).toBeInTheDocument();
+    expect(await screen.findByTestId("agentation-toolbar")).toBeInTheDocument();
   });
 
-  it("renders Better Stack-inspired sections, diagrams, generated images, and DeepDiveSection tabs", () => {
+  it("renders Better Stack-inspired sections, diagrams, generated images, and DeepDiveSection tabs", async () => {
     render(<App />);
 
     expect(
@@ -32,35 +32,40 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "One connected workspace." }),
+      await screen.findByRole("heading", { level: 2, name: "One connected workspace." }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Watch one app take shape." }),
+      await screen.findByRole("heading", { level: 2, name: "Watch one app take shape." }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Questions & specs." }),
+      await screen.findByRole("heading", { level: 2, name: "Questions & specs." }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Build in one workspace." }),
+      await screen.findByRole("heading", { level: 2, name: "Build in one workspace." }),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/curl -fsSL https:\/\/workspace\.masihawam\.com\/install \| bash/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/All rights reserved\./)).toBeInTheDocument();
+    expect(await screen.findByText(/All rights reserved\./)).toBeInTheDocument();
 
-    // Verify Hero interactive Earth zoom trigger and generated Earth images
-    expect(
-      screen.getByRole("button", { name: "Zoom into archipelago island" }),
-    ).toBeInTheDocument();
+    // Verify Hero interactive Earth zoom trigger mounts only LCP layer 0 initially, then mounts deeper layers on click
+    const trigger = screen.getByRole("button", { name: "Zoom into archipelago island" });
+    expect(trigger).toBeInTheDocument();
     expect(
       screen.getByAltText(/Planet Earth curved horizon from orbit at night/),
     ).toBeInTheDocument();
     expect(
+      screen.queryByAltText(/High-altitude nocturnal satellite view/),
+    ).toBeNull();
+    fireEvent.click(trigger);
+    expect(
       screen.getByAltText(/High-altitude nocturnal satellite view/),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Zoom/i }));
     expect(
       screen.getByAltText(/Night aerial view of a coastal city/),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Zoom/i }));
     expect(
       screen.getByAltText(/Close-up nocturnal top-down view/),
     ).toBeInTheDocument();

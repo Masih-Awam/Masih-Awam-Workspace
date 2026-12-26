@@ -207,6 +207,7 @@ function edit(
 }
 
 let loading: Promise<void> | null = null;
+let loadGen = 0;
 
 // Nothing here is persisted in browser storage: the backend is the source of truth for projects.
 export const useProjectsStore = create<ProjectsState>()(
@@ -223,9 +224,11 @@ export const useProjectsStore = create<ProjectsState>()(
       remoteDeleted: {},
       load: (force = false) => {
         if (!force && get().status === "ready") return Promise.resolve();
+        const gen = ++loadGen;
         loading ??= (async () => {
           set({ status: "loading", error: null });
           const result = await fetchProjects();
+          if (gen !== loadGen) return;
           if (result.ok) {
             const projects = upgradeProjects(result.projects, false);
             set({
@@ -248,6 +251,8 @@ export const useProjectsStore = create<ProjectsState>()(
         return loading;
       },
       reset: () => {
+        loadGen++;
+        loading = null;
         set({
           projects: [],
           pending: {},

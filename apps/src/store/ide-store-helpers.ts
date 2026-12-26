@@ -26,6 +26,74 @@ export interface IdeDiffViewState {
   serverDiff?: IdeDiffResponse;
 }
 
+export interface IdeState {
+  projectId: string | null;
+  mode: AuthoringMode;
+  loading: boolean;
+  error: string | null;
+
+  // Low-Code snapshot state
+  snapshots: IdeSnapshotSummary[];
+  selectedGenerationId: string | null;
+  generatingDraft: boolean;
+
+  // High-Code canonical source state
+  revision: number;
+  treeDigest: string;
+  history: IdeRevisionMeta[];
+  historyLoading: boolean;
+  saving: boolean;
+
+  // Shared tree, tabs, search, diff
+  tree: IdeFileEntry[];
+  openTabs: IdeTabState[];
+  activeTabPath: string | null;
+  sidebarTab: IdeSidebarTab;
+  searchQuery: string;
+  searchResults: IdeSearchMatch[];
+  searching: boolean;
+  diffView: IdeDiffViewState | null;
+  sseStatus: IdeSseStatus;
+  bannerMessage: string | null;
+
+  enterProject: (projectId: string, mode: AuthoringMode) => Promise<void>;
+  loadHistory: (projectId: string) => Promise<void>;
+  disposeProject: () => void;
+  setSidebarTab: (tab: IdeSidebarTab) => void;
+  setSseStatus: (status: IdeSseStatus) => void;
+  clearBanner: () => void;
+
+  // Low-Code snapshot actions
+  selectSnapshot: (generationId: string) => Promise<void>;
+  generateDraftSnapshot: () => Promise<void>;
+
+  // File & tab actions
+  openFile: (filePath: string) => Promise<void>;
+  closeTab: (filePath: string) => void;
+  setActiveTab: (filePath: string) => void;
+  updateDraft: (filePath: string, content: string) => void;
+
+  // High-Code mutations
+  saveTab: (filePath: string, message?: string) => Promise<boolean>;
+  saveAllDirty: (message?: string) => Promise<boolean>;
+  createFile: (filePath: string, initialContent?: string) => Promise<{ ok: boolean; message?: string }>;
+  renameFile: (oldPath: string, newPath: string) => Promise<{ ok: boolean; message?: string }>;
+  deleteFile: (filePath: string) => Promise<{ ok: boolean; message?: string }>;
+  revertRevision: (targetRevision: number, message?: string) => Promise<{ ok: boolean; message?: string }>;
+
+  // Conflict & diff
+  resolveConflict: (filePath: string, strategy: "reload" | "keep-local") => void;
+  openConflictDiff: (filePath: string) => void;
+  openCustomDiff: (view: IdeDiffViewState) => void;
+  openRevisionDiff: (fromRevision: number, toRevision: number, filePath?: string) => Promise<void>;
+  closeDiffView: () => void;
+
+  // Search & SSE
+  runSearch: (query: string) => Promise<void>;
+  handleSourceUpdated: (revision: number, changedPaths?: string[]) => Promise<void>;
+  reconcileRemote: () => Promise<void>;
+}
+
 export const INITIAL_IDE_DATA = {
   projectId: null as string | null,
   mode: "lowcode" as AuthoringMode,

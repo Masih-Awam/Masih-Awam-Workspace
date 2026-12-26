@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project, ProjectKind } from "@/domain/project";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { NoticeDialog } from "@/components/notice-dialog";
@@ -60,25 +61,20 @@ export function ProjectsPage() {
   const [runtimes, setRuntimes] = useState<Record<string, RuntimeStatus>>({});
   const [stoppingIds, setStoppingIds] = useState<Record<string, boolean>>({});
 
-  const refreshRuntimes = useCallback(async () => {
-    const list = await listRuntimeStatusesApi();
+  const refreshRuntimes = useCallback(async (signal?: AbortSignal) => {
+    const list = await listRuntimeStatusesApi(signal);
+    if (signal?.aborted) return;
     setRuntimes(Object.fromEntries(list.map((rt) => [rt.projectId, rt])));
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const sync = () => {
-      void listRuntimeStatusesApi().then((list) => {
-        if (active) setRuntimes(Object.fromEntries(list.map((rt) => [rt.projectId, rt])));
-      });
-    };
-    sync();
-    const timer = window.setInterval(sync, 10_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, []);
+    if (projects.length === 0) return;
+    const ac = new AbortController();
+    void refreshRuntimes(ac.signal);
+    return () => ac.abort();
+  }, [projects.length, refreshRuntimes]);
+
+  useVisibilityPoll(refreshRuntimes, 10_000, projects.length > 0);
 
   const handleStop = async (projectId: string) => {
     if (stoppingIds[projectId]) return;

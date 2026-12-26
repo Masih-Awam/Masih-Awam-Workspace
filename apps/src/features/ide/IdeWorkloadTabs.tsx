@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, Film, Play, ShieldAlert, Square } from "lucide-react";
 import {
   cancelIdeMediaApi,
@@ -10,6 +10,7 @@ import {
   requestIdePreviewApi,
   verifyIdeOpenApiApi,
 } from "@/adapters/ide-workloads-api";
+import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,17 +23,27 @@ import type {
 
 export function IdeApiTab({ projectId }: { projectId: string }) {
   const [info, setInfo] = useState<IdeOpenAPIInspection | null>(null);
+  const [loading, setLoading] = useState(true);
   const [path, setPath] = useState("/health");
   const [respText, setRespText] = useState("");
   const [contractResults, setContractResults] = useState<Array<{ path: string; method: string; statusCode: number; passed: boolean; detail?: string }>>([]);
   const [errMsg, setErrMsg] = useState("");
 
-  useEffect(() => {
-    void getIdeOpenApiApi(projectId).then((res) => {
-      if (res.ok) setInfo(res.data);
-      else setErrMsg(res.message);
-    });
+  const loadApi = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setErrMsg("");
+    const res = await getIdeOpenApiApi(projectId, signal);
+    if (signal?.aborted) return;
+    setLoading(false);
+    if (res.ok) setInfo(res.data);
+    else setErrMsg(res.message);
   }, [projectId]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void loadApi(ac.signal);
+    return () => ac.abort();
+  }, [loadApi]);
 
   const sendPreviewReq = async () => {
     setErrMsg("");
@@ -43,6 +54,10 @@ export function IdeApiTab({ projectId }: { projectId: string }) {
     }
     setRespText(`HTTP ${res.data.statusCode} (${res.data.contentType})\n${res.data.body}`);
   };
+
+  if (loading && !info) {
+    return <PanelListSkeleton rows={5} label="Loading OpenAPI specification..." />;
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 text-xs">
@@ -112,7 +127,14 @@ export function IdeApiTab({ projectId }: { projectId: string }) {
             Send GET
           </Button>
         </div>
-        {errMsg && <p className="text-destructive">{errMsg}</p>}
+        {errMsg && (
+          <div role="alert" className="flex items-center justify-between gap-2 text-destructive">
+            <span>{errMsg}</span>
+            <Button type="button" size="xs" variant="ghost" onClick={() => void loadApi()}>
+              Retry
+            </Button>
+          </div>
+        )}
         {respText && (
           <pre className="max-h-44 overflow-auto rounded border border-border bg-muted/40 p-2 font-mono text-[11px]">
             {respText}
@@ -125,21 +147,45 @@ export function IdeApiTab({ projectId }: { projectId: string }) {
 
 export function IdeSqlTab({ projectId }: { projectId: string }) {
   const [data, setData] = useState<IdeSQLInspection | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errMsg, setErrMsg] = useState("");
   const [migrateMsg, setMigrateMsg] = useState("");
 
-  useEffect(() => {
-    void inspectIdeSqlApi(projectId).then((res) => {
-      if (res.ok) setData(res.data);
-    });
+  const loadSql = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setErrMsg("");
+    const res = await inspectIdeSqlApi(projectId, signal);
+    if (signal?.aborted) return;
+    setLoading(false);
+    if (res.ok) setData(res.data);
+    else setErrMsg(res.message);
   }, [projectId]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void loadSql(ac.signal);
+    return () => ac.abort();
+  }, [loadSql]);
 
   const handleMigrateClick = async () => {
     const res = await migrateIdeSqlApi(projectId);
     if (!res.ok) setMigrateMsg(res.message);
   };
 
+  if (loading && !data) {
+    return <PanelListSkeleton rows={4} label="Inspecting SQL schema and migrations..." />;
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 text-xs">
+      {errMsg && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-destructive">
+          <span>{errMsg}</span>
+          <Button type="button" size="xs" variant="ghost" onClick={() => void loadSql()}>
+            Retry
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5">
         <div className="flex items-center gap-2">
           <ShieldAlert className="size-4 text-amber-600" />
@@ -194,21 +240,33 @@ export function IdeSqlTab({ projectId }: { projectId: string }) {
 export function IdeMediaTab({ projectId }: { projectId: string }) {
   const [spec, setSpec] = useState<IdeMediaSpec | null>(null);
   const [renders, setRenders] = useState<IdeMediaRenderRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
-  useEffect(() => {
-    let cancelled = false;
-    void getIdeMediaApi(projectId).then((res) => {
-      if (!cancelled && res.ok) {
-        setSpec(res.data.spec);
-        setRenders(res.data.renders);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+  const loadMedia = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setErrMsg("");
+    const res = await getIdeMediaApi(projectId, signal);
+    if (signal?.aborted) return;
+    setLoading(false);
+    if (res.ok) {
+      setSpec(res.data.spec);
+      setRenders(res.data.renders);
+    } else {
+      setErrMsg(res.message);
+    }
   }, [projectId]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void loadMedia(ac.signal);
+    return () => ac.abort();
+  }, [loadMedia]);
+
+  if (loading && !spec && renders.length === 0) {
+    return <PanelListSkeleton rows={4} label="Loading media renders..." />;
+  }
 
   const handleRender = async () => {
     setBusy(true);
