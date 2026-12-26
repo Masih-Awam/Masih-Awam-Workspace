@@ -13,6 +13,30 @@ func TestRustAnalyzerPinnedChecksumFailClosed(t *testing.T) {
 	if !errors.Is(err, ErrToolchainChecksum) {
 		t.Fatalf("expected ErrToolchainChecksum when pinned digest missing, got: %v", err)
 	}
+	items, lErr := ts.List()
+	if lErr != nil {
+		t.Fatal(lErr)
+	}
+	for _, it := range items {
+		if it.Stack == "rust-lsp" {
+			if it.Supported {
+				t.Fatalf("expected rust-lsp Supported=false when checksum is unprovisioned")
+			}
+		}
+		if it.Stack == "go-lsp" && it.Installed == "" && it.Supported {
+			t.Fatalf("expected go-lsp Supported=false when isolated checksum-verified provisioning is unconfigured")
+		}
+	}
+}
+
+func TestGoplsAndTypeScriptLSPFailClosedWithoutHostFallback(t *testing.T) {
+	ts := mustTestToolchains(t, t.TempDir())
+	if err := ts.installGoplsLSP(context.Background()); !errors.Is(err, ErrToolchainChecksum) {
+		t.Fatalf("expected ErrToolchainChecksum for go-lsp, got: %v", err)
+	}
+	if err := ts.installTypeScriptLSP(context.Background()); !errors.Is(err, ErrToolchainDownload) {
+		t.Fatalf("expected ErrToolchainDownload when managed Node.js runtime missing, got: %v", err)
+	}
 }
 
 func TestSanitizedLSPEnvExcludesHostSecrets(t *testing.T) {

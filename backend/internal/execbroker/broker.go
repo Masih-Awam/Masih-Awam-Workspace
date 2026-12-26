@@ -27,7 +27,7 @@ const (
 	maxJobsPerProject             = 50
 	maxOutputBytes                = 256 * 1024
 	defaultMaxProjectCacheBytes   = 256 * 1024 * 1024
-	defaultActiveQuotaBytes       = 128 * 1024 * 1024
+	defaultActiveQuotaBytes       = 256 * 1024 * 1024
 	defaultJobTimeout             = 60 * time.Second
 	maxJobTimeout                 = 120 * time.Second
 )
@@ -228,8 +228,13 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
 			return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
 		}
+		var err error
+		toolProbe, err = VerifyTrustedAdmission(caps, "make", false)
+		if err != nil {
+			return JobRecord{}, err
+		}
 		var mErr error
-		makeBin, makeROPaths, makePathEnv, mErr = resolveMakeEnvironment()
+		makeBin, makeROPaths, makePathEnv, mErr = resolveMakeEnvironment(caps, toolProbe)
 		if mErr != nil {
 			return JobRecord{}, mErr
 		}
@@ -337,6 +342,10 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		if !hasMakefileTarget(targets, makeTarget) {
 			failCleanup()
 			return JobRecord{}, ErrUnknownTask
+		}
+		if pErr := enforceMakefileWorkdirPolicy(workDir); pErr != nil {
+			failCleanup()
+			return JobRecord{}, pErr
 		}
 		if _, pErr := os.Stat(filepath.Join(workDir, "package.json")); pErr == nil {
 			linkManagedNodeModules(workDir)

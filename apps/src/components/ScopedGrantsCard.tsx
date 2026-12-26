@@ -7,16 +7,32 @@ import type { IdeExecutionGrant, IdeGrantAuditEvent, IdeMCPCredential } from "@/
 import { authoringModeOf } from "@/domain/project";
 import { useProjectsStore } from "@/store/projects-store";
 
+const BASE_DEV_TASKS = [
+  "go_test",
+  "go_build",
+  "go_vet",
+  "go_run_cli",
+  "cargo_check",
+  "cargo_test",
+  "cargo_build",
+  "node_test",
+  "node_run_cli",
+  "lsp",
+] as const;
+
 export function ScopedGrantsCard() {
   const projects = useProjectsStore((s) => s.projects);
   const highCodeProjects = projects.filter((p) => authoringModeOf(p) === "highcode");
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const projectId = selectedProjectId || highCodeProjects[0]?.id || "";
 
+  const [loadedProjectId, setLoadedProjectId] = useState("");
   const [grants, setGrants] = useState<Array<IdeExecutionGrant & { statusLabel: string }>>([]);
   const [audit, setAudit] = useState<IdeGrantAuditEvent[]>([]);
   const [credentials, setCredentials] = useState<IdeMCPCredential[]>([]);
   const [selectedCredId, setSelectedCredId] = useState("");
+  const [allowPreview, setAllowPreview] = useState(true);
+  const [allowVerify, setAllowVerify] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -33,7 +49,12 @@ export function ScopedGrantsCard() {
     let cancelled = false;
     void listIdeGrantsApi(projectId).then((res) => {
       if (cancelled) return;
+      setLoadedProjectId(projectId);
       if (!res.ok) {
+        setGrants([]);
+        setAudit([]);
+        setCredentials([]);
+        setSelectedCredId("");
         setErrorMsg(res.message);
         return;
       }
@@ -41,7 +62,11 @@ export function ScopedGrantsCard() {
       setGrants(toGrantRows(res.data.grants));
       setAudit(res.data.audit);
       setCredentials(res.data.credentials);
-      setSelectedCredId((prev) => prev || res.data.credentials[0]?.credentialId || "");
+      setSelectedCredId((prev) =>
+        res.data.credentials.some((c) => c.credentialId === prev)
+          ? prev
+          : (res.data.credentials[0]?.credentialId || ""),
+      );
     });
     return () => {
       cancelled = true;
@@ -50,7 +75,15 @@ export function ScopedGrantsCard() {
 
   if (highCodeProjects.length === 0) return null;
 
-  const activeCredId = selectedCredId || credentials[0]?.credentialId || "";
+  const isCurrentProject = loadedProjectId === projectId;
+  const visibleGrants = isCurrentProject ? grants : [];
+  const visibleAudit = isCurrentProject ? audit : [];
+  const visibleCredentials = isCurrentProject ? credentials : [];
+  const visibleErrorMsg = isCurrentProject ? errorMsg : null;
+
+  const activeCredId = visibleCredentials.some((c) => c.credentialId === selectedCredId)
+    ? selectedCredId
+    : (visibleCredentials[0]?.credentialId || "");
 
   const reload = async () => {
     if (!projectId) return;
@@ -59,18 +92,26 @@ export function ScopedGrantsCard() {
       setGrants(toGrantRows(res.data.grants));
       setAudit(res.data.audit);
       setCredentials(res.data.credentials);
+      setSelectedCredId((prev) =>
+        res.data.credentials.some((c) => c.credentialId === prev)
+          ? prev
+          : (res.data.credentials[0]?.credentialId || ""),
+      );
     }
   };
 
   const handleIssue = async () => {
     if (!projectId || !activeCredId) return;
+    const tasks: string[] = [...BASE_DEV_TASKS];
+    if (allowPreview) tasks.push("preview");
+    if (allowVerify) tasks.push("verify");
     setBusy(true);
     setErrorMsg(null);
     const res = await issueIdeGrantApi(projectId, {
       kind: "dev_session",
       credentialId: activeCredId,
       capability: "sandbox.dev",
-      tasks: ["go_test", "go_build", "go_vet", "go_run_cli", "cargo_check", "cargo_test", "cargo_build", "node_test", "node_run_cli", "lsp"],
+      tasks,
       ttlSeconds: 900,
     });
     setBusy(false);
@@ -104,7 +145,11 @@ export function ScopedGrantsCard() {
           <select
             aria-label="Target High-Code project"
             value={projectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
+            onChange={(e) => {
+              setSelectedProjectId(e.target.value);
+              setSelectedCredId("");
+              setErrorMsg(null);
+            }}
             className="h-7 rounded border border-border bg-background px-2 text-xs"
           >
             {highCodeProjects.map((p) => (
@@ -119,10 +164,10 @@ export function ScopedGrantsCard() {
             onChange={(e) => setSelectedCredId(e.target.value)}
             className="h-7 max-w-44 rounded border border-border bg-background px-2 font-mono text-[11px]"
           >
-            {credentials.length === 0 ? (
+            {visibleCredentials.length === 0 ? (
               <option value="">No active MCP token</option>
             ) : (
-              credentials.map((c) => (
+              visibleCredentials.map((c) => (
                 <option key={c.credentialId} value={c.credentialId}>
                   {c.label}
                 </option>
@@ -135,24 +180,39 @@ export function ScopedGrantsCard() {
         </div>
       </div>
 
-      {errorMsg && (
+      <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+        <span className="font-medium text-foreground">Session tasks:</span>
+        <span>dev + lsp</span>
+        <label className="inline-flex cursor-pointer items-center gap-1">
+          <input type="checkbox" checked={allowPreview} onChange={(e) => setAllowPreview(e.target.checked)} />
+          <span>preview</span>
+        </label>
+        <label className="inline-flex cursor-pointer items-center gap-1">
+          <input type="checkbox" checked={allowVerify} onChange={(e) => setAllowVerify(e.target.checked)} />
+          <span>verify</span>
+        </label>
+      </div>
+
+      {visibleErrorMsg && (
         <div role="alert" className="flex items-center gap-1.5 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
           <ShieldAlert className="size-3.5 shrink-0" />
-          <span>{errorMsg}</span>
+          <span>{visibleErrorMsg}</span>
         </div>
       )}
 
-      {grants.length > 0 && (
-        <div className="space-y-1">
-          {grants.slice(0, 5).map((g) => {
+      {visibleGrants.length > 0 && (
+        <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
+          {visibleGrants.map((g) => {
             const st = g.statusLabel;
             return (
               <div key={g.id} className="flex items-center justify-between gap-2 rounded border border-border/70 bg-background/50 px-2.5 py-1.5">
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <Badge variant={st === "active" ? "secondary" : "outline"} className="text-[10px]">
                     {st}
                   </Badge>
                   <span className="truncate font-mono text-[11px]">{g.credentialId}</span>
+                  <span className="text-[10px] text-muted-foreground">exp {new Date(g.expiresAt).toLocaleTimeString()}</span>
+                  <span className="truncate text-[10px] text-muted-foreground">{g.tasks.join(", ")}</span>
                 </div>
                 {st === "active" && (
                   <Button type="button" size="xs" variant="destructive" disabled={busy} onClick={() => void handleRevoke(g.id)}>
@@ -165,9 +225,9 @@ export function ScopedGrantsCard() {
         </div>
       )}
 
-      {audit.length > 0 && (
+      {visibleAudit.length > 0 && (
         <div className="max-h-24 overflow-y-auto rounded border border-border/60 bg-background/40 p-2 font-mono text-[10px] text-muted-foreground">
-          {audit.slice(0, 5).map((ev) => (
+          {visibleAudit.slice(0, 5).map((ev) => (
             <div key={`${ev.timestamp}:${ev.grantId}:${ev.action}`} className="truncate">
               {ev.action} · {ev.capability} · {ev.grantId}
             </div>

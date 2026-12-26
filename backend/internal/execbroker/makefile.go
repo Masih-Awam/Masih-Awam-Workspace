@@ -2,9 +2,9 @@ package execbroker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -142,9 +142,49 @@ func managedNodeModulesDir() string {
 	return ""
 }
 
+func managedNodeRevisionPresent(nm string) bool {
+	if nm == "" {
+		return false
+	}
+	revFile := filepath.Join(filepath.Dir(nm), ".revision.json")
+	info, err := os.Stat(revFile)
+	return err == nil && !info.IsDir()
+}
+
+func hasVerifiedNodeCompatibility(workDir string) bool {
+	pkgRaw, err := os.ReadFile(filepath.Join(workDir, "package.json"))
+	if err != nil {
+		return false
+	}
+	var pkg struct {
+		Dependencies         map[string]string `json:"dependencies"`
+		DevDependencies      map[string]string `json:"devDependencies"`
+		OptionalDependencies map[string]string `json:"optionalDependencies"`
+	}
+	if json.Unmarshal(pkgRaw, &pkg) != nil {
+		return false
+	}
+	extDeps := len(pkg.Dependencies) + len(pkg.DevDependencies) + len(pkg.OptionalDependencies)
+	if extDeps == 0 {
+		return true
+	}
+	hasLock := false
+	for _, lf := range []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock"} {
+		if _, sErr := os.Stat(filepath.Join(workDir, lf)); sErr == nil {
+			hasLock = true
+			break
+		}
+	}
+	if !hasLock {
+		return false
+	}
+	nm := managedNodeModulesDir()
+	return managedNodeRevisionPresent(nm)
+}
+
 func linkManagedNodeModules(workDir string) string {
 	nm := managedNodeModulesDir()
-	if nm == "" {
+	if nm == "" || !hasVerifiedNodeCompatibility(workDir) {
 		return ""
 	}
 	target := filepath.Join(workDir, "node_modules")
@@ -155,12 +195,28 @@ func linkManagedNodeModules(workDir string) string {
 	return nm
 }
 
-func resolveMakeEnvironment() (makeBin string, readOnlyPaths []string, pathEnv string, err error) {
-	makeBin, err = exec.LookPath("make")
-	if err != nil {
-		return "", nil, "", fmt.Errorf("%w: make binary not found on host", ErrToolchainUnavailable)
+func enforceMakefileWorkdirPolicy(workDir string) error {
+	if err := enforceRustPolicy(workDir); err != nil {
+		return err
 	}
-	if _, vErr := validateApprovedRoot(makeBin); vErr != nil {
+	if _, err := os.Stat(filepath.Join(workDir, "tsconfig.json")); err == nil {
+		if err := enforceLSPWorkspacePolicy("typescript", workDir); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(workDir, "package.json")); err == nil {
+		if err := enforceNodePolicy(TaskProfile{ID: "npm_ci", Language: "node"}, workDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resolveMakeEnvironment(caps CapabilityReport, makeProbe ToolProbe) (makeBin string, readOnlyPaths []string, pathEnv string, err error) {
+	if makeProbe.BinaryPath == "" {
+		return "", nil, "", fmt.Errorf("%w: make binary not admitted", ErrToolchainUntrusted)
+	}
+	if _, vErr := validateApprovedRoot(makeProbe.BinaryPath); vErr != nil {
 		return "", nil, "", fmt.Errorf("%w: make binary outside approved root", ErrPolicyDenied)
 	}
 	pathDirs := []string{}
@@ -182,40 +238,33 @@ func resolveMakeEnvironment() (makeBin string, readOnlyPaths []string, pathEnv s
 		}
 	}
 
-	tools := []string{"make", "sh", "go", "node", "npm", "rustc", "cargo"}
-	for _, tool := range tools {
-		if p, lErr := exec.LookPath(tool); lErr == nil {
-			if _, vErr := validateApprovedRoot(p); vErr != nil {
-				continue
-			}
-			addDir(filepath.Dir(p))
-			if resolved, rErr := filepath.EvalSymlinks(p); rErr == nil {
-				if _, vErr := validateApprovedRoot(resolved); vErr == nil {
-					dir := filepath.Dir(resolved)
-					addDir(dir)
-					if filepath.Base(dir) == "bin" {
-						if parentValid, pErr := validateApprovedRoot(filepath.Dir(dir)); pErr == nil {
-							roSet[parentValid] = true
-						}
-					}
-				}
+	for _, r := range makeProbe.ReadOnlyPaths {
+		if valid, vErr := validateApprovedRoot(r); vErr == nil {
+			roSet[valid] = true
+		}
+	}
+	addDir(filepath.Dir(makeProbe.BinaryPath))
+
+	for _, tool := range []string{"go", "node", "npm", "rustc", "cargo", "tsc"} {
+		probe, pErr := VerifyTrustedAdmission(caps, tool, false)
+		if pErr != nil {
+			continue
+		}
+		addDir(filepath.Dir(probe.BinaryPath))
+		for _, r := range probe.ReadOnlyPaths {
+			if valid, vErr := validateApprovedRoot(r); vErr == nil {
+				roSet[valid] = true
 			}
 		}
 	}
-	for _, name := range []string{"tsc", "gopls", "rust-analyzer"} {
-		for _, cand := range managedToolchainCandidates(name) {
-			if info, sErr := os.Stat(cand); sErr == nil && !info.IsDir() {
-				addDir(filepath.Dir(cand))
-			}
-		}
-	}
-	if nm := managedNodeModulesDir(); nm != "" {
+	if nm := managedNodeModulesDir(); nm != "" && managedNodeRevisionPresent(nm) {
 		if valid, vErr := validateApprovedRoot(nm); vErr == nil {
 			roSet[valid] = true
 		}
 		addDir(filepath.Join(nm, ".bin"))
 	}
-	for _, sysDir := range []string{"/usr/local/bin", "/usr/bin", "/bin"} {
+	// POSIX /bin/sh runtime paths for Make recipe execution (validated by validateApprovedRoot).
+	for _, sysDir := range []string{"/usr/bin", "/bin"} {
 		addDir(sysDir)
 	}
 
@@ -224,5 +273,5 @@ func resolveMakeEnvironment() (makeBin string, readOnlyPaths []string, pathEnv s
 		roPaths = append(roPaths, p)
 	}
 	sort.Strings(roPaths)
-	return makeBin, roPaths, strings.Join(pathDirs, ":"), nil
+	return makeProbe.BinaryPath, roPaths, strings.Join(pathDirs, ":"), nil
 }

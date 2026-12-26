@@ -365,6 +365,7 @@ func (s *VerifyService) Publish(ctx context.Context, projectID, actorID, receipt
 	}
 
 	var promoted PublishedSourceArtifact
+	swapped := false
 	lockErr := s.src.WithProjectWriteLock(ctx, projectID, func(curRev int64, curDigest string) error {
 		if curRev != rec.Revision || curDigest != rec.TreeDigest {
 			return ErrReceiptStale
@@ -378,6 +379,9 @@ func (s *VerifyService) Publish(ctx context.Context, projectID, actorID, receipt
 		if err := writeSyncedFile(filepath.Join(genDir, "manifest.json"), artRaw, 0o600); err != nil {
 			return err
 		}
+		if err := syncDir(genDir); err != nil {
+			return err
+		}
 		tmpPtr := filepath.Join(pubBase, "current."+genID+".tmp")
 		if err := writeSyncedFile(tmpPtr, artRaw, 0o600); err != nil {
 			_ = os.Remove(tmpPtr)
@@ -387,19 +391,33 @@ func (s *VerifyService) Publish(ctx context.Context, projectID, actorID, receipt
 			_ = os.Remove(tmpPtr)
 			return err
 		}
-		if dirF, dErr := os.Open(pubBase); dErr == nil {
-			_ = dirF.Sync()
-			_ = dirF.Close()
+		swapped = true
+		if err := syncDir(pubBase); err != nil {
+			return err
 		}
 		promoted = art
-		pruneOldGenerations(filepath.Join(pubBase, "generations"), genID)
+		pruneOldGenerations(pubBase, genID)
 		return nil
 	})
 	if lockErr != nil {
-		_ = os.RemoveAll(genDir)
+		if !swapped {
+			_ = os.RemoveAll(genDir)
+		}
 		return PublishedSourceArtifact{}, lockErr
 	}
 	return promoted, nil
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cErr := f.Close(); err == nil {
+		err = cErr
+	}
+	return err
 }
 
 func writeSyncedFile(path string, data []byte, perm os.FileMode) error {
@@ -418,16 +436,32 @@ func writeSyncedFile(path string, data []byte, perm os.FileMode) error {
 	return f.Close()
 }
 
-func pruneOldGenerations(gensDir, activeID string) {
+func pruneOldGenerations(pubBase, activeID string) {
+	gensDir := filepath.Join(pubBase, "generations")
 	entries, err := os.ReadDir(gensDir)
 	if err != nil || len(entries) <= maxRetainedGenerations {
 		return
 	}
+	protected := map[string]bool{}
+	if activeID != "" {
+		protected[activeID] = true
+	}
+	if raw, rErr := os.ReadFile(filepath.Join(pubBase, "current.json")); rErr == nil {
+		var cur PublishedSourceArtifact
+		if json.Unmarshal(raw, &cur) == nil && cur.GenerationID != "" {
+			protected[cur.GenerationID] = true
+		}
+	}
+	cutoff := time.Now().Add(-2 * time.Minute)
 	var names []string
 	for _, e := range entries {
-		if e.IsDir() && e.Name() != activeID {
-			names = append(names, e.Name())
+		if !e.IsDir() || protected[e.Name()] {
+			continue
 		}
+		if info, iErr := e.Info(); iErr == nil && info.ModTime().After(cutoff) {
+			continue
+		}
+		names = append(names, e.Name())
 	}
 	sort.Strings(names)
 	for len(names) > maxRetainedGenerations-1 {

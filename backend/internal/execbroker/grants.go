@@ -174,6 +174,29 @@ func (l *AdmissionLease) BindCancel(cancel context.CancelFunc) (func(), error) {
 	}, nil
 }
 
+// Validate checks that the leased grant has not been revoked or expired.
+func (l *AdmissionLease) Validate() error {
+	if l == nil || l.store == nil {
+		return fmt.Errorf("%w: missing admission lease", ErrGrantDenied)
+	}
+	l.store.mu.Lock()
+	defer l.store.mu.Unlock()
+	if l.store.loadErr != nil {
+		return l.store.loadErr
+	}
+	g, ok := l.store.grants[l.Grant.ID]
+	if !ok {
+		return ErrGrantDenied
+	}
+	if g.RevokedAt != nil {
+		return ErrGrantRevoked
+	}
+	if !time.Now().UTC().Before(g.ExpiresAt) {
+		return ErrGrantExpired
+	}
+	return nil
+}
+
 // NewGrantStore initializes a GrantStore and loads persisted grants from disk.
 func NewGrantStore(workRoot string, onRevoke func(grantID string)) *GrantStore {
 	gs := &GrantStore{
@@ -374,11 +397,25 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 	cleanTasks := make([]string, 0, len(req.Tasks))
 	for _, rawTask := range req.Tasks {
 		t := strings.ToLower(strings.TrimSpace(rawTask))
-		if t == "lsp" || t == "preview" || t == "media_render" {
+		if t == "lsp" || t == "preview" || t == "media_render" || t == "verify" {
 			if capName != CapabilitySandboxDev {
 				return ExecutionGrant{}, fmt.Errorf("%w: %s task requires %s", ErrPolicyDenied, t, CapabilitySandboxDev)
 			}
 			cleanTasks = append(cleanTasks, t)
+			continue
+		}
+		if strings.HasPrefix(t, "make:") {
+			target := strings.TrimPrefix(rawTask, "make:")
+			if !ValidMakeTarget(target) {
+				return ExecutionGrant{}, fmt.Errorf("%w: invalid Makefile target %q", ErrPolicyDenied, target)
+			}
+			if capName != CapabilitySandboxDev {
+				return ExecutionGrant{}, fmt.Errorf("%w: make task requires %s", ErrPolicyDenied, CapabilitySandboxDev)
+			}
+			if kind == GrantKindDevSession {
+				return ExecutionGrant{}, fmt.Errorf("%w: arbitrary Makefile target %q is not permitted in reusable dev_session", ErrPolicyDenied, rawTask)
+			}
+			cleanTasks = append(cleanTasks, "make:"+target)
 			continue
 		}
 		profile, err := LookupTaskProfile(t)

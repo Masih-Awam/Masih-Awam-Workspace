@@ -64,6 +64,9 @@ func TestBrokerRunMakefileTargetInSandbox(t *testing.T) {
 	if ok, reason := StrictExecutionReady(sb); !ok {
 		t.Skipf("strict OS sandbox unavailable: %s", reason)
 	}
+	if pinsJSON, pErr := BuildHostTrustedPinsJSON("make"); pErr == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
 
 	ctx := context.Background()
 	src := sourcefiles.NewService(t.TempDir(), nil)

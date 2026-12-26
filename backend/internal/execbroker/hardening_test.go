@@ -1,10 +1,14 @@
 package execbroker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
 func TestInlineLocalAssetsRejectsSymlinksAndEscape(t *testing.T) {
@@ -44,14 +48,20 @@ func TestInlineLocalAssetsRejectsSymlinksAndEscape(t *testing.T) {
 }
 
 func TestValidateGoCoverageTAPAndLCOVHardening(t *testing.T) {
-	if validateGoCoverageProfile([]string{"main.go"}, []byte("mode: set\nunknown.go:1.1,2.2 1 1\n")) {
+	if validateGoCoverageProfile([]string{"main.go"}, []byte("mode: set\nexample.com/app/main.go:1.1,2.2 1 1\n")) {
+		t.Fatalf("expected non-atomic coverage mode to be rejected")
+	}
+	if validateGoCoverageProfile([]string{"main.go", "other.go"}, []byte("mode: atomic\nexample.com/app/main.go:1.1,2.2 1 1\n")) {
+		t.Fatalf("expected incomplete Go file inventory in coverage profile to be rejected")
+	}
+	if validateGoCoverageProfile([]string{"main.go"}, []byte("mode: atomic\nunknown.go:1.1,2.2 1 1\n")) {
 		t.Fatalf("expected unknown Go file in coverage profile to be rejected")
 	}
-	if validateGoCoverageProfile([]string{"main.go"}, []byte("mode: set\nmain.go:1.1,2.2 1 1\nmain.go:1.1,2.2 1 1\n")) {
+	if validateGoCoverageProfile([]string{"main.go"}, []byte("mode: atomic\nmain.go:1.1,2.2 1 1\nmain.go:1.1,2.2 1 1\n")) {
 		t.Fatalf("expected duplicate block in Go coverage profile to be rejected")
 	}
-	if !validateGoCoverageProfile([]string{"main.go"}, []byte("mode: set\nexample.com/app/main.go:1.1,2.2 1 1\n")) {
-		t.Fatalf("expected valid Go coverage profile to pass")
+	if !validateGoCoverageProfile([]string{"main.go", "main_test.go"}, []byte("mode: atomic\nexample.com/app/main.go:1.1,2.2 1 1\n")) {
+		t.Fatalf("expected valid atomic Go coverage profile to pass")
 	}
 
 	pass, fail := parseTAPSummary("TAP version 13\n# tests 2\n# pass 0\n# fail 0\n")
@@ -64,10 +74,63 @@ func TestValidateGoCoverageTAPAndLCOVHardening(t *testing.T) {
 	if _, _, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:index.js\nLF:1\nLH:2\nend_of_record\n")); ok {
 		t.Fatalf("expected LH > LF in LCOV to be rejected")
 	}
-	if _, _, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:index.js\nLF:1\nLH:1\nend_of_record\nSF:index.js\nLF:1\nLH:1\nend_of_record\n")); ok {
+	if _, _, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:index.js\nLF:1\nLH:1\nend_of_record\n")); ok {
+		t.Fatalf("expected LCOV without matching DA records to be rejected")
+	}
+	if _, _, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:index.js\nDA:1,1\nLF:1\nLH:1\nSF:index.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n")); ok {
 		t.Fatalf("expected duplicate SF in LCOV to be rejected")
 	}
-	if _, _, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:../../etc/passwd\nLF:1\nLH:1\nend_of_record\n")); ok {
+	if _, _, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:../../etc/passwd\nDA:1,1\nLF:1\nLH:1\nend_of_record\n")); ok {
 		t.Fatalf("expected escaping SF path in LCOV to be rejected")
+	}
+	if cov, lf, ok := computeAggregateNodeLCOV(workDir, []string{"index.js"}, []byte("SF:index.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n")); !ok || lf != 1 || cov != 100 {
+		t.Fatalf("expected valid LCOV with matching DA/LF/LH to pass, got ok=%v lf=%d cov=%v", ok, lf, cov)
+	}
+}
+
+func TestPublishSharesAuthoritativeSourceLockAcrossServices(t *testing.T) {
+	projectsDir := t.TempDir()
+	svcA := sourcefiles.NewService(projectsDir, nil)
+	svcB := sourcefiles.NewService(projectsDir, nil)
+	ctx := context.Background()
+	const pid = "lock-test-proj"
+	if _, err := svcA.InitBlank(ctx, pid, "Lock Test", "owner"); err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	lockDone := make(chan error, 1)
+	go func() {
+		lockDone <- svcA.WithProjectWriteLock(ctx, pid, func(rev int64, _ string) error {
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	<-entered
+
+	applyDone := make(chan error, 1)
+	go func() {
+		_, err := svcB.ApplyChangeset(ctx, pid, sourcefiles.ChangesetRequest{
+			ExpectedRevision: 1,
+			Message:          "concurrent edit",
+			Ops:              []sourcefiles.ChangeOp{{Op: "upsert", Path: "a.txt", Content: "hi\n"}},
+		})
+		applyDone <- err
+	}()
+
+	select {
+	case err := <-applyDone:
+		t.Fatalf("expected ApplyChangeset on independent Service to block under authoritative .lock, but finished early: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-lockDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-applyDone; err != nil {
+		t.Fatalf("expected ApplyChangeset to succeed after lock release: %v", err)
 	}
 }

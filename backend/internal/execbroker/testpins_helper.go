@@ -77,6 +77,8 @@ func BuildHostTrustedPinsJSON(tools ...string) (string, error) {
 			}
 		case "ffmpeg", "ffprobe":
 			candidates = append(candidates, "/usr/lib", "/usr/share")
+		case "make":
+			candidates = append(candidates, "/usr/bin", "/bin")
 		}
 
 		var roots []string

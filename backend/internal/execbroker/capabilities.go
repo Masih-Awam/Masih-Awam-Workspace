@@ -712,6 +712,7 @@ func DiscoverCapabilities() CapabilityReport {
 	tsLSPProbe := probeWithPins("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", pins, pinsActive, pinErr, "--version")
 	ffmpegProbe := probeWithPins("ffmpeg", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	ffprobeProbe := probeWithPins("ffprobe", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
+	makeProbe := probeWithPins("make", "make", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
 
 	toolchains := map[string]ToolProbe{
 		"go":      goProbe,
@@ -720,6 +721,7 @@ func DiscoverCapabilities() CapabilityReport {
 		"node":    nodeProbe,
 		"npm":     npmProbe,
 		"tsc":     tscProbe,
+		"make":    makeProbe,
 		"ffmpeg":  ffmpegProbe,
 		"ffprobe": ffprobeProbe,
 	}

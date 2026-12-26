@@ -20,7 +20,7 @@ func TestBrowserIDEFlows(t *testing.T) {
 	if os.Getenv("MAWAM_BROWSER_VERIFY") != "1" {
 		t.Skip("set MAWAM_BROWSER_VERIFY=1 to run headless Chromium browser verification")
 	}
-	if pinsJSON, pErr := execbroker.BuildHostTrustedPinsJSON("go", "gopls", "node", "ffmpeg", "ffprobe"); pErr == nil {
+	if pinsJSON, pErr := execbroker.BuildHostTrustedPinsJSON("make", "go", "gopls", "node", "ffmpeg", "ffprobe"); pErr == nil {
 		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
 	}
 	scriptPath := os.Getenv("MAWAM_BROWSER_SCRIPT")

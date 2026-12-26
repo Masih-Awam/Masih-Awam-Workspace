@@ -222,8 +222,17 @@ export function ProjectIdePage() {
   const activeTabContentForLsp = activeTab?.content ?? "";
   const activeTabBinaryForLsp = activeTab?.binary ?? true;
 
+  const bufferDigest = useMemo(() => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < activeTabContentForLsp.length; i++) {
+      h ^= activeTabContentForLsp.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return `${activeTabContentForLsp.length}:${(h >>> 0).toString(16)}`;
+  }, [activeTabContentForLsp]);
+
   const lspEligible = Boolean(activeProjectId && mode === "highcode" && activeTabPathForLsp && !activeTabBinaryForLsp);
-  const diagKey = lspEligible ? `${activeProjectId}:${activeTabPathForLsp}:${revision}` : "";
+  const diagKey = lspEligible ? `${activeProjectId}:${activeTabPathForLsp}:${revision}:${bufferDigest}` : "";
 
   useEffect(() => {
     if (!activeProjectId || !lspEligible) return;

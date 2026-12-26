@@ -105,7 +105,10 @@ async function waitFor(fnExpr, timeoutMs = 10000) {
     await new Promise((r) => setTimeout(r, 150));
   }
   const panelText = await evalJS(`document.querySelector("[aria-label='Execution and diagnostics panel']")?.innerText || ""`).catch(() => "");
-  throw new Error(`Timed out waiting for: ${fnExpr}\nPanel text: ${panelText}`);
+  const dialogText = await evalJS(`document.querySelector("[role='dialog']")?.innerText || ""`).catch(() => "");
+  const pageURL = await evalJS(`window.location.href`).catch(() => "");
+  const bodyHead = await evalJS(`(document.body?.innerText || "").slice(0, 500)`).catch(() => "");
+  throw new Error(`Timed out waiting for: ${fnExpr}\nURL: ${pageURL}\nBody: ${bodyHead}\nDialog: ${dialogText}\nPanel text: ${panelText}`);
 }
 
 async function screenshot(name) {
@@ -155,16 +158,23 @@ try {
   await waitFor(`document.body?.innerText?.includes("High-Code Workspace")`);
   await evalJS(`Array.from(document.querySelectorAll("[role='radio']")).find(el => el.textContent.includes("High-Code Workspace")).click()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
-  // Database step (default SQLite) -> Continue to Details
-  await waitFor(`Array.from(document.querySelectorAll("button")).some(b => b.textContent.trim() === "Continue")`);
+  // Database step (optional DB toggle check, keep default SQLite) -> Continue to Details
+  await waitFor(`document.body?.innerText?.includes("Include project database")`);
+  await evalJS(`(() => {
+    const cb = document.querySelector("[role='checkbox']");
+    if (cb) { cb.click(); cb.click(); }
+  })()`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Continue").click()`);
   await waitFor(`document.getElementById("project-name") !== null`);
   await evalJS(`(() => {
     const input = document.getElementById("project-name");
+    input.focus();
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
     setter.call(input, "Browser HighCode Demo");
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
+  await waitFor(`!Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Create & Open"))?.disabled`);
   await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Create & Open")).click()`);
   await waitFor(`document.body?.innerText?.includes("High-Code") && document.body?.innerText?.includes("README.md")`);
   console.log("STEP 3 PASS: Created blank High-Code project via Wizard and opened Shared IDE");
@@ -298,7 +308,29 @@ try {
   await waitFor(`document.body?.innerText?.includes("undefinedSymbol") && document.body?.innerText?.includes("error")`, 15000);
 
   await screenshot("05-m4-jobs-lsp.png");
-  console.log("STEP 7 PASS: M4 Makefile sandbox task and automatic gopls diagnostics verified in Chromium");
+
+  // Verify Scoped Execution Grants in Workspace Settings (Issue + Expiry + Revoke)
+  await evalJS(`(() => {
+    const trigger = document.querySelector("button[aria-label='Account menu']");
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    trigger.click();
+  })()`);
+  await waitFor(`Array.from(document.querySelectorAll("[role='menuitem']")).some(el => el.textContent.includes("Workspace Settings"))`, 5000);
+  await evalJS(`Array.from(document.querySelectorAll("[role='menuitem']")).find(el => el.textContent.includes("Workspace Settings")).click()`);
+  await waitFor(`document.body?.innerText?.includes("Scoped Execution Grants") && !Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Dev Session (15m)"))?.disabled`, 10000);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("Start Dev Session (15m)")).click()`);
+  await waitFor(`document.body?.innerText?.includes("active") && document.body?.innerText?.includes("exp ") && Array.from(document.querySelectorAll("button")).some(b => b.textContent.trim() === "Revoke")`, 10000);
+  await evalJS(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Revoke").click()`);
+  await waitFor(`document.body?.innerText?.includes("revoked")`, 10000);
+  await evalJS(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await waitFor(`!document.querySelector("[role='dialog']")`, 5000);
+
+  // Verify IDE Project Switch back to Low-Code project and return
+  await evalJS(`document.querySelector("button[aria-label='Select project']")?.click()`);
+  await waitFor(`document.body?.innerText?.includes("LC Browser Demo")`, 5000);
+  await evalJS(`Array.from(document.querySelectorAll("[role='option']")).find(o => o.textContent.includes("LC Browser Demo"))?.click()`);
+  await waitFor(`document.body?.innerText?.includes("Low-Code (Read-Only)")`, 10000);
+  console.log("STEP 7 PASS: M4 Makefile sandbox task, automatic gopls diagnostics, Settings Scoped Grants, and project switch verified in Chromium");
 
   // 8. M5 Preview, Viewport Switcher, Agentation Pick Bridge, Opaque Origin Check, and OpenAPI Contract Verify
   const fsProjectId = "browser-m5-fullstack";
@@ -397,7 +429,7 @@ try {
   if (!expStatus.ok || expStatus.status !== 200 || !expStatus.sha) {
     throw new Error(`Expected export.zip 200 with X-Export-SHA256, got ${JSON.stringify(expStatus)}`);
   }
-  console.log("STEP 8 PASS: M5 isolated Preview iframe, opaque direct origin, mobile viewport, Agentation feedback, and OpenAPI contract verify passed in Chromium");
+  console.log("STEP 8 PASS: M5 isolated Preview iframe, opaque direct origin, mobile viewport, fullscreen toggle, OpenAPI contract verify, and M6 Verify/Publish/Export verified in Chromium (Agentation UI removed per frozen UX scope)");
 
   if (consoleErrors.length > 0 || pageErrors.length > 0) {
     throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);

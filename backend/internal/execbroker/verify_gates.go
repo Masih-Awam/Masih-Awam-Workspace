@@ -207,12 +207,20 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		evaluateNodeGates(ctx, rec, caps, dt, workDir, strictOK)
 	}
 
-	if desc.OpenAPIPath != "" && (desc.WorkloadKind == "api" || desc.WorkloadKind == "fullstack") {
-		if _, _, oErr := InspectOpenAPI(ctx, s.src, rec.ProjectID, rec.Revision); oErr != nil {
+	if desc.WorkloadKind == "api" || desc.WorkloadKind == "fullstack" {
+		if desc.OpenAPIPath == "" {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "openapi_spec", Name: "OpenAPI 3.1.0 Contract Spec", Status: "failed", Required: true, Detail: "OpenAPI 3.1.0 specification missing for API/fullstack workload"})
+		} else if _, _, oErr := InspectOpenAPI(ctx, s.src, rec.ProjectID, rec.Revision); oErr != nil {
 			rec.Checks = append(rec.Checks, VerificationCheck{ID: "openapi_spec", Name: "OpenAPI 3.1.0 Contract Spec", Status: "failed", Required: true, Detail: oErr.Error()})
 		} else {
 			rec.Checks = append(rec.Checks, VerificationCheck{ID: "openapi_spec", Name: "OpenAPI 3.1.0 Contract Spec", Status: "passed", Required: true, Detail: "OpenAPI 3.1.0 validated"})
 		}
+	}
+	if desc.WorkloadKind == "web" || desc.WorkloadKind == "fullstack" {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "browser_e2e", Name: "Sandboxed Browser E2E Verification", Status: "blocked", Required: true, Detail: "trusted sandboxed browser E2E verification runner not provisioned"})
+	}
+	if desc.WorkloadKind == "media" {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "media_render", Name: "Sandboxed Media Verification", Status: "blocked", Required: true, Detail: "trusted sandboxed media verification gate not provisioned"})
 	}
 
 	if desc.WorkloadKind == "sql" {
@@ -275,9 +283,10 @@ func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt,
 	out, _, err := runSandboxedVerifyCmd(ctx, tscProbe, workDir, []string{"--noEmit"}, "")
 	if err != nil {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "failed", Required: true, Detail: sanitizeWorkDirText(out, workDir)})
-		return
+	} else {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "passed", Required: true, Detail: "tsc --noEmit passed"})
 	}
-	rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "passed", Required: true, Detail: "tsc --noEmit passed"})
+	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "TypeScript Tests & Coverage (>90%)", Status: "blocked", Required: true, Detail: "TypeScript instrumented test & coverage runner (>90%) not provisioned in sandbox"})
 }
 
 func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
@@ -329,7 +338,7 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 	}
 	defer func() { _ = os.RemoveAll(outDir) }()
 
-	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"test", "-json", "-coverpkg=./...", "-coverprofile=/sandbox-out/coverage.out", "./..."}, outDir)
+	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"test", "-json", "-covermode=atomic", "-coverpkg=./...", "-coverprofile=/sandbox-out/coverage.out", "./..."}, outDir)
 	passedTests, failedTests := parseGoTestJSON(tOut)
 	if tErr != nil || failedTests > 0 || passedTests == 0 {
 		detail := sanitizeWorkDirText(tOut, workDir)
@@ -534,15 +543,23 @@ func validateGoCoverageProfile(goFiles []string, raw []byte) bool {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return false
 	}
-	known := make(map[string]bool, len(goFiles))
+	known := make(map[string]bool)
 	for _, f := range goFiles {
-		known[filepath.ToSlash(f)] = true
+		slash := filepath.ToSlash(f)
+		if strings.HasSuffix(slash, "_test.go") {
+			continue
+		}
+		known[slash] = true
+	}
+	if len(known) == 0 {
+		return false
 	}
 	sc := bufio.NewScanner(bytes.NewReader(raw))
-	if !sc.Scan() || !strings.HasPrefix(strings.TrimSpace(sc.Text()), "mode:") {
+	if !sc.Scan() || strings.TrimSpace(sc.Text()) != "mode: atomic" {
 		return false
 	}
 	seenBlocks := map[string]bool{}
+	coveredFiles := map[string]bool{}
 	validLines := 0
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -568,19 +585,23 @@ func validateGoCoverageProfile(goFiles []string, raw []byte) bool {
 			return false
 		}
 		seenBlocks[blockKey] = true
-		matched := false
+		matchedFile := ""
 		for kf := range known {
 			if filePart == kf || strings.HasSuffix(filePart, "/"+kf) {
-				matched = true
+				matchedFile = kf
 				break
 			}
 		}
-		if !matched {
+		if matchedFile == "" {
 			return false
 		}
+		coveredFiles[matchedFile] = true
 		validLines++
 	}
-	return validLines > 0
+	if validLines == 0 {
+		return false
+	}
+	return len(coveredFiles) == len(known)
 }
 
 func parseTAPSummary(out string) (passCount, failCount int) {
@@ -605,12 +626,17 @@ func computeAggregateNodeLCOV(workDir string, jsSourceFiles []string, lcov []byt
 	}
 	var curFile string
 	curLF, curLH := -1, -1
+	daTotal, daHit := 0, 0
 	invalid := false
 	flush := func() {
 		if curFile == "" {
 			return
 		}
 		if curLF < 0 || curLH < 0 || curLH > curLF {
+			invalid = true
+			return
+		}
+		if daTotal != curLF || daHit != curLH {
 			invalid = true
 			return
 		}
@@ -636,6 +662,7 @@ func computeAggregateNodeLCOV(workDir string, jsSourceFiles []string, lcov []byt
 			byFile[slash] = fileCov{lf: curLF, lh: curLH}
 		}
 		curFile, curLF, curLH = "", -1, -1
+		daTotal, daHit = 0, 0
 	}
 	sc := bufio.NewScanner(bytes.NewReader(lcov))
 	for sc.Scan() {
@@ -647,6 +674,20 @@ func computeAggregateNodeLCOV(workDir string, jsSourceFiles []string, lcov []byt
 				return 0, 0, false
 			}
 			curFile = strings.TrimPrefix(line, "SF:")
+		case strings.HasPrefix(line, "DA:"):
+			parts := strings.Split(strings.TrimPrefix(line, "DA:"), ",")
+			if len(parts) < 2 {
+				return 0, 0, false
+			}
+			ln, lErr := strconv.Atoi(parts[0])
+			hits, hErr := strconv.Atoi(parts[1])
+			if lErr != nil || hErr != nil || ln <= 0 || hits < 0 {
+				return 0, 0, false
+			}
+			daTotal++
+			if hits > 0 {
+				daHit++
+			}
 		case strings.HasPrefix(line, "LF:"):
 			v, err := strconv.Atoi(strings.TrimPrefix(line, "LF:"))
 			if err != nil || v < 0 {

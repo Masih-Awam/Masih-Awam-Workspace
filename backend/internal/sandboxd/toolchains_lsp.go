@@ -76,51 +76,80 @@ func sanitizedLSPEnv(workDir, pathEnv string, extra ...string) []string {
 }
 
 func (s *ToolchainStore) installTypeScriptLSP(ctx context.Context) error {
-	targetDir := s.stackDir("ts-lsp")
-	scratchDir := filepath.Join(targetDir, ".scratch")
-	if err := os.MkdirAll(filepath.Join(scratchDir, "home"), 0o755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Join(scratchDir, "tmp"), 0o755); err != nil {
-		return err
-	}
-	npmBin := filepath.Join(s.stackDir("nodejs"), "runtime", "bin", "npm")
-	nodeBinDir := filepath.Join(s.stackDir("nodejs"), "runtime", "bin")
+	runtimeDir := filepath.Join(s.stackDir("nodejs"), "runtime")
+	npmBin := filepath.Join(runtimeDir, "bin", "npm")
 	if _, err := os.Stat(npmBin); err != nil {
-		found, lErr := exec.LookPath("npm")
-		if lErr != nil {
-			return fmt.Errorf("%w: npm is required to install typescript-language-server", ErrToolchainDownload)
+		return fmt.Errorf("%w: managed Node.js runtime is required to install typescript-language-server (no host fallback)", ErrToolchainDownload)
+	}
+	targetDir := s.stackDir("ts-lsp")
+	toolchainsRoot := filepath.Dir(targetDir)
+	stagingDir := filepath.Join(toolchainsRoot, ".staging-ts-lsp-"+randHex(6))
+	scratchDir := filepath.Join(toolchainsRoot, ".tmp-ts-lsp-"+randHex(6))
+	defer func() {
+		_ = os.RemoveAll(scratchDir)
+	}()
+	for _, d := range []string{stagingDir, filepath.Join(scratchDir, "home"), filepath.Join(scratchDir, "tmp")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			_ = os.RemoveAll(stagingDir)
+			return err
 		}
-		npmBin = found
-		nodeBinDir = filepath.Dir(found)
 	}
 	installCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	pathEnv := nodeBinDir + ":/usr/local/bin:/usr/bin:/bin"
+	pathEnv := filepath.Join(runtimeDir, "bin") + ":/usr/local/bin:/usr/bin:/bin"
 	cmd := exec.CommandContext(
 		installCtx,
 		npmBin,
 		"install",
-		"--prefix", targetDir,
+		"--prefix", "/sandbox-rw",
 		"--ignore-scripts",
 		"--no-audit",
 		"--no-fund",
 		"typescript-language-server@"+pinnedTSLSPVersion,
 		"typescript@"+pinnedTSVersion,
 	)
+	cmd.Dir = stagingDir
 	cmd.Env = sanitizedLSPEnv(
-		scratchDir,
+		"/sandbox-rw",
 		pathEnv,
 		"npm_config_ignore_scripts=true",
 		"npm_config_registry=https://registry.npmjs.org",
-		"npm_config_cache="+filepath.Join(scratchDir, "npm-cache"),
+		"npm_config_cache=/sandbox-cache",
 	)
-	if out, err := runBoundedLSPCmd(cmd); err != nil {
-		return fmt.Errorf("%w: npm install typescript-language-server failed: %s", ErrToolchainDownload, strings.TrimSpace(out))
+	cleanup, isoErr := applyNpmInstallIsolation(stagingDir, scratchDir, runtimeDir, cmd)
+	if isoErr != nil {
+		_ = os.RemoveAll(stagingDir)
+		return isoErr
 	}
-	bin := filepath.Join(targetDir, "node_modules", ".bin", "typescript-language-server")
-	if _, ok := probeLSPBinaryVersion(bin, "--version"); !ok {
+	out, runErr := runBoundedLSPCmd(cmd)
+	cleanup()
+	if runErr != nil {
+		_ = os.RemoveAll(stagingDir)
+		return fmt.Errorf("%w: isolated npm install typescript-language-server failed: %s", ErrToolchainDownload, strings.TrimSpace(out))
+	}
+	stagedBin := filepath.Join(stagingDir, "node_modules", ".bin", "typescript-language-server")
+	if _, ok := probeLSPBinaryVersion(stagedBin, "--version"); !ok {
+		_ = os.RemoveAll(stagingDir)
 		return fmt.Errorf("%w: typescript-language-server verification failed", ErrToolchainVerify)
+	}
+	backupDir := filepath.Join(toolchainsRoot, ".backup-ts-lsp-"+randHex(6))
+	hadExisting := false
+	if _, err := os.Lstat(targetDir); err == nil {
+		if err := os.Rename(targetDir, backupDir); err != nil {
+			_ = os.RemoveAll(stagingDir)
+			return err
+		}
+		hadExisting = true
+	}
+	if err := os.Rename(stagingDir, targetDir); err != nil {
+		if hadExisting {
+			_ = os.Rename(backupDir, targetDir)
+		}
+		_ = os.RemoveAll(stagingDir)
+		return err
+	}
+	if hadExisting {
+		_ = os.RemoveAll(backupDir)
 	}
 	return nil
 }
@@ -153,7 +182,10 @@ func (s *ToolchainStore) installRustAnalyzerLSP(ctx context.Context) error {
 	if !ok || len(expectedSHA) != 64 {
 		return fmt.Errorf("%w: pinned SHA-256 checksum not provisioned for %s (%s)", ErrToolchainChecksum, asset, rustAnalyzerReleaseTag)
 	}
-	binDir := filepath.Join(s.stackDir("rust-lsp"), "bin")
+	targetDir := s.stackDir("rust-lsp")
+	toolchainsRoot := filepath.Dir(targetDir)
+	stagingDir := filepath.Join(toolchainsRoot, ".staging-rust-lsp-"+randHex(6))
+	binDir := filepath.Join(stagingDir, "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return err
 	}
@@ -161,15 +193,18 @@ func (s *ToolchainStore) installRustAnalyzerLSP(ctx context.Context) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rustAnalyzerReleaseBase+asset, nil)
 	if err != nil {
+		_ = os.RemoveAll(stagingDir)
 		return err
 	}
 	client := newToolchainHTTPClient(3 * time.Minute)
 	resp, err := client.Do(req)
 	if err != nil {
+		_ = os.RemoveAll(stagingDir)
 		return fmt.Errorf("%w: %v", ErrToolchainEgress, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		_ = os.RemoveAll(stagingDir)
 		return fmt.Errorf("%w: HTTP %d downloading %s", ErrToolchainDownload, resp.StatusCode, asset)
 	}
 
@@ -177,81 +212,60 @@ func (s *ToolchainStore) installRustAnalyzerLSP(ctx context.Context) error {
 	limitedBody := io.TeeReader(io.LimitReader(resp.Body, maxLSPBinaryBytes), hasher)
 	gz, err := gzip.NewReader(limitedBody)
 	if err != nil {
+		_ = os.RemoveAll(stagingDir)
 		return fmt.Errorf("%w: invalid gzip archive: %v", ErrToolchainDownload, err)
 	}
 	defer func() { _ = gz.Close() }()
 
-	tmpPath := filepath.Join(binDir, "rust-analyzer.tmp")
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	stagedPath := filepath.Join(binDir, "rust-analyzer")
+	f, err := os.OpenFile(stagedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
+		_ = os.RemoveAll(stagingDir)
 		return err
 	}
 	if _, err := io.Copy(f, io.LimitReader(gz, maxLSPBinaryBytes)); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmpPath)
+		_ = os.RemoveAll(stagingDir)
 		return fmt.Errorf("%w: %v", ErrToolchainDownload, err)
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
+		_ = os.RemoveAll(stagingDir)
 		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(limitedBody, 64<<10))
 	gotSHA := hex.EncodeToString(hasher.Sum(nil))
 	if !strings.EqualFold(gotSHA, expectedSHA) {
-		_ = os.Remove(tmpPath)
+		_ = os.RemoveAll(stagingDir)
 		return fmt.Errorf("%w: rust-analyzer checksum mismatch (got %s, want %s)", ErrToolchainChecksum, gotSHA, expectedSHA)
 	}
-	finalPath := filepath.Join(binDir, "rust-analyzer")
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		_ = os.Remove(tmpPath)
+	if _, ok := probeLSPBinaryVersion(stagedPath, "--version"); !ok {
+		_ = os.RemoveAll(stagingDir)
+		return fmt.Errorf("%w: rust-analyzer verification failed", ErrToolchainVerify)
+	}
+	backupDir := filepath.Join(toolchainsRoot, ".backup-rust-lsp-"+randHex(6))
+	hadExisting := false
+	if _, err := os.Lstat(targetDir); err == nil {
+		if err := os.Rename(targetDir, backupDir); err != nil {
+			_ = os.RemoveAll(stagingDir)
+			return err
+		}
+		hadExisting = true
+	}
+	if err := os.Rename(stagingDir, targetDir); err != nil {
+		if hadExisting {
+			_ = os.Rename(backupDir, targetDir)
+		}
+		_ = os.RemoveAll(stagingDir)
 		return err
 	}
-	if _, ok := probeLSPBinaryVersion(finalPath, "--version"); !ok {
-		_ = os.Remove(finalPath)
-		return fmt.Errorf("%w: rust-analyzer verification failed", ErrToolchainVerify)
+	if hadExisting {
+		_ = os.RemoveAll(backupDir)
 	}
 	return nil
 }
 
-func (s *ToolchainStore) installGoplsLSP(ctx context.Context) error {
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		return fmt.Errorf("%w: go toolchain is required to install gopls", ErrToolchainDownload)
-	}
-	stackDir := s.stackDir("go-lsp")
-	binDir := filepath.Join(stackDir, "bin")
-	scratchDir := filepath.Join(stackDir, ".scratch")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Join(scratchDir, "home"), 0o755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Join(scratchDir, "tmp"), 0o755); err != nil {
-		return err
-	}
-	installCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(installCtx, goBin, "install", "golang.org/x/tools/gopls@"+pinnedGoplsVersion)
-	cmd.Env = sanitizedLSPEnv(
-		scratchDir,
-		filepath.Dir(goBin)+":/usr/local/bin:/usr/bin:/bin",
-		"GOBIN="+binDir,
-		"GOPATH="+filepath.Join(scratchDir, "gopath"),
-		"GOCACHE="+filepath.Join(scratchDir, "gocache"),
-		"GOMODCACHE="+filepath.Join(scratchDir, "gomodcache"),
-		"GOPROXY=https://proxy.golang.org,direct",
-		"GOSUMDB=sum.golang.org",
-	)
-	if out, err := runBoundedLSPCmd(cmd); err != nil {
-		return fmt.Errorf("%w: go install gopls failed: %s", ErrToolchainDownload, strings.TrimSpace(out))
-	}
-	finalPath := filepath.Join(binDir, "gopls")
-	if _, ok := probeLSPBinaryVersion(finalPath, "version"); !ok {
-		_ = os.Remove(finalPath)
-		return fmt.Errorf("%w: gopls verification failed", ErrToolchainVerify)
-	}
-	return nil
+func (s *ToolchainStore) installGoplsLSP(_ context.Context) error {
+	return fmt.Errorf("%w: isolated checksum-verified gopls provisioning is BLOCKED (no host go install fallback)", ErrToolchainChecksum)
 }
 
 func (s *ToolchainStore) lspManagedBinaryPath(stack string) (string, string, string) {

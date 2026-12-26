@@ -370,7 +370,24 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 	}
 
 	m.mu.Lock()
+	if lease != nil {
+		if lErr := lease.Validate(); lErr != nil {
+			m.mu.Unlock()
+			failClean()
+			return PreviewStatus{}, lErr
+		}
+	}
 	prev = m.entries[projectID]
+	if prev != nil {
+		prev.mu.Lock()
+		prevClosed := prev.closed
+		prev.mu.Unlock()
+		if !prevClosed && !isOwner && (prev.actorID != actorID || prev.credentialID != credID) {
+			m.mu.Unlock()
+			failClean()
+			return PreviewStatus{}, fmt.Errorf("%w: cross-credential preview replacement denied", ErrPolicyDenied)
+		}
+	}
 	delete(m.entries, projectID)
 	m.mu.Unlock()
 	if prev != nil {
