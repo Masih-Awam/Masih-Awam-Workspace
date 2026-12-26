@@ -30,7 +30,8 @@ describe("WorkspaceGitHubTab", () => {
     render(<WorkspaceGitHubTab />);
     await waitFor(() => {
       expect(screen.getByText("Connect GitHub via Nexus")).toBeTruthy();
-      expect(screen.getByRole("link", { name: /Open Nexus Connector/i })).toBeTruthy();
+      const link = screen.getByRole("link", { name: /Open Nexus Connector/i }) as HTMLAnchorElement;
+      expect(link.getAttribute("href")).toContain("return_to=");
     });
   });
 
