@@ -171,6 +171,44 @@ func (s *server) githubDisconnect(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"disconnected": true})
 }
 
+func (s *server) githubDeviceStart(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	if s.github == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub integration is unavailable.")
+	}
+	res, err := s.github.StartDeviceFlow(c.UserContext(), user.ID)
+	if err != nil {
+		return githubProblem(c, err)
+	}
+	return c.JSON(res)
+}
+
+func (s *server) githubDevicePoll(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	if s.github == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub integration is unavailable.")
+	}
+	var body struct {
+		FlowID string `json:"flowId"`
+	}
+	if err := json.Unmarshal(c.Body(), &body); err != nil || strings.TrimSpace(body.FlowID) == "" {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "flowId is required.")
+	}
+	res, err := s.github.PollDeviceFlow(c.UserContext(), user.ID, body.FlowID)
+	if err != nil {
+		return githubProblem(c, err)
+	}
+	return c.JSON(res)
+}
+
 func (s *server) githubInstallations(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	user, ok, err := s.requireUser(c)

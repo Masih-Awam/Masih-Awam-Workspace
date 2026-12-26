@@ -33,6 +33,7 @@ import {
   type GitHubRepository,
 } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
+import { GitHubDeviceConnectCard } from "./GitHubDeviceConnectCard";
 import { GitHubGrantsSection } from "./GitHubGrantsSection";
 
 interface Props {
@@ -63,6 +64,7 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
   const [prTitle, setPrTitle] = useState("");
   const [prBase, setPrBase] = useState("");
   const [createdPrUrl, setCreatedPrUrl] = useState<string | null>(null);
+  const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
 
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
   const [selectedInst, setSelectedInst] = useState<string>("");
@@ -354,13 +356,33 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
           )}
         </div>
       ) : !status.connection.connected ? (
-        <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
-          <p className="text-muted-foreground">Connect your GitHub account to link, push, pull, or open PRs.</p>
-          <Button type="button" size="xs" onClick={handleConnect}>
-            <GitBranch className="size-3.5" />
-            Connect GitHub
-          </Button>
-        </div>
+        deviceConnectOpen ? (
+          <GitHubDeviceConnectCard
+            onConnected={() => {
+              setDeviceConnectOpen(false);
+              void loadProjectStatus(projectId);
+            }}
+            onCancel={() => setDeviceConnectOpen(false)}
+          />
+        ) : (
+          <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+            <p className="text-muted-foreground">Connect your GitHub account to link, push, pull, or open PRs.</p>
+            <Button
+              type="button"
+              size="xs"
+              onClick={() => {
+                if (status.connection.authMode === "device") {
+                  setDeviceConnectOpen(true);
+                  return;
+                }
+                handleConnect();
+              }}
+            >
+              <GitBranch className="size-3.5" />
+              Connect GitHub
+            </Button>
+          </div>
+        )
       ) : !status.linked ? (
         <div className="space-y-3 rounded-lg border border-border bg-card p-3">
           <div className="flex items-center gap-2">

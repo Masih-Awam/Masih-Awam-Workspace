@@ -6,6 +6,8 @@ func registerGitHubRoutes(v1 fiber.Router, s *server, projectLimit fiber.Handler
 	v1.Get("/github/status", s.githubStatus)
 	v1.Get("/github/oauth/start", s.githubOAuthStart)
 	v1.Get("/github/callback", s.githubOAuthCallback)
+	v1.Post("/github/device/start", s.sameOriginJSON, s.githubDeviceStart)
+	v1.Post("/github/device/poll", s.sameOriginJSON, s.githubDevicePoll)
 	v1.Post("/github/disconnect", s.sameOriginJSON, s.githubDisconnect)
 	v1.Get("/github/installations", s.githubInstallations)
 	v1.Get("/github/repositories", s.githubRepositories)

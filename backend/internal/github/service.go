@@ -43,6 +43,7 @@ type ConnectionStatusDTO struct {
 	Configured bool         `json:"configured"`
 	Connected  bool         `json:"connected"`
 	Status     string       `json:"status"` // "unconfigured" | "unavailable" | "disconnected" | "connected" | "expired" | "revoked"
+	AuthMode   string       `json:"authMode,omitempty"` // "device" | "oauth" | "broker"
 	AppSlug    string       `json:"appSlug,omitempty"`
 	InstallURL string       `json:"installUrl,omitempty"`
 	SetupURL   string       `json:"setupUrl,omitempty"`
@@ -104,6 +105,7 @@ type Service struct {
 	sealKey       [32]byte
 	now           func() time.Time
 	txStore       *OAuthTxStore
+	deviceFlows   *DeviceFlowStore
 	onAuthRevoked func(userID string)
 
 	refreshLocks sync.Map // userID -> *sync.Mutex
@@ -139,6 +141,7 @@ func NewService(
 		sealKey:     sealKey,
 		now:         func() time.Time { return time.Now().UTC() },
 		txStore:     NewOAuthTxStore(),
+		deviceFlows: NewDeviceFlowStore(),
 	}
 }
 
@@ -324,6 +327,7 @@ func (s *Service) ConnectionStatus(ctx context.Context, userID string) (Connecti
 			Configured: true,
 			Connected:  false,
 			Status:     "disconnected",
+			AuthMode:   s.authMode(),
 			AppSlug:    appSlug,
 			InstallURL: installURL,
 		}, nil
@@ -332,6 +336,19 @@ func (s *Service) ConnectionStatus(ctx context.Context, userID string) (Connecti
 		return ConnectionStatusDTO{}, err
 	}
 	return s.statusFromConnection(conn, appSlug, installURL), nil
+}
+
+func (s *Service) authMode() string {
+	switch {
+	case s.cfg.UseBroker():
+		return "broker"
+	case s.cfg.UseDeviceFlow():
+		return "device"
+	case s.cfg.DirectConfigured():
+		return "oauth"
+	default:
+		return ""
+	}
 }
 
 func (s *Service) installURL() string {
@@ -347,6 +364,7 @@ func (s *Service) statusFromConnection(conn *domain.GitHubConnection, appSlug, i
 		Configured: s.cfg.Configured(),
 		Connected:  connected,
 		Status:     conn.Status,
+		AuthMode:   s.authMode(),
 		AppSlug:    appSlug,
 		InstallURL: installURL,
 		User: &UserProfile{

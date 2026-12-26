@@ -12,6 +12,8 @@ func openapiPathsGitHub() map[string]any {
 	p["/api/v1/github/status"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "GitHub OAuth connection status", "security": sec, "responses": okJSON}}
 	p["/api/v1/github/oauth/start"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Start GitHub App OAuth PKCE flow", "security": sec, "responses": oaMap{"303": oaMap{"description": "Redirect to GitHub authorization."}}}}
 	p["/api/v1/github/callback"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Handle GitHub App OAuth callback", "security": sec, "responses": oaMap{"303": oaMap{"description": "Redirect back to Workspace."}}}}
+	p["/api/v1/github/device/start"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Start GitHub App Device Flow", "security": sec, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/github/device/poll"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Poll GitHub App Device Flow status", "security": sec, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/github/disconnect"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Disconnect GitHub account", "security": sec, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/github/installations"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "List accessible GitHub App installations", "security": sec, "responses": okJSON}}
 	p["/api/v1/github/repositories"] = oaMap{

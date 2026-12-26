@@ -93,7 +93,7 @@ func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier, redirectU
 
 // RefreshToken rotates an expiring user access token using the refresh token.
 func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (OAuthTokens, error) {
-	if !c.cfg.DirectConfigured() {
+	if !c.cfg.DirectConfigured() && !c.cfg.UseDeviceFlow() {
 		return OAuthTokens{}, ErrUnconfigured
 	}
 	if strings.TrimSpace(refreshToken) == "" {
@@ -101,7 +101,9 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (OAuthTo
 	}
 	form := url.Values{}
 	form.Set("client_id", c.cfg.ClientID)
-	form.Set("client_secret", c.cfg.ClientSecret)
+	if strings.TrimSpace(c.cfg.ClientSecret) != "" {
+		form.Set("client_secret", c.cfg.ClientSecret)
+	}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refreshToken)
 	return c.postOAuthToken(ctx, form)
@@ -161,7 +163,7 @@ func (c *Client) postOAuthToken(ctx context.Context, form url.Values) (OAuthToke
 
 // RevokeToken performs best-effort token revocation on GitHub when disconnecting.
 func (c *Client) RevokeToken(ctx context.Context, accessToken string) error {
-	if !c.cfg.Configured() || strings.TrimSpace(accessToken) == "" {
+	if !c.cfg.DirectConfigured() || strings.TrimSpace(accessToken) == "" {
 		return nil
 	}
 	payload, err := json.Marshal(map[string]string{"access_token": accessToken})

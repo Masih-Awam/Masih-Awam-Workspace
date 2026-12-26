@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ExternalLink, GitBranch, RefreshCw, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { buildGitHubOAuthStartUrl } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
+import { GitHubDeviceConnectCard } from "./GitHubDeviceConnectCard";
 
 export function WorkspaceGitHubTab() {
   const connection = useGitHubStore((s) => s.connection);
@@ -11,12 +12,17 @@ export function WorkspaceGitHubTab() {
   const error = useGitHubStore((s) => s.connectionError);
   const loadConnection = useGitHubStore((s) => s.loadConnection);
   const disconnect = useGitHubStore((s) => s.disconnect);
+  const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
 
   useEffect(() => {
     void loadConnection();
   }, [loadConnection]);
 
   const handleConnect = () => {
+    if (connection?.authMode === "device") {
+      setDeviceConnectOpen(true);
+      return;
+    }
     const returnTo = typeof window !== "undefined" ? window.location.pathname : "/projects";
     window.location.assign(buildGitHubOAuthStartUrl(returnTo));
   };
@@ -71,6 +77,14 @@ export function WorkspaceGitHubTab() {
             </Button>
           )}
         </div>
+      ) : deviceConnectOpen ? (
+        <GitHubDeviceConnectCard
+          onConnected={() => {
+            setDeviceConnectOpen(false);
+            void loadConnection();
+          }}
+          onCancel={() => setDeviceConnectOpen(false)}
+        />
       ) : connection.connected && connection.user ? (
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

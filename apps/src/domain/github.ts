@@ -9,10 +9,25 @@ export interface GitHubConnectionStatus {
   configured: boolean;
   connected: boolean;
   status: "unconfigured" | "unavailable" | "disconnected" | "connected" | "expired" | "revoked";
+  authMode?: "device" | "oauth" | "broker";
   appSlug?: string;
   installUrl?: string;
   setupUrl?: string;
   user?: GitHubUserProfile;
+}
+
+export interface GitHubDeviceFlowStart {
+  flowId: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface GitHubDeviceFlowPoll {
+  status: "pending" | "connected" | "expired" | "denied";
+  interval?: number;
+  connection?: GitHubConnectionStatus;
 }
 
 export interface GitHubInstallation {

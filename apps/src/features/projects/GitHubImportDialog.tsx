@@ -25,6 +25,7 @@ import {
   type GitHubRepository,
 } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
+import { GitHubDeviceConnectCard } from "@/components/GitHubDeviceConnectCard";
 
 interface Props {
   open: boolean;
@@ -43,6 +44,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const [branch, setBranch] = useState("");
   const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode">("highcode");
   const [projectName, setProjectName] = useState("");
+  const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,12 +140,32 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
             )}
           </div>
         ) : !connection.connected ? (
-          <div className="space-y-3 py-2">
-            <p className="text-xs text-muted-foreground">Connect your GitHub account first to browse and import repositories.</p>
-            <Button type="button" size="sm" onClick={() => window.location.assign(buildGitHubOAuthStartUrl("/projects"))}>
-              <GitBranch className="size-3.5" /> Connect GitHub
-            </Button>
-          </div>
+          deviceConnectOpen ? (
+            <GitHubDeviceConnectCard
+              onConnected={() => {
+                setDeviceConnectOpen(false);
+                void loadConnection();
+              }}
+              onCancel={() => setDeviceConnectOpen(false)}
+            />
+          ) : (
+            <div className="space-y-3 py-2">
+              <p className="text-xs text-muted-foreground">Connect your GitHub account first to browse and import repositories.</p>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (connection.authMode === "device") {
+                    setDeviceConnectOpen(true);
+                    return;
+                  }
+                  window.location.assign(buildGitHubOAuthStartUrl("/projects"));
+                }}
+              >
+                <GitBranch className="size-3.5" /> Connect GitHub
+              </Button>
+            </div>
+          )
         ) : (
           <div className="space-y-3 text-xs">
             <div className="space-y-1">

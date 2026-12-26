@@ -1,0 +1,160 @@
+package github_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+)
+
+func newDeviceTestEnv(t *testing.T, handler http.HandlerFunc) (*githubsvc.Service, *httptest.Server) {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := store.Open("sqlite", filepath.Join(dir, "device.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(db) })
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	repo := store.NewRepo(db)
+	projStore, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := studio.NewEventBus()
+	t.Cleanup(bus.Close)
+	srcSvc := sourcefiles.NewService(dir, bus)
+	ghSrv := httptest.NewServer(handler)
+	t.Cleanup(ghSrv.Close)
+
+	cfg := config.GitHubConfig{
+		ClientID: config.DefaultGitHubAppClientID,
+		AppSlug:  config.DefaultGitHubAppSlug,
+	}
+	provider := githubsvc.NewTestClient(cfg, ghSrv.URL, ghSrv.URL, nil)
+	var sealKey [32]byte
+	for i := range sealKey {
+		sealKey[i] = byte(i + 11)
+	}
+	return githubsvc.NewService(cfg, provider, repo, projStore, srcSvc, dir, sealKey), ghSrv
+}
+
+func TestDeviceFlowLifecycleCrossUserAndRefreshWithoutSecret(t *testing.T) {
+	ctx := context.Background()
+	var pollStep atomic.Int32
+	var refreshed atomic.Int32
+
+	svc, ghSrv := newDeviceTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dc_secret_never_exposed",
+				"user_code":        "ABCD-1234",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       900,
+				"interval":         5,
+			})
+		case "/login/oauth/access_token":
+			bodyBytes, _ := io.ReadAll(r.Body)
+			bodyStr := string(bodyBytes)
+			if strings.Contains(bodyStr, "client_secret=") {
+				t.Fatalf("device flow must not send client_secret: %s", bodyStr)
+			}
+			if strings.Contains(bodyStr, "grant_type=refresh_token") {
+				refreshed.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token":             "ghu_device_rotated",
+					"refresh_token":            "ghr_device_rotated",
+					"expires_in":               28800,
+					"refresh_token_expires_in": 15811200,
+				})
+				return
+			}
+			step := pollStep.Add(1)
+			switch step {
+			case 1:
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "authorization_pending"})
+			case 2:
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "slow_down"})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token":             "ghu_device_1",
+					"refresh_token":            "ghr_device_1",
+					"expires_in":               60, // within 2m window to test refresh
+					"refresh_token_expires_in": 15811200,
+				})
+			}
+		case "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 701, "login": "alice-device", "name": "Alice"})
+		case "/user/installations":
+			if r.Header.Get("Authorization") != "Bearer ghu_device_rotated" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"installations": []any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	_ = ghSrv
+
+	st, err := svc.ConnectionStatus(ctx, "user-alice")
+	if err != nil || !st.Configured || st.Connected || st.AuthMode != "device" {
+		t.Fatalf("unexpected initial device status: %+v err=%v", st, err)
+	}
+
+	start, err := svc.StartDeviceFlow(ctx, "user-alice")
+	if err != nil || start.UserCode != "ABCD-1234" || start.FlowID == "" {
+		t.Fatalf("StartDeviceFlow failed: %+v err=%v", start, err)
+	}
+
+	// Cross-user isolation: Bob cannot poll Alice's flowId.
+	bobPoll, err := svc.PollDeviceFlow(ctx, "user-bob", start.FlowID)
+	if err != nil || bobPoll.Status != "expired" {
+		t.Fatalf("expected Bob poll of Alice flow to fail closed as expired, got %+v err=%v", bobPoll, err)
+	}
+
+	p1, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID)
+	if err != nil || p1.Status != "pending" {
+		t.Fatalf("expected pending on step 1, got %+v err=%v", p1, err)
+	}
+	p2, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID)
+	if err != nil || p2.Status != "pending" || p2.Interval != 10 {
+		t.Fatalf("expected slow_down interval 10 on step 2, got %+v err=%v", p2, err)
+	}
+	p3, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID)
+	if err != nil || p3.Status != "connected" || p3.Connection == nil || p3.Connection.User == nil || p3.Connection.User.Login != "alice-device" {
+		t.Fatalf("expected connected on step 3, got %+v err=%v", p3, err)
+	}
+
+	// Refresh works without client_secret.
+	if _, _, err := svc.ListInstallations(ctx, "user-alice", 1, 50); err != nil {
+		t.Fatalf("ListInstallations after secretless refresh failed: %v", err)
+	}
+	if refreshed.Load() != 1 {
+		t.Fatalf("expected 1 refresh call, got %d", refreshed.Load())
+	}
+
+	// Disconnect clears connection cleanly.
+	if err := svc.Disconnect(ctx, "user-alice"); err != nil {
+		t.Fatalf("Disconnect failed: %v", err)
+	}
+	stAfter, err := svc.ConnectionStatus(ctx, "user-alice")
+	if err != nil || stAfter.Connected || stAfter.Status != "disconnected" {
+		t.Fatalf("expected disconnected after Disconnect, got %+v err=%v", stAfter, err)
+	}
+}

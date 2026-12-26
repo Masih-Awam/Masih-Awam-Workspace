@@ -1,6 +1,8 @@
 import type {
   GitHubBranch,
   GitHubConnectionStatus,
+  GitHubDeviceFlowPoll,
+  GitHubDeviceFlowStart,
   GitHubInstallation,
   GitHubProjectBinding,
   GitHubProjectStatus,
@@ -43,6 +45,26 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
 export async function getGitHubStatusApi(): Promise<GitHubConnectionStatus> {
   const res = await fetch("/api/v1/github/status", { credentials: "same-origin" });
   return parseJsonOrThrow<GitHubConnectionStatus>(res);
+}
+
+export async function startGitHubDeviceFlowApi(): Promise<GitHubDeviceFlowStart> {
+  const res = await fetch("/api/v1/github/device/start", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  return parseJsonOrThrow<GitHubDeviceFlowStart>(res);
+}
+
+export async function pollGitHubDeviceFlowApi(flowId: string): Promise<GitHubDeviceFlowPoll> {
+  const res = await fetch("/api/v1/github/device/poll", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ flowId }),
+  });
+  return parseJsonOrThrow<GitHubDeviceFlowPoll>(res);
 }
 
 export async function disconnectGitHubApi(): Promise<void> {
