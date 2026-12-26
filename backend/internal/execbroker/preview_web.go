@@ -55,10 +55,43 @@ func isWebStaticPreviewTool(tool string) bool {
 	return tool == "vite" || tool == "static"
 }
 
+const (
+	maxInlineAssetBytes = 4 << 20
+	maxInlineTotalBytes = 8 << 20
+)
+
+type boundedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	rem := b.limit - b.buf.Len()
+	if rem > 0 {
+		if len(p) <= rem {
+			b.buf.Write(p)
+		} else {
+			b.buf.Write(p[:rem])
+			b.truncated = true
+		}
+	} else {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+func (b *boundedBuffer) String() string {
+	if b.truncated {
+		return b.buf.String() + "\n...[truncated]"
+	}
+	return b.buf.String()
+}
+
 func buildAndPrepareWebPreview(ctx context.Context, caps CapabilityReport, workDir, tool string, activeQuota int64) (ToolProbe, string, []string, error) {
-	nodeProbe := caps.Toolchains["node"]
-	if nodeProbe.Status != StatusSupported || nodeProbe.BinaryPath == "" {
-		return ToolProbe{}, "", nil, fmt.Errorf("%w: node runtime is required for web preview", ErrToolchainUnavailable)
+	nodeProbe, err := VerifyTrustedAdmission(caps, "node", false)
+	if err != nil {
+		return ToolProbe{}, "", nil, fmt.Errorf("%w: node runtime is required for web preview", err)
 	}
 	extraRO := append([]string(nil), nodeProbe.ReadOnlyPaths...)
 	serveRoot := workDir
@@ -87,9 +120,9 @@ func buildAndPrepareWebPreview(ctx context.Context, caps CapabilityReport, workD
 			"TMPDIR=/sandbox-rw/tmp",
 			"LANG=C.UTF-8",
 		}
-		var outBuf bytes.Buffer
-		buildCmd.Stdout = &outBuf
-		buildCmd.Stderr = &outBuf
+		outBuf := &boundedBuffer{limit: maxVerifyOutputBytes}
+		buildCmd.Stdout = outBuf
+		buildCmd.Stderr = outBuf
 		cleanup, err := sandboxd.PrepareIsolatedWorkload("preview-build", workDir, buildCmd, sandboxd.SandboxOptions{
 			ExtraReadPaths:   extraRO,
 			ReadOnlyWorkDir:  false,
@@ -110,7 +143,7 @@ func buildAndPrepareWebPreview(ctx context.Context, caps CapabilityReport, workD
 			return ToolProbe{}, "", nil, fmt.Errorf("vite preview build failed: %s", sanitizeWorkDirText(outBuf.String(), workDir))
 		}
 		serveRoot = filepath.Join(workDir, "dist")
-		if err := inlineLocalAssetsIntoHTML(serveRoot); err != nil {
+		if err := inlineLocalAssetsIntoHTML(workDir, serveRoot); err != nil {
 			return ToolProbe{}, "", nil, fmt.Errorf("inline preview assets: %w", err)
 		}
 	}
@@ -125,13 +158,46 @@ var (
 	closeStyleRe     = regexp.MustCompile(`(?i)</style`)
 )
 
+func readContainedRegularFile(rootDir, relPath string, maxBytes int64) ([]byte, error) {
+	info, err := os.Lstat(rootDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("dist directory is invalid or symlinked")
+	}
+	clean := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(relPath, "./"), "/")))
+	if clean == "." || clean == "" || filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+		return nil, fmt.Errorf("path escapes dist directory")
+	}
+	full := filepath.Join(rootDir, clean)
+	fInfo, err := os.Lstat(full)
+	if err != nil {
+		return nil, err
+	}
+	if fInfo.Mode()&os.ModeSymlink != 0 || !fInfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("refusing symlink or non-regular build artifact %s", relPath)
+	}
+	realRoot, err := filepath.EvalSymlinks(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	realFile, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(realFile, realRoot+string(os.PathSeparator)) {
+		return nil, fmt.Errorf("resolved artifact escapes dist root")
+	}
+	if fInfo.Size() > maxBytes {
+		return nil, fmt.Errorf("artifact %s exceeds %d byte limit", relPath, maxBytes)
+	}
+	return os.ReadFile(realFile)
+}
+
 func resolveDistAsset(distDir, href string) ([]byte, bool) {
 	clean := strings.TrimPrefix(strings.TrimPrefix(href, "./"), "/")
 	if clean == "" || strings.HasPrefix(clean, "http://") || strings.HasPrefix(clean, "https://") || strings.Contains(clean, "..") {
 		return nil, false
 	}
-	full := filepath.Join(distDir, filepath.FromSlash(clean))
-	b, err := os.ReadFile(full)
+	b, err := readContainedRegularFile(distDir, clean, maxInlineAssetBytes)
 	if err != nil {
 		return nil, false
 	}
@@ -140,22 +206,34 @@ func resolveDistAsset(distDir, href string) ([]byte, bool) {
 
 // inlineLocalAssetsIntoHTML embeds built local CSS/JS bundles into index.html so opaque-origin
 // sandboxed iframes (without allow-same-origin or subresource cookies) render completely self-contained.
-func inlineLocalAssetsIntoHTML(distDir string) error {
-	indexPath := filepath.Join(distDir, "index.html")
-	raw, err := os.ReadFile(indexPath)
+func inlineLocalAssetsIntoHTML(workDir, distDir string) error {
+	realWork, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		return err
+	}
+	realDist, err := filepath.EvalSymlinks(distDir)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(realDist, realWork+string(os.PathSeparator)) {
+		return fmt.Errorf("dist directory escapes work directory")
+	}
+	raw, err := readContainedRegularFile(distDir, "index.html", maxInlineAssetBytes)
 	if err != nil {
 		return err
 	}
 	html := string(raw)
+	totalInlined := len(raw)
 	html = stylesheetLinkRe.ReplaceAllStringFunc(html, func(tag string) string {
 		m := stylesheetLinkRe.FindStringSubmatch(tag)
 		if len(m) < 2 {
 			return tag
 		}
 		css, ok := resolveDistAsset(distDir, m[1])
-		if !ok {
+		if !ok || totalInlined+len(css) > maxInlineTotalBytes {
 			return tag
 		}
+		totalInlined += len(css)
 		safeCSS := closeStyleRe.ReplaceAllString(string(css), `<\/style`)
 		return "<style>\n" + safeCSS + "\n</style>"
 	})
@@ -165,9 +243,10 @@ func inlineLocalAssetsIntoHTML(distDir string) error {
 			return tag
 		}
 		js, ok := resolveDistAsset(distDir, m[2])
-		if !ok {
+		if !ok || totalInlined+len(js) > maxInlineTotalBytes {
 			return tag
 		}
+		totalInlined += len(js)
 		safeJS := closeScriptRe.ReplaceAllString(string(js), `<\/script`)
 		attrs := m[1] + " " + m[3]
 		if strings.Contains(strings.ToLower(attrs), `type="module"`) || strings.Contains(strings.ToLower(attrs), `type='module'`) {
@@ -175,5 +254,5 @@ func inlineLocalAssetsIntoHTML(distDir string) error {
 		}
 		return "<script>\n" + safeJS + "\n</script>"
 	})
-	return os.WriteFile(indexPath, []byte(html), 0o640)
+	return os.WriteFile(filepath.Join(distDir, "index.html"), []byte(html), 0o640)
 }

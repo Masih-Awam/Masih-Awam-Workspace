@@ -47,6 +47,7 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   const [authoringMode, setAuthoringMode] = useState<AuthoringMode>("lowcode");
   const [step, setStep] = useState(0);
   const [database, setDatabase] = useState<DbConnection>(defaultConnection());
+  const [highCodeUseDb, setHighCodeUseDb] = useState(true);
   const [dbPassword, setDbPassword] = useState("");
   const [redisEnabled, setRedisEnabled] = useState(false);
   const [kind, setKind] = useState<ProjectKind | null>(null);
@@ -122,7 +123,7 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
     reader.readAsDataURL(file);
   };
 
-  const hasDatabase = authoringMode === "highcode" || (kind !== null && kind !== "frontend" && kind !== "design");
+  const hasDatabase = authoringMode === "highcode" ? highCodeUseDb : kind !== null && kind !== "frontend" && kind !== "design";
   // A Database project has no language or framework, so it skips the Stack step, and so does Design System.
   const steps =
     authoringMode === "highcode"
@@ -175,7 +176,7 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
               !needsProfileInstall &&
               installingStack === null))
         : current === "Database"
-          ? Object.keys(validateConnection(database)).length === 0
+          ? (authoringMode === "highcode" && !highCodeUseDb) || Object.keys(validateConnection(database)).length === 0
           : name.trim() !== "";
 
   const chooseMode = (nextMode: AuthoringMode) => {
@@ -605,12 +606,30 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
 
         {current === "Database" && (
           <div className="grid gap-4">
-            <DatabaseForm
-              value={database}
-              password={dbPassword}
-              onChange={setDatabase}
-              onPasswordChange={setDbPassword}
-            />
+            {authoringMode === "highcode" && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+                <Checkbox
+                  checked={highCodeUseDb}
+                  onCheckedChange={(checked) => setHighCodeUseDb(Boolean(checked))}
+                  className="mt-0.5"
+                />
+                <div className="grid gap-0.5">
+                  <span className="font-medium">Include project database (optional)</span>
+                  <span className="text-xs text-muted-foreground">
+                    Uncheck for general-purpose High-Code projects that do not need a database.
+                  </span>
+                </div>
+              </label>
+            )}
+
+            {hasDatabase && (
+              <DatabaseForm
+                value={database}
+                password={dbPassword}
+                onChange={setDatabase}
+                onPasswordChange={setDbPassword}
+              />
+            )}
 
             {(kind === "backend" || kind === "fullstack") && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">

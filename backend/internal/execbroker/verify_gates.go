@@ -194,7 +194,7 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "workload_support", Name: "Supported Language Verification Plan", Status: "blocked", Required: true, Detail: "no verifiable Go or Node.js source files discovered"})
 	}
 	if dt.Languages["typescript"] {
-		evaluateTypeScriptGate(ctx, rec, caps, workDir, strictOK)
+		evaluateTypeScriptGate(ctx, rec, caps, dt, workDir, strictOK)
 	}
 	if dt.Languages["rust"] {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "rust_coverage", Name: "Rust Build, Clippy & Coverage", Status: "blocked", Required: true, Detail: "cargo-llvm-cov/tarpaulin not provisioned in sandbox"})
@@ -226,14 +226,24 @@ func (s *VerifyService) evaluateServerOwnedGates(
 	}
 }
 
-func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, workDir string, strictOK bool) {
+func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
+	if len(dt.PackageJSONs) > 0 {
+		extDeps, missingLock := inspectNodeManifests(workDir, dt)
+		if missingLock != "" {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "TypeScript Lockfile Integrity", Status: "failed", Required: true, Detail: "missing lockfile for " + missingLock})
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "TypeScript Vulnerability Audit", Status: "blocked", Required: true, Detail: "npm audit requires online/offline advisory cache"})
+		} else if extDeps > 0 {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "TypeScript Lockfile Integrity", Status: "blocked", Required: true, Detail: "third-party npm dependency restoration not provisioned in offline sandbox"})
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "TypeScript Vulnerability Audit", Status: "blocked", Required: true, Detail: "npm audit database not provisioned in offline sandbox"})
+		}
+	}
 	if !strictOK {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"})
 		return
 	}
-	tscProbe := caps.Toolchains["tsc"]
-	if tscProbe.Status != StatusSupported || tscProbe.BinaryPath == "" {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "blocked", Required: true, Detail: "tsc compiler is not provisioned in sandbox"})
+	tscProbe, err := VerifyTrustedAdmission(caps, "tsc", false)
+	if err != nil {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "blocked", Required: true, Detail: err.Error()})
 		return
 	}
 	if nodeProbe := caps.Toolchains["node"]; nodeProbe.Status == StatusSupported {
@@ -330,11 +340,15 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		return
 	}
 
-	// Run go tool cover -func on the sandbox-emitted coverage.out file
-	covCmd := exec.CommandContext(ctx, probe.BinaryPath, "tool", "cover", "-func="+filepath.Join(outDir, "coverage.out"))
-	covCmd.Dir = workDir
-	covBytes, cErr := covCmd.CombinedOutput()
-	m := goTotalCovRe.FindStringSubmatch(string(covBytes))
+	covRaw, lErr := os.ReadFile(filepath.Join(outDir, "coverage.out"))
+	if lErr != nil || !validateGoCoverageProfile(dt.GoFiles, covRaw) {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "failed", Required: true, Detail: "malformed or unverified sandbox coverage profile"})
+		return
+	}
+
+	// Run go tool cover -func inside strict OS sandbox (never on host)
+	covOut, _, cErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"tool", "cover", "-func=/sandbox-out/coverage.out"}, outDir)
+	m := goTotalCovRe.FindStringSubmatch(covOut)
 	if cErr != nil || len(m) < 2 {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "failed", Required: true, Detail: "missing aggregate go tool cover output"})
 		return
@@ -404,11 +418,11 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		"--test-reporter=lcov", "--test-reporter-destination=/sandbox-out/lcov.info",
 	}
 	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, args, outDir)
-	testsCount, failCount := parseTAPSummary(tOut)
-	if tErr != nil || failCount > 0 || testsCount == 0 {
+	passCount, failCount := parseTAPSummary(tOut)
+	if tErr != nil || failCount > 0 || passCount == 0 {
 		detail := sanitizeWorkDirText(tOut, workDir)
-		if testsCount == 0 && tErr == nil {
-			detail = "no Node.js tests executed (0 tests)"
+		if passCount == 0 && tErr == nil {
+			detail = "no passing Node.js tests executed (0 passed)"
 		}
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: detail})
 		return
@@ -426,10 +440,10 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 	}
 	rec.CoveragePercent = &cov
 	if cov <= DefaultCoverageThreshold {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("aggregate LCOV line coverage %.1f%% does not exceed %.0f%% threshold (%d tests)", cov, DefaultCoverageThreshold, testsCount)})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("aggregate LCOV line coverage %.1f%% does not exceed %.0f%% threshold (%d passed)", cov, DefaultCoverageThreshold, passCount)})
 		return
 	}
-	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "passed", Required: true, Detail: fmt.Sprintf("%.1f%% aggregate LCOV line coverage (%d tests)", cov, testsCount)})
+	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "passed", Required: true, Detail: fmt.Sprintf("%.1f%% aggregate LCOV line coverage (%d passed)", cov, passCount)})
 }
 
 func inspectGoModules(workDir string, dt discoveredTree) (extMods []string, missingSum string) {
@@ -516,26 +530,88 @@ func parseGoTestJSON(out string) (passed, failed int) {
 	return passed, failed
 }
 
-func parseTAPSummary(out string) (tests, fail int) {
+func validateGoCoverageProfile(goFiles []string, raw []byte) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	known := make(map[string]bool, len(goFiles))
+	for _, f := range goFiles {
+		known[filepath.ToSlash(f)] = true
+	}
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	if !sc.Scan() || !strings.HasPrefix(strings.TrimSpace(sc.Text()), "mode:") {
+		return false
+	}
+	seenBlocks := map[string]bool{}
+	validLines := 0
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		colon := strings.LastIndex(line, ":")
+		if colon <= 0 {
+			return false
+		}
+		filePart := filepath.ToSlash(line[:colon])
+		restFields := strings.Fields(line[colon+1:])
+		if len(restFields) != 3 {
+			return false
+		}
+		stmts, sErr := strconv.Atoi(restFields[1])
+		cnt, cErr := strconv.Atoi(restFields[2])
+		if sErr != nil || cErr != nil || stmts < 0 || cnt < 0 {
+			return false
+		}
+		blockKey := filePart + ":" + restFields[0]
+		if seenBlocks[blockKey] {
+			return false
+		}
+		seenBlocks[blockKey] = true
+		matched := false
+		for kf := range known {
+			if filePart == kf || strings.HasSuffix(filePart, "/"+kf) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+		validLines++
+	}
+	return validLines > 0
+}
+
+func parseTAPSummary(out string) (passCount, failCount int) {
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if strings.HasPrefix(line, "# tests ") {
-			tests, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "# tests ")))
+		if strings.HasPrefix(line, "# pass ") {
+			passCount, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "# pass ")))
 		} else if strings.HasPrefix(line, "# fail ") {
-			fail, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "# fail ")))
+			failCount, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "# fail ")))
 		}
 	}
-	return tests, fail
+	return passCount, failCount
 }
 
 func computeAggregateNodeLCOV(workDir string, jsSourceFiles []string, lcov []byte) (float64, int, bool) {
 	type fileCov struct{ lf, lh int }
 	byFile := map[string]fileCov{}
+	knownSource := make(map[string]bool, len(jsSourceFiles))
+	for _, rel := range jsSourceFiles {
+		knownSource[filepath.ToSlash(rel)] = true
+	}
 	var curFile string
-	var curLF, curLH int
+	curLF, curLH := -1, -1
+	invalid := false
 	flush := func() {
 		if curFile == "" {
+			return
+		}
+		if curLF < 0 || curLH < 0 || curLH > curLF {
+			invalid = true
 			return
 		}
 		slash := filepath.ToSlash(curFile)
@@ -544,10 +620,22 @@ func computeAggregateNodeLCOV(workDir string, jsSourceFiles []string, lcov []byt
 		} else {
 			slash = strings.TrimPrefix(slash, "./")
 		}
+		if strings.HasPrefix(slash, "/") || strings.Contains(slash, "..") {
+			invalid = true
+			return
+		}
 		if !isNodeTestFile(slash) {
+			if !knownSource[slash] {
+				invalid = true
+				return
+			}
+			if _, dup := byFile[slash]; dup {
+				invalid = true
+				return
+			}
 			byFile[slash] = fileCov{lf: curLF, lh: curLH}
 		}
-		curFile, curLF, curLH = "", 0, 0
+		curFile, curLF, curLH = "", -1, -1
 	}
 	sc := bufio.NewScanner(bytes.NewReader(lcov))
 	for sc.Scan() {
@@ -555,16 +643,33 @@ func computeAggregateNodeLCOV(workDir string, jsSourceFiles []string, lcov []byt
 		switch {
 		case strings.HasPrefix(line, "SF:"):
 			flush()
+			if invalid {
+				return 0, 0, false
+			}
 			curFile = strings.TrimPrefix(line, "SF:")
 		case strings.HasPrefix(line, "LF:"):
-			curLF, _ = strconv.Atoi(strings.TrimPrefix(line, "LF:"))
+			v, err := strconv.Atoi(strings.TrimPrefix(line, "LF:"))
+			if err != nil || v < 0 {
+				return 0, 0, false
+			}
+			curLF = v
 		case strings.HasPrefix(line, "LH:"):
-			curLH, _ = strconv.Atoi(strings.TrimPrefix(line, "LH:"))
+			v, err := strconv.Atoi(strings.TrimPrefix(line, "LH:"))
+			if err != nil || v < 0 {
+				return 0, 0, false
+			}
+			curLH = v
 		case line == "end_of_record":
 			flush()
+			if invalid {
+				return 0, 0, false
+			}
 		}
 	}
 	flush()
+	if invalid {
+		return 0, 0, false
+	}
 
 	totalLF, totalLH := 0, 0
 	for _, c := range byFile {
@@ -606,9 +711,9 @@ func runSandboxedVerifyCmd(ctx context.Context, probe ToolProbe, workDir string,
 	cmd.Dir = workDir
 	limits := sandboxd.DefaultRuntimeLimits()
 	cmd.Env = buildSanitizedToolEnv(probe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	out := &boundedBuffer{limit: maxVerifyOutputBytes}
+	cmd.Stdout = out
+	cmd.Stderr = out
 	cleanup, err := sandboxd.PrepareIsolatedWorkload("verify", workDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(probe.BinaryPath),
 		ExtraReadPaths:   probe.ReadOnlyPaths,
@@ -627,11 +732,7 @@ func runSandboxedVerifyCmd(ctx context.Context, probe ToolProbe, workDir string,
 		return "", "", err
 	}
 	err = cmd.Run()
-	s := out.String()
-	if len(s) > maxVerifyOutputBytes {
-		s = s[:maxVerifyOutputBytes]
-	}
-	return s, outDir, err
+	return out.String(), outDir, err
 }
 
 func checkBool(id, name string, req, ok bool, detail, passStatus, failStatus string) VerificationCheck {

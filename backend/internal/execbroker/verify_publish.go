@@ -387,14 +387,18 @@ func (s *VerifyService) Publish(ctx context.Context, projectID, actorID, receipt
 			_ = os.Remove(tmpPtr)
 			return err
 		}
+		if dirF, dErr := os.Open(pubBase); dErr == nil {
+			_ = dirF.Sync()
+			_ = dirF.Close()
+		}
 		promoted = art
+		pruneOldGenerations(filepath.Join(pubBase, "generations"), genID)
 		return nil
 	})
 	if lockErr != nil {
 		_ = os.RemoveAll(genDir)
 		return PublishedSourceArtifact{}, lockErr
 	}
-	pruneOldGenerations(filepath.Join(pubBase, "generations"), genID)
 	return promoted, nil
 }
 

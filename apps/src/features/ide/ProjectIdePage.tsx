@@ -116,7 +116,7 @@ export function ProjectIdePage() {
   const [jobs, setJobs] = useState<IdeJobRecord[]>([]);
   const [activeJob, setActiveJob] = useState<IdeJobDetail | null>(null);
   const [startingJob, setStartingJob] = useState(false);
-  const [diagnostics, setDiagnostics] = useState<IdeLSPDiagnostic[]>([]);
+  const [diagState, setDiagState] = useState<{ key: string; items: IdeLSPDiagnostic[] }>({ key: "", items: [] });
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
@@ -223,6 +223,7 @@ export function ProjectIdePage() {
   const activeTabBinaryForLsp = activeTab?.binary ?? true;
 
   const lspEligible = Boolean(activeProjectId && mode === "highcode" && activeTabPathForLsp && !activeTabBinaryForLsp);
+  const diagKey = lspEligible ? `${activeProjectId}:${activeTabPathForLsp}:${revision}` : "";
 
   useEffect(() => {
     if (!activeProjectId || !lspEligible) return;
@@ -231,16 +232,16 @@ export function ProjectIdePage() {
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
       void getIdeLspDiagnosticsApi(activeProjectId, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal).then((res) => {
-        if (res.ok) setDiagnostics(res.data);
+        if (res.ok) setDiagState({ key: diagKey, items: res.data });
       });
     }, 500);
     return () => {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [activeProjectId, lspEligible, activeTabPathForLsp, activeTabContentForLsp]);
+  }, [activeProjectId, lspEligible, diagKey, activeTabPathForLsp, activeTabContentForLsp]);
 
-  const visibleDiagnostics = lspEligible ? diagnostics : [];
+  const visibleDiagnostics = lspEligible && diagState.key === diagKey ? diagState.items : [];
   const activeSnapshot = useMemo(
     () => snapshots.find((s) => s.generationId === selectedGenerationId) ?? null,
     [snapshots, selectedGenerationId],

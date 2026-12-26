@@ -297,23 +297,6 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		}
 		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrPreviewBlocked, reason)
 	}
-	isWebPreview := isWebStaticPreviewTool(desc.Preview.Tool)
-	var probe ToolProbe
-	var webServeRoot string
-	var webExtraRO []string
-	if isWebPreview {
-		probe, webServeRoot, webExtraRO, err = buildAndPrepareWebPreview(ctx, caps, workDir, desc.Preview.Tool, m.activeQuotaBytes)
-		if err != nil {
-			failClean()
-			return PreviewStatus{}, err
-		}
-	} else {
-		probe, err = VerifyTrustedAdmission(caps, desc.Preview.Tool, false)
-		if err != nil {
-			failClean()
-			return PreviewStatus{}, err
-		}
-	}
 
 	var lease *AdmissionLease
 	gid := strings.TrimSpace(grantID)
@@ -340,7 +323,7 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		gid = lease.Grant.ID
 	}
 
-	// Authorize replacement of any existing running preview BEFORE stopping it.
+	// Authorize replacement of any existing running preview BEFORE building or stopping it.
 	m.mu.Lock()
 	prev := m.entries[projectID]
 	if prev != nil {
@@ -353,6 +336,41 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 			return PreviewStatus{}, fmt.Errorf("%w: cross-credential preview replacement denied", ErrPolicyDenied)
 		}
 	}
+	m.mu.Unlock()
+
+	isWebPreview := isWebStaticPreviewTool(desc.Preview.Tool)
+	var probe ToolProbe
+	var webServeRoot string
+	var webExtraRO []string
+	if isWebPreview {
+		buildCtx, buildCancel := context.WithTimeout(ctx, 60*time.Second)
+		buildRelease := func() {}
+		if lease != nil {
+			var bErr error
+			buildRelease, bErr = lease.BindCancel(buildCancel)
+			if bErr != nil {
+				buildCancel()
+				failClean()
+				return PreviewStatus{}, bErr
+			}
+		}
+		probe, webServeRoot, webExtraRO, err = buildAndPrepareWebPreview(buildCtx, caps, workDir, desc.Preview.Tool, m.activeQuotaBytes)
+		buildRelease()
+		buildCancel()
+		if err != nil {
+			failClean()
+			return PreviewStatus{}, err
+		}
+	} else {
+		probe, err = VerifyTrustedAdmission(caps, desc.Preview.Tool, false)
+		if err != nil {
+			failClean()
+			return PreviewStatus{}, err
+		}
+	}
+
+	m.mu.Lock()
+	prev = m.entries[projectID]
 	delete(m.entries, projectID)
 	m.mu.Unlock()
 	if prev != nil {

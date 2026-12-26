@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ScopedGrantsCard } from "@/components/ScopedGrantsCard";
 import { WorkspaceToolchainsTab } from "@/components/WorkspaceToolchainsTab";
 import { buildAgentSkillInstallPrompt, normalizeWorkspaceOrigin } from "@/domain/agent-skill-setup";
 import { useAuthStore } from "@/store/auth-store";
@@ -283,6 +284,8 @@ export function WorkspaceSettingsDialog({
                   {copyError}
                 </p>
               )}
+
+              <ScopedGrantsCard />
             </div>
           </TabsContent>
 

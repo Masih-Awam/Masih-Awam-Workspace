@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -63,8 +64,27 @@ func (s *Service) lockWrite(projectID string) func() {
 	return mu.Unlock
 }
 
+func acquireProjectFileLock(srcRoot string) (func(), error) {
+	if err := os.MkdirAll(srcRoot, 0o750); err != nil {
+		return nil, err
+	}
+	lockPath := filepath.Join(srcRoot, ".project.lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
 // WithProjectWriteLock runs fn under the project's authoritative source revision write lock,
-// passing the current committed revision and tree digest.
+// acquiring both an in-process mutex and a cross-process flock before reading the committed marker.
 func (s *Service) WithProjectWriteLock(ctx context.Context, projectID string, fn func(currentRev int64, currentDigest string) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -75,6 +95,11 @@ func (s *Service) WithProjectWriteLock(ctx context.Context, projectID string, fn
 	}
 	unlock := s.lockWrite(projectID)
 	defer unlock()
+	fileUnlock, fErr := acquireProjectFileLock(srcRoot)
+	if fErr != nil {
+		return fErr
+	}
+	defer fileUnlock()
 	marker, exists, rErr := resolveCommittedMarker(srcRoot)
 	if rErr != nil {
 		return rErr

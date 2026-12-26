@@ -160,6 +160,9 @@ func resolveMakeEnvironment() (makeBin string, readOnlyPaths []string, pathEnv s
 	if err != nil {
 		return "", nil, "", fmt.Errorf("%w: make binary not found on host", ErrToolchainUnavailable)
 	}
+	if _, vErr := validateApprovedRoot(makeBin); vErr != nil {
+		return "", nil, "", fmt.Errorf("%w: make binary outside approved root", ErrPolicyDenied)
+	}
 	pathDirs := []string{}
 	seenDir := map[string]bool{}
 	roSet := map[string]bool{}
@@ -179,16 +182,21 @@ func resolveMakeEnvironment() (makeBin string, readOnlyPaths []string, pathEnv s
 		}
 	}
 
-	tools := []string{"make", "sh", "go", "node", "npm", "bun", "pnpm", "yarn", "rustc", "cargo", "python3"}
+	tools := []string{"make", "sh", "go", "node", "npm", "rustc", "cargo"}
 	for _, tool := range tools {
 		if p, lErr := exec.LookPath(tool); lErr == nil {
+			if _, vErr := validateApprovedRoot(p); vErr != nil {
+				continue
+			}
 			addDir(filepath.Dir(p))
 			if resolved, rErr := filepath.EvalSymlinks(p); rErr == nil {
-				dir := filepath.Dir(resolved)
-				addDir(dir)
-				if filepath.Base(dir) == "bin" {
-					if parentValid, vErr := validateApprovedRoot(filepath.Dir(dir)); vErr == nil {
-						roSet[parentValid] = true
+				if _, vErr := validateApprovedRoot(resolved); vErr == nil {
+					dir := filepath.Dir(resolved)
+					addDir(dir)
+					if filepath.Base(dir) == "bin" {
+						if parentValid, pErr := validateApprovedRoot(filepath.Dir(dir)); pErr == nil {
+							roSet[parentValid] = true
+						}
 					}
 				}
 			}
