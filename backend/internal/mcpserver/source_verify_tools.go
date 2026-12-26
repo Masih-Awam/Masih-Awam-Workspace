@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -32,6 +33,17 @@ func registerSourceVerifyTools(s *mcp.Server, deps Dependencies) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceVerifyInput) (*mcp.CallToolResult, execbroker.SourceVerificationReceipt, error) {
 		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
 		if err != nil {
+			return nil, execbroker.SourceVerificationReceipt{}, err
+		}
+		expRev := ""
+		if in.ExpectedRevision > 0 {
+			expRev = fmt.Sprintf("%d", in.ExpectedRevision)
+		} else if deps.SourceFiles != nil {
+			if tree, tErr := deps.SourceFiles.Tree(ctx, p.ID); tErr == nil {
+				expRev = fmt.Sprintf("%d", tree.Revision)
+			}
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, expRev); err != nil {
 			return nil, execbroker.SourceVerificationReceipt{}, err
 		}
 		if deps.VerifyService == nil {

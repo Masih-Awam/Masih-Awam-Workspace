@@ -30,6 +30,8 @@ func (s *server) mcpHandler(c *fiber.Ctx) error {
 }
 
 func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
+	taskID := strings.TrimSpace(c.Get("X-Mawam-Task-Id"))
+	evidenceID := strings.TrimSpace(c.Get("X-Mawam-Evidence-Id"))
 	if auth := c.Get("Authorization"); auth != "" {
 		const prefix = "Bearer "
 		if len(auth) > len(prefix) && strings.EqualFold(auth[:len(prefix)], prefix) {
@@ -40,6 +42,8 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 					IsOwnerSession:  len(tok.AllowedProjects) == 0,
 					AllowedProjects: tok.AllowedProjects,
 					Restricted:      len(tok.AllowedProjects) > 0,
+					TaskID:          taskID,
+					EvidenceID:      evidenceID,
 				}, true
 			} else {
 				slog.Warn("mcp.auth.failed", "reason", err.Error(), "host", c.Hostname())
@@ -55,8 +59,10 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 	}
 	return mcpserver.AuthScope{
 		UserID:         user.ID,
-		CredentialID:   "session:" + user.ID,
+		CredentialID:   sessionCredentialID(c, user.ID),
 		IsOwnerSession: true,
+		TaskID:         taskID,
+		EvidenceID:     evidenceID,
 	}, true
 }
 

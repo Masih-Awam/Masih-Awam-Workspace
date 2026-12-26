@@ -476,6 +476,9 @@ func (s *Service) SwitchBranchPinned(ctx context.Context, userID, projectID, bra
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
 	if dirtyLocal {
 		return domain.GitHubProjectBinding{}, ErrDirtyLocal
 	}

@@ -346,6 +346,9 @@ func (s *Service) StagePaths(ctx context.Context, userID, projectID string, req 
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return ProjectStatusDTO{}, err
+	}
 	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return ProjectStatusDTO{}, err
@@ -489,6 +492,9 @@ func (s *Service) UnstagePaths(ctx context.Context, userID, projectID string, re
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return ProjectStatusDTO{}, err
+	}
 	p, binding, _, err := s.loadLocalBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return ProjectStatusDTO{}, err
@@ -539,6 +545,9 @@ func (s *Service) CommitLocal(ctx context.Context, userID, projectID string, req
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return LocalCommitSummary{}, err
+	}
 	msg := strings.TrimSpace(req.Message)
 	if msg == "" {
 		return LocalCommitSummary{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_commit_message", Message: "A commit message is required."}

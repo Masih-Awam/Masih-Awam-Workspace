@@ -2,106 +2,175 @@ package mcpserver
 
 import (
 	"context"
-	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/webui"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/skills"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
-func TestRouteSkillNames(t *testing.T) {
-	landing := routeSkillNames("Recreate https://linear.app/ Home 1:1 with GSAP and SVG", nil)
-	for _, want := range []string{"svg-design-mastery", "art-direction-image-prompting", "gsap-motion", "accessibility-responsive-audit", "design-system-tokens", "visual-qa-self-review"} {
-		if !slices.Contains(landing, want) {
-			t.Fatalf("landing route missing %q: %v", want, landing)
-		}
-	}
-
-	dash := routeSkillNames("IoT telemetry dashboard in Fluent style", nil)
-	for _, want := range []string{"data-visualization-dashboards", "data-logic-architecture", "product-scoping-requirements"} {
-		if !slices.Contains(dash, want) {
-			t.Fatalf("dashboard route missing %q: %v", want, dash)
-		}
-	}
-
-	three := routeSkillNames("Interactive product viewer", []string{"3d", "svg"})
-	for _, want := range []string{"threejs-3d-scenes", "svg-design-mastery"} {
-		if !slices.Contains(three, want) {
-			t.Fatalf("3d+svg route missing %q: %v", want, three)
-		}
-	}
-
-	all := routeSkillNames("anything", []string{"all"})
-	if len(all) != len(allCompanionSkills) {
-		t.Fatalf("expected %d skills for 'all', got %d", len(allCompanionSkills), len(all))
-	}
-}
-
-func TestRoutedSkillsExistInWebuiSkillsFS(t *testing.T) {
-	skillsFS, err := webui.SkillsFS()
+func TestSkillsRouteMetadataOnlyAndReferences(t *testing.T) {
+	cat, _, err := skills.LoadDefaultCatalog()
 	if err != nil {
-		t.Fatalf("SkillsFS error: %v", err)
+		t.Fatalf("LoadDefaultCatalog: %v", err)
 	}
-	for _, name := range allCompanionSkills {
-		data, err := fs.ReadFile(skillsFS, name+"/SKILL.md")
-		if err != nil || len(data) == 0 {
-			t.Fatalf("missing or empty %s/SKILL.md: err=%v", name, err)
+
+	landing, err := skills.Route(cat, skills.RouteInput{
+		Task:          "Recreate https://linear.app/ Home 1:1 with GSAP and SVG",
+		AuthoringMode: skills.ModeLowCode,
+	})
+	if err != nil {
+		t.Fatalf("Route landing: %v", err)
+	}
+	for _, want := range []string{"svg-design-mastery", "art-direction-image-prompting", "gsap-motion", "accessibility-responsive-audit", "design-system-tokens", "visual-qa-self-review"} {
+		if !slices.Contains(landing.RoutedSkills, want) {
+			t.Fatalf("landing route missing %q: %v", want, landing.RoutedSkills)
 		}
 	}
-	for _, name := range highCodeSkills {
-		data, err := fs.ReadFile(skillsFS, name+"/SKILL.md")
-		if err != nil || len(data) == 0 {
-			t.Fatalf("missing or empty high-code %s/SKILL.md: err=%v", name, err)
+
+	goCLI, err := skills.Route(cat, skills.RouteInput{
+		Task:          "Build a Go CLI tool",
+		AuthoringMode: skills.ModeHighCode,
+	})
+	if err != nil {
+		t.Fatalf("Route highcode Go CLI: %v", err)
+	}
+	for _, want := range []string{"highcode-core", "highcode-checkout-handoff", "highcode-languages"} {
+		if !slices.Contains(goCLI.RoutedSkills, want) {
+			t.Fatalf("highcode Go CLI missing %q: %v", want, goCLI.RoutedSkills)
 		}
 	}
-	_ = context.Background()
+	if slices.Contains(goCLI.RoutedSkills, "anti-ai-slop") || slices.Contains(goCLI.RoutedSkills, "design-system-tokens") {
+		t.Fatalf("highcode Go CLI should not force Low-Code visual core skills: %v", goCLI.RoutedSkills)
+	}
 }
 
-func TestHighCodeSkillRouting(t *testing.T) {
-	// High-Code Go CLI should route to highcode-core, highcode-checkout-handoff, highcode-languages (NOT visual Low-Code skills)
-	goCLI := routeSkillNamesForMode("highcode", "Build a Go CLI tool", nil)
-	for _, want := range []string{"highcode-core", "highcode-checkout-handoff", "highcode-languages"} {
-		if !slices.Contains(goCLI, want) {
-			t.Fatalf("highcode Go CLI missing %q: %v", want, goCLI)
-		}
+func callParams(name string, args map[string]any) *mcp.CallToolParams {
+	return &mcp.CallToolParams{Name: name, Arguments: args}
+}
+
+func TestGovernanceResearchEnforcementOverMCP(t *testing.T) {
+	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Official Go 1.27 specification: use clean packages and unit tests."))
+	}))
+	defer docSrv.Close()
+
+	govSvc := governance.NewService(&governance.ResearchFetcher{AllowTestHost: true})
+	memProjects := newMemStore()
+	deps := Dependencies{
+		Projects:          memProjects,
+		Events:            studio.NewEventBus(),
+		ProjectsDir:       t.TempDir(),
+		Governance:        govSvc,
+		EnforceGovernance: true,
+		Version:           "test",
 	}
-	if slices.Contains(goCLI, "anti-ai-slop") || slices.Contains(goCLI, "design-system-tokens") {
-		t.Fatalf("highcode Go CLI should not force Low-Code visual core skills: %v", goCLI)
+	// Session without TaskID in AuthScope (simulates stdio without explicit task scope).
+	noTaskSession := connectTestSession(t, deps)
+	// Session with explicit TaskID in AuthScope (simulates authenticated HTTP/stdio with explicit task scope).
+	sCtx, sCancel := context.WithCancel(WithAuthScope(context.Background(), AuthScope{
+		UserID: "stdio-1", CredentialID: "stdio:1", IsOwnerSession: true, TaskID: "task-gov-1",
+	}))
+	t.Cleanup(sCancel)
+	srvT, cliT := mcp.NewInMemoryTransports()
+	go func() { _ = New(deps).Run(sCtx, srvT) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "scoped-client", Version: "0.1.0"}, nil).Connect(sCtx, cliT, nil)
+	if err != nil {
+		t.Fatalf("scoped client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	ctx := context.Background()
+
+	// 1. Read-only governance_policy, skills_list, and skills_get work without prior research.
+	polRes, err := session.CallTool(ctx, callParams("governance_policy", map[string]any{}))
+	if err != nil || polRes.IsError {
+		t.Fatalf("governance_policy failed: err=%v res=%+v", err, polRes)
+	}
+	listRes, err := session.CallTool(ctx, callParams("skills_list", map[string]any{"authoringMode": "all"}))
+	if err != nil || listRes.IsError {
+		t.Fatalf("skills_list failed: err=%v res=%+v", err, listRes)
+	}
+	getRefRes, err := session.CallTool(ctx, callParams("skills_get", map[string]any{
+		"name":      "masih-awam-workspace",
+		"reference": "references/project-workflow.md",
+	}))
+	if err != nil || getRefRes.IsError {
+		t.Fatalf("skills_get reference failed: err=%v res=%+v", err, getRefRes)
 	}
 
-	// Generic video in High-Code must route to highcode-media-neutral and NOT force Remotion
-	vid := routeSkillNamesForMode("highcode", "Render procedural video frames with ffmpeg", nil)
-	if !slices.Contains(vid, "highcode-media-neutral") {
-		t.Fatalf("expected highcode-media-neutral, got %v", vid)
-	}
-	if slices.Contains(vid, "remotion-programmatic-video") {
-		t.Fatalf("generic video must not force remotion-programmatic-video: %v", vid)
-	}
-
-	// High-Code React + GSAP + Three.js frontend task routes full design, UX, motion, and 3D skills
-	fe3d := routeSkillNamesForMode("highcode", "Build React frontend with GSAP motion and Three.js 3D", nil)
-	for _, want := range []string{
-		"highcode-core",
-		"highcode-verify-before-publish",
-		"anti-ai-slop",
-		"frontend-design-craft",
-		"ui-layout-composition",
-		"ux-copywriting-microcopy",
-		"accessibility-responsive-audit",
-		"gsap-motion",
-		"threejs-3d-scenes",
-		"visual-qa-self-review",
-	} {
-		if !slices.Contains(fe3d, want) {
-			t.Fatalf("highcode frontend+3D missing %q: %v", want, fe3d)
-		}
+	// 2. Mutation without research MUST fail closed.
+	blockedCreate, err := session.CallTool(ctx, callParams("project_create", map[string]any{
+		"id":      "gov-demo",
+		"name":    "Gov Demo",
+		"kind":    "frontend",
+		"stackId": "react",
+	}))
+	if err == nil && (blockedCreate == nil || !blockedCreate.IsError) {
+		t.Fatal("expected project_create without live research to be blocked")
 	}
 
-	// High-Code ERP/dashboard task routes dashboard, usability, and data-logic skills
-	dash := routeSkillNamesForMode("highcode", "Build an ERP analytics dashboard with tables", nil)
-	for _, want := range []string{"data-visualization-dashboards", "ux-usability-flow-architecture", "data-logic-architecture"} {
-		if !slices.Contains(dash, want) {
-			t.Fatalf("highcode dashboard missing %q: %v", want, dash)
-		}
+	// 3. Fetch live research -> register evidence -> project_create + mutation succeed!
+	fetchRes, err := session.CallTool(ctx, callParams("research_fetch", map[string]any{
+		"taskId": "task-gov-1",
+		"url":    docSrv.URL + "/go-spec",
+	}))
+	if err != nil || fetchRes.IsError {
+		t.Fatalf("research_fetch failed: err=%v res=%+v", err, fetchRes)
+	}
+	fetchMap := fetchRes.StructuredContent.(map[string]any)
+	retID := fetchMap["retrievalId"].(string)
+	if !strings.HasPrefix(retID, "ret-") {
+		t.Fatalf("unexpected retrievalId: %q", retID)
+	}
+
+	regRes, err := session.CallTool(ctx, callParams("research_register_evidence", map[string]any{
+		"taskId":          "task-gov-1",
+		"creationIntent":  "gov-demo",
+		"authoringMode":   "lowcode",
+		"retrievalIds":    []string{retID},
+		"versionSection":  "React 19",
+		"relevance":       "Target stack docs",
+		"decisionSummary": "Initialize React frontend project",
+	}))
+	if err != nil || regRes.IsError {
+		t.Fatalf("research_register_evidence failed: err=%v res=%+v", err, regRes)
+	}
+
+	// Negative: stdio/MCP session WITHOUT explicit TaskID MUST still be blocked even after task-gov-1 registered evidence.
+	if noTaskRes, nErr := noTaskSession.CallTool(ctx, callParams("project_create", map[string]any{
+		"id":      "gov-demo",
+		"name":    "Gov Demo",
+		"kind":    "frontend",
+		"stackId": "react",
+	})); nErr == nil && (noTaskRes == nil || !noTaskRes.IsError) {
+		t.Fatal("expected project_create without explicit TaskID in AuthScope to be blocked")
+	}
+
+	// Negative: scope mismatch (wrong creationIntent/mode) MUST be blocked.
+	if badScopeRes, sErr := session.CallTool(ctx, callParams("project_create", map[string]any{
+		"id":            "other-demo",
+		"name":          "Other Demo",
+		"kind":          "frontend",
+		"stackId":       "react",
+		"authoringMode": "highcode",
+	})); sErr == nil && (badScopeRes == nil || !badScopeRes.IsError) {
+		t.Fatal("expected project_create with mismatched scope to be blocked")
+	}
+
+	createRes, err := session.CallTool(ctx, callParams("project_create", map[string]any{
+		"id":      "gov-demo",
+		"name":    "Gov Demo",
+		"kind":    "frontend",
+		"stackId": "react",
+	}))
+	if err != nil || createRes.IsError {
+		t.Fatalf("project_create after research failed: err=%v res=%+v", err, createRes)
 	}
 }

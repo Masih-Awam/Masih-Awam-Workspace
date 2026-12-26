@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
@@ -23,9 +25,16 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileProjectStore: %v", err)
 	}
+	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Go 1.27 official module & testing documentation."))
+	}))
+	defer docSrv.Close()
+
 	e := newEnv(t, httpapi.Options{
 		Projects:    projStore,
 		ProjectsDir: dir,
+		Governance:  governance.NewService(&governance.ResearchFetcher{AllowTestHost: true}),
 	})
 	e.signedIn()
 	sameOrigin := map[string]string{"Origin": issuer}
@@ -60,9 +69,14 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 			"method":  "tools/call",
 			"params":  map[string]any{"name": tool, "arguments": args},
 		})
+		taskHdr := "agent-a-task"
+		if token == tokB.Token {
+			taskHdr = "agent-b-task"
+		}
 		r := e.apiCall(http.MethodPost, "/mcp", string(payload), map[string]string{
-			"Accept":        "application/json, text/event-stream",
-			"Authorization": "Bearer " + token,
+			"Accept":          "application/json, text/event-stream",
+			"Authorization":   "Bearer " + token,
+			"X-Mawam-Task-Id": taskHdr,
 		})
 		raw := readBody(r)
 		var resp map[string]any
@@ -137,6 +151,29 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 			"progress":  "Implemented Greet and TestGreet; go test passed locally",
 			"nextSteps": []string{"Add Farewell function"},
 		},
+	}
+	// Checkpoint before live research MUST fail closed.
+	if _, isErr := callMCPTool(tokA.Token, "source_checkpoint", cpReqA); !isErr {
+		t.Fatal("expected Agent A checkpoint without live research to be blocked")
+	}
+	fetchA, isErr := callMCPTool(tokA.Token, "research_fetch", map[string]any{
+		"taskId": "agent-a-task",
+		"url":    docSrv.URL + "/go",
+	})
+	if isErr {
+		t.Fatalf("Agent A research_fetch failed: %+v", fetchA)
+	}
+	if _, isErr := callMCPTool(tokA.Token, "research_register_evidence", map[string]any{
+		"taskId":          "agent-a-task",
+		"projectId":       "hc-collab",
+		"authoringMode":   "highcode",
+		"baseRevision":    "1",
+		"retrievalIds":    []string{fetchA["retrievalId"].(string)},
+		"versionSection":  "Go 1.27",
+		"relevance":       "Go module & testing reference",
+		"decisionSummary": "Implement Greet package with unit test",
+	}); isErr {
+		t.Fatal("Agent A research_register_evidence failed")
 	}
 	ackA, isErr := callMCPTool(tokA.Token, "source_checkpoint", cpReqA)
 	if isErr || int(ackA["committedRevision"].(float64)) != 2 || ackA["replayed"].(bool) {
@@ -272,6 +309,25 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 	editedTestBytes, err := os.ReadFile(filepath.Join(workB, "collab_test.go"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	fetchB, isErr := callMCPTool(tokB.Token, "research_fetch", map[string]any{
+		"taskId": "agent-b-task",
+		"url":    docSrv.URL + "/go",
+	})
+	if isErr {
+		t.Fatalf("Agent B research_fetch failed: %+v", fetchB)
+	}
+	if _, isErr := callMCPTool(tokB.Token, "research_register_evidence", map[string]any{
+		"taskId":          "agent-b-task",
+		"projectId":       "hc-collab",
+		"authoringMode":   "highcode",
+		"baseRevision":    "2",
+		"retrievalIds":    []string{fetchB["retrievalId"].(string)},
+		"versionSection":  "Go 1.27",
+		"relevance":       "Go module & testing reference",
+		"decisionSummary": "Add Farewell function and unit test",
+	}); isErr {
+		t.Fatal("Agent B research_register_evidence failed")
 	}
 	ackB, isErr := callMCPTool(tokB.Token, "source_checkpoint", map[string]any{
 		"projectId":        "hc-collab",

@@ -55,7 +55,7 @@ flowchart TB
 | **Target Clients** | Local CLI/IDE agents (Claude Code, Cursor, Gemini CLI, Antigravity) | Remote/cloud agents & multi-client Studio sessions |
 | **Wire Format** | Newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (`stderr` for logs) | Single `/mcp` endpoint (`POST` JSON / request-scoped SSE, `GET` SSE notifications) |
 | **Authentication** | Local OS user / workspace permissions | **OAuth 2.1** + **RFC 6750** Bearer + **RFC 8707** Resource Indicators + **RFC 9728** Protected Resource Metadata |
-| **Identity Provider** | Implicit local operator | Local `mawam` OIDC (`/.well-known/openid-configuration`, `/oidc/authorize`, `/oidc/token`, S256 PKCE) |
+| **Identity Provider** | Implicit local operator (pass `--task-id` or `MAWAM_TASK_ID` for mutating governance admission under the local OS-user trust boundary; attaches `TaskID` only, without fabricating a user ID or owner-session scope) | Local `mawam` OIDC (`/.well-known/openid-configuration`, `/oidc/authorize`, `/oidc/token`, S256 PKCE) |
 | **Sandbox Verifier** | None (`project_verify_publish` returns `codegen_only`, never `verified=true`) | Wired to `server.runMCPPublish` (build, lint, tests, coverage, browser checks) |
 | **Cancellation** | `notifications/cancelled` | HTTP response stream close |
 
@@ -86,7 +86,7 @@ Tools are high-leverage semantic operations with strict `inputSchema`, determini
 
 | Domain | Count | Registered Tools | Notes & Safety Annotations |
 | --- | --- | --- | --- |
-| **1. Project & Validation** | 13 | `project_list`, `project_create`, `project_get_outline`, `project_get_element`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete_element`, `project_delete`, `project_validate`, `project_dependency_graph`, `project_verify_publish`, `skills_route` | Read-only tools set `readOnlyHint: true`; `project_delete` sets `destructiveHint: true`; `project_verify_publish` returns structured `checks[]` (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`). |
+| **1. Project & Governance** | 18 | `project_list`, `project_create`, `project_get_outline`, `project_get_element`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete_element`, `project_delete`, `project_validate`, `project_dependency_graph`, `project_verify_publish`, `governance_policy`, `research_fetch`, `research_register_evidence`, `skills_route`, `skills_list`, `skills_get` | Read-only tools set `readOnlyHint: true`; `project_delete` sets `destructiveHint: true`; `project_verify_publish` returns structured `checks[]` (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`, `security`, `max_file_lines`). |
 | **2. Data Layer** | 5 | `data_upsert_entity`, `data_upsert_entity_diagram`, `data_upsert_sql_query`, `data_upsert_structure`, `data_upsert_variable` | Schema/model authoring only (regular & static entities, ERD diagram layouts, standalone SQL queries, structures, site/server/client/session variables). |
 | **3. Logic & APIs** | 5 | `logic_upsert_flow`, `logic_mutate_flow`, `logic_upsert_timer`, `api_upsert_exposed_service`, `api_upsert_external_service` | Shared & Screen/Block-owned flows (`ownerId`), incremental flow graph mutations, timers, exposed APIs, and external service definitions. |
 | **4. Interface & Visual QA** | 8 | `ui_update_design_tokens`, `ui_upsert_screen`, `ui_upsert_block`, `ui_upsert_component`, `ui_mutate_widget_tree`, `ui_preview_screenshot`, `web_reference_screenshot`, `web_reference_inspect` | Screens, blocks, reusable UI component definitions, widget trees, and pure-Go CDP engine (`mcp_screenshot_cdp.go`) for `fullPage`, `scrollY`, and preloader bypass. |
@@ -248,15 +248,29 @@ sequenceDiagram
 
 ## 10. High-Code Source, Execution, Preview, Verify & Skills Tools
 
-- **Skills Discovery & Resources**:
-  - Tools: `skills_list`, `skills_get`, `skills_route`
-  - Resources: `workspace://skills`, `workspace://skills/{name}`
+- **Governance & Skills Discovery & Resources**:
+  - Tools: `governance_policy`, `research_fetch`, `research_register_evidence`, `skills_list`, `skills_get`, `skills_route`
+  - Resources: `workspace://governance/policy`, `workspace://skills`, `workspace://skills/{name}`
 - **Canonical Source, Checkout, Handoff & Reports**:
   - `source_list`, `source_read`, `source_search`, `source_apply_changeset`, `source_history`, `source_revert`
   - `source_checkout`, `source_checkpoint`, `source_handoff_update`, `source_resume`, `source_report_submit`, `source_reports_list`
 - **Toolchain Capabilities, Sandbox Execution & LSP**:
   - `source_capabilities`, `source_job_start`, `source_job_get`, `source_job_cancel`, `source_lsp_diagnostics`
+- **GitHub Development & Collaboration Parity (#58 Amendment I)**:
+  - Source Control: `github_status`, `github_list_repositories`, `github_list_branches`, `github_link_repository`, `github_create_branch`, `github_switch_branch`, `github_file_diff`, `github_stage`, `github_unstage`, `github_commit`, `github_push`, `github_commit_push`, `github_pull`, `github_history`, `github_commit_detail`, `github_commit_file_diff`, `github_import_repository`, `github_refresh`, `github_delete_branch`, `github_revert_commit`
+  - Collaboration (read-only CI + bounded issues/PRs): `github_list_issues`, `github_get_issue`, `github_comment_issue`, `github_list_pull_requests`, `github_get_pull_request`, `github_create_pull_request`, `github_review_pull_request`, `github_check_status`
 - **Workloads, Preview, Annotations, Media, Verify & Publish**:
   - `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`
   - `source_annotation_update`, `source_annotations_list`, `source_media_render`
   - `source_verify`, `source_publish_status`
+- **GitHub App Permissions & Consent (#58 Amendment I)**:
+  - Required repository permissions: `Contents: Read & Write` (snapshots, commits, branch refs via atomic GraphQL `updateRefs`), `Pull requests: Read & Write` (listing, details, creation, reviews), `Issues: Read & Write` (listing, details, comments), `Checks: Read-only` (`github_check_status`; never dispatches workflows or `Actions: Write`).
+  - Installations must explicitly grant these scopes in the GitHub App installation consent flow; the server never silently expands permissions.
+  - Note: automated tests use an in-process `httptest.Server` GitHub API mock unless a live GitHub App installation is configured.
+- **Sync Recovery & Safe Manual Resolution (#58)**:
+  - If a branch switch or revert is interrupted, `GET /api/v1/projects/{projectId}/github` reports `syncState: "recovery_required"`, and conflicting GitHub writes fail closed.
+  - Owners resolve recovery via `POST /api/v1/projects/{projectId}/github/recovery/reconcile` with `{"confirm": true}` (and for uncertain `remote_pending` reverts, after inspecting GitHub branch history, `confirmResolution`: `"confirm_remote_not_applied"` or `"confirm_remote_applied"` plus pinned `expectedRemoteHead`).
+  - **Never** delete `.github-sync-journals/` files manually or discard local drafts blindly; diverged local edits are preserved and block automatic overwrite.
+- **Governance Trust Boundary (#60)**:
+  - Automated agent callers (authenticated via `mawam_mcp_...` Bearer tokens, MCP HTTP/stdio, or `X-Mawam-*` agent headers) MUST pass explicit `X-Mawam-Task-Id` / `AuthScope.TaskID` and valid research evidence; implicit active-task fallback is disabled.
+  - Browser cookie sessions without agent headers/Bearer tokens remain permitted for human Studio draft repair.

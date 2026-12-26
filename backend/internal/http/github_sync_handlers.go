@@ -38,6 +38,9 @@ func (s *server) projectGitHubLink(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var req githubsvc.LinkProjectRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
@@ -89,6 +92,9 @@ func (s *server) projectGitHubCreateBranch(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var body struct {
 		Branch         string `json:"branch"`
 		FromBranch     string `json:"fromBranch,omitempty"`
@@ -112,6 +118,9 @@ func (s *server) projectGitHubSwitchBranch(c *fiber.Ctx) error {
 	}
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
 	}
 	var body struct {
 		Branch         string `json:"branch"`
@@ -138,6 +147,9 @@ func (s *server) projectGitHubCommitPush(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var req githubsvc.CommitPushRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
@@ -146,6 +158,9 @@ func (s *server) projectGitHubCommitPush(c *fiber.Ctx) error {
 	res, err := s.github.CommitAndPush(c.UserContext(), user.ID, p.ID, req)
 	if err != nil {
 		return githubProblem(c, err)
+	}
+	if res.LocalRev > 0 && res.LocalRev != req.ExpectedLocalRev {
+		s.rebindAgentRESTRevision(c, user, p.ID, strconv.FormatInt(req.ExpectedLocalRev, 10), strconv.FormatInt(res.LocalRev, 10))
 	}
 	return c.JSON(res)
 }
@@ -159,6 +174,9 @@ func (s *server) projectGitHubPull(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var req githubsvc.PullRequestParams
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
@@ -167,6 +185,9 @@ func (s *server) projectGitHubPull(c *fiber.Ctx) error {
 	res, err := s.github.Pull(c.UserContext(), user.ID, p.ID, req)
 	if err != nil {
 		return githubProblem(c, err)
+	}
+	if res.LocalRev > 0 && res.LocalRev != req.ExpectedLocalRev {
+		s.rebindAgentRESTRevision(c, user, p.ID, strconv.FormatInt(req.ExpectedLocalRev, 10), strconv.FormatInt(res.LocalRev, 10))
 	}
 	return c.JSON(res)
 }
@@ -179,6 +200,9 @@ func (s *server) projectGitHubCreatePR(c *fiber.Ctx) error {
 	}
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
 	}
 	var req githubsvc.CreatePRRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
@@ -256,13 +280,17 @@ func (s *server) issueGitHubGrant(c *fiber.Ctx) error {
 		if req.Operation == "create_pr" && strings.TrimSpace(req.BaseBranch) == "" {
 			req.BaseBranch = st.Binding.DefaultBranch
 		}
-		if req.Operation == "commit_push" || req.Operation == "pull" {
+		if req.Operation == "commit_push" || req.Operation == "pull" ||
+			req.Operation == "switch_branch" || req.Operation == "stage" || req.Operation == "unstage" ||
+			req.Operation == "commit_local" || req.Operation == "push_pending" || req.Operation == "revert_commit" {
 			if req.ExpectedLocalRev <= 0 {
 				req.ExpectedLocalRev = st.LocalRevision
 			}
+		}
+		if req.Operation == "commit_push" || req.Operation == "pull" || req.Operation == "push_pending" || req.Operation == "revert_commit" {
 			if st.RemoteHeadSHA != "" && req.ExpectedRemoteHead == "" {
 				req.ExpectedRemoteHead = st.RemoteHeadSHA
-			} else if st.RemoteHeadSHA == "" && req.ExpectedRemoteHead == "" && req.Operation == "commit_push" {
+			} else if st.RemoteHeadSHA == "" && req.ExpectedRemoteHead == "" && (req.Operation == "commit_push" || req.Operation == "push_pending") {
 				req.ExpectEmptyRemote = true
 			}
 		}
@@ -311,6 +339,32 @@ func (s *server) projectGitHubFileDiff(c *fiber.Ctx) error {
 		return githubProblem(c, err)
 	}
 	return c.JSON(diff)
+}
+
+func (s *server) projectGitHubReconcileRecovery(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	p, user, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
+		return err
+	}
+	if _, _, isAgent := s.resolveGovernanceCaller(c, user); isAgent {
+		return writeProblem(c, fiber.StatusForbidden, "human_owner_required", "GitHub sync recovery reconciliation requires a direct human owner session; automated agent credentials or contexts are not permitted.")
+	}
+	if s.github == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
+	}
+	var req githubsvc.ReconcileSyncRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
+	}
+	if !req.Confirm {
+		return writeProblem(c, fiber.StatusBadRequest, "github_recovery_confirm_required", "confirm=true is required to reconcile sync recovery state.")
+	}
+	res, err := s.github.ReconcileSyncJournal(c.UserContext(), user.ID, p.ID, req)
+	if err != nil {
+		return githubProblem(c, err)
+	}
+	return c.JSON(res)
 }
 
 func githubProblem(c *fiber.Ctx, err error) error {

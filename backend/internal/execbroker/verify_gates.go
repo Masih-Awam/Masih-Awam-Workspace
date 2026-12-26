@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
@@ -144,8 +145,16 @@ func computeManifestsDigest(workDir string, manifestPaths []string) string {
 
 func checkWorkDirSecurityHygiene(workDir string, dt discoveredTree) error {
 	var foundSecret string
+	var foundPattern string
 	_ = filepath.WalkDir(workDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			base := d.Name()
+			if base == ".git" || base == ".mawam" || base == "node_modules" || base == "target" || base == ".venv" || base == ".execbroker" {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		base := strings.ToLower(d.Name())
@@ -153,10 +162,24 @@ func checkWorkDirSecurityHygiene(workDir string, dt discoveredTree) error {
 			foundSecret = d.Name()
 			return errors.New("stop")
 		}
+		if info, iErr := d.Info(); iErr == nil && info.Size() <= 256*1024 {
+			if raw, rErr := os.ReadFile(path); rErr == nil {
+				txt := string(raw)
+				for _, pat := range []string{"-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----", "ghp_", "github_pat_", "AKIA", "sk_live_"} {
+					if strings.Contains(txt, pat) {
+						foundPattern = d.Name()
+						return errors.New("stop")
+					}
+				}
+			}
+		}
 		return nil
 	})
 	if foundSecret != "" {
 		return fmt.Errorf("secret file %q must not be committed in publishable source", foundSecret)
+	}
+	if foundPattern != "" {
+		return fmt.Errorf("potential hardcoded secret or private key detected in %q", foundPattern)
 	}
 	for _, rel := range dt.CargoTomls {
 		if raw, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel))); err == nil {
@@ -186,7 +209,29 @@ func (s *VerifyService) evaluateServerOwnedGates(
 	if secErr := checkWorkDirSecurityHygiene(workDir, dt); secErr != nil {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "security_hygiene", Name: "Secret File Hygiene Scan", Status: "failed", Required: true, Detail: secErr.Error()})
 	} else {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "security_hygiene", Name: "Secret File Hygiene Scan", Status: "passed", Required: true, Detail: "Path/extension secret hygiene scan (not a universal secret detector)"})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "security_hygiene", Name: "Secret File Hygiene Scan", Status: "passed", Required: true, Detail: "Path/extension and bounded token-pattern secret scan"})
+	}
+
+	if violations, lErr := governance.CheckDirLineLimits(workDir); lErr != nil {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "max_file_lines", Name: "Max 800 Physical Lines Gate", Status: "failed", Required: true, Detail: lErr.Error()})
+	} else if len(violations) > 0 {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "max_file_lines", Name: "Max 800 Physical Lines Gate", Status: "failed", Required: true, Detail: governance.FormatLineViolations(violations)})
+	} else {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "max_file_lines", Name: "Max 800 Physical Lines Gate", Status: "passed", Required: true, Detail: "All applicable source/test files <= 800 physical lines"})
+	}
+
+	manifestBytes := map[string][]byte{}
+	for _, rel := range dt.NestedManifestPaths {
+		if raw, rErr := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel))); rErr == nil {
+			manifestBytes[rel] = raw
+		}
+	}
+	if _, _, sbomDigest, sErr := governance.BuildCycloneDXSBOM(rec.ProjectID, manifestBytes); sErr != nil {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_inventory", Name: "CycloneDX SBOM Inventory", Status: "failed", Required: true, Detail: sErr.Error()})
+	} else {
+		rec.SBOMDigest = sbomDigest
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_inventory", Name: "CycloneDX SBOM Inventory", Status: "passed", Required: true, Detail: "CycloneDX 1.6 structural-invariants-only digest=" + sbomDigest[:12]})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_schema_conformance", Name: "CycloneDX 1.6 JSON Schema Conformance", Status: "blocked", Required: true, Detail: "structural invariants validated only; pinned CycloneDX 1.6 JSON Schema validator not provisioned"})
 	}
 
 	// Unknown / blank / unprovisioned language profiles MUST block rather than become non-applicable.
@@ -236,12 +281,32 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sql_engine_exec", Name: "Engine SQL Migration Verification", Status: "blocked", Required: true, Detail: "raw SQL migration execution is BLOCKED by AGENTS.md §6"})
 	}
 
+	if s.attestationVerifier != nil {
+		if detail, aErr := s.attestationVerifier.VerifyAttestation(ctx, rec); aErr != nil {
+			rec.Checks = append(rec.Checks, VerificationCheck{
+				ID:       "trusted_evidence_boundary",
+				Name:     "Independent Trusted Verification Provenance",
+				Status:   "failed",
+				Required: true,
+				Detail:   aErr.Error(),
+			})
+		} else {
+			rec.Checks = append(rec.Checks, VerificationCheck{
+				ID:       "trusted_evidence_boundary",
+				Name:     "Independent Trusted Verification Provenance",
+				Status:   "passed",
+				Required: true,
+				Detail:   detail,
+			})
+		}
+		return
+	}
 	rec.Checks = append(rec.Checks, VerificationCheck{
 		ID:       "trusted_evidence_boundary",
 		Name:     "Independent Trusted Verification Provenance",
 		Status:   "blocked",
 		Required: true,
-		Detail:   "High-Code verified promotion is disabled in restricted development release: independent non-workload-writable instrumentation provenance is not provisioned",
+		Detail:   "High-Code verified promotion remains fail-closed: out-of-process TrustedAttestationVerifier is not provisioned (see docs/trusted-verification-provisioning.md)",
 	})
 }
 
@@ -297,7 +362,7 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Go Vulnerability Audit", Status: "blocked", Required: true, Detail: "govulncheck database not provisioned in offline sandbox"})
 	} else {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "Go Dependency Lockfile Integrity", Status: "passed", Required: true, Detail: "zero external Go modules; stdlib-only"})
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Go Vulnerability Audit", Status: "passed", Required: true, Detail: "zero external Go modules; stdlib-only"})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Go Vulnerability Audit", Status: "blocked", Required: true, Detail: "runtime/stdlib advisory database (govulncheck) not provisioned in offline sandbox; cannot verify zero Go stdlib CVEs"})
 	}
 
 	if !strictOK {
@@ -323,10 +388,20 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "build", Name: "Go Build", Status: "passed", Required: true, Detail: "go build ./... passed"})
 	}
 	if vOut, _, vErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"vet", "./..."}, ""); vErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet", Status: "failed", Required: true, Detail: sanitizeWorkDirText(vOut, workDir)})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "failed", Required: true, Detail: sanitizeWorkDirText(vOut, workDir)})
 	} else {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet", Status: "passed", Required: true, Detail: "go vet ./... passed"})
+		gofmtPath := filepath.Join(filepath.Dir(probe.BinaryPath), "gofmt")
+		if _, statErr := os.Stat(gofmtPath); statErr == nil {
+			gfProbe := probe
+			gfProbe.BinaryPath = gofmtPath
+			if gfOut, _, gfErr := runSandboxedVerifyCmd(ctx, gfProbe, workDir, []string{"-l", "."}, ""); gfErr != nil || strings.TrimSpace(gfOut) != "" {
+				rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "failed", Required: true, Detail: "gofmt required: " + strings.TrimSpace(gfOut)})
+				goto afterGoLint
+			}
+		}
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "passed", Required: true, Detail: "go vet ./... and gofmt -l . passed"})
 	}
+afterGoLint:
 
 	if tErr := checkWorkDirTamperHygiene(workDir, dt.GoFiles); tErr != nil {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "failed", Required: true, Detail: tErr.Error()})
@@ -388,7 +463,7 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Node.js Vulnerability Audit", Status: "blocked", Required: true, Detail: "npm audit database not provisioned in offline sandbox"})
 	} else {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "Node.js Lockfile Integrity", Status: "passed", Required: true, Detail: "zero third-party npm packages; stdlib-only"})
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Node.js Vulnerability Audit", Status: "passed", Required: true, Detail: "zero third-party npm packages; stdlib-only"})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Node.js Vulnerability Audit", Status: "blocked", Required: true, Detail: "runtime/stdlib advisory database (Node.js CVE feed) not provisioned in offline sandbox; cannot verify zero runtime CVEs"})
 	}
 
 	if !strictOK {
@@ -421,19 +496,11 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		return
 	}
 
-	outDir, mkErr := os.MkdirTemp("", "mawam-nodecov-*")
-	if mkErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: mkErr.Error()})
-		return
-	}
-	defer func() { _ = os.RemoveAll(outDir) }()
-
 	args := []string{
 		"--test", "--experimental-test-coverage",
 		"--test-reporter=tap", "--test-reporter-destination=stdout",
-		"--test-reporter=lcov", "--test-reporter-destination=/sandbox-out/lcov.info",
 	}
-	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, args, outDir)
+	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, args, "")
 	totalTests, passCount, failCount, cancelledCount := parseTAPSummary(tOut)
 	if tErr != nil || failCount > 0 || cancelledCount > 0 || passCount == 0 || totalTests == 0 || passCount != totalTests {
 		detail := sanitizeWorkDirText(tOut, workDir)
@@ -444,11 +511,17 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		return
 	}
 
-	lcovRaw, lErr := readRegularBoundedFile(filepath.Join(outDir, "lcov.info"), maxVerifyCoverageFileBytes)
-	if lErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "missing sandbox LCOV coverage output"})
+	// Capture LCOV purely over stdout with zero writable output bind directory so workload cannot forge coverage.
+	lcovArgs := []string{
+		"--test", "--experimental-test-coverage",
+		"--test-reporter=lcov", "--test-reporter-destination=stdout",
+	}
+	lcovOut, _, lcovErr := runSandboxedVerifyCmd(ctx, probe, workDir, lcovArgs, "")
+	if lcovErr != nil || strings.TrimSpace(lcovOut) == "" {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "missing sandbox stdout LCOV coverage output"})
 		return
 	}
+	lcovRaw := []byte(lcovOut)
 	cov, totalLF, ok := computeAggregateNodeLCOV(workDir, dt.JSSourceFiles, lcovRaw)
 	if !ok || totalLF == 0 {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "no instrumentable non-test JS source lines measured"})

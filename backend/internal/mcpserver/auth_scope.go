@@ -20,6 +20,8 @@ type AuthScope struct {
 	IsOwnerSession  bool
 	AllowedProjects []string
 	Restricted      bool
+	TaskID          string
+	EvidenceID      string
 }
 
 // WithAuthScope attaches an AuthScope to ctx.

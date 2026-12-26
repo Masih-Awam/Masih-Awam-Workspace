@@ -230,12 +230,20 @@ func (s *server) applySourceChangeset(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid changeset JSON payload.")
 	}
+	curRev := strconv.FormatInt(req.ExpectedRevision, 10)
+	if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
+		curRev = strconv.FormatInt(tree.Revision, 10)
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
+		return aErr
+	}
 	req.Author = user.Email
 	req.Source = "http"
 	meta, err := s.sourceFiles.ApplyChangeset(c.UserContext(), p.ID, req)
 	if err != nil {
 		return sourceFilesError(c, err)
 	}
+	s.rebindAgentRESTRevision(c, user, p.ID, curRev, strconv.FormatInt(meta.Revision, 10))
 	return c.JSON(meta)
 }
 
@@ -294,9 +302,17 @@ func (s *server) revertSourceRevision(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid revert request payload.")
 	}
+	curRev := strconv.FormatInt(req.ExpectedRevision, 10)
+	if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
+		curRev = strconv.FormatInt(tree.Revision, 10)
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
+		return aErr
+	}
 	meta, err := s.sourceFiles.Revert(c.UserContext(), p.ID, req.TargetRevision, req.ExpectedRevision, user.Email, "http", req.Message)
 	if err != nil {
 		return sourceFilesError(c, err)
 	}
+	s.rebindAgentRESTRevision(c, user, p.ID, curRev, strconv.FormatInt(meta.Revision, 10))
 	return c.JSON(meta)
 }

@@ -304,6 +304,9 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	if err != nil {
 		return projectError(c, err)
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, proj.ID, "", proj.AuthoringMode, s.currentProjectOrSourceRevision(c, proj)); !admitted {
+		return aErr
+	}
 	engine, schemas, tables, elements, err := extractModelFromProjectData(proj.Data)
 	if err != nil {
 		return projectError(c, err)

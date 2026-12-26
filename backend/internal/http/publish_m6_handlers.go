@@ -43,6 +43,15 @@ func (s *server) verifyIDESource(c *fiber.Ctx) error {
 	if len(c.Body()) > 0 {
 		_ = json.Unmarshal(c.Body(), &body)
 	}
+	curRev := strconv.FormatInt(body.ExpectedRevision, 10)
+	if body.ExpectedRevision == 0 && s.sourceFiles != nil {
+		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
+			curRev = strconv.FormatInt(tree.Revision, 10)
+		}
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
+		return aErr
+	}
 	receipt, err := s.verifySvc.Verify(c.UserContext(), execbroker.VerifyRequest{
 		ProjectID:        p.ID,
 		ActorID:          user.ID,
@@ -85,6 +94,15 @@ func (s *server) publishIDESource(c *fiber.Ctx) error {
 	}
 	if err := json.Unmarshal(c.Body(), &body); err != nil || strings.TrimSpace(body.ReceiptID) == "" {
 		return writeProblem(c, fiber.StatusBadRequest, "missing_receipt_id", "receiptId is required.")
+	}
+	curRev := ""
+	if s.sourceFiles != nil {
+		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
+			curRev = strconv.FormatInt(tree.Revision, 10)
+		}
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
+		return aErr
 	}
 	art, err := s.verifySvc.Publish(c.UserContext(), p.ID, user.ID, body.ReceiptID)
 	if err != nil {

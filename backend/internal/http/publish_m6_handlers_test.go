@@ -158,14 +158,15 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 			t.Fatalf("expected MCP source_verify to fail without scoped grant, got %s", mcpBody)
 		}
 
-		// Owner verifies cli starter: diagnostic LCOV (>90%) runs, but High-Code promotion is fail-closed BLOCKED
+		// Owner verifies cli starter: diagnostic LCOV (>90%), CycloneDX SBOM, and max_file_lines run,
+		// while High-Code promotion remains fail-closed BLOCKED until independent out-of-process instrumentation & runtime advisory DB are provisioned.
 		vRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/verify", `{"expectedRevision":1}`, sameOrigin)
 		if vRes.StatusCode != http.StatusOK {
 			t.Fatalf("verify failed: %d body=%s", vRes.StatusCode, readBody(vRes))
 		}
 		var receipt execbroker.SourceVerificationReceipt
 		_ = json.Unmarshal([]byte(readBody(vRes)), &receipt)
-		if receipt.Status != "blocked" || receipt.PublishReady || receipt.PolicyVersion != execbroker.VerifyPolicyVersion || receipt.Provenance != execbroker.ProvenanceTrustedVerified {
+		if receipt.Status != "blocked" || receipt.PublishReady || receipt.PolicyVersion != execbroker.VerifyPolicyVersion || receipt.Provenance != execbroker.ProvenanceBlockedUnverified || receipt.SBOMDigest == "" {
 			t.Fatalf("expected blocked receipt under %s, got %+v", execbroker.VerifyPolicyVersion, receipt)
 		}
 		pubBody, _ := json.Marshal(map[string]string{"receiptId": receipt.ID})

@@ -1,12 +1,13 @@
 # Masih Awam Workspace — Built-in Agent Skills
 
-This directory contains **17 open-standard (`agentskills.io`) skills** bundled with Masih Awam Workspace.
+This directory is the **single canonical source** of **24 open-standard (`agentskills.io`) skills** bundled with Masih Awam Workspace (`2` universal/shared + `17` Low-Code companion skills + `5` High-Code skills).
 
-## Core Workspace Operations
+## Universal & Core Workspace Operations
 
-| Skill | Purpose |
-| --- | --- |
-| [`masih-awam-workspace`](./masih-awam-workspace/SKILL.md) | Primary MCP playbook (`Design Tokens -> Data -> Logic -> Interface`, OCC, validation, and safety gates). |
+| Skill | Mode | Purpose |
+| --- | --- | --- |
+| [`engineering-constitution`](./engineering-constitution/SKILL.md) | `universal` | Always-on engineering principles, mandatory live research, zero-defect & 800-line gate. |
+| [`masih-awam-workspace`](./masih-awam-workspace/SKILL.md) | `shared` | Primary MCP playbook (`Design Tokens -> Data -> Logic -> Interface`, OCC, validation, and safety gates). |
 
 ## Design & Visual Craft
 
@@ -39,3 +40,13 @@ This directory contains **17 open-standard (`agentskills.io`) skills** bundled w
 | [`data-logic-architecture`](./data-logic-architecture/SKILL.md) | Normalized entities, DTO structures, exposed services, client actions, and loading/empty/error states. |
 | [`accessibility-responsive-audit`](./accessibility-responsive-audit/SKILL.md) | WCAG 2.2, APCA contrast, keyboard navigation, target sizing, and zero horizontal overflow. |
 | [`visual-qa-self-review`](./visual-qa-self-review/SKILL.md) | Mandatory pre-delivery QA checklist (`project_validate`, assets, responsiveness, and flow wiring). |
+
+## High-Code Skills
+
+| Skill | Purpose |
+| --- | --- |
+| [`highcode-core`](./highcode-core/SKILL.md) | Canonical source-first High-Code workflow, OCC checkpoints, and handoff discipline. |
+| [`highcode-checkout-handoff`](./highcode-checkout-handoff/SKILL.md) | Paginated `source_checkout`, idempotent `source_checkpoint`, and `source_resume`. |
+| [`highcode-languages`](./highcode-languages/SKILL.md) | Go, TypeScript/Node.js, and Rust conventions and sandboxed toolchain checks. |
+| [`highcode-media-neutral`](./highcode-media-neutral/SKILL.md) | Engine-neutral media rendering and verification in High-Code projects. |
+| [`highcode-verify-before-publish`](./highcode-verify-before-publish/SKILL.md) | Server-owned `source_verify` and revision-bound promotion gates. |

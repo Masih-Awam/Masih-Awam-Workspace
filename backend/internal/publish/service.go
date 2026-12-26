@@ -12,6 +12,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -192,6 +193,9 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 		}
 	}
 
+	if len(verifyRes.Files) == 0 {
+		verifyRes.Files = files
+	}
 	covEv, covPct, covWarn, covStep, covCheck := EvaluateCoverage(prep.IR, verifyRes)
 	gates := EvaluateGates(prep, verifyRes, covCheck, routes, toolchainState, toolchainMsg)
 
@@ -201,6 +205,11 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 	if len(finalFiles) == 0 {
 		finalFiles = files
 	}
+	manifests := map[string][]byte{}
+	for _, f := range finalFiles {
+		manifests[f.Path] = []byte(f.Content)
+	}
+	_, _, sbomDigest, _ := governance.BuildCycloneDXSBOM(prep.Project.Name, manifests)
 
 	zipBytes, zipErr := codegen.BuildZIP(finalFiles)
 	if zipErr != nil {
@@ -255,6 +264,7 @@ func (s *Service) Publish(ctx context.Context, req Request) (Artifact, error) {
 		IssuedAt:                time.Now().UTC().Format(time.RFC3339),
 		SnapshotDigest:          prep.Snapshot.SnapshotDigest,
 		ArtifactDigest:          artifactDigest,
+		SBOMDigest:              sbomDigest,
 		Verified:                gates.Verified,
 		Applied:                 false,
 		ToolchainAvailable:      toolchainState == "",
@@ -351,7 +361,7 @@ func buildValidationBlockedChecks(errCount, warnCount, missingAssets int) []Chec
 		{ID: "lint", Name: "lint", Status: CheckSkipped, Required: true, Detail: skipDetail},
 		{ID: "tests", Name: "tests", Status: CheckSkipped, Required: true, Detail: skipDetail},
 		{ID: "coverage", Name: "coverage", Status: CheckSkipped, Required: true, Detail: skipDetail},
-		{ID: "security", Name: "security", Status: CheckSkipped, Required: false, Detail: skipDetail},
+		{ID: "security", Name: "security", Status: CheckSkipped, Required: true, Detail: skipDetail},
 		{ID: "browser", Name: "browser", Status: CheckSkipped, Required: true, Detail: skipDetail},
 	}
 }

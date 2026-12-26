@@ -26,6 +26,9 @@ var expectedMCPTools = []string{
 	"project_validate",
 	"project_dependency_graph",
 	"project_verify_publish",
+	"governance_policy",
+	"research_fetch",
+	"research_register_evidence",
 	"skills_route",
 	"skills_list",
 	"skills_get",
@@ -85,10 +88,13 @@ var expectedMCPTools = []string{
 	"source_media_render",
 	"source_verify",
 	"source_publish_status",
+	// 9. GitHub Development & Collaboration Parity (#58 Amendment I) — when GitHub service is wired
+	// (Note: registered conditionally when deps.GitHub != nil; baseline connectTestSession leaves GitHub nil)
 }
 
 var expectedStaticResources = []string{
 	"workspace://projects",
+	"workspace://governance/policy",
 	"workspace://skills",
 	"workspace://catalogs/widgets",
 	"workspace://catalogs/patterns",

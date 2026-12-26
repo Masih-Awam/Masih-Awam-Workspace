@@ -5,6 +5,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -112,6 +114,8 @@ type Dependencies struct {
 	VerifyService       *execbroker.VerifyService
 	GitHub              *githubsvc.Service
 	GitHubGrants        *execbroker.GitHubGrantStore
+	Governance          *governance.Service
+	EnforceGovernance   bool
 	Version             string
 	Screenshot          ScreenshotFunc
 	ReferenceScreenshot ReferenceScreenshotFunc
@@ -462,6 +466,11 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, createProjectOutput{}, actionableErr(err)
 		}
+		if err := admitGovernanceMutation(ctx, deps, "", p.ID, p.AuthoringMode, ""); err != nil {
+			if err2 := admitGovernanceMutation(ctx, deps, "", p.Name, p.AuthoringMode, ""); err2 != nil {
+				return nil, createProjectOutput{}, err
+			}
+		}
 		if scope, ok := AuthScopeFromContext(ctx); ok {
 			if scope.Restricted && !slices.Contains(scope.AllowedProjects, p.ID) {
 				return nil, createProjectOutput{}, ErrProjectAccessDenied
@@ -479,6 +488,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		if err := deps.Projects.CreateProject(ctx, p); err != nil {
 			return nil, createProjectOutput{}, actionableErr(err)
 		}
+		rebindGovernanceRevision(ctx, deps, p.ID, "", "1")
 		if p.AuthoringMode == domain.AuthoringModeHighCode && deps.SourceFiles != nil {
 			_, _ = deps.SourceFiles.InitBlank(ctx, p.ID, p.Name, "mcp")
 		}
@@ -600,8 +610,12 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		if !in.Confirm {
 			return nil, mutationOutput{}, actionableErr(studio.ErrConfirmationRequired)
 		}
-		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
+		existing, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
+		if err != nil {
 			return nil, mutationOutput{}, actionableErr(err)
+		}
+		if err := admitGovernanceMutation(ctx, deps, existing.ID, "", existing.AuthoringMode, ""); err != nil {
+			return nil, mutationOutput{}, err
 		}
 		if err := deps.Projects.DeleteProject(ctx, in.ProjectID); err != nil {
 			return nil, mutationOutput{}, actionableErr(err)
@@ -655,6 +669,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	registerDependencyTools(s, deps)
 	registerTestTools(s, deps)
 	registerScreenshotTool(s, deps)
+	registerGovernanceTools(s, deps)
 	registerSkillsTools(s, deps)
 	registerSourceTools(s, deps)
 	registerGitHubTools(s, deps)
@@ -669,13 +684,21 @@ func mutateProject(ctx context.Context, deps Dependencies, projectID string, exp
 		return nil, mutationOutput{}, actionableErr(domain.ErrInvalidProject)
 	}
 	var updatedID string
+	var prevVer int64
 	var nextVer int64
+	var mode string
 	var draftDiags []studio.Diagnostic
 	var warnCount int
 
 	applyAndValidate := func(current domain.Project) (map[string]any, *domain.Project, error) {
 		doc, err := studio.ParseDocument(current.Data)
 		if err != nil {
+			return nil, nil, err
+		}
+		curVer := studio.VersionOf(doc)
+		prevVer = curVer
+		mode = domain.NormalizeAuthoringMode(current.AuthoringMode)
+		if err := admitGovernanceMutation(ctx, deps, current.ID, "", mode, fmt.Sprintf("%d", curVer)); err != nil {
 			return nil, nil, err
 		}
 		if err := fn(doc); err != nil {
@@ -734,6 +757,7 @@ func mutateProject(ctx context.Context, deps Dependencies, projectID string, exp
 	}
 
 	deps.Events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: updatedID, Version: nextVer, Source: "mcp"})
+	rebindGovernanceRevision(ctx, deps, updatedID, fmt.Sprintf("%d", prevVer), fmt.Sprintf("%d", nextVer))
 	diagCount := len(draftDiags)
 	if len(draftDiags) > 25 {
 		draftDiags = draftDiags[:25]

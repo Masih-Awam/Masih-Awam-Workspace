@@ -95,8 +95,8 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 			t.Fatalf("expected ErrPolicyDenied for ungranted agent verify, got %v", err)
 		}
 
-		// Owner diagnostic verification runs >90% LCOV check, but High-Code promotion is fail-closed BLOCKED
-		// in the restricted development release until independent non-workload-writable provenance is provisioned.
+		// Owner diagnostic verification runs >90% LCOV check, but High-Code promotion remains fail-closed BLOCKED
+		// until independent out-of-process instrumentation provenance and offline runtime advisory DB are provisioned.
 		rec1, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-m6-cli", ActorID: "owner-1", IsOwner: true, ExpectedRevision: 1})
 		if err != nil {
 			t.Fatalf("Verify r1: %v", err)
@@ -115,7 +115,7 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 		}
 		extractAndTestNodeZip(t, zipBytes)
 
-		// Seed a previously published generation and a prior-policy ("m6-strict-v1") receipt;
+		// Seed a prior-policy ("m6-strict-v1") receipt and a prior published generation;
 		// Publish MUST reject the outdated-policy receipt and preserve the previous published artifact.
 		pubDir := filepath.Join(projectsDir, "hc-m6-cli", "published")
 		priorGen := "20260101T000000.000000000Z-prior"

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -50,6 +51,13 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
 		if err != nil {
 			return nil, verifyPublishOutput{}, actionableErr(err)
+		}
+		curRev := ""
+		if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
+			curRev = fmt.Sprintf("%d", studio.VersionOf(doc))
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, curRev); err != nil {
+			return nil, verifyPublishOutput{}, err
 		}
 		diags := studio.ValidateProject(*p)
 		if diags == nil {
@@ -394,6 +402,12 @@ func requiredChecksPassed(projKind string, checks []PublishCheckResult) bool {
 		byName[ch.Name] = ch.Status
 	}
 	required := []string{"validation", "codegen", "build", "lint", "tests", "coverage"}
+	if _, hasMaxLines := byName["max_file_lines"]; hasMaxLines {
+		required = append(required, "max_file_lines")
+	}
+	if _, hasSec := byName["security"]; hasSec {
+		required = append(required, "security")
+	}
 	if projKind != "backend" {
 		required = append(required, "browser")
 	}

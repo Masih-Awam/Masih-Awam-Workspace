@@ -1,0 +1,284 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
+	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/skills"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
+)
+
+func TestGovernanceRESTEntryPointsAndHumanDraftRepair(t *testing.T) {
+	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Authoritative Go & React official documentation."))
+	}))
+	defer docSrv.Close()
+
+	dir := t.TempDir()
+	projStore, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, httpapi.Options{
+		Projects:    projStore,
+		ProjectsDir: dir,
+		Governance:  governance.NewService(&governance.ResearchFetcher{AllowTestHost: true}),
+	})
+	e.signedIn()
+	sameOrigin := map[string]string{"Origin": issuer}
+
+	// 1. Legitimate human owner session (no agent headers) can create & repair drafts without lockout.
+	lcBody := `{"id":"human-lc","name":"Human LC","kind":"frontend","stackId":"react","authoringMode":"lowcode","colorId":"blue","elements":[]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects", lcBody, sameOrigin); r.StatusCode != http.StatusCreated {
+		t.Fatalf("human create lowcode failed: %d %s", r.StatusCode, readBody(r))
+	}
+	lcSave := `{"id":"human-lc","name":"Human LC Updated","kind":"frontend","stackId":"react","authoringMode":"lowcode","colorId":"blue","elements":[]}`
+	if r := e.apiCall(http.MethodPut, "/api/v1/projects/human-lc", lcSave, sameOrigin); r.StatusCode != http.StatusOK {
+		t.Fatalf("human save lowcode draft repair failed: %d %s", r.StatusCode, readBody(r))
+	}
+
+	// 2. Agent-controlled REST requests (X-Mawam-Agent: true / X-Mawam-Task-Id) are BLOCKED (428) without live research.
+	agentHeaders := map[string]string{
+		"Origin":          issuer,
+		"X-Mawam-Agent":   "true",
+		"X-Mawam-Task-Id": "rest-task-1",
+	}
+	hcBody := `{"id":"agent-hc","name":"Agent HC","kind":"general","stackId":"go","authoringMode":"highcode","colorId":"green","elements":[]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects", hcBody, agentHeaders); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 on agent REST project create without research, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// 3. Register live research via REST -> create High-Code project -> apply changeset -> verify!
+	fetchPayload, _ := json.Marshal(map[string]any{"taskId": "rest-task-1", "url": docSrv.URL + "/docs"})
+	fResp := e.apiCall(http.MethodPost, "/api/v1/governance/research/fetch", string(fetchPayload), sameOrigin)
+	if fResp.StatusCode != http.StatusOK {
+		t.Fatalf("REST research fetch failed: %d %s", fResp.StatusCode, readBody(fResp))
+	}
+	var fetchOut struct {
+		RetrievalID string `json:"retrievalId"`
+	}
+	_ = json.Unmarshal([]byte(readBody(fResp)), &fetchOut)
+
+	evPayload, _ := json.Marshal(map[string]any{
+		"taskId":          "rest-task-1",
+		"creationIntent":  "agent-hc",
+		"authoringMode":   "highcode",
+		"retrievalIds":    []string{fetchOut.RetrievalID},
+		"versionSection":  "Go 1.27",
+		"relevance":       "Official Go module reference",
+		"decisionSummary": "Initialize High-Code Go project",
+	})
+	eResp := e.apiCall(http.MethodPost, "/api/v1/governance/research/evidence", string(evPayload), sameOrigin)
+	if eResp.StatusCode != http.StatusCreated {
+		t.Fatalf("REST research evidence failed: %d %s", eResp.StatusCode, readBody(eResp))
+	}
+
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects", hcBody, agentHeaders); r.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 on agent REST project create after research, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// Cross-task isolation on REST: another taskId cannot mutate agent-hc!
+	otherTaskHeaders := map[string]string{
+		"Origin":          issuer,
+		"X-Mawam-Agent":   "true",
+		"X-Mawam-Task-Id": "rest-task-other",
+	}
+	csBody := `{"expectedRevision":1,"message":"test","ops":[{"op":"upsert","path":"README.md","content":"# hi\n"}]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/agent-hc/files/changeset", csBody, otherTaskHeaders); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 cross-task rejection on REST changeset, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// Same taskId succeeds and rebinds revision 1 -> 2!
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/agent-hc/files/changeset", csBody, agentHeaders); r.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on admitted REST changeset, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// Low-Code agent publish & High-Code agent verify/publish without research are blocked (428).
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/human-lc/codegen", "{}", otherTaskHeaders); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 on agent Low-Code publish without research, got %d: %s", r.StatusCode, readBody(r))
+	}
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/agent-hc/ide/verify", "{}", otherTaskHeaders); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 on agent High-Code verify without research, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// Missing explicit task/evidence header on agent REST request is blocked (428), even when active task exists.
+	noTaskAgentHeaders := map[string]string{
+		"Origin":        issuer,
+		"X-Mawam-Agent": "true",
+	}
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/agent-hc/files/changeset", csBody, noTaskAgentHeaders); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 when agent REST request omits task/evidence ID, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// Same-account separate session isolation: a second session cookie for the same owner CANNOT reuse session A's evidence!
+	sameTaskDiffCookie := map[string]string{
+		"Origin":          issuer,
+		"X-Mawam-Agent":   "true",
+		"X-Mawam-Task-Id": "rest-task-1",
+		"Cookie":          "mawam_session=different-session-token-for-same-user",
+	}
+	reqDiffCookie := httptest.NewRequest(http.MethodPost, "/api/v1/projects/agent-hc/files/changeset", strings.NewReader(csBody))
+	for k, v := range sameTaskDiffCookie {
+		reqDiffCookie.Header.Set(k, v)
+	}
+	reqDiffCookie.Header.Set("Content-Type", "application/json")
+	if respDiff, err := e.app.Test(reqDiffCookie, -1); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = respDiff.Body.Close()
+		if respDiff.StatusCode != http.StatusUnauthorized && respDiff.StatusCode != http.StatusPreconditionRequired {
+			t.Fatalf("expected 401/428 for separate session cookie, got %d", respDiff.StatusCode)
+		}
+	}
+}
+
+func TestExternalClientSkillInstallAndActivationE2E(t *testing.T) {
+	e := newEnv(t, httpapi.Options{})
+	e.signedIn()
+
+	// 1. External client fetches manifest + bundle, verifies SHA-256, and atomically installs into local dir.
+	listResp := e.apiCall(http.MethodGet, "/api/v1/skills", "", nil)
+	var manifest struct {
+		BundleDigest string `json:"bundleDigest"`
+	}
+	_ = json.Unmarshal([]byte(readBody(listResp)), &manifest)
+
+	bundleResp := e.apiCall(http.MethodGet, "/api/v1/skills/bundle.tar.gz", "", nil)
+	bundleBytes := []byte(readBody(bundleResp))
+	if bundleResp.Header.Get("X-Bundle-SHA256") != manifest.BundleDigest {
+		t.Fatalf("bundle digest header mismatch")
+	}
+
+	clientDir := t.TempDir()
+	res, err := skills.InstallBundle(bundleBytes, manifest.BundleDigest, clientDir)
+	if err != nil {
+		t.Fatalf("InstallBundle: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(clientDir, "engineering-constitution", "SKILL.md")); err != nil {
+		t.Fatalf("installed client missing engineering-constitution: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(clientDir, "masih-awam-workspace", "references", "project-workflow.md")); err != nil {
+		t.Fatalf("installed client missing reference file: %v", err)
+	}
+	if len(res.Installed) < 24 {
+		t.Fatalf("expected >= 24 installed skill files, got %d", len(res.Installed))
+	}
+
+	// 2. External client authenticates to /mcp with Bearer token and activates lazy skills.
+	tokResp := e.apiCall(http.MethodPost, "/api/v1/mcp/token", "{}", nil)
+	var tokOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal([]byte(readBody(tokResp)), &tokOut)
+
+	callMCP := func(tool string, args map[string]any) map[string]any {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		r := e.apiCall(http.MethodPost, "/mcp", string(payload), map[string]string{
+			"Accept":        "application/json, text/event-stream",
+			"Authorization": "Bearer " + tokOut.Token,
+		})
+		var out map[string]any
+		_ = json.Unmarshal([]byte(readBody(r)), &out)
+		resMap, _ := out["result"].(map[string]any)
+		sc, _ := resMap["structuredContent"].(map[string]any)
+		return sc
+	}
+
+	pol := callMCP("governance_policy", map[string]any{})
+	if pol["policyVersion"] != governance.PolicyVersion {
+		t.Fatalf("unexpected governance_policy: %+v", pol)
+	}
+	route := callMCP("skills_route", map[string]any{"task": "Build ERP analytics dashboard", "authoringMode": "lowcode"})
+	if int(route["count"].(float64)) == 0 {
+		t.Fatalf("expected routed skills for dashboard: %+v", route)
+	}
+	loaded := callMCP("skills_get", map[string]any{"name": "data-visualization-dashboards"})
+	if loaded["name"] != "data-visualization-dashboards" {
+		t.Fatalf("skills_get failed: %+v", loaded)
+	}
+}
+
+func TestGovernanceRESTBearerTokenIdentityBinding(t *testing.T) {
+	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Authoritative Go REST documentation."))
+	}))
+	defer docSrv.Close()
+
+	dir := t.TempDir()
+	projStore, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, httpapi.Options{
+		Projects:    projStore,
+		ProjectsDir: dir,
+		Governance:  governance.NewService(&governance.ResearchFetcher{AllowTestHost: true}),
+	})
+	e.signedIn()
+
+	tokResp := e.apiCall(http.MethodPost, "/api/v1/mcp/token", "{}", nil)
+	var tokOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal([]byte(readBody(tokResp)), &tokOut)
+
+	bearerNoTask := map[string]string{"Origin": issuer, "Authorization": "Bearer " + tokOut.Token}
+	hcBody := `{"id":"bearer-hc","name":"Bearer HC","kind":"general","stackId":"go","authoringMode":"highcode","colorId":"green","elements":[]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects", hcBody, bearerNoTask); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 on Bearer REST create without task header, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	bearerTask := map[string]string{
+		"Origin":          issuer,
+		"Authorization":   "Bearer " + tokOut.Token,
+		"X-Mawam-Task-Id": "bearer-task-1",
+	}
+	fetchPayload, _ := json.Marshal(map[string]any{"taskId": "bearer-task-1", "url": docSrv.URL + "/docs"})
+	fResp := e.apiCall(http.MethodPost, "/api/v1/governance/research/fetch", string(fetchPayload), bearerTask)
+	if fResp.StatusCode != http.StatusOK {
+		t.Fatalf("Bearer REST research fetch failed: %d %s", fResp.StatusCode, readBody(fResp))
+	}
+	var fetchOut struct {
+		RetrievalID string `json:"retrievalId"`
+	}
+	_ = json.Unmarshal([]byte(readBody(fResp)), &fetchOut)
+
+	evPayload, _ := json.Marshal(map[string]any{
+		"taskId":          "bearer-task-1",
+		"creationIntent":  "bearer-hc",
+		"authoringMode":   "highcode",
+		"retrievalIds":    []string{fetchOut.RetrievalID},
+		"versionSection":  "Go 1.27",
+		"relevance":       "Official Go module reference",
+		"decisionSummary": "Bearer REST identity binding test",
+	})
+	if eResp := e.apiCall(http.MethodPost, "/api/v1/governance/research/evidence", string(evPayload), bearerTask); eResp.StatusCode != http.StatusCreated {
+		t.Fatalf("Bearer REST research evidence failed: %d %s", eResp.StatusCode, readBody(eResp))
+	}
+
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects", hcBody, bearerTask); r.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 on Bearer REST project create, got %d: %s", r.StatusCode, readBody(r))
+	}
+	cs1 := `{"expectedRevision":1,"message":"step1","ops":[{"op":"upsert","path":"README.md","content":"# step1\n"}]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/bearer-hc/files/changeset", cs1, bearerTask); r.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on Bearer REST changeset 1, got %d: %s", r.StatusCode, readBody(r))
+	}
+	cs2 := `{"expectedRevision":2,"message":"step2","ops":[{"op":"upsert","path":"README.md","content":"# step2\n"}]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/bearer-hc/files/changeset", cs2, bearerTask); r.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on Bearer REST changeset 2 after rebind, got %d: %s", r.StatusCode, readBody(r))
+	}
+}

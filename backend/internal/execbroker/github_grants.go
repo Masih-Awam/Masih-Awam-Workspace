@@ -201,7 +201,9 @@ func writeGitHubGrantsAtomic(target string, data []byte) error {
 
 func validGitHubGrantOp(op string) bool {
 	switch op {
-	case "link", "create_branch", "commit_push", "pull", "create_pr":
+	case "link", "create_branch", "commit_push", "pull", "create_pr",
+		"switch_branch", "stage", "unstage", "commit_local", "push_pending",
+		"delete_branch", "revert_commit", "import_repo", "issue_comment", "pr_review":
 		return true
 	default:
 		return false
@@ -222,10 +224,16 @@ func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (
 	if (req.Operation == "create_branch" || req.Operation == "create_pr") && strings.TrimSpace(req.BaseBranch) == "" {
 		return GitHubGrant{}, fmt.Errorf("%w: baseBranch is required for %s", ErrGrantDenied, req.Operation)
 	}
-	if req.Operation == "commit_push" || req.Operation == "pull" {
+	if req.Operation == "commit_push" || req.Operation == "pull" || req.Operation == "switch_branch" || req.Operation == "push_pending" || req.Operation == "revert_commit" {
 		if req.ExpectedLocalRev <= 0 || (strings.TrimSpace(req.ExpectedRemoteHead) == "" && !req.ExpectEmptyRemote) {
 			return GitHubGrant{}, fmt.Errorf("%w: expectedLocalRevision and expectedRemoteHead (or expectEmptyRemote) are required for %s", ErrGrantDenied, req.Operation)
 		}
+	}
+	if req.Operation == "delete_branch" && strings.TrimSpace(req.ExpectedRemoteHead) == "" {
+		return GitHubGrant{}, fmt.Errorf("%w: expectedRemoteHead is required for delete_branch", ErrGrantDenied)
+	}
+	if (req.Operation == "stage" || req.Operation == "unstage" || req.Operation == "commit_local") && req.ExpectedLocalRev <= 0 {
+		return GitHubGrant{}, fmt.Errorf("%w: expectedLocalRevision is required for %s", ErrGrantDenied, req.Operation)
 	}
 	ttl := req.TTLSeconds
 	if ttl <= 0 || ttl > 3600 {
@@ -300,7 +308,7 @@ func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) 
 		s.appendAuditLocked("denied", g, "base_branch_mismatch")
 		return GitHubGrant{}, fmt.Errorf("%w: grant base branch mismatch", ErrGrantDenied)
 	}
-	if g.Operation == "commit_push" || g.Operation == "pull" {
+	if g.Operation == "commit_push" || g.Operation == "pull" || g.Operation == "switch_branch" || g.Operation == "push_pending" || g.Operation == "revert_commit" {
 		if req.ExpectedLocalRev != g.ExpectedLocalRev {
 			s.appendAuditLocked("denied", g, "local_revision_mismatch")
 			return GitHubGrant{}, fmt.Errorf("%w: grant local revision mismatch", ErrGrantDenied)
@@ -309,6 +317,14 @@ func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) 
 			s.appendAuditLocked("denied", g, "remote_head_mismatch")
 			return GitHubGrant{}, fmt.Errorf("%w: grant remote head mismatch", ErrGrantDenied)
 		}
+	}
+	if g.Operation == "delete_branch" && req.ExpectedRemoteHead != g.ExpectedRemoteHead {
+		s.appendAuditLocked("denied", g, "remote_head_mismatch")
+		return GitHubGrant{}, fmt.Errorf("%w: grant remote head mismatch", ErrGrantDenied)
+	}
+	if (g.Operation == "stage" || g.Operation == "unstage" || g.Operation == "commit_local") && req.ExpectedLocalRev != g.ExpectedLocalRev {
+		s.appendAuditLocked("denied", g, "local_revision_mismatch")
+		return GitHubGrant{}, fmt.Errorf("%w: grant local revision mismatch", ErrGrantDenied)
 	}
 
 	g.ConsumedAt = &now

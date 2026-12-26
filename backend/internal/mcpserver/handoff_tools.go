@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -122,6 +123,13 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, sourcefiles.CheckpointAck{}, err
 		}
+		curRev := fmt.Sprintf("%d", in.ExpectedRevision)
+		if tree, tErr := deps.SourceFiles.Tree(ctx, p.ID); tErr == nil {
+			curRev = fmt.Sprintf("%d", tree.Revision)
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, curRev); err != nil {
+			return nil, sourcefiles.CheckpointAck{}, err
+		}
 		ack, err := deps.SourceFiles.ApplyCheckpoint(ctx, p.ID, sourcefiles.CheckpointRequest{
 			IdempotencyKey:      in.IdempotencyKey,
 			ExpectedRevision:    in.ExpectedRevision,
@@ -135,6 +143,7 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, sourcefiles.CheckpointAck{}, sourceToolErr(err)
 		}
+		rebindGovernanceRevision(ctx, deps, p.ID, fmt.Sprintf("%d", in.ExpectedRevision), fmt.Sprintf("%d", ack.CommittedRevision))
 		return nil, ack, nil
 	})
 

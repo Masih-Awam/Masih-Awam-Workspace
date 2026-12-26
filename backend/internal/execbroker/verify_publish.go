@@ -19,17 +19,21 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
 const (
-	ProvenanceTrustedVerified = "TRUSTED_VERIFIED"
-	VerifyPolicyVersion       = "m6-failclosed-v2"
-	DefaultCoverageThreshold  = 90.0
-	maxVerifyOutputBytes      = 128 * 1024
-	maxStoredReceiptsPerProj  = 30
-	maxRetainedGenerations    = 5
-	maxConcurrentVerifies     = 2
+	ProvenanceTrustedVerified   = "TRUSTED_VERIFIED"
+	ProvenanceUnverified        = "UNVERIFIED"
+	ProvenanceBlockedUnverified = "BLOCKED_UNVERIFIED"
+	ProvenanceFailedUnverified  = "FAILED_UNVERIFIED"
+	VerifyPolicyVersion         = "m6-failclosed-v3-gov-v1"
+	DefaultCoverageThreshold    = 90.0
+	maxVerifyOutputBytes        = 128 * 1024
+	maxStoredReceiptsPerProj    = 30
+	maxRetainedGenerations      = 5
+	maxConcurrentVerifies       = 2
 )
 
 var (
@@ -60,29 +64,31 @@ type VerifyRequest struct {
 
 // SourceVerificationReceipt is a revision-bound, server-evaluated verification receipt.
 type SourceVerificationReceipt struct {
-	SchemaVersion       int                 `json:"schemaVersion"`
-	PolicyVersion       string              `json:"policyVersion"`
-	ID                  string              `json:"id"`
-	ProjectID           string              `json:"projectId"`
-	Revision            int64               `json:"revision"`
-	TreeDigest          string              `json:"treeDigest"`
-	ManifestDigest      string              `json:"manifestDigest"`
-	NestedManifestPaths []string            `json:"nestedManifestPaths,omitempty"`
-	ToolchainDigests    map[string]string   `json:"toolchainDigests,omitempty"`
-	WorkloadKind        string              `json:"workloadKind"`
-	Profile             string              `json:"profile"`
-	Provenance          string              `json:"provenance"`
-	Status              string              `json:"status"` // "passed" | "failed" | "blocked" | "stale"
-	Stale               bool                `json:"stale,omitempty"`
-	PublishReady        bool                `json:"publishReady"`
-	CoveragePercent     *float64            `json:"coveragePercent,omitempty"`
-	CoverageApplicable  bool                `json:"coverageApplicable"`
-	CoverageThreshold   float64             `json:"coverageThreshold"`
-	RequiredCheckIDs    []string            `json:"requiredCheckIds"`
-	Checks              []VerificationCheck `json:"checks"`
-	ReceiptDigest       string              `json:"receiptDigest"`
-	IssuedBy            string              `json:"issuedBy"`
-	IssuedAt            time.Time           `json:"issuedAt"`
+	SchemaVersion           int                 `json:"schemaVersion"`
+	PolicyVersion           string              `json:"policyVersion"`
+	GovernancePolicyVersion string              `json:"governancePolicyVersion,omitempty"`
+	SBOMDigest              string              `json:"sbomDigest,omitempty"`
+	ID                      string              `json:"id"`
+	ProjectID               string              `json:"projectId"`
+	Revision                int64               `json:"revision"`
+	TreeDigest              string              `json:"treeDigest"`
+	ManifestDigest          string              `json:"manifestDigest"`
+	NestedManifestPaths     []string            `json:"nestedManifestPaths,omitempty"`
+	ToolchainDigests        map[string]string   `json:"toolchainDigests,omitempty"`
+	WorkloadKind            string              `json:"workloadKind"`
+	Profile                 string              `json:"profile"`
+	Provenance              string              `json:"provenance"`
+	Status                  string              `json:"status"` // "passed" | "failed" | "blocked" | "stale"
+	Stale                   bool                `json:"stale,omitempty"`
+	PublishReady            bool                `json:"publishReady"`
+	CoveragePercent         *float64            `json:"coveragePercent,omitempty"`
+	CoverageApplicable      bool                `json:"coverageApplicable"`
+	CoverageThreshold       float64             `json:"coverageThreshold"`
+	RequiredCheckIDs        []string            `json:"requiredCheckIds"`
+	Checks                  []VerificationCheck `json:"checks"`
+	ReceiptDigest           string              `json:"receiptDigest"`
+	IssuedBy                string              `json:"issuedBy"`
+	IssuedAt                time.Time           `json:"issuedAt"`
 }
 
 // PublishedSourceArtifact records the atomically promoted immutable High-Code artifact.
@@ -101,17 +107,24 @@ type PublishedSourceArtifact struct {
 }
 
 // VerifyService executes trusted source-first verification, issues receipts, and promotes verified artifacts atomically.
+// TrustedAttestationVerifier verifies an out-of-process, host-signed in-toto/SLSA attestation
+// bound to the exact artifact and SBOM digests. When nil, trusted_evidence_boundary fails closed.
+type TrustedAttestationVerifier interface {
+	VerifyAttestation(ctx context.Context, rec *SourceVerificationReceipt) (detail string, err error)
+}
+
 type VerifyService struct {
-	src            *sourcefiles.Service
-	projectsDir    string
-	execRoot       string
-	caches         *CacheCoordinator
-	grants         *GrantStore
-	mu             sync.Mutex
-	activeByProj   map[string]bool
-	activeTotal    int
-	activeCancels  map[string][]context.CancelFunc
-	beforeSwapHook func()
+	src                 *sourcefiles.Service
+	projectsDir         string
+	execRoot            string
+	caches              *CacheCoordinator
+	grants              *GrantStore
+	attestationVerifier TrustedAttestationVerifier
+	mu                  sync.Mutex
+	activeByProj        map[string]bool
+	activeTotal         int
+	activeCancels       map[string][]context.CancelFunc
+	beforeSwapHook      func()
 }
 
 // NewVerifyService constructs a VerifyService rooted at projectsDir and execRoot.
@@ -192,7 +205,7 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 	if (req.ExpectedRevision > 0 && req.ExpectedRevision != rev) || (req.ExpectedDigest != "" && req.ExpectedDigest != digest) {
 		return SourceVerificationReceipt{
 			SchemaVersion: 2, PolicyVersion: VerifyPolicyVersion, ID: runID, ProjectID: req.ProjectID,
-			Revision: rev, TreeDigest: digest, Provenance: ProvenanceTrustedVerified, Status: "stale", Stale: true,
+			Revision: rev, TreeDigest: digest, Provenance: ProvenanceUnverified, Status: "stale", Stale: true,
 			PublishReady: false, CoverageThreshold: DefaultCoverageThreshold, IssuedBy: req.ActorID, IssuedAt: time.Now().UTC(),
 		}, nil
 	}
@@ -248,10 +261,11 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 	}
 
 	rec := SourceVerificationReceipt{
-		SchemaVersion: 2, PolicyVersion: VerifyPolicyVersion, ID: runID, ProjectID: req.ProjectID,
+		SchemaVersion: 2, PolicyVersion: VerifyPolicyVersion, GovernancePolicyVersion: governance.PolicyVersion,
+		ID: runID, ProjectID: req.ProjectID,
 		Revision: rev, TreeDigest: digest, ManifestDigest: manDigest, NestedManifestPaths: dt.NestedManifestPaths,
 		ToolchainDigests: tcDigests, WorkloadKind: desc.WorkloadKind, Profile: desc.Profile,
-		Provenance: ProvenanceTrustedVerified, CoverageThreshold: DefaultCoverageThreshold,
+		Provenance: ProvenanceUnverified, CoverageThreshold: DefaultCoverageThreshold,
 		IssuedBy: req.ActorID, IssuedAt: time.Now().UTC(),
 	}
 
@@ -274,11 +288,14 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 	switch {
 	case hasFail:
 		rec.Status = "failed"
+		rec.Provenance = ProvenanceFailedUnverified
 	case hasBlock:
 		rec.Status = "blocked"
+		rec.Provenance = ProvenanceBlockedUnverified
 	default:
 		rec.Status = "passed"
 		rec.PublishReady = true
+		rec.Provenance = ProvenanceTrustedVerified
 	}
 	rec.ReceiptDigest = computeReceiptDigest(rec)
 
@@ -298,7 +315,7 @@ func computeReceiptDigest(rec SourceVerificationReceipt) string {
 }
 
 func validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt) error {
-	if rec.ProjectID != projectID || rec.PolicyVersion != VerifyPolicyVersion || rec.Provenance != ProvenanceTrustedVerified {
+	if rec.ProjectID != projectID || rec.PolicyVersion != VerifyPolicyVersion || rec.GovernancePolicyVersion != governance.PolicyVersion || rec.Provenance != ProvenanceTrustedVerified {
 		return ErrReceiptUntrusted
 	}
 	if rec.ReceiptDigest == "" || rec.ReceiptDigest != computeReceiptDigest(rec) {
@@ -511,7 +528,7 @@ func (s *VerifyService) ListReceipts(projectID string) ([]SourceVerificationRece
 		if raw, rErr := os.ReadFile(filepath.Join(dir, e.Name())); rErr == nil {
 			var r SourceVerificationReceipt
 			if json.Unmarshal(raw, &r) == nil {
-				if r.PolicyVersion != VerifyPolicyVersion {
+				if r.PolicyVersion != VerifyPolicyVersion || r.GovernancePolicyVersion != governance.PolicyVersion {
 					r.Stale = true
 					r.PublishReady = false
 				}

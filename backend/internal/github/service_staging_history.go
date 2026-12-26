@@ -23,6 +23,9 @@ func (s *Service) PushPendingCommits(ctx context.Context, userID, projectID stri
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return PushPendingResult{}, err
+	}
 	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return PushPendingResult{}, err

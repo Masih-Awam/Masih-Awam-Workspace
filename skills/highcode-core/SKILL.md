@@ -1,6 +1,6 @@
 ---
 name: highcode-core
-description: Core High-Code Workspace workflow: project discovery, canonical source rules, agent-first hybrid development, and mandatory pre-publish verification.
+description: "Core High-Code Workspace workflow: project discovery, canonical source rules, agent-first hybrid development, and mandatory pre-publish verification."
 ---
 
 # High-Code Core Workflow

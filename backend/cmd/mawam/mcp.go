@@ -9,8 +9,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -18,14 +21,19 @@ import (
 
 type mcpFlags struct {
 	projectsDir string
+	taskID      string
 }
 
 func parseMCPFlags(args []string) (mcpFlags, error) {
 	var f mcpFlags
 	fsFlags := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fsFlags.StringVar(&f.projectsDir, "projects-dir", "", "Workspace projects directory override")
+	fsFlags.StringVar(&f.taskID, "task-id", "", "Explicit governance task ID for stdio MCP mutations")
 	if err := fsFlags.Parse(args); err != nil {
 		return f, err
+	}
+	if strings.TrimSpace(f.taskID) == "" {
+		f.taskID = strings.TrimSpace(os.Getenv("MAWAM_TASK_ID"))
 	}
 	return f, nil
 }
@@ -46,7 +54,22 @@ func runMCP(args []string) error {
 	return runMCPWithContext(ctx, args)
 }
 
+func buildMCPContext(ctx context.Context, taskID string) context.Context {
+	if trimmed := strings.TrimSpace(taskID); trimmed != "" {
+		// Preserve local OS-user trust boundary: attach only the explicit TaskID
+		// without fabricating a synthetic UserID or granting owner-session privileges.
+		return mcpserver.WithAuthScope(ctx, mcpserver.AuthScope{
+			TaskID: trimmed,
+		})
+	}
+	return ctx
+}
+
 func runMCPWithContext(ctx context.Context, args []string) error {
+	return runMCPWithOptions(ctx, args, nil, nil)
+}
+
+func runMCPWithOptions(ctx context.Context, args []string, gov *governance.Service, transport mcp.Transport) error {
 	f, err := parseMCPFlags(args)
 	if err != nil {
 		return err
@@ -61,10 +84,20 @@ func runMCPWithContext(ctx context.Context, args []string) error {
 		return err
 	}
 
-	return mcpserver.RunStdio(ctx, mcpserver.Dependencies{
-		Projects:    fileProjects,
-		Events:      studio.NewEventBus(),
-		ProjectsDir: projectsDir,
-		Version:     buildinfo.Revision,
-	})
+	ctx = buildMCPContext(ctx, f.taskID)
+	if gov == nil {
+		gov = governance.NewService(nil)
+	}
+	deps := mcpserver.Dependencies{
+		Projects:          fileProjects,
+		Events:            studio.NewEventBus(),
+		ProjectsDir:       projectsDir,
+		Governance:        gov,
+		EnforceGovernance: true,
+		Version:           buildinfo.Revision,
+	}
+	if transport != nil {
+		return mcpserver.New(deps).Run(ctx, transport)
+	}
+	return mcpserver.RunStdio(ctx, deps)
 }

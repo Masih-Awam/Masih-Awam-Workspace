@@ -32,6 +32,7 @@ func registerGitHubRoutes(v1 fiber.Router, s *server, projectLimit fiber.Handler
 	v1.Post("/projects/:project/github/branch", s.sameOriginJSON, projectLimit, s.projectGitHubSwitchBranch)
 	v1.Post("/projects/:project/github/commit-push", s.sameOriginJSON, projectLimit, s.projectGitHubCommitPush)
 	v1.Post("/projects/:project/github/pull", s.sameOriginJSON, projectLimit, s.projectGitHubPull)
+	v1.Post("/projects/:project/github/recovery/reconcile", s.sameOriginJSON, projectLimit, s.projectGitHubReconcileRecovery)
 	v1.Post("/projects/:project/github/pull-requests", s.sameOriginJSON, projectLimit, s.projectGitHubCreatePR)
 	v1.Get("/projects/:project/github/grants", s.listGitHubGrants)
 	v1.Post("/projects/:project/github/grants", s.sameOriginJSON, projectLimit, s.issueGitHubGrant)

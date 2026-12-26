@@ -1,0 +1,125 @@
+package execbroker
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+)
+
+func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
+	dir := t.TempDir()
+	src := sourcefiles.NewService(dir, studio.NewEventBus())
+	ctx := context.Background()
+	if _, err := src.InitBlank(ctx, "hc-gov", "hc-gov", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Commit an 801-line Go file and verify max_file_lines fails closed.
+	_, err := src.ApplyChangeset(ctx, "hc-gov", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Message:          "add oversized file",
+		Author:           "test",
+		Source:           "test",
+		Ops: []sourcefiles.ChangeOp{
+			{Op: "upsert", Path: "big.go", Content: "package main\n" + strings.Repeat("// line\n", 800)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vs := NewVerifyService(src, dir, filepath.Join(dir, ".execbroker"), nil)
+	rec, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-gov", ActorID: "owner", IsOwner: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.GovernancePolicyVersion != governance.PolicyVersion || rec.SBOMDigest == "" {
+		t.Fatalf("missing governance policy or SBOM digest: %+v", rec)
+	}
+	foundMaxLinesFail := false
+	for _, ch := range rec.Checks {
+		if ch.ID == "max_file_lines" && ch.Status == "failed" {
+			foundMaxLinesFail = true
+		}
+	}
+	if !foundMaxLinesFail {
+		t.Fatalf("expected max_file_lines check to fail on 801-line file, got %+v", rec.Checks)
+	}
+
+	// Secret pattern in source fails security_hygiene.
+	workDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(workDir, "leak.go"), []byte("package main\nconst k = \"ghp_1234567890abcdef\"\n"), 0o600)
+	if err := checkWorkDirSecurityHygiene(workDir, discoveredTree{}); err == nil {
+		t.Fatal("expected secret token pattern to fail security hygiene")
+	}
+
+	// Old policy version receipt is rejected for promotion.
+	oldRec := rec
+	oldRec.Status = "passed"
+	oldRec.PublishReady = true
+	oldRec.PolicyVersion = "m6-failclosed-v2"
+	if err := validateReceiptForPromotion("hc-gov", oldRec); err == nil {
+		t.Fatal("expected stale policy version receipt to be rejected")
+	}
+
+	// Diagnostic stdlib-only Go E2E: >90% coverage, gofmt clean, SBOM valid, max_file_lines passed,
+	// while vulnerability_audit (offline stdlib advisory) & trusted_evidence_boundary remain fail-closed blocked!
+	if pinsJSON, pErr := BuildHostTrustedPinsJSON("go"); pErr == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
+	caps := DiscoverCapabilities()
+	if caps.StrictReady && caps.Toolchains["go"].Status == StatusSupported {
+		if _, err := src.InitBlank(ctx, "hc-gov-go", "hc-gov-go", "owner"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := src.ApplyChangeset(ctx, "hc-gov-go", sourcefiles.ChangesetRequest{
+			ExpectedRevision: 1,
+			Message:          "add stdlib go pkg with 100% test coverage",
+			Author:           "owner",
+			Source:           "test",
+			Ops: []sourcefiles.ChangeOp{
+				{Op: "upsert", Path: "go.mod", Content: "module example.com/govgo\n\ngo 1.24\n"},
+				{Op: "upsert", Path: "math.go", Content: "package govgo\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n"},
+				{Op: "upsert", Path: "math_test.go", Content: "package govgo\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal(\"bad\")\n\t}\n}\n"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		goRec, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-gov-go", ActorID: "owner", IsOwner: true, ExpectedRevision: 2})
+		if err != nil {
+			t.Fatalf("Verify Go E2E: %v", err)
+		}
+		if goRec.Status != "blocked" || goRec.PublishReady || goRec.SBOMDigest == "" || goRec.CoveragePercent == nil || *goRec.CoveragePercent <= 90.0 {
+			t.Fatalf("expected diagnostic pass + fail-closed blocked Go receipt, got %+v", goRec)
+		}
+		if _, err := vs.Publish(ctx, "hc-gov-go", "owner", goRec.ID); err == nil {
+			t.Fatal("expected Publish to fail closed while trusted_evidence_boundary / vulnerability_audit are blocked")
+		}
+
+		// Adversarial negative test: forged Go coverage header / /sandbox-out in test source must fail tests_coverage.
+		if _, err := src.ApplyChangeset(ctx, "hc-gov-go", sourcefiles.ChangesetRequest{
+			ExpectedRevision: 2,
+			Message:          "attempt coverage tamper",
+			Author:           "owner",
+			Source:           "test",
+			Ops: []sourcefiles.ChangeOp{
+				{Op: "upsert", Path: "math_test.go", Content: "package govgo\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\t_ = \"mode: atomic\"\n}\n"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tamperRec, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-gov-go", ActorID: "owner", IsOwner: true, ExpectedRevision: 3})
+		if err != nil {
+			t.Fatalf("Verify Go tamper: %v", err)
+		}
+		if tamperRec.Status != "failed" || tamperRec.PublishReady {
+			t.Fatalf("expected failed status on coverage tamper attempt, got %+v", tamperRec)
+		}
+	}
+}

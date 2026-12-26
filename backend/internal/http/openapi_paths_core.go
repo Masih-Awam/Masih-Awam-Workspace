@@ -144,6 +144,31 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/api/v1/auth/me"] = oaMap{"get": meOp}
 	p["/api/v1/me"] = oaMap{"get": meOp}
+	p["/api/v1/governance/policy"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "Get active Workspace engineering constitution and standards applicability policy",
+			"responses": oaMap{"200": oaMap{"description": "Governance policy summary.", "content": oaJSON(oaMap{"type": "object"})}},
+		},
+	}
+	p["/api/v1/governance/research/fetch"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Perform SSRF-hardened public-web research retrieval for REST agent flows",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object", "required": []string{"taskId", "url"}, "properties": oaMap{"taskId": oaMap{"type": "string"}, "url": oaMap{"type": "string"}}})},
+			"responses":   oaMap{"200": oaMap{"description": "Retrieval record.", "content": oaJSON(oaMap{"type": "object"})}, "401": oaProblem("Not signed in."), "422": oaProblem("SSRF blocked.")},
+		},
+	}
+	p["/api/v1/governance/research/evidence"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Session"},
+			"summary":     "Register server-verified research evidence bound to task, mode, and revision",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object", "required": []string{"taskId", "authoringMode", "retrievalIds", "versionSection", "relevance", "decisionSummary"}})},
+			"responses":   oaMap{"201": oaMap{"description": "Registered evidence.", "content": oaJSON(oaMap{"type": "object"})}, "401": oaProblem("Not signed in."), "422": oaProblem("Invalid evidence.")},
+		},
+	}
 	p["/api/v1/skills"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Session"},
