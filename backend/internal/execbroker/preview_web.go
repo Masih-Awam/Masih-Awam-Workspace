@@ -5,12 +5,9 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 )
 
 const previewStaticServerScript = `
@@ -88,7 +85,7 @@ func (b *boundedBuffer) String() string {
 	return b.buf.String()
 }
 
-func buildAndPrepareWebPreview(ctx context.Context, caps CapabilityReport, workDir, tool string, activeQuota int64) (ToolProbe, string, []string, error) {
+func buildAndPrepareWebPreview(_ context.Context, caps CapabilityReport, workDir, tool string, _ int64) (ToolProbe, string, []string, error) {
 	nodeProbe, err := VerifyTrustedAdmission(caps, "node", false)
 	if err != nil {
 		return ToolProbe{}, "", nil, fmt.Errorf("%w: node runtime is required for web preview", err)
@@ -97,59 +94,7 @@ func buildAndPrepareWebPreview(ctx context.Context, caps CapabilityReport, workD
 	serveRoot := workDir
 
 	if tool == "vite" {
-		nm := managedNodeModulesDir()
-		if err := verifyManagedNodeCompatibility(workDir, nm); err != nil {
-			return ToolProbe{}, "", nil, fmt.Errorf("%w: %v", ErrPreviewBlocked, err)
-		}
-		nm = linkManagedNodeModules(workDir)
-		if nm == "" {
-			return ToolProbe{}, "", nil, fmt.Errorf("%w: managed nodejs toolchain is required for Vite preview", ErrToolchainUnavailable)
-		}
-		if valid, vErr := validateApprovedRoot(nm); vErr == nil {
-			extraRO = append(extraRO, valid)
-		}
-		viteBin := filepath.Join(nm, ".bin", "vite")
-		if _, err := os.Stat(viteBin); err != nil {
-			return ToolProbe{}, "", nil, fmt.Errorf("%w: vite binary not found in managed toolchain", ErrToolchainUnavailable)
-		}
-		if activeQuota <= 0 {
-			activeQuota = defaultActiveQuotaBytes
-		}
-		limits := sandboxd.DefaultBuildLimits()
-		buildCmd := exec.CommandContext(ctx, nodeProbe.BinaryPath, viteBin, "build", "--configLoader", "native", "--base", "./")
-		buildCmd.Dir = workDir
-		buildCmd.Env = []string{
-			"PATH=" + filepath.Join(nm, ".bin") + ":" + filepath.Dir(nodeProbe.BinaryPath) + ":/usr/local/bin:/usr/bin:/bin",
-			"HOME=/sandbox-rw/home",
-			"TMPDIR=/sandbox-rw/tmp",
-			"LANG=C.UTF-8",
-		}
-		outBuf := &boundedBuffer{limit: maxVerifyOutputBytes}
-		buildCmd.Stdout = outBuf
-		buildCmd.Stderr = outBuf
-		cleanup, err := sandboxd.PrepareIsolatedWorkload("preview-build", workDir, buildCmd, sandboxd.SandboxOptions{
-			ExtraReadPaths:   extraRO,
-			ReadOnlyWorkDir:  false,
-			TmpfsSizeBytes:   activeQuota,
-			QuotaScratchDirs: sandboxQuotaDirs,
-			IsolateNet:       true,
-			Limits:           limits,
-			Driver:           caps.Sandbox.ActiveDriver,
-		})
-		if err != nil {
-			return ToolProbe{}, "", nil, err
-		}
-		runErr := buildCmd.Run()
-		if cleanup != nil {
-			cleanup()
-		}
-		if runErr != nil {
-			return ToolProbe{}, "", nil, fmt.Errorf("vite preview build failed: %s", sanitizeWorkDirText(outBuf.String(), workDir))
-		}
-		serveRoot = filepath.Join(workDir, "dist")
-		if err := inlineLocalAssetsIntoHTML(workDir, serveRoot); err != nil {
-			return ToolProbe{}, "", nil, fmt.Errorf("inline preview assets: %w", err)
-		}
+		return ToolProbe{}, "", nil, fmt.Errorf("%w: BLOCKED: Vite preview requires unverified shared dependency-backed build environment", ErrPreviewBlocked)
 	}
 
 	return nodeProbe, serveRoot, extraRO, nil

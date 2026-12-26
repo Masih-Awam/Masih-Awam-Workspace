@@ -277,20 +277,6 @@ func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt,
 			}
 		}
 	}
-	if nm := linkManagedNodeModules(workDir); nm != "" {
-		if valid, vErr := validateApprovedRoot(nm); vErr == nil {
-			seen := false
-			for _, p := range tscProbe.ReadOnlyPaths {
-				if p == valid {
-					seen = true
-					break
-				}
-			}
-			if !seen {
-				tscProbe.ReadOnlyPaths = append(tscProbe.ReadOnlyPaths, valid)
-			}
-		}
-	}
 	out, _, err := runSandboxedVerifyCmd(ctx, tscProbe, workDir, []string{"--noEmit"}, "")
 	if err != nil {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "failed", Required: true, Detail: sanitizeWorkDirText(out, workDir)})

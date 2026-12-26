@@ -203,7 +203,8 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 				}
 			}
 		case has["package.json"] && has["index.html"] && (has["vite.config.ts"] || has["vite.config.js"] || has["vite.config.mjs"]):
-			desc.Preview = PreviewSpec{Supported: true, Tool: "vite", Args: []string{"build"}}
+			desc.Preview = PreviewSpec{Supported: false, Tool: "vite", Reason: "BLOCKED: Vite preview requires unverified shared dependency-backed build environment"}
+			desc.BlockedCapabilities["preview"] = desc.Preview.Reason
 			if desc.WorkloadKind == "blank" {
 				desc.WorkloadKind = "web"
 			}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
@@ -214,6 +215,111 @@ func TestAPIRuntimeContractGateEnforced(t *testing.T) {
 	}
 	if !foundFailedContract || rec.PublishReady {
 		t.Fatalf("expected api_runtime_contract to fail and block publish, got rec=%+v", rec)
+	}
+}
+
+func TestMakefileBlocksUnverifiedSharedNodeModulesInSandbox(t *testing.T) {
+	sb := sandboxd.DetectCapabilities()
+	if ok, reason := StrictExecutionReady(sb); !ok {
+		t.Skipf("strict OS sandbox unavailable: %s", reason)
+	}
+	if pinsJSON, err := BuildHostTrustedPinsJSON("make", "node"); err == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
+	caps := DiscoverCapabilities()
+	if caps.Toolchains["make"].Status != StatusSupported || caps.Toolchains["node"].Status != StatusSupported {
+		t.Skip("pinned make and node toolchains required")
+	}
+
+	// Synthetic managed toolchain state directory containing shared node_modules + executable
+	stateDir := t.TempDir()
+	t.Setenv("SANDBOX_STATE_DIR", stateDir)
+	managedNodeDir := filepath.Join(stateDir, "toolchains", "nodejs")
+	sharedBinDir := filepath.Join(managedNodeDir, "node_modules", ".bin")
+	sharedPkgDir := filepath.Join(managedNodeDir, "node_modules", "fake-pkg")
+	if err := os.MkdirAll(sharedBinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sharedPkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(managedNodeDir, ".revision.json"), []byte(`{"version":"26.15.1","revision":"rev1"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(sharedPkgDir, "package.json"), []byte(`{"name":"fake-pkg","version":"1.0.0"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(sharedBinDir, "fake-shared-bin"), []byte("#!/bin/sh\necho SHARED_LEAK\n"), 0o755)
+
+	ctx := context.Background()
+	src := sourcefiles.NewService(t.TempDir(), nil)
+	const pid = "make-shared-block"
+	if _, err := src.InitBlank(ctx, pid, "Shared Block", "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+	makefileContent := strings.Join([]string{
+		".PHONY: verify_isolated offline_node",
+		"verify_isolated:",
+		"\t@test ! -e node_modules",
+		"\t@! command -v fake-shared-bin >/dev/null 2>&1",
+		"\t@test ! -d " + filepath.Join(managedNodeDir, "node_modules"),
+		"\t@echo ISOLATED_OK",
+		"offline_node:",
+		"\t@node -e \"console.log('OFFLINE_OK')\"",
+		"",
+	}, "\n")
+	if _, err := src.ApplyChangeset(ctx, pid, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Author:           "owner-1",
+		Message:          "Add zero-dep package.json, Vite descriptor, and Makefile",
+		Ops: []sourcefiles.ChangeOp{
+			{Op: "upsert", Path: "package.json", Content: `{"name":"zero-dep-test"}`},
+			{Op: "upsert", Path: "index.html", Content: `<!doctype html><html><body>hi</body></html>`},
+			{Op: "upsert", Path: "vite.config.ts", Content: `export default {};`},
+			{Op: "upsert", Path: "Makefile", Content: makefileContent},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	b := NewBroker(src, t.TempDir())
+	defer b.Shutdown()
+
+	// Negative check: shared node_modules must NOT be linked, on PATH, or mounted in sandbox
+	negJob, err := b.StartJob(ctx, pid, "owner-1", StartJobRequest{
+		TaskID:         "make:verify_isolated",
+		ExecutionMode:  ExecutionModeWorkspaceSandbox,
+		IsOwnerSession: true,
+	})
+	if err != nil {
+		t.Fatalf("StartJob make:verify_isolated: %v", err)
+	}
+	negDetail := waitForJobDone(t, b, pid, negJob.ID)
+	if negDetail.Job.Status != "succeeded" || !strings.Contains(negDetail.Output, "ISOLATED_OK") {
+		t.Fatalf("expected isolated Makefile check to succeed without shared node_modules, got status=%s out=%q", negDetail.Job.Status, negDetail.Output)
+	}
+
+	// Positive offline Make regression with pinned node runtime
+	posJob, err := b.StartJob(ctx, pid, "owner-1", StartJobRequest{
+		TaskID:         "make:offline_node",
+		ExecutionMode:  ExecutionModeWorkspaceSandbox,
+		IsOwnerSession: true,
+	})
+	if err != nil {
+		t.Fatalf("StartJob make:offline_node: %v", err)
+	}
+	posDetail := waitForJobDone(t, b, pid, posJob.ID)
+	if posDetail.Job.Status != "succeeded" || !strings.Contains(posDetail.Output, "OFFLINE_OK") {
+		t.Fatalf("expected offline_node Make target to succeed, got status=%s out=%q", posDetail.Job.Status, posDetail.Output)
+	}
+
+	// Vite descriptor must report Preview.Supported == false with BLOCKED reason
+	viteDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(viteDir, "package.json"), []byte(`{"name":"vite-app"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(viteDir, "index.html"), []byte(`<html></html>`), 0o644)
+	_ = os.WriteFile(filepath.Join(viteDir, "vite.config.ts"), []byte(`export default {};`), 0o644)
+	desc, err := DescribeWorkloadFromDir(viteDir, pid, 2, "digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.Preview.Supported || !strings.Contains(desc.Preview.Reason, "BLOCKED") {
+		t.Fatalf("expected Vite preview to report Supported=false with BLOCKED reason, got %+v", desc.Preview)
 	}
 }
 

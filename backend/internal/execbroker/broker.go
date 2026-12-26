@@ -347,9 +347,6 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 			failCleanup()
 			return JobRecord{}, pErr
 		}
-		if _, pErr := os.Stat(filepath.Join(workDir, "package.json")); pErr == nil {
-			linkManagedNodeModules(workDir)
-		}
 	} else {
 		for _, reqFile := range profile.RequiredFiles {
 			if _, sErr := os.Stat(filepath.Join(workDir, filepath.FromSlash(reqFile))); sErr != nil {

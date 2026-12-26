@@ -130,16 +130,17 @@ func hasMakefileTarget(targets []MakefileTarget, name string) bool {
 	return false
 }
 
-func managedNodeModulesDir() string {
-	for _, cand := range managedToolchainCandidates("tsc") {
-		if strings.Contains(cand, string(os.PathSeparator)+"nodejs"+string(os.PathSeparator)+"node_modules"+string(os.PathSeparator)) {
-			nm := filepath.Dir(filepath.Dir(cand))
-			if info, err := os.Stat(nm); err == nil && info.IsDir() {
-				return nm
-			}
-		}
+func isSharedNodeModulesExposure(p string) bool {
+	slash := filepath.ToSlash(filepath.Clean(p))
+	if strings.HasSuffix(slash, "/node_modules") || strings.Contains(slash, "/node_modules/") {
+		return true
 	}
-	return ""
+	// Reject parent directories of toolchains/nodejs/node_modules (e.g. .../toolchains/nodejs or .../toolchains),
+	// while allowing .../toolchains/nodejs/runtime(/bin).
+	if strings.HasSuffix(slash, "/toolchains") || strings.HasSuffix(slash, "/toolchains/nodejs") || strings.Contains(slash, "/nodejs-revisions") {
+		return true
+	}
+	return false
 }
 
 func verifyManagedNodeCompatibility(workDir, _ string) error {
@@ -171,19 +172,6 @@ func verifyManagedNodeCompatibility(workDir, _ string) error {
 	return fmt.Errorf("shared managed node_modules execution blocked for external dependencies (%d declared): complete transitive lock-graph and installed file integrity proof is not provisioned", len(declared))
 }
 
-func linkManagedNodeModules(workDir string) string {
-	nm := managedNodeModulesDir()
-	if nm == "" || verifyManagedNodeCompatibility(workDir, nm) != nil {
-		return ""
-	}
-	target := filepath.Join(workDir, "node_modules")
-	if _, err := os.Lstat(target); err == nil {
-		return nm
-	}
-	_ = os.Symlink(nm, target)
-	return nm
-}
-
 func enforceMakefileWorkdirPolicy(workDir string) error {
 	if err := enforceRustPolicy(workDir); err != nil {
 		return err
@@ -213,10 +201,10 @@ func resolveMakeEnvironment(caps CapabilityReport, makeProbe ToolProbe) (makeBin
 	roSet := map[string]bool{}
 
 	addDir := func(dir string) {
-		if dir == "" {
+		if dir == "" || isSharedNodeModulesExposure(dir) {
 			return
 		}
-		if valid, vErr := validateApprovedRoot(dir); vErr == nil {
+		if valid, vErr := validateApprovedRoot(dir); vErr == nil && !isSharedNodeModulesExposure(valid) {
 			if _, sErr := os.Stat(valid); sErr == nil {
 				roSet[valid] = true
 			}
@@ -228,30 +216,22 @@ func resolveMakeEnvironment(caps CapabilityReport, makeProbe ToolProbe) (makeBin
 	}
 
 	for _, r := range makeProbe.ReadOnlyPaths {
-		if valid, vErr := validateApprovedRoot(r); vErr == nil {
+		if valid, vErr := validateApprovedRoot(r); vErr == nil && !isSharedNodeModulesExposure(valid) {
 			roSet[valid] = true
 		}
 	}
 	addDir(filepath.Dir(makeProbe.BinaryPath))
 
-	for _, tool := range []string{"go", "node", "npm", "rustc", "cargo", "tsc"} {
+	for _, tool := range []string{"go", "node", "npm", "rustc", "cargo"} {
 		probe, pErr := VerifyTrustedAdmission(caps, tool, false)
 		if pErr != nil {
 			continue
 		}
 		addDir(filepath.Dir(probe.BinaryPath))
 		for _, r := range probe.ReadOnlyPaths {
-			if valid, vErr := validateApprovedRoot(r); vErr == nil {
+			if valid, vErr := validateApprovedRoot(r); vErr == nil && !isSharedNodeModulesExposure(valid) {
 				roSet[valid] = true
 			}
-		}
-	}
-	if nm := managedNodeModulesDir(); nm != "" {
-		if _, sErr := os.Stat(filepath.Join(filepath.Dir(nm), ".revision.json")); sErr == nil {
-			if valid, vErr := validateApprovedRoot(nm); vErr == nil {
-				roSet[valid] = true
-			}
-			addDir(filepath.Join(nm, ".bin"))
 		}
 	}
 	// Convenience PATH lookup roots inside the OS sandbox (not an executable allowlist;
