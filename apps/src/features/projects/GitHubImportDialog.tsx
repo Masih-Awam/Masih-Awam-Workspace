@@ -117,7 +117,26 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
         )}
 
         {!connection?.configured ? (
-          <p className="text-xs text-muted-foreground">GitHub App integration is not configured on this server.</p>
+          <div className="space-y-3 py-2">
+            <p className="text-xs text-muted-foreground">
+              {connection?.setupUrl
+                ? "Authorize the GitHub connector on Masih Awam Nexus to import repositories."
+                : "The Masih Awam GitHub connector is currently unavailable."}
+            </p>
+            {connection?.setupUrl && (
+              <Button type="button" size="sm" asChild>
+                <a
+                  href={
+                    typeof window !== "undefined"
+                      ? `${connection.setupUrl}${connection.setupUrl.includes("?") ? "&" : "?"}return_to=${encodeURIComponent(window.location.href)}`
+                      : connection.setupUrl
+                  }
+                >
+                  Open Nexus Connector
+                </a>
+              </Button>
+            )}
+          </div>
         ) : !connection.connected ? (
           <div className="space-y-3 py-2">
             <p className="text-xs text-muted-foreground">Connect your GitHub account first to browse and import repositories.</p>

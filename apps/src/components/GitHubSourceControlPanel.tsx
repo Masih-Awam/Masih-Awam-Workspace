@@ -333,7 +333,26 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
       )}
 
       {!status?.connection.configured ? (
-        <p className="text-muted-foreground">GitHub App integration is not configured on this server.</p>
+        <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+          <p className="text-muted-foreground">
+            {status?.connection.setupUrl
+              ? "Authorize the GitHub connector on Masih Awam Nexus to enable source control."
+              : "The Masih Awam GitHub connector is currently unavailable."}
+          </p>
+          {status?.connection.setupUrl && (
+            <Button type="button" size="xs" asChild>
+              <a
+                href={
+                  typeof window !== "undefined"
+                    ? `${status.connection.setupUrl}${status.connection.setupUrl.includes("?") ? "&" : "?"}return_to=${encodeURIComponent(window.location.href)}`
+                    : status.connection.setupUrl
+                }
+              >
+                Open Nexus Connector
+              </a>
+            </Button>
+          )}
+        </div>
       ) : !status.connection.connected ? (
         <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
           <p className="text-muted-foreground">Connect your GitHub account to link, push, pull, or open PRs.</p>
