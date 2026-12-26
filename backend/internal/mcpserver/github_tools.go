@@ -70,13 +70,6 @@ func requireGitHubActor(ctx context.Context) (AuthScope, error) {
 	return scope, nil
 }
 
-func resolvedGitHubUserID(st githubsvc.ProjectStatusDTO) (int64, error) {
-	if !st.Connection.Connected || st.Connection.User == nil || st.Connection.User.ID <= 0 {
-		return 0, githubsvc.ErrNotConnected
-	}
-	return st.Connection.User.ID, nil
-}
-
 func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 	if deps.GitHub == nil {
 		return
@@ -155,36 +148,26 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, domain.GitHubProjectBinding{}, execbroker.ErrGrantDenied
 		}
-		st, err := deps.GitHub.ProjectStatus(ctx, scope.UserID, in.ProjectID)
-		if err != nil {
-			return nil, domain.GitHubProjectBinding{}, err
-		}
-		ghUID, err := resolvedGitHubUserID(st)
-		if err != nil {
-			return nil, domain.GitHubProjectBinding{}, err
-		}
-		branch := in.Branch
-		if branch == "" {
-			branch = "main"
-		}
-		if _, err := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
-			GrantID:          in.GrantID,
-			ActorID:          scope.UserID,
-			CredentialID:     scope.CredentialID,
-			ProjectID:        in.ProjectID,
-			ConnectionUserID: scope.UserID,
-			GitHubUserID:     ghUID,
-			RepoID:           in.RepoID,
-			Branch:           branch,
-			Operation:        "link",
-		}); err != nil {
-			return nil, domain.GitHubProjectBinding{}, err
-		}
 		binding, err := deps.GitHub.LinkProject(ctx, scope.UserID, in.ProjectID, githubsvc.LinkProjectRequest{
 			InstallationID: in.InstallationID,
+			ExpectedRepoID: in.RepoID,
 			Owner:          in.Owner,
 			Repo:           in.Repo,
 			Branch:         in.Branch,
+			Authorize: func(target githubsvc.AuthorizedTarget) error {
+				_, gErr := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
+					GrantID:          in.GrantID,
+					ActorID:          scope.UserID,
+					CredentialID:     scope.CredentialID,
+					ProjectID:        in.ProjectID,
+					ConnectionUserID: scope.UserID,
+					GitHubUserID:     target.GitHubUserID,
+					RepoID:           target.RepoID,
+					Branch:           target.Branch,
+					Operation:        "link",
+				})
+				return gErr
+			},
 		})
 		return nil, binding, err
 	})
@@ -204,31 +187,20 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.Branch{}, execbroker.ErrGrantDenied
 		}
-		st, err := deps.GitHub.ProjectStatus(ctx, scope.UserID, in.ProjectID)
-		if err != nil {
-			return nil, githubsvc.Branch{}, err
-		}
-		ghUID, err := resolvedGitHubUserID(st)
-		if err != nil {
-			return nil, githubsvc.Branch{}, err
-		}
-		if st.Binding == nil {
-			return nil, githubsvc.Branch{}, githubsvc.ErrNotFound
-		}
-		if _, err := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
-			GrantID:          in.GrantID,
-			ActorID:          scope.UserID,
-			CredentialID:     scope.CredentialID,
-			ProjectID:        in.ProjectID,
-			ConnectionUserID: scope.UserID,
-			GitHubUserID:     ghUID,
-			RepoID:           st.Binding.RepoID,
-			Branch:           in.Branch,
-			Operation:        "create_branch",
-		}); err != nil {
-			return nil, githubsvc.Branch{}, err
-		}
-		br, err := deps.GitHub.CreateBranch(ctx, scope.UserID, in.ProjectID, in.Branch, in.FromBranch, scope.UserID, scope.CredentialID)
+		br, err := deps.GitHub.CreateBranch(ctx, scope.UserID, in.ProjectID, in.Branch, in.FromBranch, scope.UserID, scope.CredentialID, func(target githubsvc.AuthorizedTarget) error {
+			_, gErr := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
+				GrantID:          in.GrantID,
+				ActorID:          scope.UserID,
+				CredentialID:     scope.CredentialID,
+				ProjectID:        in.ProjectID,
+				ConnectionUserID: scope.UserID,
+				GitHubUserID:     target.GitHubUserID,
+				RepoID:           target.RepoID,
+				Branch:           target.Branch,
+				Operation:        "create_branch",
+			})
+			return gErr
+		})
 		return nil, br, err
 	})
 
@@ -247,44 +219,33 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.CommitPushResult{}, execbroker.ErrGrantDenied
 		}
-		st, err := deps.GitHub.ProjectStatus(ctx, scope.UserID, in.ProjectID)
-		if err != nil {
-			return nil, githubsvc.CommitPushResult{}, err
-		}
-		ghUID, err := resolvedGitHubUserID(st)
-		if err != nil {
-			return nil, githubsvc.CommitPushResult{}, err
-		}
-		if st.Binding == nil {
-			return nil, githubsvc.CommitPushResult{}, githubsvc.ErrNotFound
-		}
-		if _, err := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
-			GrantID:            in.GrantID,
-			ActorID:            scope.UserID,
-			CredentialID:       scope.CredentialID,
-			ProjectID:          in.ProjectID,
-			ConnectionUserID:   scope.UserID,
-			GitHubUserID:       ghUID,
-			RepoID:             st.Binding.RepoID,
-			Branch:             st.Binding.Branch,
-			Operation:          "commit_push",
-			ExpectedLocalRev:   in.ExpectedLocalRev,
-			ExpectedRemoteHead: in.ExpectedRemoteHead,
-			ExpectEmptyRemote:  in.ExpectEmptyRemote,
-		}); err != nil {
-			return nil, githubsvc.CommitPushResult{}, err
-		}
 		res, err := deps.GitHub.CommitAndPush(ctx, scope.UserID, in.ProjectID, githubsvc.CommitPushRequest{
 			Message:             in.Message,
 			ExpectedLocalRev:    in.ExpectedLocalRev,
 			ExpectedRemoteHead:  in.ExpectedRemoteHead,
 			ExpectEmptyRemote:   in.ExpectEmptyRemote,
-			ExpectedRepoID:      st.Binding.RepoID,
 			ConfirmDeletions:    in.ConfirmDeletions,
 			ConfirmSensitive:    in.ConfirmSensitive,
 			AllowNonEmptyRemote: in.AllowNonEmptyRemote,
 			ActorID:             scope.UserID,
 			CredentialID:        scope.CredentialID,
+			Authorize: func(target githubsvc.AuthorizedTarget) error {
+				_, gErr := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
+					GrantID:            in.GrantID,
+					ActorID:            scope.UserID,
+					CredentialID:       scope.CredentialID,
+					ProjectID:          in.ProjectID,
+					ConnectionUserID:   scope.UserID,
+					GitHubUserID:       target.GitHubUserID,
+					RepoID:             target.RepoID,
+					Branch:             target.Branch,
+					Operation:          "commit_push",
+					ExpectedLocalRev:   target.LocalRev,
+					ExpectedRemoteHead: target.RemoteHead,
+					ExpectEmptyRemote:  target.IsEmptyRemote,
+				})
+				return gErr
+			},
 		})
 		return nil, res, err
 	})
@@ -304,39 +265,28 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.PullResult{}, execbroker.ErrGrantDenied
 		}
-		st, err := deps.GitHub.ProjectStatus(ctx, scope.UserID, in.ProjectID)
-		if err != nil {
-			return nil, githubsvc.PullResult{}, err
-		}
-		ghUID, err := resolvedGitHubUserID(st)
-		if err != nil {
-			return nil, githubsvc.PullResult{}, err
-		}
-		if st.Binding == nil {
-			return nil, githubsvc.PullResult{}, githubsvc.ErrNotFound
-		}
-		if _, err := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
-			GrantID:            in.GrantID,
-			ActorID:            scope.UserID,
-			CredentialID:       scope.CredentialID,
-			ProjectID:          in.ProjectID,
-			ConnectionUserID:   scope.UserID,
-			GitHubUserID:       ghUID,
-			RepoID:             st.Binding.RepoID,
-			Branch:             st.Binding.Branch,
-			Operation:          "pull",
-			ExpectedLocalRev:   in.ExpectedLocalRev,
-			ExpectedRemoteHead: in.ExpectedRemoteHead,
-		}); err != nil {
-			return nil, githubsvc.PullResult{}, err
-		}
 		res, err := deps.GitHub.Pull(ctx, scope.UserID, in.ProjectID, githubsvc.PullRequestParams{
 			ExpectedLocalRev:   in.ExpectedLocalRev,
 			ExpectedRemoteHead: in.ExpectedRemoteHead,
-			ExpectedRepoID:     st.Binding.RepoID,
 			Resolution:         in.Resolution,
 			ActorID:            scope.UserID,
 			CredentialID:       scope.CredentialID,
+			Authorize: func(target githubsvc.AuthorizedTarget) error {
+				_, gErr := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
+					GrantID:            in.GrantID,
+					ActorID:            scope.UserID,
+					CredentialID:       scope.CredentialID,
+					ProjectID:          in.ProjectID,
+					ConnectionUserID:   scope.UserID,
+					GitHubUserID:       target.GitHubUserID,
+					RepoID:             target.RepoID,
+					Branch:             target.Branch,
+					Operation:          "pull",
+					ExpectedLocalRev:   target.LocalRev,
+					ExpectedRemoteHead: target.RemoteHead,
+				})
+				return gErr
+			},
 		})
 		return nil, res, err
 	})
@@ -356,40 +306,25 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.PullRequest{}, execbroker.ErrGrantDenied
 		}
-		st, err := deps.GitHub.ProjectStatus(ctx, scope.UserID, in.ProjectID)
-		if err != nil {
-			return nil, githubsvc.PullRequest{}, err
-		}
-		ghUID, err := resolvedGitHubUserID(st)
-		if err != nil {
-			return nil, githubsvc.PullRequest{}, err
-		}
-		if st.Binding == nil {
-			return nil, githubsvc.PullRequest{}, githubsvc.ErrNotFound
-		}
-		head := in.Head
-		if head == "" {
-			head = st.Binding.Branch
-		}
-		if _, err := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
-			GrantID:          in.GrantID,
-			ActorID:          scope.UserID,
-			CredentialID:     scope.CredentialID,
-			ProjectID:        in.ProjectID,
-			ConnectionUserID: scope.UserID,
-			GitHubUserID:     ghUID,
-			RepoID:           st.Binding.RepoID,
-			Branch:           head,
-			Operation:        "create_pr",
-		}); err != nil {
-			return nil, githubsvc.PullRequest{}, err
-		}
 		pr, err := deps.GitHub.CreatePullRequest(ctx, scope.UserID, in.ProjectID, githubsvc.CreatePRRequest{
 			Title: in.Title,
 			Body:  in.Body,
-			Head:  head,
+			Head:  in.Head,
 			Base:  in.Base,
-		}, scope.UserID, scope.CredentialID)
+		}, scope.UserID, scope.CredentialID, func(target githubsvc.AuthorizedTarget) error {
+			_, gErr := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
+				GrantID:          in.GrantID,
+				ActorID:          scope.UserID,
+				CredentialID:     scope.CredentialID,
+				ProjectID:        in.ProjectID,
+				ConnectionUserID: scope.UserID,
+				GitHubUserID:     target.GitHubUserID,
+				RepoID:           target.RepoID,
+				Branch:           target.Branch,
+				Operation:        "create_pr",
+			})
+			return gErr
+		})
 		return nil, pr, err
 	})
 }

@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/publish"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -86,46 +85,6 @@ func ComputeLowCodeCanonicalDigest(files map[string][]byte) string {
 		}
 	}
 	return ComputeTreeDigest(canonical)
-}
-
-// LoadGeneratedSnapshot loads the latest generated codegen snapshot files for projectID as an unverified derived payload.
-func LoadGeneratedSnapshot(ctx context.Context, projectsDir, projectID string, projects ProjectStore) (map[string][]byte, *GeneratedSourceProvenance, error) {
-	if strings.TrimSpace(projectsDir) == "" {
-		return nil, nil, ErrInvalidInput
-	}
-	ps := publish.NewStore(projectsDir, projects)
-	snaps, err := ps.ListSnapshots(ctx, projectID, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(snaps) == 0 {
-		return nil, nil, &ProviderError{
-			Sentinel:   ErrInvalidInput,
-			StatusCode: 409,
-			Code:       "github_no_generated_snapshot",
-			Message:    "No generated code snapshot exists yet. Generate a draft or publish snapshot first, or disable Include Generated Source.",
-		}
-	}
-	latest := snaps[0]
-	entries, err := ps.ReadSnapshotTree(ctx, projectID, latest.GenerationID)
-	if err != nil {
-		return nil, nil, err
-	}
-	files := make(map[string][]byte, len(entries))
-	for _, e := range entries {
-		fc, fErr := ps.ReadSnapshotFile(ctx, projectID, latest.GenerationID, e.Path)
-		if fErr != nil || fc.Binary {
-			continue
-		}
-		files[e.Path] = []byte(fc.Content)
-	}
-	prov := &GeneratedSourceProvenance{
-		Included:       true,
-		GenerationID:   latest.GenerationID,
-		SnapshotDigest: latest.SnapshotDigest,
-		Verified:       false,
-	}
-	return files, prov, nil
 }
 
 // BuildLowCodeBundle exports a Low-Code project into the portable versioned bundle format.
@@ -265,11 +224,11 @@ func ParseLowCodeBundle(files map[string][]byte, targetProjectID, ownerID string
 	if !hasLayout {
 		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_missing_layout", Message: "Low-Code bundle is missing layout.json."}
 	}
-	if manifest.ModelDigest != "" && manifest.ModelDigest != sha256Hex(modelYAML) {
-		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_bundle_digest_mismatch", Message: "Low-Code bundle modelDigest does not match model.yaml."}
+	if manifest.ModelDigest == "" || manifest.ModelDigest != sha256Hex(modelYAML) {
+		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_bundle_digest_mismatch", Message: "Low-Code bundle modelDigest is missing or does not match model.yaml."}
 	}
-	if manifest.LayoutDigest != "" && manifest.LayoutDigest != sha256Hex(layoutJSON) {
-		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_bundle_digest_mismatch", Message: "Low-Code bundle layoutDigest does not match layout.json."}
+	if manifest.LayoutDigest == "" || manifest.LayoutDigest != sha256Hex(layoutJSON) {
+		return nil, nil, &ProviderError{Sentinel: ErrInvalidBundle, StatusCode: 422, Code: "github_bundle_digest_mismatch", Message: "Low-Code bundle layoutDigest is missing or does not match layout.json."}
 	}
 
 	proj, err := store.MergeProjectDocument(modelYAML, layoutJSON)

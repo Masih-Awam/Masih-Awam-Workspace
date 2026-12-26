@@ -96,7 +96,7 @@ func (s *server) projectGitHubCreateBranch(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	br, err := s.github.CreateBranch(c.UserContext(), user.ID, p.ID, body.Branch, body.FromBranch, user.ID, "")
+	br, err := s.github.CreateBranch(c.UserContext(), user.ID, p.ID, body.Branch, body.FromBranch, user.ID, "", nil)
 	if err != nil {
 		return githubProblem(c, err)
 	}
@@ -182,7 +182,7 @@ func (s *server) projectGitHubCreatePR(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	pr, err := s.github.CreatePullRequest(c.UserContext(), user.ID, p.ID, req, user.ID, "")
+	pr, err := s.github.CreatePullRequest(c.UserContext(), user.ID, p.ID, req, user.ID, "", nil)
 	if err != nil {
 		return githubProblem(c, err)
 	}

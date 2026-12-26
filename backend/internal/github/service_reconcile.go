@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
 func sortedMapKeys(files map[string][]byte) []string {
@@ -45,34 +47,68 @@ func treesEqualForManaged(localFiles, remoteFiles map[string][]byte, managed []s
 	return true
 }
 
+func filterExportablePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if _, reason := ValidateExportPath(p); reason == "" {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func validateCompleteSnapshot(snap Snapshot) error {
+	if len(snap.Unsupported) > 0 {
+		return &ProviderError{
+			Sentinel:   ErrUnsupportedEntry,
+			StatusCode: http.StatusUnprocessableEntity,
+			Code:       "github_incomplete_snapshot",
+			Message:    fmt.Sprintf("Repository snapshot contains %d unsupported entries (e.g. %s) and cannot be imported or pulled losslessly.", len(snap.Unsupported), snap.Unsupported[0].Path),
+		}
+	}
+	if len(snap.Warnings) > 0 {
+		return &ProviderError{
+			Sentinel:   ErrUnsupportedEntry,
+			StatusCode: http.StatusUnprocessableEntity,
+			Code:       "github_excluded_snapshot_entries",
+			Message:    fmt.Sprintf("Repository snapshot contains %d excluded/unsafe entries (e.g. %s) and cannot be imported or pulled losslessly.", len(snap.Warnings), snap.Warnings[0].Path),
+		}
+	}
+	for _, f := range snap.Files {
+		if f.Executable {
+			return &ProviderError{
+				Sentinel:   ErrUnsupportedEntry,
+				StatusCode: http.StatusUnprocessableEntity,
+				Code:       "github_executable_mode_unsupported",
+				Message:    fmt.Sprintf("Repository file %q has executable mode (100755), which is not preserved by Workspace source storage.", f.Path),
+			}
+		}
+	}
+	return nil
+}
+
 // resolveInstallationID verifies or resolves the actual GitHub App installation ID for repoID.
+// Fails closed if installations cannot be listed, paginated bounds are exceeded, or repoID is not found.
 func resolveInstallationID(ctx context.Context, p Provider, tok string, repoID, requestedInstID int64) (int64, error) {
+	if repoID <= 0 {
+		return 0, ErrForbidden
+	}
 	if requestedInstID > 0 {
-		repos, _, err := p.ListInstallationRepos(ctx, tok, requestedInstID, 1, MaxReposPerPage)
-		if err == nil {
+		for page := 1; page <= 5; page++ {
+			repos, total, err := p.ListInstallationRepos(ctx, tok, requestedInstID, page, MaxReposPerPage)
+			if err != nil {
+				return 0, err
+			}
 			for _, r := range repos {
 				if r.ID == repoID {
 					return requestedInstID, nil
 				}
 			}
-		}
-	}
-	installs, _, err := p.ListInstallations(ctx, tok, 1, 50)
-	if err != nil {
-		return requestedInstID, nil
-	}
-	for _, inst := range installs {
-		repos, _, rErr := p.ListInstallationRepos(ctx, tok, inst.ID, 1, MaxReposPerPage)
-		if rErr != nil {
-			continue
-		}
-		for _, r := range repos {
-			if r.ID == repoID {
-				return inst.ID, nil
+			if len(repos) < MaxReposPerPage || page*MaxReposPerPage >= total {
+				break
 			}
 		}
-	}
-	if requestedInstID > 0 {
 		return 0, &ProviderError{
 			Sentinel:   ErrForbidden,
 			StatusCode: http.StatusForbidden,
@@ -80,7 +116,38 @@ func resolveInstallationID(ctx context.Context, p Provider, tok string, repoID, 
 			Message:    "Repository is not accessible under the specified GitHub App installation.",
 		}
 	}
-	return 0, nil
+
+	for instPage := 1; instPage <= 5; instPage++ {
+		installs, instTotal, err := p.ListInstallations(ctx, tok, instPage, MaxReposPerPage)
+		if err != nil {
+			return 0, err
+		}
+		for _, inst := range installs {
+			for repoPage := 1; repoPage <= 5; repoPage++ {
+				repos, repoTotal, rErr := p.ListInstallationRepos(ctx, tok, inst.ID, repoPage, MaxReposPerPage)
+				if rErr != nil {
+					return 0, rErr
+				}
+				for _, r := range repos {
+					if r.ID == repoID {
+						return inst.ID, nil
+					}
+				}
+				if len(repos) < MaxReposPerPage || repoPage*MaxReposPerPage >= repoTotal {
+					break
+				}
+			}
+		}
+		if len(installs) < MaxReposPerPage || instPage*MaxReposPerPage >= instTotal {
+			break
+		}
+	}
+	return 0, &ProviderError{
+		Sentinel:   ErrForbidden,
+		StatusCode: http.StatusForbidden,
+		Code:       "github_installation_not_authorized",
+		Message:    "Repository is not accessible under any authorized GitHub App installation.",
+	}
 }
 
 // stageLowCodeAssets writes assets into a staging directory so they can be committed atomically
@@ -198,4 +265,150 @@ func (s *Service) CreateRepository(ctx context.Context, userID, projectID string
 		}
 	}
 	return res, nil
+}
+
+// ListBranches lists branches of the bound GitHub repository.
+func (s *Service) ListBranches(ctx context.Context, userID, projectID string) ([]Branch, error) {
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+	_, binding, tok, _, _, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.provider.ListBranches(ctx, tok, binding.Owner, binding.RepoName, 1, 100)
+}
+
+// CreateBranch creates a new branch on GitHub from the current branch head and switches the binding to it.
+func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch, fromBranch, actorID, credID string, authorize AuthorizeTargetFunc) (Branch, error) {
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+	unlock := s.lockProject(projectID)
+	defer unlock()
+
+	_, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	if err != nil {
+		return Branch{}, err
+	}
+	baseBranch := strings.TrimSpace(fromBranch)
+	if baseBranch == "" {
+		baseBranch = binding.Branch
+	}
+	fromSHA, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, baseBranch)
+	if err != nil {
+		return Branch{}, err
+	}
+	if authorize != nil {
+		if authErr := authorize(AuthorizedTarget{
+			GitHubUserID:   ghUID,
+			InstallationID: instID,
+			RepoID:         binding.RepoID,
+			Branch:         newBranch,
+			RemoteHead:     fromSHA,
+		}); authErr != nil {
+			return Branch{}, authErr
+		}
+	}
+	br, err := s.provider.CreateBranch(ctx, tok, binding.Owner, binding.RepoName, newBranch, fromSHA)
+	if err != nil {
+		return Branch{}, err
+	}
+	now := s.now()
+	if baseBranch != binding.Branch || fromSHA != binding.LastSyncedCommitSHA {
+		binding.LastSyncedCommitSHA = ""
+		binding.LastSyncedLocalRev = 0
+		binding.LastSyncedDigest = ""
+		binding.ManagedPaths = nil
+		binding.Status = "linked"
+	}
+	binding.Branch = br.Name
+	binding.UpdatedAt = now
+	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
+		return Branch{}, err
+	}
+	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(actorID, userID), credID, "create_branch", binding.RepoID, br.Name, 0, fromSHA, br.CommitSHA, "ok", "Created branch "+br.Name)
+	return br, nil
+}
+
+// SwitchBranch switches the project binding to another existing branch if no dirty or unsynced changes exist.
+func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch string, dirtyLocal, allowUnsynced bool) (domain.GitHubProjectBinding, error) {
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+	unlock := s.lockProject(projectID)
+	defer unlock()
+
+	if dirtyLocal {
+		return domain.GitHubProjectBinding{}, ErrDirtyLocal
+	}
+	if !ValidBranchName(branch) {
+		return domain.GitHubProjectBinding{}, ErrInvalidInput
+	}
+	p, binding, tok, _, _, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	if err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+	localFiles, _, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
+	if err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+	hasLocalUnsynced := (binding.LastSyncedDigest == "" && len(localFiles) > 0) ||
+		(binding.LastSyncedDigest != "" && localDigest != binding.LastSyncedDigest)
+	if !allowUnsynced && hasLocalUnsynced {
+		return domain.GitHubProjectBinding{}, &ProviderError{
+			Sentinel:   ErrDirtyLocal,
+			StatusCode: http.StatusConflict,
+			Code:       "github_unsynced_local",
+			Message:    "Local project has unsynced changes relative to the last synced baseline. Commit & push or confirm branch switch.",
+		}
+	}
+	if _, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, branch); err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+	if branch != binding.Branch {
+		binding.LastSyncedCommitSHA = ""
+		binding.LastSyncedLocalRev = 0
+		binding.LastSyncedDigest = ""
+		binding.ManagedPaths = nil
+		binding.Status = "linked"
+	}
+	binding.Branch = branch
+	binding.UpdatedAt = s.now()
+	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
+	return *binding, nil
+}
+
+// CreatePullRequest opens a pull request on GitHub from head into base.
+func (s *Service) CreatePullRequest(ctx context.Context, userID, projectID string, req CreatePRRequest, actorID, credID string, authorize AuthorizeTargetFunc) (PullRequest, error) {
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+	unlock := s.lockProject(projectID)
+	defer unlock()
+
+	_, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if strings.TrimSpace(req.Head) == "" {
+		req.Head = binding.Branch
+	}
+	if strings.TrimSpace(req.Base) == "" {
+		req.Base = binding.DefaultBranch
+	}
+	if authorize != nil {
+		if authErr := authorize(AuthorizedTarget{
+			GitHubUserID:   ghUID,
+			InstallationID: instID,
+			RepoID:         binding.RepoID,
+			Branch:         req.Head,
+		}); authErr != nil {
+			return PullRequest{}, authErr
+		}
+	}
+	pr, err := s.provider.CreatePullRequest(ctx, tok, binding.Owner, binding.RepoName, req)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(actorID, userID), credID, "create_pr", binding.RepoID, req.Head, 0, "", "", "ok", fmt.Sprintf("Opened PR #%d", pr.Number))
+	return pr, nil
 }

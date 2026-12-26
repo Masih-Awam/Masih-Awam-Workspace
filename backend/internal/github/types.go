@@ -201,6 +201,21 @@ type CommitResult struct {
 	HTMLURL   string `json:"htmlUrl,omitempty"`
 }
 
+// AuthorizedTarget describes the resolved, verified target passed to an in-lock authorization callback.
+type AuthorizedTarget struct {
+	GitHubUserID   int64
+	InstallationID int64
+	RepoID         int64
+	Branch         string
+	LocalRev       int64
+	RemoteHead     string
+	IsEmptyRemote  bool
+}
+
+// AuthorizeTargetFunc validates and consumes a scoped grant inside the project operation lock
+// against the actual resolved GitHub target.
+type AuthorizeTargetFunc func(AuthorizedTarget) error
+
 // Provider defines the outbound GitHub API contract (implemented by Client and fake transports in tests).
 type Provider interface {
 	StartAuth(userID, returnTo string) (AuthTransaction, string, error)

@@ -616,7 +616,7 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 	}); !errors.Is(err, ErrProtectedBranch) {
 		t.Fatalf("expected ErrProtectedBranch, got %v", err)
 	}
-	br, err := svc.CreateBranch(ctx, "user-alice", "hc-1", "feat/pr", "main", "user-alice", "")
+	br, err := svc.CreateBranch(ctx, "user-alice", "hc-1", "feat/pr", "main", "user-alice", "", nil)
 	if err != nil || br.Name != "feat/pr" {
 		t.Fatalf("CreateBranch failed: %v", err)
 	}
@@ -625,7 +625,7 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CommitAndPush on feature branch failed: %v", err)
 	}
-	pr, err := svc.CreatePullRequest(ctx, "user-alice", "hc-1", CreatePRRequest{Title: "Add v2"}, "user-alice", "")
+	pr, err := svc.CreatePullRequest(ctx, "user-alice", "hc-1", CreatePRRequest{Title: "Add v2"}, "user-alice", "", nil)
 	if err != nil || pr.Number != 7 {
 		t.Fatalf("CreatePullRequest failed: %+v %v", pr, err)
 	}
@@ -662,5 +662,75 @@ func TestHighCodeAndLowCodeRoundTripAndConflicts(t *testing.T) {
 		Message: "wrong account", ExpectedLocalRev: pullRes.LocalRev + 1, ExpectedRemoteHead: "concurrent999",
 	}); !errors.Is(err, ErrAccountMismatch) {
 		t.Fatalf("expected ErrAccountMismatch after account switch, got %v", err)
+	}
+}
+
+func TestFailClosedInstallationSwitchBranchWorkflowAndExecutable(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	svc := newTestService(t, f)
+	_, _ = svc.CompleteOAuth(ctx, "user-alice", "code_alice", "v")
+
+	// 1. resolveInstallationID fails closed when repo is not in installation
+	if _, err := resolveInstallationID(ctx, svc.provider, "ghu_alice_1", 99999, 1010); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for unverified installation membership, got %v", err)
+	}
+
+	// 2. Executable mode (100755) is rejected fail-closed on import
+	f.repos["alice/exec-repo"] = &fakeRepoState{
+		id: 601, owner: "alice", ownerType: "User", name: "exec-repo", defaultBranch: "main",
+		branches: map[string]string{"main": "c1"}, commits: map[string]map[string][]byte{"c1": {"run.sh": []byte("#!/bin/sh\n")}},
+		specialMode: map[string]string{"run.sh": "100755"},
+	}
+	if _, err := svc.ImportRepository(ctx, "user-alice", ImportRepoRequest{Owner: "alice", Repo: "exec-repo", AuthoringMode: "highcode"}); !errors.Is(err, ErrUnsupportedEntry) {
+		t.Fatalf("expected ErrUnsupportedEntry for 100755 executable file, got %v", err)
+	}
+
+	// 3. Initial link Pull protects non-empty local content; SwitchBranch resets baseline; missing branch (404) != empty repo
+	p := &domain.Project{
+		ID: "hc-2", Name: "HC Two", Kind: "general", StackID: "go", AuthoringMode: "highcode", OwnerID: "user-alice",
+		Data: `{"id":"hc-2","name":"HC Two","kind":"general","stackId":"go","authoringMode":"highcode","version":1,"elements":[]}`,
+	}
+	_ = svc.projects.CreateProject(ctx, p)
+	_, _ = svc.sourceFiles.InitBlank(ctx, "hc-2", "HC Two", "alice")
+
+	f.repos["alice/hc2-repo"] = &fakeRepoState{
+		id: 602, owner: "alice", ownerType: "User", name: "hc2-repo", defaultBranch: "main",
+		branches: map[string]string{"main": "base1", "other": "other1"},
+		commits: map[string]map[string][]byte{
+			"base1":  {"README.md": []byte("# Remote\n"), ".github/workflows/ci.yml": []byte("name: CI\n")},
+			"other1": {"README.md": []byte("# Other\n")},
+		},
+		protected: map[string]bool{},
+	}
+	if _, err := svc.LinkProject(ctx, "user-alice", "hc-2", LinkProjectRequest{Owner: "alice", Repo: "hc2-repo", Branch: "main"}); err != nil {
+		t.Fatalf("LinkProject failed: %v", err)
+	}
+	// Initial pull without overwrite_local must be rejected
+	if _, err := svc.Pull(ctx, "user-alice", "hc-2", PullRequestParams{ExpectedLocalRev: 1, ExpectedRemoteHead: "base1"}); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("expected ErrDiverged on initial pull over non-empty local, got %v", err)
+	}
+	// SwitchBranch with unsynced local is rejected unless allowUnsynced=true, and resets baseline
+	if _, err := svc.SwitchBranch(ctx, "user-alice", "hc-2", "other", false, false); !errors.Is(err, ErrDirtyLocal) {
+		t.Fatalf("expected ErrDirtyLocal on SwitchBranch with unsynced local, got %v", err)
+	}
+	switched, err := svc.SwitchBranch(ctx, "user-alice", "hc-2", "other", false, true)
+	if err != nil || switched.Branch != "other" || switched.LastSyncedCommitSHA != "" || len(switched.ManagedPaths) != 0 {
+		t.Fatalf("expected SwitchBranch to reset baseline, got %+v %v", switched, err)
+	}
+	// Missing branch (404) must NOT be treated as empty repo on CommitAndPush
+	b, _ := svc.repo.GetGitHubBinding(ctx, "hc-2")
+	b.Branch = "nonexistent"
+	_ = svc.repo.UpsertGitHubBinding(ctx, b)
+	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-2", CommitPushRequest{
+		Message: "should fail", ExpectedLocalRev: 1, ExpectEmptyRemote: true,
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing branch on non-empty repo, got %v", err)
+	}
+	// IncludeGenerated fails closed
+	if _, err := svc.CommitAndPush(ctx, "user-alice", "hc-2", CommitPushRequest{
+		Message: "gen", ExpectedLocalRev: 1, ExpectEmptyRemote: true, IncludeGenerated: true,
+	}); !errors.Is(err, ErrUnsupportedEntry) {
+		t.Fatalf("expected ErrUnsupportedEntry when IncludeGenerated=true, got %v", err)
 	}
 }

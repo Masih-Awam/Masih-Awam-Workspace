@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -73,12 +72,14 @@ type ImportRepoResult struct {
 
 // LinkProjectRequest binds an existing Workspace project to a GitHub repository and branch.
 type LinkProjectRequest struct {
-	InstallationID   int64  `json:"installationId"`
-	Owner            string `json:"owner"`
-	Repo             string `json:"repo"`
-	Branch           string `json:"branch,omitempty"`
-	LinkIntent       string `json:"linkIntent,omitempty"` // "sync" | "export" | "import"
-	IncludeGenerated bool   `json:"includeGenerated,omitempty"`
+	InstallationID   int64               `json:"installationId"`
+	ExpectedRepoID   int64               `json:"expectedRepoId,omitempty"`
+	Owner            string              `json:"owner"`
+	Repo             string              `json:"repo"`
+	Branch           string              `json:"branch,omitempty"`
+	LinkIntent       string              `json:"linkIntent,omitempty"` // "sync" | "export" | "import"
+	IncludeGenerated bool                `json:"includeGenerated,omitempty"`
+	Authorize        AuthorizeTargetFunc `json:"-"`
 }
 
 // CreateRepoResult returns the created repository and whether auto-linking succeeded.
@@ -485,13 +486,8 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 	if err != nil {
 		return ImportRepoResult{}, err
 	}
-	if len(snap.Unsupported) > 0 {
-		return ImportRepoResult{}, &ProviderError{
-			Sentinel:   ErrUnsupportedEntry,
-			StatusCode: http.StatusUnprocessableEntity,
-			Code:       "github_incomplete_snapshot",
-			Message:    fmt.Sprintf("Repository snapshot contains %d unsupported entries (such as oversized files or Git LFS pointers) and cannot be imported losslessly.", len(snap.Unsupported)),
-		}
+	if vErr := validateCompleteSnapshot(snap); vErr != nil {
+		return ImportRepoResult{}, vErr
 	}
 	resolvedInstID, instErr := resolveInstallationID(ctx, s.provider, tok, repo.ID, req.InstallationID)
 	if instErr != nil {
@@ -518,21 +514,23 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 		}
 		parsedProj.CreatedAt = now
 		parsedProj.UpdatedAt = now
-		if err := s.projects.CreateProject(ctx, parsedProj); err != nil {
-			return ImportRepoResult{}, err
-		}
 		if len(assets) > 0 && s.projectsDir != "" {
 			assetsDir := filepath.Join(s.projectsDir, projectID, "assets")
 			if err := os.MkdirAll(assetsDir, 0o750); err != nil {
-				_ = s.projects.DeleteProject(ctx, projectID)
 				return ImportRepoResult{}, err
 			}
 			for name, blob := range assets {
 				if err := os.WriteFile(filepath.Join(assetsDir, name), blob, 0o600); err != nil {
-					_ = s.projects.DeleteProject(ctx, projectID)
+					_ = os.RemoveAll(filepath.Join(s.projectsDir, projectID))
 					return ImportRepoResult{}, err
 				}
 			}
+		}
+		if err := s.projects.CreateProject(ctx, parsedProj); err != nil {
+			if s.projectsDir != "" {
+				_ = os.RemoveAll(filepath.Join(s.projectsDir, projectID))
+			}
+			return ImportRepoResult{}, err
 		}
 		project = parsedProj
 		doc, _ := studio.ParseDocument(parsedProj.Data)
@@ -618,7 +616,7 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 		LastSyncedLocalRev:  localRev,
 		LastSyncedDigest:    digest,
 		LastSyncedAt:        &now,
-		ManagedPaths:        sortedMapKeys(fileMap),
+		ManagedPaths:        filterExportablePaths(sortedMapKeys(fileMap)),
 		LinkIntent:          "import",
 		Status:              "in_sync",
 		CreatedAt:           now,
@@ -643,13 +641,19 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 func (s *Service) LinkProject(ctx context.Context, userID, projectID string, req LinkProjectRequest) (domain.GitHubProjectBinding, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
-	tok, _, err := s.getValidToken(ctx, userID)
+	unlock := s.lockProject(projectID)
+	defer unlock()
+
+	tok, conn, err := s.getValidToken(ctx, userID)
 	if err != nil {
 		return domain.GitHubProjectBinding{}, err
 	}
 	repo, err := s.provider.GetRepo(ctx, tok, req.Owner, req.Repo)
 	if err != nil {
 		return domain.GitHubProjectBinding{}, err
+	}
+	if req.ExpectedRepoID > 0 && repo.ID != req.ExpectedRepoID {
+		return domain.GitHubProjectBinding{}, ErrRepoIdentityChanged
 	}
 	resolvedInstID, instErr := resolveInstallationID(ctx, s.provider, tok, repo.ID, req.InstallationID)
 	if instErr != nil {
@@ -659,6 +663,16 @@ func (s *Service) LinkProject(ctx context.Context, userID, projectID string, req
 	branch := strings.TrimSpace(req.Branch)
 	if branch == "" {
 		branch = repo.DefaultBranch
+	}
+	if req.Authorize != nil {
+		if authErr := req.Authorize(AuthorizedTarget{
+			GitHubUserID:   conn.GitHubUserID,
+			InstallationID: resolvedInstID,
+			RepoID:         repo.ID,
+			Branch:         branch,
+		}); authErr != nil {
+			return domain.GitHubProjectBinding{}, authErr
+		}
 	}
 	return s.linkResolvedRepo(ctx, userID, projectID, repo, branch, req.LinkIntent, req.IncludeGenerated)
 }
@@ -713,6 +727,8 @@ func (s *Service) linkResolvedRepo(ctx context.Context, userID, projectID string
 
 // UnlinkProject removes the GitHub binding from projectID without deleting local or remote content.
 func (s *Service) UnlinkProject(ctx context.Context, userID, projectID string) error {
+	unlock := s.lockProject(projectID)
+	defer unlock()
 	p, err := s.projects.ProjectByID(ctx, projectID)
 	if err != nil {
 		return err

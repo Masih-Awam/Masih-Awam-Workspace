@@ -115,7 +115,7 @@ try {
   await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Import from GitHub')).click()`);
   await waitForText("alice/demo-app");
 
-  // 2. High-Code IDE page: GitHub button opens Source Control dialog
+  // 2. High-Code IDE page: GitHub button opens Source Control dialog + real Commit & Push mutation
   await cdp("Page.navigate", { url: `${baseUrl}/projects/hc-browser-1` });
   const deadline = Date.now() + 8000;
   let foundBtn = false;
@@ -134,6 +134,29 @@ try {
     throw new Error("OAuth token leaked into browser DOM");
   }
   await waitForText("MCP Agent Write Grants");
+  await evalJS(`(() => {
+    const input = document.querySelector('[role="dialog"] input[placeholder*="Commit message"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, 'feat: initial commit');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await evalJS(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent.includes('Commit & Push')).click()`);
+  await waitForText("Committed and pushed");
+
+  // 3. Low-Code Studio page: shared GitHub Source Control trigger opens in Low-Code mode
+  await cdp("Page.navigate", { url: `${baseUrl}/projects/lc-browser-1` });
+  const lcDeadline = Date.now() + 8000;
+  let foundLcBtn = false;
+  while (Date.now() < lcDeadline) {
+    foundLcBtn = await evalJS(`Boolean(document.querySelector('[data-testid="github-source-control-trigger"]'))`);
+    if (foundLcBtn) break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (!foundLcBtn) {
+    throw new Error("Low-Code GitHub trigger not found");
+  }
+  await evalJS(`document.querySelector('[data-testid="github-source-control-trigger"]').click()`);
+  await waitForText("Connect Existing");
 
   if (consoleErrors.length > 0) {
     throw new Error("Console/runtime errors detected: " + consoleErrors.join("; "));

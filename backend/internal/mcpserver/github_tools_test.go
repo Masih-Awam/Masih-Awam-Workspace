@@ -153,6 +153,32 @@ func TestMCPGitHubToolsScopedGrantsAndExternalClient(t *testing.T) {
 		t.Fatalf("github_commit_push failed: %v %+v", err, pushRes)
 	}
 
+	// Replay of consumed pushGrant must be denied inside the operation lock
+	if replayRes, rErr := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "github_commit_push",
+		Arguments: map[string]any{
+			"projectId": "mcp-p1", "grantId": pushGrant.ID, "message": "replay",
+			"expectedLocalRevision": 1, "expectedRemoteHead": "commit111",
+		},
+	}); rErr == nil && (replayRes == nil || !replayRes.IsError) {
+		t.Fatal("expected replayed github_commit_push grant to be denied")
+	}
+
+	// Repo ID mismatch on github_link_repository must be denied inside the operation boundary
+	badLinkGrant, _ := grants.Issue(execbroker.IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:c1", ProjectID: "mcp-p1", ConnectionUserID: "user-1",
+		GitHubUserID: 505, RepoID: 9999, Branch: "main", Operation: "link",
+	}, "user-1")
+	if badRes, bErr := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "github_link_repository",
+		Arguments: map[string]any{
+			"projectId": "mcp-p1", "grantId": badLinkGrant.ID, "installationId": 1, "repoId": 77,
+			"owner": "mcp-user", "repo": "app-repo", "branch": "main",
+		},
+	}); bErr == nil && (badRes == nil || !badRes.IsError) {
+		t.Fatal("expected repoId mismatch on github_link_repository to be denied")
+	}
+
 	// 3. Restricted project-only token cannot call account-wide github_list_repositories
 	callRestricted := func(tool string, args map[string]any) bool {
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})

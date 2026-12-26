@@ -44,17 +44,18 @@ type ProjectStatusDTO struct {
 
 // CommitPushRequest commits and pushes the current Workspace revision to the linked GitHub branch.
 type CommitPushRequest struct {
-	Message             string `json:"message"`
-	ExpectedLocalRev    int64  `json:"expectedLocalRevision"`
-	ExpectedRemoteHead  string `json:"expectedRemoteHead"`
-	ExpectEmptyRemote   bool   `json:"expectEmptyRemote,omitempty"`
-	ExpectedRepoID      int64  `json:"expectedRepoId,omitempty"`
-	ConfirmDeletions    bool   `json:"confirmDeletions,omitempty"`
-	ConfirmSensitive    bool   `json:"confirmSensitive,omitempty"`
-	AllowNonEmptyRemote bool   `json:"allowNonEmptyRemote,omitempty"`
-	IncludeGenerated    bool   `json:"includeGenerated,omitempty"`
-	ActorID             string `json:"-"`
-	CredentialID        string `json:"-"`
+	Message             string              `json:"message"`
+	ExpectedLocalRev    int64               `json:"expectedLocalRevision"`
+	ExpectedRemoteHead  string              `json:"expectedRemoteHead"`
+	ExpectEmptyRemote   bool                `json:"expectEmptyRemote,omitempty"`
+	ExpectedRepoID      int64               `json:"expectedRepoId,omitempty"`
+	ConfirmDeletions    bool                `json:"confirmDeletions,omitempty"`
+	ConfirmSensitive    bool                `json:"confirmSensitive,omitempty"`
+	AllowNonEmptyRemote bool                `json:"allowNonEmptyRemote,omitempty"`
+	IncludeGenerated    bool                `json:"includeGenerated,omitempty"`
+	ActorID             string              `json:"-"`
+	CredentialID        string              `json:"-"`
+	Authorize           AuthorizeTargetFunc `json:"-"`
 }
 
 // CommitPushResult reports the remote commit SHA and updated binding.
@@ -70,13 +71,14 @@ type CommitPushResult struct {
 
 // PullRequestParams configures pulling a pinned remote commit into Workspace.
 type PullRequestParams struct {
-	ExpectedLocalRev   int64  `json:"expectedLocalRevision"`
-	ExpectedRemoteHead string `json:"expectedRemoteHead"`
-	ExpectedRepoID     int64  `json:"expectedRepoId,omitempty"`
-	DirtyLocal         bool   `json:"dirtyLocal,omitempty"`
-	Resolution         string `json:"resolution,omitempty"` // "" | "overwrite_local"
-	ActorID            string `json:"-"`
-	CredentialID       string `json:"-"`
+	ExpectedLocalRev   int64               `json:"expectedLocalRevision"`
+	ExpectedRemoteHead string              `json:"expectedRemoteHead"`
+	ExpectedRepoID     int64               `json:"expectedRepoId,omitempty"`
+	DirtyLocal         bool                `json:"dirtyLocal,omitempty"`
+	Resolution         string              `json:"resolution,omitempty"` // "" | "overwrite_local"
+	ActorID            string              `json:"-"`
+	CredentialID       string              `json:"-"`
+	Authorize          AuthorizeTargetFunc `json:"-"`
 }
 
 // PullResult reports the updated local revision and remote commit SHA.
@@ -141,7 +143,7 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	}
 	if connStatus.User != nil && binding.GitHubUserID != 0 && connStatus.User.ID != binding.GitHubUserID {
 		out.SyncState = "denied"
-		out.StatusMessage = "Connected GitHub account does not match the account that bound this project. Reconnect or re-link explicitly."
+		out.StatusMessage = "Connected GitHub account does not match the account that bound this project."
 		return out, nil
 	}
 
@@ -149,6 +151,24 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	if err != nil {
 		out.SyncState = "disconnected"
 		out.StatusMessage = err.Error()
+		return out, nil
+	}
+
+	// Verify stable repository ID and installation authorization fail-closed.
+	repoMeta, rErr := s.provider.GetRepo(ctx, tok, binding.Owner, binding.RepoName)
+	if rErr != nil {
+		out.SyncState = "denied"
+		out.StatusMessage = rErr.Error()
+		return out, nil
+	}
+	if binding.RepoID != 0 && repoMeta.ID != binding.RepoID {
+		out.SyncState = "denied"
+		out.StatusMessage = ErrRepoIdentityChanged.Error()
+		return out, nil
+	}
+	if _, instErr := resolveInstallationID(ctx, s.provider, tok, repoMeta.ID, binding.InstallationID); instErr != nil {
+		out.SyncState = "denied"
+		out.StatusMessage = instErr.Error()
 		return out, nil
 	}
 
@@ -162,10 +182,8 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 			return out, nil
 		}
 		if errors.Is(hErr, ErrNotFound) {
-			out.SyncState = "empty_remote"
-			out.HasLocalChanges = len(localFiles) > 0
-			out.Diffs = computeDiffs(localFiles, map[string][]byte{}, binding.ManagedPaths)
-			out.StatusMessage = fmt.Sprintf("Branch %q does not exist on remote yet.", binding.Branch)
+			out.SyncState = "denied"
+			out.StatusMessage = fmt.Sprintf("Branch %q was not found on remote.", binding.Branch)
 			return out, nil
 		}
 		if errors.Is(hErr, ErrForbidden) || errors.Is(hErr, ErrUnauthorized) {
@@ -224,7 +242,7 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		return CommitPushResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_head", Message: "expectedRemoteHead (or expectEmptyRemote) is required for safe commit & push."}
 	}
 
-	p, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return CommitPushResult{}, err
 	}
@@ -246,15 +264,15 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	}
 
 	headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
-	isEmpty := errors.Is(hErr, ErrEmptyRepo) || errors.Is(hErr, ErrNotFound)
+	isEmpty := errors.Is(hErr, ErrEmptyRepo)
 	if hErr != nil && !isEmpty {
 		return CommitPushResult{}, hErr
 	}
 	if isEmpty {
 		headSHA = ""
 	}
-	if req.ExpectEmptyRemote && headSHA != "" {
-		return CommitPushResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_not_empty", Message: "Remote branch already has commits. Refresh before pushing."}
+	if req.ExpectEmptyRemote && !isEmpty {
+		return CommitPushResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_not_empty", Message: "Remote repository is not empty. Refresh before pushing."}
 	}
 	if !req.ExpectEmptyRemote && req.ExpectedRemoteHead != headSHA {
 		return CommitPushResult{}, &ProviderError{
@@ -262,6 +280,20 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 			StatusCode: http.StatusConflict,
 			Code:       "github_remote_head_conflict",
 			Message:    "Remote branch head changed concurrently. Pull or refresh before pushing.",
+		}
+	}
+
+	if req.Authorize != nil {
+		if authErr := req.Authorize(AuthorizedTarget{
+			GitHubUserID:   ghUID,
+			InstallationID: instID,
+			RepoID:         binding.RepoID,
+			Branch:         binding.Branch,
+			LocalRev:       localRev,
+			RemoteHead:     headSHA,
+			IsEmptyRemote:  isEmpty,
+		}); authErr != nil {
+			return CommitPushResult{}, authErr
 		}
 	}
 
@@ -283,7 +315,7 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		binding.LastSyncedLocalRev = localRev
 		binding.LastSyncedDigest = localDigest
 		binding.LastSyncedAt = &now
-		binding.ManagedPaths = sortedMapKeys(localFiles)
+		binding.ManagedPaths = filterExportablePaths(sortedMapKeys(localFiles))
 		binding.Status = "in_sync"
 		binding.LastError = ""
 		binding.UpdatedAt = now
@@ -317,9 +349,12 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 			additions = append(additions, CommitFileChange{Path: pathKey, Content: content})
 		}
 	}
-	// Only delete paths previously managed by Workspace; preserve all unrelated remote files.
+	// Only delete export-allowed paths previously managed by Workspace; never delete unrelated or workflow files.
 	deletions := make([]string, 0)
 	for _, managedPath := range binding.ManagedPaths {
+		if _, reason := ValidateExportPath(managedPath); reason != "" {
+			continue
+		}
 		if _, existsLocally := localFiles[managedPath]; !existsLocally {
 			if _, existsRemotely := remoteFiles[managedPath]; existsRemotely {
 				deletions = append(deletions, managedPath)
@@ -352,7 +387,7 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		if errors.As(err, &pbe) {
 			now := s.now()
 			binding.LastSyncedCommitSHA = pbe.CommitSHA
-			binding.ManagedPaths = []string{pbe.BootstrappedPath}
+			binding.ManagedPaths = filterExportablePaths([]string{pbe.BootstrappedPath})
 			binding.Status = "partial_bootstrap"
 			binding.LastError = pbe.Error()
 			binding.UpdatedAt = now
@@ -367,7 +402,7 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	binding.LastSyncedLocalRev = localRev
 	binding.LastSyncedDigest = localDigest
 	binding.LastSyncedAt = &now
-	binding.ManagedPaths = sortedMapKeys(localFiles)
+	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(localFiles))
 	binding.Status = "in_sync"
 	binding.LastError = ""
 	binding.UpdatedAt = now
@@ -400,7 +435,7 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 		return PullResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_expected_state", Message: "expectedLocalRevision and expectedRemoteHead are required for safe pull."}
 	}
 
-	p, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return PullResult{}, err
 	}
@@ -423,7 +458,9 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 		return PullResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch head changed concurrently."}
 	}
 
-	hasLocalUnsynced := binding.LastSyncedDigest != "" && localDigest != binding.LastSyncedDigest
+	// Newly linked non-empty local content (LastSyncedDigest == "") is unsynced and must not be silently overwritten.
+	hasLocalUnsynced := (binding.LastSyncedDigest == "" && len(localFiles) > 0) ||
+		(binding.LastSyncedDigest != "" && localDigest != binding.LastSyncedDigest)
 	if hasLocalUnsynced && req.Resolution != "overwrite_local" {
 		return PullResult{}, &ProviderError{
 			Sentinel:   ErrDiverged,
@@ -433,17 +470,25 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 		}
 	}
 
+	if req.Authorize != nil {
+		if authErr := req.Authorize(AuthorizedTarget{
+			GitHubUserID:   ghUID,
+			InstallationID: instID,
+			RepoID:         binding.RepoID,
+			Branch:         binding.Branch,
+			LocalRev:       localRev,
+			RemoteHead:     headSHA,
+		}); authErr != nil {
+			return PullResult{}, authErr
+		}
+	}
+
 	snap, err := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
 	if err != nil {
 		return PullResult{}, err
 	}
-	if len(snap.Unsupported) > 0 {
-		return PullResult{}, &ProviderError{
-			Sentinel:   ErrUnsupportedEntry,
-			StatusCode: http.StatusUnprocessableEntity,
-			Code:       "github_incomplete_snapshot",
-			Message:    fmt.Sprintf("Remote snapshot contains %d unsupported entries and cannot be pulled losslessly.", len(snap.Unsupported)),
-		}
+	if vErr := validateCompleteSnapshot(snap); vErr != nil {
+		return PullResult{}, vErr
 	}
 	remoteFiles := make(map[string][]byte, len(snap.Files))
 	for _, f := range snap.Files {
@@ -457,12 +502,14 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 		if pErr != nil {
 			return PullResult{}, pErr
 		}
-		commitAssets, cleanupAssets, stErr := stageLowCodeAssets(s.projectsDir, projectID, assets)
-		if stErr != nil {
-			return PullResult{}, stErr
+		if len(assets) > 0 {
+			return PullResult{}, &ProviderError{
+				Sentinel:   ErrUnsupportedEntry,
+				StatusCode: http.StatusUnprocessableEntity,
+				Code:       "github_non_atomic_assets_pull",
+				Message:    "Pulling asset-bearing Low-Code bundles into an existing project is blocked until atomic asset revisions are supported. Import as a new project instead.",
+			}
 		}
-		defer cleanupAssets()
-
 		if as, ok := s.projects.(atomicProjectStore); ok {
 			exp := localRev
 			_, rev, sErr := as.SaveProjectWithRevision(ctx, *parsedProj, &exp)
@@ -475,9 +522,6 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 				return PullResult{}, sErr
 			}
 			newRev = localRev + 1
-		}
-		if cErr := commitAssets(); cErr != nil {
-			return PullResult{}, cErr
 		}
 		newDigest = ComputeLowCodeCanonicalDigest(remoteFiles)
 	} else {
@@ -514,7 +558,7 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	binding.LastSyncedLocalRev = newRev
 	binding.LastSyncedDigest = newDigest
 	binding.LastSyncedAt = &now
-	binding.ManagedPaths = sortedMapKeys(remoteFiles)
+	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(remoteFiles))
 	binding.Status = "in_sync"
 	binding.LastError = ""
 	binding.UpdatedAt = now
@@ -531,144 +575,56 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	}, nil
 }
 
-// ListBranches lists branches of the bound GitHub repository.
-func (s *Service) ListBranches(ctx context.Context, userID, projectID string) ([]Branch, error) {
-	ctx, cancel := s.trackUserContext(ctx, userID)
-	defer cancel()
-	_, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	return s.provider.ListBranches(ctx, tok, binding.Owner, binding.RepoName, 1, 100)
-}
-
-// CreateBranch creates a new branch on GitHub from the current branch head and switches the binding to it.
-func (s *Service) CreateBranch(ctx context.Context, userID, projectID, newBranch, fromBranch, actorID, credID string) (Branch, error) {
-	ctx, cancel := s.trackUserContext(ctx, userID)
-	defer cancel()
-	_, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
-	if err != nil {
-		return Branch{}, err
-	}
-	baseBranch := strings.TrimSpace(fromBranch)
-	if baseBranch == "" {
-		baseBranch = binding.Branch
-	}
-	fromSHA, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, baseBranch)
-	if err != nil {
-		return Branch{}, err
-	}
-	br, err := s.provider.CreateBranch(ctx, tok, binding.Owner, binding.RepoName, newBranch, fromSHA)
-	if err != nil {
-		return Branch{}, err
-	}
-	now := s.now()
-	binding.Branch = br.Name
-	binding.UpdatedAt = now
-	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
-		return Branch{}, err
-	}
-	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(actorID, userID), credID, "create_branch", binding.RepoID, br.Name, 0, fromSHA, br.CommitSHA, "ok", "Created branch "+br.Name)
-	return br, nil
-}
-
-// SwitchBranch switches the project binding to another existing branch if no dirty or unsynced changes exist.
-func (s *Service) SwitchBranch(ctx context.Context, userID, projectID, branch string, dirtyLocal, allowUnsynced bool) (domain.GitHubProjectBinding, error) {
-	ctx, cancel := s.trackUserContext(ctx, userID)
-	defer cancel()
-	if dirtyLocal {
-		return domain.GitHubProjectBinding{}, ErrDirtyLocal
-	}
-	if !ValidBranchName(branch) {
-		return domain.GitHubProjectBinding{}, ErrInvalidInput
-	}
-	p, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
-	if err != nil {
-		return domain.GitHubProjectBinding{}, err
-	}
-	_, _, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
-	if err != nil {
-		return domain.GitHubProjectBinding{}, err
-	}
-	if !allowUnsynced && binding.LastSyncedDigest != "" && localDigest != binding.LastSyncedDigest {
-		return domain.GitHubProjectBinding{}, &ProviderError{
-			Sentinel:   ErrDirtyLocal,
-			StatusCode: http.StatusConflict,
-			Code:       "github_unsynced_local",
-			Message:    "Local project has unsynced changes relative to the last synced baseline. Commit & push or confirm branch switch.",
-		}
-	}
-	if _, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, branch); err != nil {
-		return domain.GitHubProjectBinding{}, err
-	}
-	binding.Branch = branch
-	binding.UpdatedAt = s.now()
-	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
-		return domain.GitHubProjectBinding{}, err
-	}
-	return *binding, nil
-}
-
-// CreatePullRequest opens a pull request on GitHub from head into base.
-func (s *Service) CreatePullRequest(ctx context.Context, userID, projectID string, req CreatePRRequest, actorID, credID string) (PullRequest, error) {
-	ctx, cancel := s.trackUserContext(ctx, userID)
-	defer cancel()
-	_, binding, tok, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
-	if err != nil {
-		return PullRequest{}, err
-	}
-	if strings.TrimSpace(req.Head) == "" {
-		req.Head = binding.Branch
-	}
-	if strings.TrimSpace(req.Base) == "" {
-		req.Base = binding.DefaultBranch
-	}
-	pr, err := s.provider.CreatePullRequest(ctx, tok, binding.Owner, binding.RepoName, req)
-	if err != nil {
-		return PullRequest{}, err
-	}
-	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(actorID, userID), credID, "create_pr", binding.RepoID, req.Head, 0, "", "", "ok", fmt.Sprintf("Opened PR #%d", pr.Number))
-	return pr, nil
-}
-
-func (s *Service) loadAuthorizedBoundProject(ctx context.Context, userID, projectID string) (*domain.Project, *domain.GitHubProjectBinding, string, error) {
+func (s *Service) loadAuthorizedBoundProject(ctx context.Context, userID, projectID string) (*domain.Project, *domain.GitHubProjectBinding, string, int64, int64, error) {
 	p, err := s.projects.ProjectByID(ctx, projectID)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", 0, 0, err
 	}
 	if p.OwnerID != "" && p.OwnerID != userID {
-		return nil, nil, "", ErrForbidden
+		return nil, nil, "", 0, 0, ErrForbidden
 	}
 	binding, err := s.repo.GetGitHubBinding(ctx, projectID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return nil, nil, "", ErrNotFound
+		return nil, nil, "", 0, 0, ErrNotFound
 	}
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", 0, 0, err
 	}
 	tok, conn, err := s.getValidToken(ctx, userID)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", 0, 0, err
 	}
 	if binding.GitHubUserID != 0 && conn.GitHubUserID != binding.GitHubUserID {
-		return nil, nil, "", ErrAccountMismatch
+		return nil, nil, "", 0, 0, ErrAccountMismatch
 	}
 	repo, err := s.provider.GetRepo(ctx, tok, binding.Owner, binding.RepoName)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", 0, 0, err
 	}
 	if binding.RepoID != 0 && repo.ID != binding.RepoID {
-		return nil, nil, "", ErrRepoIdentityChanged
+		return nil, nil, "", 0, 0, ErrRepoIdentityChanged
+	}
+	instID, err := resolveInstallationID(ctx, s.provider, tok, repo.ID, binding.InstallationID)
+	if err != nil {
+		return nil, nil, "", 0, 0, err
 	}
 	if repo.FullName != "" && repo.FullName != binding.FullName {
 		binding.Owner = repo.Owner
 		binding.RepoName = repo.Name
 		binding.FullName = repo.FullName
 	}
-	return p, binding, tok, nil
+	return p, binding, tok, conn.GitHubUserID, instID, nil
 }
 
 func (s *Service) loadLocalPortableTree(ctx context.Context, p *domain.Project, includeGenerated bool) (map[string][]byte, int64, string, []SnapshotWarning, error) {
+	if includeGenerated {
+		return nil, 0, "", nil, &ProviderError{
+			Sentinel:   ErrUnsupportedEntry,
+			StatusCode: http.StatusUnprocessableEntity,
+			Code:       "github_generated_payload_disabled",
+			Message:    "Derived generated codegen payloads are disabled for GitHub bundles until exact revision-pinned provenance is supported.",
+		}
+	}
 	if domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeHighCode {
 		files, rev, _, warnings, err := BuildHighCodeTree(ctx, s.sourceFiles, p.ID)
 		if err != nil {
@@ -681,15 +637,7 @@ func (s *Service) loadLocalPortableTree(ctx context.Context, p *domain.Project, 
 		return nil, 0, "", nil, err
 	}
 	rev := studio.VersionOf(doc)
-	var genFiles map[string][]byte
-	var genProv *GeneratedSourceProvenance
-	if includeGenerated {
-		genFiles, genProv, err = LoadGeneratedSnapshot(ctx, s.projectsDir, p.ID, s.projects)
-		if err != nil {
-			return nil, 0, "", nil, err
-		}
-	}
-	files, err := BuildLowCodeBundle(p, s.projectsDir, rev, genFiles, genProv)
+	files, err := BuildLowCodeBundle(p, s.projectsDir, rev, nil, nil)
 	if err != nil {
 		return nil, 0, "", nil, err
 	}

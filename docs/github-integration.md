@@ -76,8 +76,11 @@ Arbitrary source repositories without a valid `mawam-workspace.json`, `model.yam
 ## Policy Boundaries, Limits & Exclusions
 
 - **Publish Verified Boundary**: GitHub push/PR is development source control only. It never produces a trusted verification receipt, bypasses `m6-failclosed-v2`, or triggers automatic deployment.
-- **Bounds**: Max `2,000` files, `1 MiB` per file, `50 MiB` total snapshot, `16 MiB` API response. Truncated trees, symlinks (`120000`), submodules/gitlinks (`160000`), and Git LFS pointers are rejected safely.
-- **Exclusions**: `.git`, `.mawam`, `node_modules`, `target`, `.revisions`, `.revision.json`, `.checkpoints`, `.handoff.json`, `.reports`, `dist`, `build`, `.cache`, `__pycache__`, `.env`, `.env.*` (except `.env.example`), `*.db`, `*.sqlite*`, `*.pem`, `*.key`, and `.github/workflows/*` are excluded by default.
+- **Bounds**: Max `2,000` files, `1 MiB` per file, `50 MiB` total snapshot, `16 MiB` API response. Truncated trees, symlinks (`120000`), submodules/gitlinks (`160000`), executable mode (`100755`), and Git LFS pointers are rejected fail-closed on import/pull.
+- **Fail-Closed Scope Limits**:
+  - **Low-Code Asset-Bearing Pull**: Importing an asset-bearing Low-Code bundle into a new project is atomic; pulling an asset-bearing bundle into an existing project is blocked fail-closed until atomic asset revision markers are supported.
+  - **Derived Generated Code Payload (`IncludeGenerated`)**: Disabled fail-closed until exact revision-pinned provenance is supported.
+- **Exclusions**: `.git`, `.mawam`, `node_modules`, `target`, `.revisions`, `.revision.json`, `.checkpoints`, `.handoff.json`, `.reports`, `dist`, `build`, `.cache`, `__pycache__`, `.env`, `.env.*` (except `.env.example`), `*.db`, `*.sqlite*`, `*.pem`, `*.key`, and `.github/workflows/*` are excluded by default and never deleted from remote repositories.
 - **No Raw Token Exposure**: OAuth access/refresh tokens are encrypted at rest with AES-256-GCM and never returned to UI, logs, exports, sandbox, or MCP agents.
 
 ## Scoped MCP Operations

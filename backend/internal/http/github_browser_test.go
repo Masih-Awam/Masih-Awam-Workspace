@@ -88,6 +88,9 @@ func TestBrowserGitHubFlows(t *testing.T) {
 		case "/repos/alice/demo-app/git/ref/heads/main":
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Git Repository is empty."})
+		case "/repos/alice/demo-app/contents/README.md":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": "commit_browser_1", "html_url": "https://github.com/alice/demo-app/commit/commit_browser_1"}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -137,6 +140,19 @@ func TestBrowserGitHubFlows(t *testing.T) {
 	if _, err := ghSvc.LinkProject(context.Background(), user.ID, "hc-browser-1", githubsvc.LinkProjectRequest{
 		InstallationID: 10, Owner: "alice", Repo: "demo-app", Branch: "main",
 	}); err != nil {
+		t.Fatal(err)
+	}
+
+	lcProj := &domain.Project{
+		ID:            "lc-browser-1",
+		Name:          "LC Browser",
+		Kind:          "frontend",
+		StackID:       "react",
+		AuthoringMode: "lowcode",
+		OwnerID:       user.ID,
+		Data:          `{"id":"lc-browser-1","name":"LC Browser","kind":"frontend","stackId":"react","authoringMode":"lowcode","colorId":"blue","version":1,"updatedAt":1700000000000,"elements":[{"id":"scr-1","kind":"screen","name":"Home","route":"/","widgets":[]}]}`,
+	}
+	if err := projStore.CreateProject(context.Background(), lcProj); err != nil {
 		t.Fatal(err)
 	}
 
