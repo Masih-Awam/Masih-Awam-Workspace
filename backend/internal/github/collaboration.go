@@ -54,6 +54,9 @@ func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID str
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return SwitchBranchAndSyncResult{}, err
+	}
 	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return SwitchBranchAndSyncResult{}, err
@@ -161,14 +164,23 @@ func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID str
 	}
 
 	origProj := *p
+	prevBranch := binding.Branch
+	prevHead := binding.LastSyncedCommitSHA
+	journal := syncOpJournal{
+		Op: "switch_branch", Phase: "applying_local",
+		OriginalBranch: prevBranch, TargetBranch: targetBranch,
+		OriginalHead: prevHead, TargetHead: headSHA, OriginalRev: localRev,
+	}
+	if jErr := s.writeSyncJournal(projectID, journal); jErr != nil {
+		return SwitchBranchAndSyncResult{}, jErr
+	}
 	newRev, newDigest, applyErr := s.applyRemoteFilesToLocal(ctx, p, binding, localFiles, remoteFiles, localRev,
 		fmt.Sprintf("Switch branch to %s (%s)", targetBranch, headSHA[:min(8, len(headSHA))]), actorOrUser(req.ActorID, userID), isLowCode, parsedProj)
 	if applyErr != nil {
+		_ = s.clearSyncJournal(projectID)
 		return SwitchBranchAndSyncResult{}, applyErr
 	}
 
-	prevBranch := binding.Branch
-	prevHead := binding.LastSyncedCommitSHA
 	now := s.now()
 	binding.Branch = targetBranch
 	binding.LastSyncedCommitSHA = headSHA
@@ -179,12 +191,30 @@ func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID str
 	binding.Status = "in_sync"
 	binding.LastError = ""
 	binding.UpdatedAt = now
-	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
-		// Best-effort rollback of local snapshot if DB binding commit fails.
-		binding.Branch = prevBranch
-		s.rollbackLocalAfterApplyFailure(ctx, &origProj, localRev, newRev, actorOrUser(req.ActorID, userID), isLowCode)
-		return SwitchBranchAndSyncResult{}, err
+	var saveErr error
+	if s.testBeforeBindingSave != nil {
+		saveErr = s.testBeforeBindingSave()
 	}
+	if saveErr == nil {
+		saveErr = s.repo.UpsertGitHubBinding(ctx, binding)
+	}
+	if saveErr != nil {
+		binding.Branch = prevBranch
+		rbErr := s.rollbackLocalAfterApplyFailure(ctx, &origProj, localRev, newRev, actorOrUser(req.ActorID, userID), isLowCode)
+		if rbErr != nil {
+			journal.Phase = "rollback_failed"
+			journal.AppliedRev = newRev
+			journal.Error = fmt.Sprintf("binding save failed (%v); local rollback failed (%v)", saveErr, rbErr)
+			_ = s.writeSyncJournal(projectID, journal)
+			return SwitchBranchAndSyncResult{}, &ProviderError{
+				Sentinel: ErrConflict, StatusCode: http.StatusInternalServerError, Code: "github_sync_recovery_required",
+				Message: journal.Error,
+			}
+		}
+		_ = s.clearSyncJournal(projectID)
+		return SwitchBranchAndSyncResult{}, saveErr
+	}
+	_ = s.clearSyncJournal(projectID)
 	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "switch_branch", binding.RepoID, targetBranch, newRev, prevHead, headSHA, "ok", "Switched to "+targetBranch)
 	return SwitchBranchAndSyncResult{
 		ProjectID:     projectID,
@@ -241,19 +271,25 @@ func (s *Service) applyRemoteFilesToLocal(
 	return newRev, ComputeTreeDigest(remoteFiles), nil
 }
 
-func (s *Service) rollbackLocalAfterApplyFailure(ctx context.Context, origProj *domain.Project, origRev, newRev int64, actor string, isLowCode bool) {
+func (s *Service) rollbackLocalAfterApplyFailure(ctx context.Context, origProj *domain.Project, origRev, newRev int64, actor string, isLowCode bool) error {
+	if s.testBeforeRollback != nil {
+		if err := s.testBeforeRollback(); err != nil {
+			return err
+		}
+	}
 	if isLowCode {
 		if as, ok := s.projects.(atomicProjectStore); ok {
 			exp := newRev
-			_, _, _ = as.SaveProjectWithRevision(ctx, *origProj, &exp)
-		} else {
-			_ = s.projects.SaveProject(ctx, origProj)
+			_, _, err := as.SaveProjectWithRevision(ctx, *origProj, &exp)
+			return err
 		}
-		return
+		return s.projects.SaveProject(ctx, origProj)
 	}
 	if newRev > origRev && s.sourceFiles != nil {
-		_, _ = s.sourceFiles.Revert(ctx, origProj.ID, origRev, newRev, actor, "github", "Rollback failed branch switch")
+		_, err := s.sourceFiles.Revert(ctx, origProj.ID, origRev, newRev, actor, "github", "Rollback failed branch switch")
+		return err
 	}
+	return nil
 }
 
 // RefreshRemoteReadOnly checks the remote branch head without mutating local source or binding.
@@ -293,6 +329,9 @@ func (s *Service) DeleteBranchSafe(ctx context.Context, userID, projectID, branc
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return err
+	}
 	_, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return err
@@ -353,6 +392,9 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return CommitResult{}, err
+	}
 	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return CommitResult{}, err
@@ -395,8 +437,14 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	if err != nil {
 		return CommitResult{}, err
 	}
+	if err := validateCompleteSnapshot(headSnap); err != nil {
+		return CommitResult{}, err
+	}
 	parentSnap, err := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, detail.Parents[0])
 	if err != nil {
+		return CommitResult{}, err
+	}
+	if err := validateCompleteSnapshot(parentSnap); err != nil {
 		return CommitResult{}, err
 	}
 	headMap := make(map[string][]byte, len(headSnap.Files))
@@ -441,10 +489,17 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	isLowCode := domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode
 	var parsedProj *domain.Project
 	if isLowCode {
+		var assets map[string][]byte
 		var pErr error
-		parsedProj, _, pErr = ParseLowCodeBundle(parentMap, projectID, p.OwnerID)
+		parsedProj, assets, pErr = ParseLowCodeBundle(parentMap, projectID, p.OwnerID)
 		if pErr != nil {
 			return CommitResult{}, pErr
+		}
+		if len(assets) > 0 {
+			return CommitResult{}, &ProviderError{
+				Sentinel: ErrUnsupportedEntry, StatusCode: http.StatusUnprocessableEntity,
+				Code: "github_non_atomic_assets_revert", Message: "Reverting to asset-bearing Low-Code snapshots is blocked until atomic asset revisions are supported.",
+			}
 		}
 	}
 	if authorize != nil {
@@ -462,9 +517,30 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	if err != nil {
 		return CommitResult{}, err
 	}
-	newRev, newDigest, applyErr := s.applyRemoteFilesToLocal(ctx, p, binding, localFiles, parentMap, localRev, msg, userID, isLowCode, parsedProj)
+	journal := syncOpJournal{
+		Op: "revert_commit", Phase: "remote_committed",
+		OriginalBranch: binding.Branch, TargetBranch: binding.Branch,
+		OriginalHead: headSHA, RemoteNewSHA: res.CommitSHA, OriginalRev: localRev,
+	}
+	if jErr := s.writeSyncJournal(projectID, journal); jErr != nil {
+		return CommitResult{}, jErr
+	}
+	var newRev int64
+	var newDigest string
+	var applyErr error
+	if s.testBeforeRevertLocalApply != nil {
+		applyErr = s.testBeforeRevertLocalApply()
+	}
+	if applyErr == nil {
+		newRev, newDigest, applyErr = s.applyRemoteFilesToLocal(ctx, p, binding, localFiles, parentMap, localRev, msg, userID, isLowCode, parsedProj)
+	}
 	if applyErr != nil {
-		return CommitResult{}, applyErr
+		journal.Error = applyErr.Error()
+		_ = s.writeSyncJournal(projectID, journal)
+		return CommitResult{}, &ProviderError{
+			Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_recovery_required",
+			Message: fmt.Sprintf("Remote revert commit %s succeeded, but local reconciliation failed (%v). Call ReconcilePendingRevert to complete local sync.", res.CommitSHA, applyErr),
+		}
 	}
 	now := s.now()
 	binding.LastSyncedCommitSHA = res.CommitSHA
@@ -474,9 +550,23 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(parentMap))
 	binding.Status = "in_sync"
 	binding.UpdatedAt = now
-	if uErr := s.repo.UpsertGitHubBinding(ctx, binding); uErr != nil {
-		return CommitResult{}, uErr
+	var saveErr error
+	if s.testBeforeBindingSave != nil {
+		saveErr = s.testBeforeBindingSave()
 	}
+	if saveErr == nil {
+		saveErr = s.repo.UpsertGitHubBinding(ctx, binding)
+	}
+	if saveErr != nil {
+		journal.AppliedRev = newRev
+		journal.Error = saveErr.Error()
+		_ = s.writeSyncJournal(projectID, journal)
+		return CommitResult{}, &ProviderError{
+			Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_recovery_required",
+			Message: fmt.Sprintf("Remote revert commit %s succeeded and local source updated to r%d, but binding save failed (%v). Call ReconcilePendingRevert.", res.CommitSHA, newRev, saveErr),
+		}
+	}
+	_ = s.clearSyncJournal(projectID)
 	res.LocalRevision = newRev
 	return res, nil
 }

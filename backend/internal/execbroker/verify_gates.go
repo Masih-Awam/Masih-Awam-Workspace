@@ -230,7 +230,8 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_inventory", Name: "CycloneDX SBOM Inventory", Status: "failed", Required: true, Detail: sErr.Error()})
 	} else {
 		rec.SBOMDigest = sbomDigest
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_inventory", Name: "CycloneDX SBOM Inventory", Status: "passed", Required: true, Detail: "CycloneDX 1.6 JSON digest=" + sbomDigest[:12]})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_inventory", Name: "CycloneDX SBOM Inventory", Status: "passed", Required: true, Detail: "CycloneDX 1.6 structural-invariants-only digest=" + sbomDigest[:12]})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_schema_conformance", Name: "CycloneDX 1.6 JSON Schema Conformance", Status: "blocked", Required: true, Detail: "structural invariants validated only; pinned CycloneDX 1.6 JSON Schema validator not provisioned"})
 	}
 
 	// Unknown / blank / unprovisioned language profiles MUST block rather than become non-applicable.

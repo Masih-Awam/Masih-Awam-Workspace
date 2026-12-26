@@ -322,3 +322,184 @@ func TestCollaborationSwitchRevertDeleteAndReviewSafety(t *testing.T) {
 		t.Fatalf("expected Low-Code binding to remain lc after failed switch, got %q", b.Branch)
 	}
 }
+
+func TestCollaborationFaultInjectionAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := store.Open("sqlite", filepath.Join(dir, "fault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(db) })
+	_ = store.Migrate(db)
+	repo := store.NewRepo(db)
+	projStore, _ := store.NewFileProjectStore(dir)
+	bus := studio.NewEventBus()
+	defer bus.Close()
+	srcSvc := sourcefiles.NewService(dir, bus)
+
+	commitCalls := 0
+	truncateMainTree := false
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/login/oauth/access_token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ghu_fault", "expires_in": 28800, "refresh_token": "ghr_fault"})
+		case r.URL.Path == "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 505, "login": "alice", "name": "Alice"})
+		case r.URL.Path == "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "installations": []map[string]any{{"id": 1, "account": map[string]any{"login": "alice", "type": "User"}}}})
+		case r.URL.Path == "/user/installations/1/repositories" || r.URL.Path == "/repos/alice/app":
+			repoObj := map[string]any{"id": 77, "name": "app", "full_name": "alice/app", "private": true, "default_branch": "main", "owner": map[string]string{"login": "alice", "type": "User"}, "permissions": map[string]bool{"push": true}}
+			if strings.HasPrefix(r.URL.Path, "/user/installations") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "repositories": []any{repoObj}})
+			} else {
+				_ = json.NewEncoder(w).Encode(repoObj)
+			}
+		case r.URL.Path == "/repos/alice/app/git/ref/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "head-main"}})
+		case r.URL.Path == "/repos/alice/app/git/ref/heads/feat":
+			sha := "head-feat"
+			if commitCalls > 0 {
+				sha = "head-reverted"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": sha}})
+		case r.URL.Path == "/repos/alice/app/git/trees/head-main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-main", "truncated": truncateMainTree, "tree": []map[string]any{{"path": "old.txt", "mode": "100644", "type": "blob", "sha": "b-old", "size": 4}}})
+		case r.URL.Path == "/repos/alice/app/git/trees/head-feat":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-feat", "tree": []map[string]any{{"path": "new.txt", "mode": "100644", "type": "blob", "sha": "b-new", "size": 4}}})
+		case r.URL.Path == "/repos/alice/app/git/trees/head-reverted":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-rev", "tree": []map[string]any{{"path": "old.txt", "mode": "100644", "type": "blob", "sha": "b-old", "size": 4}}})
+		case r.URL.Path == "/repos/alice/app/git/blobs/b-old":
+			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("old\n"))})
+		case r.URL.Path == "/repos/alice/app/git/blobs/b-new":
+			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("new\n"))})
+		case r.URL.Path == "/repos/alice/app/commits/head-feat":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha": "head-feat", "commit": map[string]any{"message": "feat"}, "parents": []map[string]string{{"sha": "head-main"}},
+			})
+		case r.URL.Path == "/graphql":
+			commitCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"createCommitOnBranch": map[string]any{"commit": map[string]any{"oid": "head-reverted"}}}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghSrv.Close()
+
+	cfg := config.GitHubConfig{ClientID: "Iv1.f", ClientSecret: "f-sec", CallbackURL: "http://localhost/cb"}
+	provider := NewTestClient(cfg, ghSrv.URL, ghSrv.URL, nil)
+	var key [32]byte
+	copy(key[:], []byte("0123456789abcdef0123456789abcdef"))
+	svc := NewService(cfg, provider, repo, projStore, srcSvc, dir, key)
+	if _, err := svc.CompleteOAuth(ctx, "user-1", "code", "ver"); err != nil {
+		t.Fatal(err)
+	}
+	imp, err := svc.ImportRepository(ctx, "user-1", ImportRepoRequest{
+		InstallationID: 1, Owner: "alice", Repo: "app", Branch: "main", AuthoringMode: "highcode", ProjectName: "Fault",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := imp.Project.ID
+
+	// 1. Binding save failure with clean rollback -> original branch, baseline, and source unchanged!
+	svc.testBeforeBindingSave = func() error { return errors.New("simulated db error") }
+	if _, err := svc.SwitchBranchAndSync(ctx, "user-1", pid, SwitchBranchAndSyncRequest{
+		TargetBranch: "feat", ExpectedLocalRev: 1, ExpectedRemoteHead: "head-feat",
+	}); err == nil {
+		t.Fatal("expected binding save failure")
+	}
+	svc.testBeforeBindingSave = nil
+	if b, _ := repo.GetGitHubBinding(ctx, pid); b.Branch != "main" || b.LastSyncedCommitSHA != "head-main" {
+		t.Fatalf("expected rolled-back binding main@head-main, got %+v", b)
+	}
+	if fc, err := srcSvc.ReadFile(ctx, pid, "old.txt", 0); err != nil || fc.Content != "old\n" {
+		t.Fatalf("expected rolled-back old.txt, got %+v err=%v", fc, err)
+	}
+
+	// 2. Binding save failure + rollback failure -> durable journal blocks across restart!
+	treeBefore, _ := srcSvc.Tree(ctx, pid)
+	svc.testBeforeBindingSave = func() error { return errors.New("db down") }
+	svc.testBeforeRollback = func() error { return errors.New("rollback io error") }
+	_, err = svc.SwitchBranchAndSync(ctx, "user-1", pid, SwitchBranchAndSyncRequest{
+		TargetBranch: "feat", ExpectedLocalRev: treeBefore.Revision, ExpectedRemoteHead: "head-feat",
+	})
+	var pe *ProviderError
+	if !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected github_sync_recovery_required, got %v", err)
+	}
+	svc.testBeforeBindingSave = nil
+	svc.testBeforeRollback = nil
+
+	// Simulate restart with fresh Service instance: ProjectStatus reports recovery_required & mutations fail closed!
+	svcRestart := NewService(cfg, provider, repo, projStore, srcSvc, dir, key)
+	if st, sErr := svcRestart.ProjectStatus(ctx, "user-1", pid); sErr != nil || st.SyncState != "recovery_required" {
+		t.Fatalf("expected recovery_required status after restart, got %+v err=%v", st, sErr)
+	}
+	if _, err := svcRestart.SwitchBranchAndSync(ctx, "user-1", pid, SwitchBranchAndSyncRequest{
+		TargetBranch: "feat", ExpectedLocalRev: treeBefore.Revision + 1, ExpectedRemoteHead: "head-feat",
+	}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected fail-closed after restart, got %v", err)
+	}
+	_ = svcRestart.clearSyncJournal(pid)
+
+	// 3. Interrupted apply / restart (applying_local on disk) -> fails closed!
+	if err := svcRestart.writeSyncJournal(pid, syncOpJournal{Op: "switch_branch", Phase: "applying_local", OriginalBranch: "main", TargetBranch: "feat"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcRestart.SwitchBranchAndSync(ctx, "user-1", pid, SwitchBranchAndSyncRequest{
+		TargetBranch: "feat", ExpectedLocalRev: treeBefore.Revision + 1, ExpectedRemoteHead: "head-feat",
+	}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected interrupted apply journal to fail closed, got %v", err)
+	}
+	_ = svcRestart.clearSyncJournal(pid)
+
+	// Restore workspace to main@head-main baseline and switch cleanly to feat so we can test RevertCommitSafe fault injection.
+	treeNow, _ := srcSvc.Tree(ctx, pid)
+	if _, err := srcSvc.Revert(ctx, pid, 1, treeNow.Revision, "user-1", "test", "restore baseline"); err != nil {
+		t.Fatal(err)
+	}
+	treeNow, _ = srcSvc.Tree(ctx, pid)
+	swOK, err := svcRestart.SwitchBranchAndSync(ctx, "user-1", pid, SwitchBranchAndSyncRequest{
+		TargetBranch: "feat", ExpectedLocalRev: treeNow.Revision, ExpectedRemoteHead: "head-feat",
+	})
+	if err != nil {
+		t.Fatalf("clean switch to feat failed: %v", err)
+	}
+
+	// 4. Incomplete snapshot rejected BEFORE remote commit!
+	truncateMainTree = true
+	if _, err := svcRestart.RevertCommitSafe(ctx, "user-1", pid, "head-feat", "head-feat", "rev", swOK.LocalRevision, true, nil); err == nil || commitCalls != 0 {
+		t.Fatalf("expected truncated snapshot to reject before remote commit, err=%v calls=%d", err, commitCalls)
+	}
+	truncateMainTree = false
+
+	// 5. Remote revert succeeds + local apply fails -> durable journal reports head-reverted -> ReconcilePendingRevert finishes with 0 duplicate remote commits!
+	svcRestart.testBeforeRevertLocalApply = func() error { return errors.New("disk full") }
+	_, err = svcRestart.RevertCommitSafe(ctx, "user-1", pid, "head-feat", "head-feat", "rev", swOK.LocalRevision, true, nil)
+	if !errors.As(err, &pe) || pe.Code != "github_revert_recovery_required" || !strings.Contains(pe.Message, "head-reverted") {
+		t.Fatalf("expected github_revert_recovery_required mentioning head-reverted, got %v", err)
+	}
+	svcRestart.testBeforeRevertLocalApply = nil
+	if commitCalls != 1 {
+		t.Fatalf("expected 1 remote commit, got %d", commitCalls)
+	}
+
+	// Subsequent mutations fail closed until reconciled.
+	if _, err := svcRestart.RevertCommitSafe(ctx, "user-1", pid, "head-feat", "head-feat", "retry", swOK.LocalRevision, true, nil); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected fail-closed while revert recovery pending, got %v", err)
+	}
+
+	// ReconcilePendingRevert completes local & binding state with ZERO duplicate remote commits!
+	recRes, err := svcRestart.ReconcilePendingRevert(ctx, "user-1", pid)
+	if err != nil || recRes.CommitSHA != "head-reverted" || commitCalls != 1 {
+		t.Fatalf("expected ReconcilePendingRevert with 0 duplicate commits, got res=%+v err=%v calls=%d", recRes, err, commitCalls)
+	}
+	if b, _ := repo.GetGitHubBinding(ctx, pid); b.LastSyncedCommitSHA != "head-reverted" {
+		t.Fatalf("expected binding synced to head-reverted, got %+v", b)
+	}
+	if fc, err := srcSvc.ReadFile(ctx, pid, "old.txt", 0); err != nil || fc.Content != "old\n" {
+		t.Fatalf("expected old.txt restored after reconcile, got %+v err=%v", fc, err)
+	}
+}

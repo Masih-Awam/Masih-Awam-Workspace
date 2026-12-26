@@ -112,6 +112,10 @@ type Service struct {
 	refreshLocks sync.Map // userID -> *sync.Mutex
 	projectLocks sync.Map // projectID -> *sync.Mutex
 	userCancels  sync.Map // userID -> *sync.Map (cancelID -> context.CancelFunc)
+
+	testBeforeBindingSave      func() error
+	testBeforeRollback         func() error
+	testBeforeRevertLocalApply func() error
 }
 
 // NewService constructs a GitHub Service.

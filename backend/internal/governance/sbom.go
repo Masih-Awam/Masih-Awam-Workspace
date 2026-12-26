@@ -209,6 +209,7 @@ func BuildCycloneDXSBOM(projectName string, files map[string][]byte) (CycloneDXS
 		Properties: []CycloneDXProperty{
 			{Name: "mawam:policy_version", Value: PolicyVersion},
 			{Name: "mawam:inventory_source", Value: "resolved-lockfiles"},
+			{Name: "mawam:validation_mode", Value: "structural-invariants-only-not-full-json-schema"},
 		},
 	}
 	if err := ValidateCycloneDXSBOM(sbom); err != nil {
@@ -223,6 +224,7 @@ func BuildCycloneDXSBOM(projectName string, files map[string][]byte) (CycloneDXS
 }
 
 // ValidateCycloneDXSBOM verifies CycloneDX 1.6 structural invariants and rejects unresolved semver ranges.
+// Note: this performs structural-invariant checks only, not full CycloneDX 1.6 JSON Schema validation.
 func ValidateCycloneDXSBOM(sbom CycloneDXSBOM) error {
 	if sbom.Schema != "" && sbom.Schema != "http://cyclonedx.org/schema/bom-1.6.schema.json" {
 		return fmt.Errorf("%w: unexpected $schema %q", ErrInvalidSBOM, sbom.Schema)

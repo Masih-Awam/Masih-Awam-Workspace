@@ -166,7 +166,7 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 		}
 		var receipt execbroker.SourceVerificationReceipt
 		_ = json.Unmarshal([]byte(readBody(vRes)), &receipt)
-		if receipt.Status != "blocked" || receipt.PublishReady || receipt.PolicyVersion != execbroker.VerifyPolicyVersion || receipt.Provenance != execbroker.ProvenanceTrustedVerified || receipt.SBOMDigest == "" {
+		if receipt.Status != "blocked" || receipt.PublishReady || receipt.PolicyVersion != execbroker.VerifyPolicyVersion || receipt.Provenance != execbroker.ProvenanceBlockedUnverified || receipt.SBOMDigest == "" {
 			t.Fatalf("expected blocked receipt under %s, got %+v", execbroker.VerifyPolicyVersion, receipt)
 		}
 		pubBody, _ := json.Marshal(map[string]string{"receiptId": receipt.ID})

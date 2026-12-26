@@ -256,6 +256,10 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 		out.SyncState = "incoming"
 	}
 	out.Diffs = diffs
+	if j, jErr := s.readSyncJournal(projectID); jErr == nil && j != nil {
+		out.SyncState = "recovery_required"
+		out.StatusMessage = fmt.Sprintf("Sync recovery required for %s (%s): %s", j.Op, j.Phase, j.Error)
+	}
 	return out, nil
 }
 

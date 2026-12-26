@@ -24,13 +24,16 @@ import (
 )
 
 const (
-	ProvenanceTrustedVerified = "TRUSTED_VERIFIED"
-	VerifyPolicyVersion       = "m6-failclosed-v3-gov-v1"
-	DefaultCoverageThreshold  = 90.0
-	maxVerifyOutputBytes      = 128 * 1024
-	maxStoredReceiptsPerProj  = 30
-	maxRetainedGenerations    = 5
-	maxConcurrentVerifies     = 2
+	ProvenanceTrustedVerified   = "TRUSTED_VERIFIED"
+	ProvenanceUnverified        = "UNVERIFIED"
+	ProvenanceBlockedUnverified = "BLOCKED_UNVERIFIED"
+	ProvenanceFailedUnverified  = "FAILED_UNVERIFIED"
+	VerifyPolicyVersion         = "m6-failclosed-v3-gov-v1"
+	DefaultCoverageThreshold    = 90.0
+	maxVerifyOutputBytes        = 128 * 1024
+	maxStoredReceiptsPerProj    = 30
+	maxRetainedGenerations      = 5
+	maxConcurrentVerifies       = 2
 )
 
 var (
@@ -202,7 +205,7 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 	if (req.ExpectedRevision > 0 && req.ExpectedRevision != rev) || (req.ExpectedDigest != "" && req.ExpectedDigest != digest) {
 		return SourceVerificationReceipt{
 			SchemaVersion: 2, PolicyVersion: VerifyPolicyVersion, ID: runID, ProjectID: req.ProjectID,
-			Revision: rev, TreeDigest: digest, Provenance: ProvenanceTrustedVerified, Status: "stale", Stale: true,
+			Revision: rev, TreeDigest: digest, Provenance: ProvenanceUnverified, Status: "stale", Stale: true,
 			PublishReady: false, CoverageThreshold: DefaultCoverageThreshold, IssuedBy: req.ActorID, IssuedAt: time.Now().UTC(),
 		}, nil
 	}
@@ -262,7 +265,7 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 		ID: runID, ProjectID: req.ProjectID,
 		Revision: rev, TreeDigest: digest, ManifestDigest: manDigest, NestedManifestPaths: dt.NestedManifestPaths,
 		ToolchainDigests: tcDigests, WorkloadKind: desc.WorkloadKind, Profile: desc.Profile,
-		Provenance: ProvenanceTrustedVerified, CoverageThreshold: DefaultCoverageThreshold,
+		Provenance: ProvenanceUnverified, CoverageThreshold: DefaultCoverageThreshold,
 		IssuedBy: req.ActorID, IssuedAt: time.Now().UTC(),
 	}
 
@@ -285,11 +288,14 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 	switch {
 	case hasFail:
 		rec.Status = "failed"
+		rec.Provenance = ProvenanceFailedUnverified
 	case hasBlock:
 		rec.Status = "blocked"
+		rec.Provenance = ProvenanceBlockedUnverified
 	default:
 		rec.Status = "passed"
 		rec.PublishReady = true
+		rec.Provenance = ProvenanceTrustedVerified
 	}
 	rec.ReceiptDigest = computeReceiptDigest(rec)
 
