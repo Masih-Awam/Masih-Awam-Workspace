@@ -256,6 +256,9 @@ sequenceDiagram
   - `source_checkout`, `source_checkpoint`, `source_handoff_update`, `source_resume`, `source_report_submit`, `source_reports_list`
 - **Toolchain Capabilities, Sandbox Execution & LSP**:
   - `source_capabilities`, `source_job_start`, `source_job_get`, `source_job_cancel`, `source_lsp_diagnostics`
+- **GitHub Development & Collaboration Parity (#58 Amendment I)**:
+  - Source Control: `github_status`, `github_list_repositories`, `github_list_branches`, `github_link_repository`, `github_create_branch`, `github_switch_branch`, `github_file_diff`, `github_stage`, `github_unstage`, `github_commit`, `github_push`, `github_commit_push`, `github_pull`, `github_history`, `github_commit_detail`, `github_commit_file_diff`, `github_import_repository`, `github_refresh`, `github_delete_branch`, `github_revert_commit`
+  - Collaboration (read-only CI + bounded issues/PRs): `github_list_issues`, `github_get_issue`, `github_comment_issue`, `github_list_pull_requests`, `github_get_pull_request`, `github_create_pull_request`, `github_review_pull_request`, `github_check_status`
 - **Workloads, Preview, Annotations, Media, Verify & Publish**:
   - `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`
   - `source_annotation_update`, `source_annotations_list`, `source_media_render`

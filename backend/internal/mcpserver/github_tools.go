@@ -11,7 +11,23 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
+
+func currentProjectRevision(ctx context.Context, deps Dependencies, p *domain.Project) string {
+	if p == nil {
+		return ""
+	}
+	if domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeHighCode && deps.SourceFiles != nil {
+		if tree, err := deps.SourceFiles.Tree(ctx, p.ID); err == nil {
+			return fmt.Sprintf("%d", tree.Revision)
+		}
+	}
+	if doc, err := studio.ParseDocument(p.Data); err == nil {
+		return fmt.Sprintf("%d", studio.VersionOf(doc))
+	}
+	return ""
+}
 
 type githubListReposInput struct {
 	InstallationID int64  `json:"installationId" jsonschema:"GitHub App installation ID"`
@@ -148,7 +164,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, domain.GitHubProjectBinding{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, ""); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, domain.GitHubProjectBinding{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -192,7 +208,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.Branch{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, ""); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.Branch{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -317,6 +333,9 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 				return gErr
 			},
 		})
+		if err == nil && res.LocalRev > 0 && res.LocalRev != in.ExpectedLocalRev {
+			rebindGovernanceRevision(ctx, deps, p.ID, fmt.Sprintf("%d", in.ExpectedLocalRev), fmt.Sprintf("%d", res.LocalRev))
+		}
 		return nil, res, err
 	})
 
@@ -333,7 +352,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.PullRequest{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, ""); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.PullRequest{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -362,4 +381,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		})
 		return nil, pr, err
 	})
+
+	registerGitHubDevTools(s, deps)
+	registerGitHubCollabTools(s, deps)
 }

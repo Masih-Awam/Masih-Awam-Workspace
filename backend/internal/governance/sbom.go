@@ -312,7 +312,7 @@ func parseGoDirectReqs(raw []byte) map[string]string {
 	return reqs
 }
 
-func parseNodeDirectDeps(raw []byte) map[string]bool {
+func parseNodeDirectDeps(raw []byte) map[string]string {
 	var pkg struct {
 		Dependencies         map[string]string `json:"dependencies"`
 		DevDependencies      map[string]string `json:"devDependencies"`
@@ -321,15 +321,15 @@ func parseNodeDirectDeps(raw []byte) map[string]bool {
 	if json.Unmarshal(raw, &pkg) != nil {
 		return nil
 	}
-	direct := map[string]bool{}
-	for k := range pkg.Dependencies {
-		direct[k] = true
+	direct := map[string]string{}
+	for k, v := range pkg.Dependencies {
+		direct[k] = strings.TrimSpace(v)
 	}
-	for k := range pkg.DevDependencies {
-		direct[k] = true
+	for k, v := range pkg.DevDependencies {
+		direct[k] = strings.TrimSpace(v)
 	}
-	for k := range pkg.OptionalDependencies {
-		direct[k] = true
+	for k, v := range pkg.OptionalDependencies {
+		direct[k] = strings.TrimSpace(v)
 	}
 	return direct
 }
@@ -406,7 +406,7 @@ func parseGoSumComponents(raw []byte, direct map[string]string, out map[string]C
 	return nil
 }
 
-func parsePackageLockComponents(raw []byte, direct map[string]bool, out map[string]CycloneDXComponent, depEdges map[string]map[string]bool) error {
+func parsePackageLockComponents(raw []byte, direct map[string]string, out map[string]CycloneDXComponent, depEdges map[string]map[string]bool) error {
 	var lock struct {
 		LockfileVersion int `json:"lockfileVersion"`
 		Packages        map[string]struct {
@@ -421,6 +421,7 @@ func parsePackageLockComponents(raw []byte, direct map[string]bool, out map[stri
 	}
 	count := 0
 	byNamePURL := map[string]string{}
+	byNameVer := map[string]string{}
 	for pkgPath, meta := range lock.Packages {
 		if pkgPath == "" || meta.Version == "" {
 			continue
@@ -434,6 +435,7 @@ func parsePackageLockComponents(raw []byte, direct map[string]bool, out map[stri
 		}
 		purl := "pkg:npm/" + name + "@" + meta.Version
 		byNamePURL[name] = purl
+		byNameVer[name] = meta.Version
 		var hashes []CycloneDXHash
 		if alg, digest, ok := strings.Cut(meta.Integrity, "-"); ok && digest != "" {
 			hashes = []CycloneDXHash{{Alg: strings.ToUpper(alg), Content: digest}}
@@ -467,17 +469,34 @@ func parsePackageLockComponents(raw []byte, direct map[string]bool, out map[stri
 		}
 	}
 	if count == 0 && len(lock.Dependencies) > 0 {
-		count += collectLockV1Deps(lock.Dependencies, out, byNamePURL)
+		count += collectLockV1Deps(lock.Dependencies, out, byNamePURL, byNameVer)
 	}
 	if count == 0 {
 		return fmt.Errorf("%w: package-lock.json contains no resolved packages", ErrInvalidSBOM)
 	}
-	for depName := range direct {
-		if _, ok := byNamePURL[depName]; !ok {
+	for depName, declaredRange := range direct {
+		resolvedVer, ok := byNameVer[depName]
+		if !ok {
 			return fmt.Errorf("%w: package.json dependency %q missing from package-lock.json", ErrLockfileManifestMismatch, depName)
+		}
+		if !npmMajorVersionMatches(declaredRange, resolvedVer) {
+			return fmt.Errorf("%w: package.json %q (%s) incompatible with resolved %s", ErrLockfileManifestMismatch, depName, declaredRange, resolvedVer)
 		}
 	}
 	return nil
+}
+
+func npmMajorVersionMatches(declared, resolved string) bool {
+	d := strings.TrimLeft(strings.TrimSpace(declared), "^~=")
+	if d == "" || d == "*" || d == "latest" || strings.HasPrefix(d, "workspace:") || strings.HasPrefix(d, "file:") {
+		return true
+	}
+	dMajor, _, _ := strings.Cut(d, ".")
+	rMajor, _, _ := strings.Cut(strings.TrimSpace(resolved), ".")
+	if dMajor == "" || rMajor == "" {
+		return true
+	}
+	return dMajor == rMajor
 }
 
 type lockV1Dep struct {
@@ -486,12 +505,13 @@ type lockV1Dep struct {
 	Dependencies map[string]lockV1Dep `json:"dependencies"`
 }
 
-func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXComponent, byNamePURL map[string]string) int {
+func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXComponent, byNamePURL, byNameVer map[string]string) int {
 	n := 0
 	for name, dep := range deps {
 		if dep.Version != "" {
 			purl := "pkg:npm/" + name + "@" + dep.Version
 			byNamePURL[name] = purl
+			byNameVer[name] = dep.Version
 			var hashes []CycloneDXHash
 			if alg, digest, ok := strings.Cut(dep.Integrity, "-"); ok && digest != "" {
 				hashes = []CycloneDXHash{{Alg: strings.ToUpper(alg), Content: digest}}
@@ -507,7 +527,7 @@ func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXCompon
 			n++
 		}
 		if len(dep.Dependencies) > 0 {
-			n += collectLockV1Deps(dep.Dependencies, out, byNamePURL)
+			n += collectLockV1Deps(dep.Dependencies, out, byNamePURL, byNameVer)
 		}
 	}
 	return n
@@ -516,12 +536,16 @@ func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXCompon
 func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string]CycloneDXComponent, depEdges map[string]map[string]bool) error {
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	var curName, curVer, curSum string
+	var curDeps []string
 	resolvedByName := map[string]string{}
+	edgesByName := map[string][]string{}
 	count := 0
+	inDepsArray := false
 	flush := func() {
 		if curName != "" && curVer != "" {
 			purl := "pkg:cargo/" + curName + "@" + curVer
 			resolvedByName[curName] = purl
+			edgesByName[purl] = append([]string(nil), curDeps...)
 			var hashes []CycloneDXHash
 			if curSum != "" {
 				hashes = []CycloneDXHash{{Alg: "SHA-256", Content: curSum}}
@@ -536,12 +560,23 @@ func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string
 			}
 			count++
 		}
-		curName, curVer, curSum = "", "", ""
+		curName, curVer, curSum, curDeps, inDepsArray = "", "", "", nil, false
 	}
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "[[package]]" {
 			flush()
+			continue
+		}
+		if inDepsArray {
+			if strings.HasPrefix(line, "]") {
+				inDepsArray = false
+				continue
+			}
+			depName := strings.Fields(strings.Trim(line, `"', `))[0]
+			if depName != "" {
+				curDeps = append(curDeps, depName)
+			}
 			continue
 		}
 		if k, v, ok := strings.Cut(line, "="); ok {
@@ -554,6 +589,10 @@ func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string
 				curVer = val
 			case "checksum":
 				curSum = val
+			case "dependencies":
+				if strings.HasPrefix(strings.TrimSpace(v), "[") && !strings.HasSuffix(strings.TrimSpace(v), "]") {
+					inDepsArray = true
+				}
 			}
 		}
 	}
@@ -566,6 +605,15 @@ func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string
 			return fmt.Errorf("%w: Cargo.toml dependency %q missing from Cargo.lock", ErrLockfileManifestMismatch, crate)
 		}
 	}
-	_ = depEdges
+	for parentPURL, depNames := range edgesByName {
+		if depEdges[parentPURL] == nil {
+			depEdges[parentPURL] = map[string]bool{}
+		}
+		for _, depName := range depNames {
+			if targetPURL, ok := resolvedByName[depName]; ok {
+				depEdges[parentPURL][targetPURL] = true
+			}
+		}
+	}
 	return nil
 }

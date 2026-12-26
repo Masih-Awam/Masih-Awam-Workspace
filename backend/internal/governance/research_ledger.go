@@ -76,15 +76,16 @@ type RegisterEvidenceInput struct {
 
 // AdmissionRequest describes a protected mutation or verification boundary check.
 type AdmissionRequest struct {
-	TaskID           string
-	EvidenceID       string
-	ActorID          string
-	CredentialID     string
-	ProjectID        string
-	CreationIntent   string
-	AuthoringMode    string
-	ScopeFingerprint string
-	CurrentRevision  string
+	TaskID              string
+	EvidenceID          string
+	RequireExplicitTask bool
+	ActorID             string
+	CredentialID        string
+	ProjectID           string
+	CreationIntent      string
+	AuthoringMode       string
+	ScopeFingerprint    string
+	CurrentRevision     string
 }
 
 // Service manages live research fetching, task-scoped transport caching, and fail-closed admission.
@@ -264,17 +265,19 @@ func (s *Service) AdmitMutation(_ context.Context, req AdmissionRequest) (Resear
 	if evID == "" {
 		if taskID != "" {
 			evID = s.latestByKey[actorTaskKey(req.ActorID, req.CredentialID, taskID)]
-		} else if req.ProjectID != "" {
-			if activeTask := s.activeTaskByActorProj[actorProjKey(req.ActorID, req.CredentialID, req.ProjectID)]; activeTask != "" {
-				evID = s.latestByKey[actorTaskKey(req.ActorID, req.CredentialID, activeTask)]
-			}
-		} else if req.CreationIntent != "" {
-			var newest time.Time
-			for id, candidate := range s.evidence {
-				if candidate.ActorID == req.ActorID && candidate.CredentialID == req.CredentialID && candidate.CreationIntent == req.CreationIntent {
-					if candidate.RegisteredAt.After(newest) {
-						newest = candidate.RegisteredAt
-						evID = id
+		} else if !req.RequireExplicitTask {
+			if req.ProjectID != "" {
+				if activeTask := s.activeTaskByActorProj[actorProjKey(req.ActorID, req.CredentialID, req.ProjectID)]; activeTask != "" {
+					evID = s.latestByKey[actorTaskKey(req.ActorID, req.CredentialID, activeTask)]
+				}
+			} else if req.CreationIntent != "" {
+				var newest time.Time
+				for id, candidate := range s.evidence {
+					if candidate.ActorID == req.ActorID && candidate.CredentialID == req.CredentialID && candidate.CreationIntent == req.CreationIntent {
+						if candidate.RegisteredAt.After(newest) {
+							newest = candidate.RegisteredAt
+							evID = id
+						}
 					}
 				}
 			}

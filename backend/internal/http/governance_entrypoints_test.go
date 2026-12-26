@@ -109,6 +109,15 @@ func TestGovernanceRESTEntryPointsAndHumanDraftRepair(t *testing.T) {
 		t.Fatalf("expected 428 on agent High-Code verify without research, got %d: %s", r.StatusCode, readBody(r))
 	}
 
+	// Missing explicit task/evidence header on agent REST request is blocked (428), even when active task exists.
+	noTaskAgentHeaders := map[string]string{
+		"Origin":        issuer,
+		"X-Mawam-Agent": "true",
+	}
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/agent-hc/files/changeset", csBody, noTaskAgentHeaders); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 when agent REST request omits task/evidence ID, got %d: %s", r.StatusCode, readBody(r))
+	}
+
 	// Same-account separate session isolation: a second session cookie for the same owner CANNOT reuse session A's evidence!
 	sameTaskDiffCookie := map[string]string{
 		"Origin":          issuer,

@@ -20,7 +20,7 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 			}
 		}`),
 		"rust/Cargo.toml": []byte("[package]\nname = \"demo\"\n\n[dependencies]\nserde = \"1.0\"\n"),
-		"rust/Cargo.lock": []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.215\"\nchecksum = \"deadbeef\"\n"),
+		"rust/Cargo.lock": []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.215\"\nchecksum = \"deadbeef\"\ndependencies = [\n \"serde_derive\",\n]\n\n[[package]]\nname = \"serde_derive\"\nversion = \"1.0.215\"\nchecksum = \"cafebabe\"\n"),
 	}
 
 	sbom, encoded, digest, err := BuildCycloneDXSBOM("demo-app", files)
@@ -30,20 +30,24 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 	if sbom.BOMFormat != "CycloneDX" || sbom.SpecVersion != "1.6" || !strings.HasPrefix(sbom.SerialNumber, "urn:uuid:") {
 		t.Fatalf("unexpected SBOM header: %+v", sbom)
 	}
-	if len(sbom.Components) != 4 {
-		t.Fatalf("expected 4 resolved components, got %d: %+v", len(sbom.Components), sbom.Components)
+	if len(sbom.Components) != 5 {
+		t.Fatalf("expected 5 resolved components (incl transitive serde_derive), got %d: %+v", len(sbom.Components), sbom.Components)
 	}
 	if len(digest) != 64 || !strings.Contains(string(encoded), "pkg:npm/scheduler@0.26.0") {
 		t.Fatalf("missing transitive resolved npm component: %s", string(encoded))
 	}
 	foundTransitiveEdge := false
+	foundCargoEdge := false
 	for _, d := range sbom.Dependencies {
 		if d.Ref == "pkg:npm/react@19.1.0" && len(d.DependsOn) == 1 && d.DependsOn[0] == "pkg:npm/scheduler@0.26.0" {
 			foundTransitiveEdge = true
 		}
+		if d.Ref == "pkg:cargo/serde@1.0.215" && len(d.DependsOn) == 1 && d.DependsOn[0] == "pkg:cargo/serde_derive@1.0.215" {
+			foundCargoEdge = true
+		}
 	}
-	if !foundTransitiveEdge {
-		t.Fatalf("expected resolved transitive dependency edge react -> scheduler, got %+v", sbom.Dependencies)
+	if !foundTransitiveEdge || !foundCargoEdge {
+		t.Fatalf("expected resolved transitive dependency edges (npm=%v cargo=%v), got %+v", foundTransitiveEdge, foundCargoEdge, sbom.Dependencies)
 	}
 
 	// Negative: missing lockfile when external dependencies are declared MUST fail closed.
@@ -72,6 +76,12 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 		"package-lock.json": files["web/package-lock.json"],
 	}); !errors.Is(err, ErrLockfileManifestMismatch) {
 		t.Fatalf("expected ErrLockfileManifestMismatch for npm, got %v", err)
+	}
+	if _, _, _, err := BuildCycloneDXSBOM("mismatch-npm-major", map[string][]byte{
+		"package.json":      []byte(`{"dependencies":{"react":"^18.0.0"}}`),
+		"package-lock.json": files["web/package-lock.json"],
+	}); !errors.Is(err, ErrLockfileManifestMismatch) {
+		t.Fatalf("expected ErrLockfileManifestMismatch for npm major version mismatch, got %v", err)
 	}
 	if _, _, _, err := BuildCycloneDXSBOM("mismatch-cargo", map[string][]byte{
 		"Cargo.toml": []byte("[dependencies]\ntokio = \"1\"\n"),

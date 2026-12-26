@@ -88,6 +88,8 @@ var expectedMCPTools = []string{
 	"source_media_render",
 	"source_verify",
 	"source_publish_status",
+	// 9. GitHub Development & Collaboration Parity (#58 Amendment I) — when GitHub service is wired
+	// (Note: registered conditionally when deps.GitHub != nil; baseline connectTestSession leaves GitHub nil)
 }
 
 var expectedStaticResources = []string{

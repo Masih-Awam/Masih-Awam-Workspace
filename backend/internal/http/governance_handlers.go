@@ -103,15 +103,25 @@ func (s *server) postGovernanceResearchEvidence(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(ev)
 }
 
-func isAgentRESTRequest(c *fiber.Ctx) bool {
-	return strings.EqualFold(strings.TrimSpace(c.Get("X-Mawam-Agent")), "true") ||
+func (s *server) resolveGovernanceCaller(c *fiber.Ctx, user *domain.User) (actorID, credID string, isAgent bool) {
+	if auth := c.Get("Authorization"); auth != "" {
+		const prefix = "Bearer "
+		if len(auth) > len(prefix) && strings.EqualFold(auth[:len(prefix)], prefix) && s.svc != nil {
+			if tok, err := s.svc.AuthenticateMCPToken(c.UserContext(), strings.TrimSpace(auth[len(prefix):])); err == nil {
+				return tok.UserID, "mcp:" + tok.ID, true
+			}
+		}
+		return user.ID, sessionCredentialID(c, user.ID), true
+	}
+	hasAgentHeaders := strings.EqualFold(strings.TrimSpace(c.Get("X-Mawam-Agent")), "true") ||
 		strings.TrimSpace(c.Get("X-Mawam-Task-Id")) != "" ||
-		strings.TrimSpace(c.Get("X-Mawam-Evidence-Id")) != "" ||
-		strings.TrimSpace(c.Get("Authorization")) != ""
+		strings.TrimSpace(c.Get("X-Mawam-Evidence-Id")) != ""
+	return user.ID, sessionCredentialID(c, user.ID), hasAgentHeaders
 }
 
 func (s *server) admitAgentRESTMutation(c *fiber.Ctx, user *domain.User, projectID, creationIntent, mode, currentRev string) (bool, error) {
-	if !isAgentRESTRequest(c) {
+	actorID, credID, isAgent := s.resolveGovernanceCaller(c, user)
+	if !isAgent {
 		return true, nil
 	}
 	if s.governance == nil {
@@ -127,15 +137,16 @@ func (s *server) admitAgentRESTMutation(c *fiber.Ctx, user *domain.User, project
 		scopeFP = normMode + ":" + target
 	}
 	_, err := s.governance.AdmitMutation(c.UserContext(), governance.AdmissionRequest{
-		TaskID:           strings.TrimSpace(c.Get("X-Mawam-Task-Id")),
-		EvidenceID:       strings.TrimSpace(c.Get("X-Mawam-Evidence-Id")),
-		ActorID:          user.ID,
-		CredentialID:     sessionCredentialID(c, user.ID),
-		ProjectID:        projectID,
-		CreationIntent:   creationIntent,
-		AuthoringMode:    normMode,
-		ScopeFingerprint: scopeFP,
-		CurrentRevision:  currentRev,
+		TaskID:              strings.TrimSpace(c.Get("X-Mawam-Task-Id")),
+		EvidenceID:          strings.TrimSpace(c.Get("X-Mawam-Evidence-Id")),
+		RequireExplicitTask: true,
+		ActorID:             actorID,
+		CredentialID:        credID,
+		ProjectID:           projectID,
+		CreationIntent:      creationIntent,
+		AuthoringMode:       normMode,
+		ScopeFingerprint:    scopeFP,
+		CurrentRevision:     currentRev,
 	})
 	if err != nil {
 		code := "research_required"
@@ -153,10 +164,14 @@ func (s *server) admitAgentRESTMutation(c *fiber.Ctx, user *domain.User, project
 }
 
 func (s *server) rebindAgentRESTRevision(c *fiber.Ctx, user *domain.User, projectID, oldRev, newRev string) {
-	if s.governance == nil || !isAgentRESTRequest(c) {
+	if s.governance == nil {
 		return
 	}
-	s.governance.RebindRevision(user.ID, sessionCredentialID(c, user.ID), strings.TrimSpace(c.Get("X-Mawam-Task-Id")), projectID, oldRev, newRev)
+	actorID, credID, isAgent := s.resolveGovernanceCaller(c, user)
+	if !isAgent {
+		return
+	}
+	s.governance.RebindRevision(actorID, credID, strings.TrimSpace(c.Get("X-Mawam-Task-Id")), projectID, oldRev, newRev)
 }
 
 func sessionCredentialID(c *fiber.Ctx, userID string) string {

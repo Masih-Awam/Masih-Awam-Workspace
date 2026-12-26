@@ -141,6 +141,14 @@ func TestResearchFetchSanitizationAndLedgerLifecycle(t *testing.T) {
 		t.Fatalf("AdmitMutation r1: %v", err)
 	}
 
+	// Explicit task required mode rejects missing taskId/evidenceId even when active task exists.
+	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
+		RequireExplicitTask: true, ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", ScopeFingerprint: "go-cli-v1", CurrentRevision: "1",
+	}); !errors.Is(err, ErrResearchRequired) {
+		t.Fatalf("expected ErrResearchRequired when RequireExplicitTask=true and taskId empty, got %v", err)
+	}
+
 	// Cross-task isolation: task-2 cannot use task-1's evidence.
 	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
 		TaskID: "task-2", ActorID: "user-1", CredentialID: "mcp:tok-1",
