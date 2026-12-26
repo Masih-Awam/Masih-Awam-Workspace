@@ -86,6 +86,8 @@ type ExactCoverageEvidence struct {
 // VerificationReceipt is the unified v2 revision-bound verification wire contract shared across Go and TypeScript.
 type VerificationReceipt struct {
 	SchemaVersion           int                    `json:"schema_version"`
+	PolicyVersion           string                 `json:"policy_version,omitempty"`
+	SBOMDigest              string                 `json:"sbom_digest,omitempty"`
 	AccountID               string                 `json:"account_id"`
 	ProjectID               string                 `json:"project_id"`
 	ContractRevision        int                    `json:"contract_revision"`

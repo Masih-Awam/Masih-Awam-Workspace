@@ -26,6 +26,9 @@ var expectedMCPTools = []string{
 	"project_validate",
 	"project_dependency_graph",
 	"project_verify_publish",
+	"governance_policy",
+	"research_fetch",
+	"research_register_evidence",
 	"skills_route",
 	"skills_list",
 	"skills_get",
@@ -89,6 +92,7 @@ var expectedMCPTools = []string{
 
 var expectedStaticResources = []string{
 	"workspace://projects",
+	"workspace://governance/policy",
 	"workspace://skills",
 	"workspace://catalogs/widgets",
 	"workspace://catalogs/patterns",

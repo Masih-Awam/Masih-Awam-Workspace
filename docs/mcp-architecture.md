@@ -86,7 +86,7 @@ Tools are high-leverage semantic operations with strict `inputSchema`, determini
 
 | Domain | Count | Registered Tools | Notes & Safety Annotations |
 | --- | --- | --- | --- |
-| **1. Project & Validation** | 13 | `project_list`, `project_create`, `project_get_outline`, `project_get_element`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete_element`, `project_delete`, `project_validate`, `project_dependency_graph`, `project_verify_publish`, `skills_route` | Read-only tools set `readOnlyHint: true`; `project_delete` sets `destructiveHint: true`; `project_verify_publish` returns structured `checks[]` (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`). |
+| **1. Project & Governance** | 18 | `project_list`, `project_create`, `project_get_outline`, `project_get_element`, `project_update_settings`, `project_manage_folders`, `project_manage_imports`, `project_delete_element`, `project_delete`, `project_validate`, `project_dependency_graph`, `project_verify_publish`, `governance_policy`, `research_fetch`, `research_register_evidence`, `skills_route`, `skills_list`, `skills_get` | Read-only tools set `readOnlyHint: true`; `project_delete` sets `destructiveHint: true`; `project_verify_publish` returns structured `checks[]` (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`, `security`, `max_file_lines`). |
 | **2. Data Layer** | 5 | `data_upsert_entity`, `data_upsert_entity_diagram`, `data_upsert_sql_query`, `data_upsert_structure`, `data_upsert_variable` | Schema/model authoring only (regular & static entities, ERD diagram layouts, standalone SQL queries, structures, site/server/client/session variables). |
 | **3. Logic & APIs** | 5 | `logic_upsert_flow`, `logic_mutate_flow`, `logic_upsert_timer`, `api_upsert_exposed_service`, `api_upsert_external_service` | Shared & Screen/Block-owned flows (`ownerId`), incremental flow graph mutations, timers, exposed APIs, and external service definitions. |
 | **4. Interface & Visual QA** | 8 | `ui_update_design_tokens`, `ui_upsert_screen`, `ui_upsert_block`, `ui_upsert_component`, `ui_mutate_widget_tree`, `ui_preview_screenshot`, `web_reference_screenshot`, `web_reference_inspect` | Screens, blocks, reusable UI component definitions, widget trees, and pure-Go CDP engine (`mcp_screenshot_cdp.go`) for `fullPage`, `scrollY`, and preloader bypass. |
@@ -248,9 +248,9 @@ sequenceDiagram
 
 ## 10. High-Code Source, Execution, Preview, Verify & Skills Tools
 
-- **Skills Discovery & Resources**:
-  - Tools: `skills_list`, `skills_get`, `skills_route`
-  - Resources: `workspace://skills`, `workspace://skills/{name}`
+- **Governance & Skills Discovery & Resources**:
+  - Tools: `governance_policy`, `research_fetch`, `research_register_evidence`, `skills_list`, `skills_get`, `skills_route`
+  - Resources: `workspace://governance/policy`, `workspace://skills`, `workspace://skills/{name}`
 - **Canonical Source, Checkout, Handoff & Reports**:
   - `source_list`, `source_read`, `source_search`, `source_apply_changeset`, `source_history`, `source_revert`
   - `source_checkout`, `source_checkpoint`, `source_handoff_update`, `source_resume`, `source_report_submit`, `source_reports_list`

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
@@ -144,8 +145,16 @@ func computeManifestsDigest(workDir string, manifestPaths []string) string {
 
 func checkWorkDirSecurityHygiene(workDir string, dt discoveredTree) error {
 	var foundSecret string
+	var foundPattern string
 	_ = filepath.WalkDir(workDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			base := d.Name()
+			if base == ".git" || base == ".mawam" || base == "node_modules" || base == "target" || base == ".venv" || base == ".execbroker" {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		base := strings.ToLower(d.Name())
@@ -153,10 +162,24 @@ func checkWorkDirSecurityHygiene(workDir string, dt discoveredTree) error {
 			foundSecret = d.Name()
 			return errors.New("stop")
 		}
+		if info, iErr := d.Info(); iErr == nil && info.Size() <= 256*1024 {
+			if raw, rErr := os.ReadFile(path); rErr == nil {
+				txt := string(raw)
+				for _, pat := range []string{"-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----", "ghp_", "github_pat_", "AKIA", "sk_live_"} {
+					if strings.Contains(txt, pat) {
+						foundPattern = d.Name()
+						return errors.New("stop")
+					}
+				}
+			}
+		}
 		return nil
 	})
 	if foundSecret != "" {
 		return fmt.Errorf("secret file %q must not be committed in publishable source", foundSecret)
+	}
+	if foundPattern != "" {
+		return fmt.Errorf("potential hardcoded secret or private key detected in %q", foundPattern)
 	}
 	for _, rel := range dt.CargoTomls {
 		if raw, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel))); err == nil {
@@ -186,7 +209,28 @@ func (s *VerifyService) evaluateServerOwnedGates(
 	if secErr := checkWorkDirSecurityHygiene(workDir, dt); secErr != nil {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "security_hygiene", Name: "Secret File Hygiene Scan", Status: "failed", Required: true, Detail: secErr.Error()})
 	} else {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "security_hygiene", Name: "Secret File Hygiene Scan", Status: "passed", Required: true, Detail: "Path/extension secret hygiene scan (not a universal secret detector)"})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "security_hygiene", Name: "Secret File Hygiene Scan", Status: "passed", Required: true, Detail: "Path/extension and bounded token-pattern secret scan"})
+	}
+
+	if violations, lErr := governance.CheckDirLineLimits(workDir); lErr != nil {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "max_file_lines", Name: "Max 800 Physical Lines Gate", Status: "failed", Required: true, Detail: lErr.Error()})
+	} else if len(violations) > 0 {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "max_file_lines", Name: "Max 800 Physical Lines Gate", Status: "failed", Required: true, Detail: governance.FormatLineViolations(violations)})
+	} else {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "max_file_lines", Name: "Max 800 Physical Lines Gate", Status: "passed", Required: true, Detail: "All applicable source/test files <= 800 physical lines"})
+	}
+
+	manifestBytes := map[string][]byte{}
+	for _, rel := range dt.NestedManifestPaths {
+		if raw, rErr := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel))); rErr == nil {
+			manifestBytes[rel] = raw
+		}
+	}
+	if _, _, sbomDigest, sErr := governance.BuildCycloneDXSBOM(rec.ProjectID, manifestBytes); sErr != nil {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_inventory", Name: "CycloneDX SBOM Inventory", Status: "failed", Required: true, Detail: sErr.Error()})
+	} else {
+		rec.SBOMDigest = sbomDigest
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sbom_inventory", Name: "CycloneDX SBOM Inventory", Status: "passed", Required: true, Detail: "CycloneDX 1.6 JSON digest=" + sbomDigest[:12]})
 	}
 
 	// Unknown / blank / unprovisioned language profiles MUST block rather than become non-applicable.

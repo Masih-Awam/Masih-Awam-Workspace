@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -143,7 +144,11 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, domain.GitHubProjectBinding{}, err
 		}
-		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
+		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
+		if err != nil {
+			return nil, domain.GitHubProjectBinding{}, err
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, ""); err != nil {
 			return nil, domain.GitHubProjectBinding{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -183,7 +188,11 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.Branch{}, err
 		}
-		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
+		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
+		if err != nil {
+			return nil, githubsvc.Branch{}, err
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, ""); err != nil {
 			return nil, githubsvc.Branch{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -217,7 +226,11 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.CommitPushResult{}, err
 		}
-		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
+		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
+		if err != nil {
+			return nil, githubsvc.CommitPushResult{}, err
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
 			return nil, githubsvc.CommitPushResult{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -267,7 +280,11 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.PullResult{}, err
 		}
-		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
+		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
+		if err != nil {
+			return nil, githubsvc.PullResult{}, err
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
 			return nil, githubsvc.PullResult{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -312,7 +329,11 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.PullRequest{}, err
 		}
-		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
+		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
+		if err != nil {
+			return nil, githubsvc.PullRequest{}, err
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, ""); err != nil {
 			return nil, githubsvc.PullRequest{}, err
 		}
 		if deps.GitHubGrants == nil {

@@ -23,6 +23,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
@@ -74,6 +75,8 @@ type Options struct {
 	OIDCRP *oidcclient.Client
 	// GitHub is the optional GitHub App OAuth & source control service.
 	GitHub *githubsvc.Service
+	// Governance optionally overrides the default live-research governance service (used in tests).
+	Governance *governance.Service
 }
 
 type server struct {
@@ -200,6 +203,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		githubGrants: githubGrants,
 	}
 	if opt.Projects != nil {
+		govSvc := opt.Governance
+		if govSvc == nil {
+			govSvc = governance.NewService(nil)
+		}
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
 			Projects:            opt.Projects,
 			Events:              events,
@@ -214,6 +221,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			VerifyService:       verifySvc,
 			GitHub:              opt.GitHub,
 			GitHubGrants:        githubGrants,
+			Governance:          govSvc,
+			EnforceGovernance:   true,
 			Version:             buildinfo.Revision,
 			Screenshot:          s.captureProjectScreenshot,
 			ReferenceScreenshot: s.captureReferenceScreenshot,
@@ -381,6 +390,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/query", s.sameOriginJSON, byIP(opt.DataLimit), s.executeQuery)
 	v1.Get("/projects/:project/query/history", s.listQueryHistory)
 	v1.Delete("/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
+	v1.Get("/governance/policy", s.getGovernancePolicy)
 	v1.Get("/skills", s.listSkills)
 	v1.Get("/skills/bundle.tar.gz", s.downloadSkillsBundle)
 	v1.Get("/skills/*", s.getSkillFile)

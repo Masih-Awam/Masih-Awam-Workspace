@@ -115,8 +115,8 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	}
 
 	resList, err := session.ListResources(ctx, nil)
-	if err != nil || len(resList.Resources) != 7 {
-		t.Fatalf("expected 7 static resources, got %v (err=%v)", len(resList.Resources), err)
+	if err != nil || len(resList.Resources) != len(expectedStaticResources) {
+		t.Fatalf("expected %d static resources, got %v (err=%v)", len(expectedStaticResources), len(resList.Resources), err)
 	}
 
 	tplList, err := session.ListResourceTemplates(ctx, nil)

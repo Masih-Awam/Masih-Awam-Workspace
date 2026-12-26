@@ -16,14 +16,18 @@ import (
 func TestSkillsEndpointsAndMCPBearerAuth(t *testing.T) {
 	e := newEnv(t, httpapi.Options{})
 
-	// 1. Public skills manifest lists all 17 embedded skills.
+	// 1. Public skills manifest lists all 24 canonical embedded skills with digest & policyVersion.
 	listResp := e.apiCall("GET", "/api/v1/skills", "", nil)
 	if listResp.StatusCode != 200 {
 		t.Fatalf("GET /api/v1/skills got %d: %s", listResp.StatusCode, readBody(listResp))
 	}
 	var manifest struct {
-		BundleURL string `json:"bundleUrl"`
-		Skills    []struct {
+		ManifestVersion string `json:"manifestVersion"`
+		PolicyVersion   string `json:"policyVersion"`
+		BundleURL       string `json:"bundleUrl"`
+		BundleDigest    string `json:"bundleDigest"`
+		SkillCount      int    `json:"skillCount"`
+		Skills          []struct {
 			Name        string `json:"name"`
 			Description string `json:"description"`
 		} `json:"skills"`
@@ -31,14 +35,19 @@ func TestSkillsEndpointsAndMCPBearerAuth(t *testing.T) {
 	if err := json.Unmarshal([]byte(readBody(listResp)), &manifest); err != nil {
 		t.Fatalf("decode manifest: %v", err)
 	}
-	if !strings.HasSuffix(manifest.BundleURL, "/api/v1/skills/bundle.tar.gz") || len(manifest.Skills) < 17 {
-		t.Fatalf("unexpected manifest: bundle=%q count=%d", manifest.BundleURL, len(manifest.Skills))
+	if !strings.HasSuffix(manifest.BundleURL, "/api/v1/skills/bundle.tar.gz") || len(manifest.Skills) < 24 || manifest.SkillCount != len(manifest.Skills) || len(manifest.BundleDigest) != 64 || manifest.PolicyVersion == "" {
+		t.Fatalf("unexpected manifest: %+v", manifest)
 	}
 
-	// 2. Public skills tar.gz bundle extracts cleanly.
+	govResp := e.apiCall("GET", "/api/v1/governance/policy", "", nil)
+	if govResp.StatusCode != 200 || !strings.Contains(readBody(govResp), manifest.PolicyVersion) {
+		t.Fatalf("GET /api/v1/governance/policy failed: %d", govResp.StatusCode)
+	}
+
+	// 2. Public skills tar.gz bundle extracts cleanly and matches X-Bundle-SHA256.
 	bundleResp := e.apiCall("GET", "/api/v1/skills/bundle.tar.gz", "", nil)
-	if bundleResp.StatusCode != 200 {
-		t.Fatalf("GET /api/v1/skills/bundle.tar.gz got %d", bundleResp.StatusCode)
+	if bundleResp.StatusCode != 200 || bundleResp.Header.Get("X-Bundle-SHA256") != manifest.BundleDigest {
+		t.Fatalf("GET /api/v1/skills/bundle.tar.gz got %d sha=%s want=%s", bundleResp.StatusCode, bundleResp.Header.Get("X-Bundle-SHA256"), manifest.BundleDigest)
 	}
 	rawBundle, err := io.ReadAll(bundleResp.Body)
 	_ = bundleResp.Body.Close()

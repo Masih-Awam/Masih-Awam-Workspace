@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
@@ -22,6 +23,7 @@ type ServerReceiptInput struct {
 	IssuedAt                string
 	SnapshotDigest          string
 	ArtifactDigest          string
+	SBOMDigest              string
 	Verified                bool
 	Applied                 bool
 	ToolchainAvailable      bool
@@ -106,6 +108,8 @@ func BuildServerVerifiedReceipt(in ServerReceiptInput) VerificationReceipt {
 	}
 	return VerificationReceipt{
 		SchemaVersion:           2,
+		PolicyVersion:           governance.PolicyVersion,
+		SBOMDigest:              in.SBOMDigest,
 		AccountID:               in.AccountID,
 		ProjectID:               in.ProjectID,
 		ContractRevision:        in.ContractRevision,
@@ -335,10 +339,12 @@ func EvaluateGates(
 		browserCheck = CheckResult{ID: "browser", Name: "browser", Status: CheckNotApplicable, Required: false, Detail: "Not applicable for backend projects."}
 	}
 
+	maxLinesCheck := evaluateMaxFileLinesCheck(verifyRes.Files)
 	checks := []CheckResult{
 		{ID: "validation", Name: "validation", Status: CheckPassed, Required: true},
 		{ID: "assets", Name: "assets", Status: CheckPassed, Required: true},
 		{ID: "codegen", Name: "codegen", Status: CheckPassed, Required: true},
+		maxLinesCheck,
 		classifyStep("build", "build", true, buildSteps, ""),
 		classifyStep("lint", "lint", true, lintSteps, ""),
 		classifyStep("tests", "tests", true, testSteps, ""),
@@ -430,4 +436,25 @@ func hasDesktopAndMobileViewports(viewports []string) bool {
 		}
 	}
 	return hasDesktop && hasMobile
+}
+
+func evaluateMaxFileLinesCheck(files []toolchain.File) CheckResult {
+	if len(files) == 0 {
+		return CheckResult{ID: "max_file_lines", Name: "max_file_lines", Status: CheckPassed, Required: true, Detail: "No generated files to inspect."}
+	}
+	fileMap := make(map[string][]byte, len(files))
+	for _, f := range files {
+		fileMap[f.Path] = []byte(f.Content)
+	}
+	violations := governance.CheckFilesLineLimits(fileMap)
+	if len(violations) > 0 {
+		return CheckResult{
+			ID:       "max_file_lines",
+			Name:     "max_file_lines",
+			Status:   CheckFailed,
+			Required: true,
+			Detail:   governance.FormatLineViolations(violations),
+		}
+	}
+	return CheckResult{ID: "max_file_lines", Name: "max_file_lines", Status: CheckPassed, Required: true}
 }

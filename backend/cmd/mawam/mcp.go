@@ -11,6 +11,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -62,9 +63,11 @@ func runMCPWithContext(ctx context.Context, args []string) error {
 	}
 
 	return mcpserver.RunStdio(ctx, mcpserver.Dependencies{
-		Projects:    fileProjects,
-		Events:      studio.NewEventBus(),
-		ProjectsDir: projectsDir,
-		Version:     buildinfo.Revision,
+		Projects:          fileProjects,
+		Events:            studio.NewEventBus(),
+		ProjectsDir:       projectsDir,
+		Governance:        governance.NewService(nil),
+		EnforceGovernance: true,
+		Version:           buildinfo.Revision,
 	})
 }

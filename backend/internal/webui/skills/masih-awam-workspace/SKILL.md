@@ -1,7 +1,7 @@
 ---
 name: masih-awam-workspace
 description: Operates Masih Awam Workspace projects via its native MCP server (Streamable HTTP) with full parity to Studio drag-and-drop. Use when creating, inspecting, modeling, validating, generating code for, testing, or publishing Workspace projects.
-compatibility: Requires mawam MCP server (Streamable HTTP /mcp with OAuth 2.1 / OIDC).
+compatibility: Requires mawam MCP server (Streamable HTTP /mcp with Bearer token authentication).
 metadata:
   author: masih-awam
   version: "0.15.0"
@@ -12,19 +12,21 @@ allowed-tools: mcp__mawam__skills_route mcp__mawam__project_list mcp__mawam__pro
 
 You are operating **Masih Awam Workspace** through its native Go MCP server. Every semantic MCP tool writes to the same canonical project model as the Studio drag-and-drop canvas and enforces the same validation invariants.
 
-## Step 0 — Mandatory Skills Router (`skills_route` Before Any Mutation)
+## Step 0 — Mandatory Governance, Live Research & Lazy Skills (`skills_route` -> `research_fetch` -> `skills_get`)
 
-Before calling `ui_update_design_tokens` or any `ui_*` / `data_*` / `logic_*` mutation, **ALWAYS call `skills_route(task: "<user request>")`** (and optional `topics`) first! `skills_route` automatically determines and returns the full instructions for all required skills in one call:
+1. **Always-On Constitution & Policy**: Call `governance_policy` (or read `workspace://governance/policy`) at session start.
+2. **Mandatory Live Research (Every Task)**: Before calling `project_create`, `ui_update_design_tokens`, `source_apply_changeset`, `source_checkpoint`, or any mutation, call `research_fetch(taskId, url)` on authoritative public docs for the target stack/domain and register it via `research_register_evidence`. Missing, stale, or mismatched research blocks all mutations fail-closed.
+3. **Lazy Skill Activation**: Call `skills_route(task: "<user request>")` to receive metadata-only recommendations (`name`, `description`, `reason`, `references`), then call `skills_get(name)` ONLY for the skills your task actually needs.
 
-| Task / Topic | Auto-Routed Skills |
+| Task / Topic | Recommended Contextual Skills |
 |---|---|
-| **Always (Core)** | `competitive-research-teardown`, `product-scoping-requirements`, `design-system-tokens`, `anti-ai-slop`, `ui-layout-composition`, `frontend-design-craft`, `ux-copywriting-microcopy`, `ux-usability-flow-architecture`, `visual-qa-self-review` |
-| **`landing` / `hero` / `clone` / `website`** | + `svg-design-mastery`, `art-direction-image-prompting`, `gsap-motion`, `accessibility-responsive-audit` |
+| **UI / Design** | `design-system-tokens`, `anti-ai-slop`, `ui-layout-composition`, `frontend-design-craft`, `ux-copywriting-microcopy`, `ux-usability-flow-architecture`, `visual-qa-self-review` |
+| **`landing` / `hero` / `clone` / `website`** | + `competitive-research-teardown`, `svg-design-mastery`, `art-direction-image-prompting`, `gsap-motion`, `accessibility-responsive-audit` |
 | **`dashboard` / `admin` / `erp` / `iot` / `chart`** | + `data-visualization-dashboards`, `data-logic-architecture`, `product-scoping-requirements` |
 | **`svg` / `vector` / `icon` / `diagram`** | + `svg-design-mastery` |
 | **`motion` / `gsap` / `scroll` / `3d` / `video`** | + `gsap-motion` / `threejs-3d-scenes` / `remotion-programmatic-video` |
 
-You can also read any sibling `../<skill-name>/SKILL.md` directly if needed, or pass `topics: ["all"]` to `skills_route`.
+You can load focused relative guides on demand via `skills_get(name: "masih-awam-workspace", reference: "references/project-workflow.md")` or pass `topics: ["all"]` to `skills_route` for metadata-only catalog discovery.
 
 ## Phase 0 — Mandatory Resource Gathering & Ask-Back Scope Gate (EVERY Prompt)
 

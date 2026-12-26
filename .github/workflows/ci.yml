@@ -52,6 +52,8 @@ jobs:
         working-directory: web
         run: npm test
       - run: node scripts/sync-webui.mjs
+      - run: node scripts/check-max-lines.mjs
+      - run: diff -rq skills/ backend/internal/webui/skills/
       - run: node --test cli/test/cli.test.mjs
 
   test-backend:

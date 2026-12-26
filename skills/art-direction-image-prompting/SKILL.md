@@ -12,8 +12,10 @@ Generated imagery should look like a cohesive studio shoot for one brand — nev
 
 ## 0. Mandatory Capability Check & Visual Media Matrix
 
-Before falling back to text or SVG placeholders, **check your active harness/toolset for any image-generation capability** (e.g., Antigravity `image-generator` subagent, Codex/Minimax built-in image generation, or 3rd-party MCP tools like `generate_image`, Nano Banana, Flux, DALL-E).
-- **If an image-generation tool is available**: you MUST generate **1–3 cohesive raster visuals** for key visual slots and upload them via `asset_upsert_image` (`filePath` or `base64Data`) -> `type: "image"` (rendered with automatic `loading="lazy"` + skeleton shimmer).
+Before falling back to text or SVG placeholders, **first check if reusable assets already exist** (`asset_list` or real reference URLs from `web_reference_inspect`) — **reuse existing assets whenever they fit** and do NOT regenerate photos for every project unless the required visual is genuinely missing.
+
+If a needed raster visual is missing, **check your active harness/toolset for any image-generation capability** (e.g., Antigravity `image-generator` subagent, Codex/Minimax built-in image generation, or 3rd-party MCP tools like `generate_image`, Nano Banana, Flux, DALL-E).
+- **If an image-generation tool is available and no suitable asset exists yet**: generate **1–3 cohesive raster visuals** for key visual slots and upload them via `asset_upsert_image` (`filePath` or `base64Data`) -> `type: "image"` (rendered with automatic `loading="lazy"` + skeleton shimmer).
 
 | Media Type | When to Use | Workspace Target |
 |---|---|---|

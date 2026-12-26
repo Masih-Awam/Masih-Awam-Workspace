@@ -144,6 +144,13 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/api/v1/auth/me"] = oaMap{"get": meOp}
 	p["/api/v1/me"] = oaMap{"get": meOp}
+	p["/api/v1/governance/policy"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "Get active Workspace engineering constitution and standards applicability policy",
+			"responses": oaMap{"200": oaMap{"description": "Governance policy summary.", "content": oaJSON(oaMap{"type": "object"})}},
+		},
+	}
 	p["/api/v1/skills"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Session"},

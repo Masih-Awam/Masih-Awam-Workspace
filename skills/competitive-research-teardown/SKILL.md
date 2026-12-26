@@ -10,11 +10,13 @@ metadata:
 
 Never design or build from memory alone. Before touching `designTokens`, Data, Logic, or Screens, search the web, inspect 2–3 real-world reference apps, and extract what makes top products in that domain clear, modern, and effective.
 
-## Core Mandate — Zero Blind Guessing
+## Core Mandate — Zero Blind Guessing (EVERY Prompt)
 
-- **Always inspect live references visually & via web search first**:
-  1. When a target URL or reference app is given (or discovered via search), **call `web_reference_screenshot`** on its key public routes (`/`, `/pricing`, `/login`, etc.) so you see the exact real-world layout, colors, alignment, button shapes, and typography — never rely on `WebFetch` text or memory alone.
-  2. Search the web for current domain UX best practices, compliance/workflow standards, and **2–3 comparable live reference apps** (at least one category leader + one modern vertical/niche app).
+- **Mandatory Visual Resource Gathering on EVERY new project or major feature prompt (including greenfield prompts with NO user-supplied URL)**:
+  1. Search the web for current domain UX best practices, compliance/workflow standards, and **2–3 comparable live reference apps** (at least one category leader + one modern vertical/niche app or official Design System showcase).
+  2. **Real-World App / Dashboard Reference Mandate**: For dashboards, ERPs, and operational admin apps, NEVER stop at component-library marketing pages or Storybook docs—search for real-world product dashboard patterns (e.g. Microsoft 365 Admin, Dynamics 365 Supply Chain, SAP Fiori, Odoo Inventory, Linear, Stripe) and record concrete surface layering, corner radius scale, elevation shadow tokens, active nav indicator style, and status pill conventions.
+  3. **ERP / Operational Dashboard Anatomy Mandate**: When building ERP, WMS, or inventory/ops dashboards, research and implement authentic ERP structure: 3-tier layout (macro KPIs + operational toolbar + dense workspace), explicit **System vs. Physical vs. Variance** columns, document/batch/bin/UOM/valuation context, reason codes, and two-step supervisor approval.
+  3. **ALWAYS call `web_reference_screenshot` (and `web_reference_inspect` when applicable)** on 1–2 discovered public reference URLs (or the user's target URL) so you see the real-world layout, navigation chrome, colors, table/card density, and typography — never design from text summaries or memory alone.
 - **If the current environment has no web access**, state that limitation explicitly in your pre-build summary rather than inventing URLs, benchmarks, or reference features.
 
 ## 5-Step Lightweight Reverse-Engineering Teardown
