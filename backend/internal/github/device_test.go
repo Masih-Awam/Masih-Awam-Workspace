@@ -363,3 +363,99 @@ func TestSelectiveCommitPushAndProjectFileDiff(t *testing.T) {
 	}
 	_ = committedPaths
 }
+
+func TestProjectStatusUsesZeroBlobFetchesAndFileDiffFetchesOneBlob(t *testing.T) {
+	ctx := context.Background()
+	var blobFetches atomic.Int32
+
+	svc, _ := newDeviceTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dc_fast",
+				"user_code":        "FAST-1234",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       900,
+				"interval":         1,
+			})
+		case "/login/oauth/access_token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":             "ghu_fast_1",
+				"refresh_token":            "ghr_fast_1",
+				"expires_in":               28800,
+				"refresh_token_expires_in": 15811200,
+			})
+		case "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 701, "login": "alice-device", "name": "Alice"})
+		case "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"installations": []any{map[string]any{"id": 99, "account": map[string]any{"login": "alice-device", "type": "User"}}},
+			})
+		case "/user/installations/99/repositories":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"repositories": []any{map[string]any{"id": 557, "name": "fast", "full_name": "alice-device/fast", "private": true, "default_branch": "main", "owner": map[string]any{"login": "alice-device"}}},
+			})
+		case "/repos/alice-device/fast":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 557, "name": "fast", "full_name": "alice-device/fast", "private": true, "default_branch": "main", "owner": map[string]any{"login": "alice-device"}})
+		case "/repos/alice-device/fast/git/ref/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/main", "object": map[string]any{"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})
+		case "/repos/alice-device/fast/git/trees/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":
+			// Real git blob SHA-1 of "hello\n" is ce013625030ba8dba906f756967f9e9ca394464a
+			// Real git blob SHA-1 of "world\n" is cc628ccd10742baea8241c5924df992b5c019f71
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"truncated": false,
+				"tree": []any{
+					map[string]any{"path": "a.txt", "mode": "100644", "type": "blob", "sha": "ce013625030ba8dba906f756967f9e9ca394464a", "size": 6},
+					map[string]any{"path": "b.txt", "mode": "100644", "type": "blob", "sha": "cc628ccd10742baea8241c5924df992b5c019f71", "size": 6},
+				},
+			})
+		case "/repos/alice-device/fast/git/blobs/ce013625030ba8dba906f756967f9e9ca394464a":
+			blobFetches.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": "aGVsbG8K", "encoding": "base64"})
+		case "/repos/alice-device/fast/git/blobs/cc628ccd10742baea8241c5924df992b5c019f71":
+			blobFetches.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": "d29ybGQK", "encoding": "base64"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	start, err := svc.StartDeviceFlow(ctx, "user-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID); err != nil {
+		t.Fatal(err)
+	}
+	imp, err := svc.ImportRepository(ctx, "user-alice", githubsvc.ImportRepoRequest{
+		InstallationID: 99, Owner: "alice-device", Repo: "fast", Branch: "main", AuthoringMode: "highcode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blobFetches.Store(0)
+	st, err := svc.ProjectStatus(ctx, "user-alice", imp.Project.ID)
+	if err != nil {
+		t.Fatalf("ProjectStatus failed: %v", err)
+	}
+	if blobFetches.Load() != 0 {
+		t.Fatalf("expected ProjectStatus to make 0 blob fetches, got %d", blobFetches.Load())
+	}
+	if len(st.Diffs) != 0 {
+		t.Fatalf("expected 0 diffs for matching git blob SHA-1s, got %+v", st.Diffs)
+	}
+
+	diff, err := svc.ProjectFileDiff(ctx, "user-alice", imp.Project.ID, "a.txt")
+	if err != nil {
+		t.Fatalf("ProjectFileDiff failed: %v", err)
+	}
+	if blobFetches.Load() != 1 {
+		t.Fatalf("expected ProjectFileDiff to make exactly 1 blob fetch, got %d", blobFetches.Load())
+	}
+	if diff.RemoteContent != "hello\n" {
+		t.Fatalf("expected RemoteContent=hello\\n, got %q", diff.RemoteContent)
+	}
+}

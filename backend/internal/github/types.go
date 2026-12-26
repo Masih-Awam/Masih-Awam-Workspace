@@ -235,3 +235,26 @@ type Provider interface {
 	FetchSnapshot(ctx context.Context, accessToken, owner, repo, commitSHA string) (Snapshot, error)
 	CommitOnBranch(ctx context.Context, accessToken, owner, repo, branch, expectedHeadOid, message string, additions []CommitFileChange, deletions []string) (CommitResult, error)
 }
+
+// TreeEntryMeta describes a single blob entry in a Git tree without its downloaded content.
+type TreeEntryMeta struct {
+	Path       string
+	SHA        string
+	Size       int64
+	Executable bool
+}
+
+// TreeSnapshot holds validated tree entries and warnings from a single recursive Git tree fetch.
+type TreeSnapshot struct {
+	CommitSHA   string
+	Entries     map[string]TreeEntryMeta
+	Warnings    []SnapshotWarning
+	Unsupported []SnapshotWarning
+}
+
+// TreeMetadataProvider is optionally implemented by providers that support single-request
+// recursive tree metadata lookups and targeted single-blob fetches.
+type TreeMetadataProvider interface {
+	FetchTreeEntries(ctx context.Context, accessToken, owner, repo, commitSHA string) (TreeSnapshot, error)
+	FetchBlob(ctx context.Context, accessToken, owner, repo, sha string) ([]byte, error)
+}

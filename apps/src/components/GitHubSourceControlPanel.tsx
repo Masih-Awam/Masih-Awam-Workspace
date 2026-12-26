@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import {
   buildGitHubOAuthStartUrl,
@@ -338,7 +339,15 @@ export function GitHubSourceControlPanel({
   };
 
   if (loading && !status) {
-    return <p className="p-3 text-xs text-muted-foreground">Loading GitHub source control...</p>;
+    return (
+      <div className="space-y-2.5 p-3">
+        <Skeleton className="h-4 w-28" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-7 w-full" />
+        <Skeleton className="h-14 w-full" />
+        <Skeleton className="h-20 w-full" />
+      </div>
+    );
   }
   if (loadError) {
     return <p className="p-3 text-xs text-destructive">{loadError}</p>;

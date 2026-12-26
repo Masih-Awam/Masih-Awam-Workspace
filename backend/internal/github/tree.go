@@ -11,14 +11,15 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const lfsPointerPrefix = "version https://git-lfs.github.com/spec/v1"
 
-// FetchSnapshot fetches a complete, bounded, path-validated snapshot at commitSHA.
-func (c *Client) FetchSnapshot(ctx context.Context, accessToken, owner, repo, commitSHA string) (Snapshot, error) {
+// FetchTreeEntries fetches validated recursive tree metadata at commitSHA in a single API call without downloading blobs.
+func (c *Client) FetchTreeEntries(ctx context.Context, accessToken, owner, repo, commitSHA string) (TreeSnapshot, error) {
 	if strings.TrimSpace(commitSHA) == "" {
-		return Snapshot{}, ErrInvalidInput
+		return TreeSnapshot{}, ErrInvalidInput
 	}
 	var treeResp struct {
 		SHA       string `json:"sha"`
@@ -33,10 +34,10 @@ func (c *Client) FetchSnapshot(ctx context.Context, accessToken, owner, repo, co
 	}
 	path := fmt.Sprintf("/repos/%s/%s/git/trees/%s?recursive=1", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(commitSHA))
 	if _, _, err := c.doAPIJSON(ctx, http.MethodGet, path, accessToken, nil, &treeResp); err != nil {
-		return Snapshot{}, err
+		return TreeSnapshot{}, err
 	}
 	if treeResp.Truncated {
-		return Snapshot{}, &ProviderError{
+		return TreeSnapshot{}, &ProviderError{
 			Sentinel:   ErrTruncatedTree,
 			StatusCode: http.StatusUnprocessableEntity,
 			Code:       "github_tree_truncated",
@@ -44,14 +45,17 @@ func (c *Client) FetchSnapshot(ctx context.Context, accessToken, owner, repo, co
 		}
 	}
 
-	snap := Snapshot{CommitSHA: commitSHA}
+	out := TreeSnapshot{
+		CommitSHA: commitSHA,
+		Entries:   make(map[string]TreeEntryMeta, len(treeResp.Tree)),
+	}
 	var totalBytes int64
 	for _, entry := range treeResp.Tree {
 		if entry.Type == "tree" {
 			continue
 		}
 		if entry.Mode == "120000" {
-			return Snapshot{}, &ProviderError{
+			return TreeSnapshot{}, &ProviderError{
 				Sentinel:   ErrUnsupportedEntry,
 				StatusCode: http.StatusUnprocessableEntity,
 				Code:       "github_unsupported_symlink",
@@ -59,7 +63,7 @@ func (c *Client) FetchSnapshot(ctx context.Context, accessToken, owner, repo, co
 			}
 		}
 		if entry.Mode == "160000" || entry.Type == "commit" {
-			return Snapshot{}, &ProviderError{
+			return TreeSnapshot{}, &ProviderError{
 				Sentinel:   ErrUnsupportedEntry,
 				StatusCode: http.StatusUnprocessableEntity,
 				Code:       "github_unsupported_submodule",
@@ -71,15 +75,15 @@ func (c *Client) FetchSnapshot(ctx context.Context, accessToken, owner, repo, co
 		}
 		cleanPath, reason := ValidateImportPath(entry.Path)
 		if reason != "" {
-			snap.Warnings = append(snap.Warnings, SnapshotWarning{Path: entry.Path, Reason: reason})
+			out.Warnings = append(out.Warnings, SnapshotWarning{Path: entry.Path, Reason: reason})
 			continue
 		}
 		if entry.Size > MaxFileBytes {
-			snap.Unsupported = append(snap.Unsupported, SnapshotWarning{Path: cleanPath, Reason: fmt.Sprintf("exceeds %d byte file limit", MaxFileBytes)})
+			out.Unsupported = append(out.Unsupported, SnapshotWarning{Path: cleanPath, Reason: fmt.Sprintf("exceeds %d byte file limit", MaxFileBytes)})
 			continue
 		}
-		if len(snap.Files) >= MaxFiles {
-			return Snapshot{}, &ProviderError{
+		if len(out.Entries) >= MaxFiles {
+			return TreeSnapshot{}, &ProviderError{
 				Sentinel:   ErrTruncatedTree,
 				StatusCode: http.StatusUnprocessableEntity,
 				Code:       "github_file_count_exceeded",
@@ -87,38 +91,107 @@ func (c *Client) FetchSnapshot(ctx context.Context, accessToken, owner, repo, co
 			}
 		}
 		if totalBytes+entry.Size > MaxTotalBytes {
-			return Snapshot{}, &ProviderError{
+			return TreeSnapshot{}, &ProviderError{
 				Sentinel:   ErrTruncatedTree,
 				StatusCode: http.StatusUnprocessableEntity,
 				Code:       "github_total_size_exceeded",
 				Message:    fmt.Sprintf("Repository exceeds maximum %d bytes total size.", MaxTotalBytes),
 			}
 		}
+		totalBytes += entry.Size
+		out.Entries[cleanPath] = TreeEntryMeta{
+			Path:       cleanPath,
+			SHA:        entry.SHA,
+			Size:       entry.Size,
+			Executable: entry.Mode == "100755",
+		}
+	}
+	return out, nil
+}
 
-		content, err := c.fetchBlob(ctx, accessToken, owner, repo, entry.SHA)
-		if err != nil {
-			return Snapshot{}, err
+// FetchBlob downloads a single Git blob by SHA.
+func (c *Client) FetchBlob(ctx context.Context, accessToken, owner, repo, sha string) ([]byte, error) {
+	return c.fetchBlob(ctx, accessToken, owner, repo, sha)
+}
+
+// FetchSnapshot fetches a complete, bounded, path-validated snapshot at commitSHA using bounded concurrent blob fetches.
+func (c *Client) FetchSnapshot(ctx context.Context, accessToken, owner, repo, commitSHA string) (Snapshot, error) {
+	treeSnap, err := c.FetchTreeEntries(ctx, accessToken, owner, repo, commitSHA)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snap := Snapshot{
+		CommitSHA:   commitSHA,
+		Warnings:    treeSnap.Warnings,
+		Unsupported: treeSnap.Unsupported,
+	}
+	if len(treeSnap.Entries) == 0 {
+		return snap, nil
+	}
+
+	metas := make([]TreeEntryMeta, 0, len(treeSnap.Entries))
+	for _, m := range treeSnap.Entries {
+		metas = append(metas, m)
+	}
+	sort.Slice(metas, func(i, j int) bool { return metas[i].Path < metas[j].Path })
+
+	type blobResult struct {
+		meta    TreeEntryMeta
+		content []byte
+		err     error
+	}
+	results := make([]blobResult, len(metas))
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	const maxWorkers = 8
+	sem := make(chan struct{}, maxWorkers)
+	var wg sync.WaitGroup
+	for idx, meta := range metas {
+		wg.Add(1)
+		go func(i int, m TreeEntryMeta) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-fetchCtx.Done():
+				results[i] = blobResult{meta: m, err: fetchCtx.Err()}
+				return
+			}
+			content, bErr := c.fetchBlob(fetchCtx, accessToken, owner, repo, m.SHA)
+			if bErr != nil {
+				cancel()
+			}
+			results[i] = blobResult{meta: m, content: content, err: bErr}
+		}(idx, meta)
+	}
+	wg.Wait()
+
+	var totalBytes int64
+	for _, r := range results {
+		if r.err != nil {
+			return Snapshot{}, r.err
 		}
-		if int64(len(content)) > MaxFileBytes {
-			snap.Unsupported = append(snap.Unsupported, SnapshotWarning{Path: cleanPath, Reason: "blob exceeds file limit"})
+		if int64(len(r.content)) > MaxFileBytes {
+			snap.Unsupported = append(snap.Unsupported, SnapshotWarning{Path: r.meta.Path, Reason: "blob exceeds file limit"})
 			continue
 		}
-		if bytes.HasPrefix(content, []byte(lfsPointerPrefix)) {
-			snap.Unsupported = append(snap.Unsupported, SnapshotWarning{Path: cleanPath, Reason: "Git LFS pointer is not supported"})
+		if bytes.HasPrefix(r.content, []byte(lfsPointerPrefix)) {
+			snap.Unsupported = append(snap.Unsupported, SnapshotWarning{Path: r.meta.Path, Reason: "Git LFS pointer is not supported"})
 			continue
 		}
-		totalBytes += int64(len(content))
+		totalBytes += int64(len(r.content))
 		if totalBytes > MaxTotalBytes {
 			return Snapshot{}, ErrTruncatedTree
 		}
-		sum := sha256.Sum256(content)
+		sum := sha256.Sum256(r.content)
 		snap.Files = append(snap.Files, SnapshotFile{
-			Path:       cleanPath,
-			Content:    content,
-			Size:       int64(len(content)),
+			Path:       r.meta.Path,
+			Content:    r.content,
+			Size:       int64(len(r.content)),
 			SHA256:     hex.EncodeToString(sum[:]),
-			Binary:     isBinaryBytes(content),
-			Executable: entry.Mode == "100755",
+			Binary:     isBinaryBytes(r.content),
+			Executable: r.meta.Executable,
 		})
 	}
 	snap.TotalBytes = totalBytes

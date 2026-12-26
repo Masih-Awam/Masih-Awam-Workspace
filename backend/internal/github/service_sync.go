@@ -196,16 +196,28 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	}
 	out.RemoteHeadSHA = remoteHead
 
-	remoteSnap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, remoteHead)
-	if sErr != nil {
-		out.StatusMessage = sErr.Error()
-		return out, nil
+	var diffs []DiffEntry
+	if tp, ok := s.provider.(TreeMetadataProvider); ok {
+		treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, remoteHead)
+		if tErr != nil {
+			out.StatusMessage = tErr.Error()
+			return out, nil
+		}
+		out.Warnings = sortWarnings(append(out.Warnings, append(treeSnap.Warnings, treeSnap.Unsupported...)...))
+		diffs = computeDiffsFromTreeSHAs(localFiles, treeSnap.Entries, binding.ManagedPaths)
+	} else {
+		remoteSnap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, remoteHead)
+		if sErr != nil {
+			out.StatusMessage = sErr.Error()
+			return out, nil
+		}
+		remoteFiles := make(map[string][]byte, len(remoteSnap.Files))
+		for _, f := range remoteSnap.Files {
+			remoteFiles[f.Path] = f.Content
+		}
+		out.Warnings = sortWarnings(append(out.Warnings, append(remoteSnap.Warnings, remoteSnap.Unsupported...)...))
+		diffs = computeDiffs(localFiles, remoteFiles, binding.ManagedPaths)
 	}
-	remoteFiles := make(map[string][]byte, len(remoteSnap.Files))
-	for _, f := range remoteSnap.Files {
-		remoteFiles[f.Path] = f.Content
-	}
-	out.Warnings = sortWarnings(append(out.Warnings, append(remoteSnap.Warnings, remoteSnap.Unsupported...)...))
 
 	hasLocal := binding.LastSyncedLocalRev == 0 || localDigest != binding.LastSyncedDigest
 	hasRemote := binding.LastSyncedCommitSHA == "" || remoteHead != binding.LastSyncedCommitSHA
@@ -222,7 +234,7 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	default:
 		out.SyncState = "incoming"
 	}
-	out.Diffs = computeDiffs(localFiles, remoteFiles, binding.ManagedPaths)
+	out.Diffs = diffs
 	return out, nil
 }
 

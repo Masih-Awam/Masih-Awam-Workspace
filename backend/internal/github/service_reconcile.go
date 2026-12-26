@@ -3,6 +3,8 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -494,6 +497,45 @@ func isBinaryContent(b []byte) bool {
 	return len(b) > 0 && (bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b))
 }
 
+func gitBlobSHA1(content []byte) string {
+	h := sha1.New()
+	_, _ = h.Write([]byte("blob "))
+	_, _ = h.Write([]byte(strconv.Itoa(len(content))))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(content)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func computeDiffsFromTreeSHAs(localFiles map[string][]byte, remoteEntries map[string]TreeEntryMeta, managedPaths []string) []DiffEntry {
+	seen := make(map[string]bool, len(localFiles)+len(managedPaths))
+	var paths []string
+	for p := range localFiles {
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	for _, p := range managedPaths {
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	out := make([]DiffEntry, 0, len(paths))
+	for _, p := range paths {
+		l, lok := localFiles[p]
+		r, rok := remoteEntries[p]
+		switch {
+		case lok && !rok:
+			out = append(out, DiffEntry{Path: p, Status: "added", Binary: isBinaryBytes(l), Warning: ScanContentWarnings(p, l)})
+		case !lok && rok && isManagedPath(managedPaths, p):
+			out = append(out, DiffEntry{Path: p, Status: "deleted"})
+		case lok && rok && gitBlobSHA1(l) != r.SHA:
+			out = append(out, DiffEntry{Path: p, Status: "modified", Binary: isBinaryBytes(l), Warning: ScanContentWarnings(p, l)})
+		}
+	}
+	return out
+}
+
 // ProjectFileDiff returns the local vs remote content for a single exportable file path.
 func (s *Service) ProjectFileDiff(ctx context.Context, userID, projectID, targetPath string) (FileDiffDTO, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
@@ -527,19 +569,38 @@ func (s *Service) ProjectFileDiff(ctx context.Context, userID, projectID, target
 		headSHA = ""
 	}
 
-	remoteFiles := make(map[string][]byte)
+	var remoteBytes []byte
+	var hasRemote bool
 	if headSHA != "" {
-		snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
-		if sErr != nil {
-			return FileDiffDTO{}, sErr
-		}
-		for _, f := range snap.Files {
-			remoteFiles[f.Path] = f.Content
+		if tp, ok := s.provider.(TreeMetadataProvider); ok {
+			treeSnap, tErr := tp.FetchTreeEntries(ctx, tok, binding.Owner, binding.RepoName, headSHA)
+			if tErr != nil {
+				return FileDiffDTO{}, tErr
+			}
+			if meta, exists := treeSnap.Entries[cleanPath]; exists {
+				blob, bErr := tp.FetchBlob(ctx, tok, binding.Owner, binding.RepoName, meta.SHA)
+				if bErr != nil {
+					return FileDiffDTO{}, bErr
+				}
+				remoteBytes = blob
+				hasRemote = true
+			}
+		} else {
+			snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
+			if sErr != nil {
+				return FileDiffDTO{}, sErr
+			}
+			for _, f := range snap.Files {
+				if f.Path == cleanPath {
+					remoteBytes = f.Content
+					hasRemote = true
+					break
+				}
+			}
 		}
 	}
 
 	localBytes, hasLocal := localFiles[cleanPath]
-	remoteBytes, hasRemote := remoteFiles[cleanPath]
 	status := "unchanged"
 	switch {
 	case hasLocal && !hasRemote:
