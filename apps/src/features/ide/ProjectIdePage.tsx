@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowLeft, Check, Code2, Copy, Download, Files,
-  GitCompare, History, Lock, Save, Search, Sparkles, Terminal, X,
+  AlertTriangle, ArrowLeft, Check, Code2, Copy, Download,
+  GitCompare, Lock, Save, Search, Sparkles, Terminal, X,
 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
@@ -13,6 +13,8 @@ import {
 } from "@/adapters/ide-api";
 import { getIdeWorkloadApi } from "@/adapters/ide-workloads-api";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
+import { GitHubConflictResolver } from "@/components/GitHubConflictResolver";
+import { GitHubSourceControlPanel } from "@/components/GitHubSourceControlPanel";
 import { StudioShellSkeleton } from "@/components/PageSkeletons";
 import { GitHubToolbarButton } from "@/components/GitHubToolbarButton";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -41,8 +43,12 @@ import {
 } from "@/domain/ide";
 import { authoringModeOf, kindLabel, techLabel } from "@/domain/project";
 import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
+import { useGitHubStore } from "@/store/github-store";
 import { useIdeStore } from "@/store/ide-store";
 import { useProjectsStore } from "@/store/projects-store";
+import { IdeActivityBar } from "./IdeActivityBar";
+import { IdeFooter } from "./IdeFooter";
+import { useIdeGitHubActions } from "./useIdeGitHubActions";
 import { IdeCodeEditor } from "./IdeCodeEditor";
 import { IdeDiffView } from "./IdeDiffView";
 import { IdeFileExplorer } from "./IdeFileExplorer";
@@ -108,6 +114,9 @@ export function ProjectIdePage() {
     handleSourceUpdated,
     reconcileRemote,
   } = useIdeStore();
+
+  const ghStatus = useGitHubStore((s) => s.projectStatuses[projectId]);
+  const ghChangeCount = ghStatus?.diffs?.length ?? 0;
 
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -209,11 +218,22 @@ export function ProjectIdePage() {
       } else if (e.key.toLowerCase() === "f" && e.shiftKey) {
         e.preventDefault();
         setSidebarTab("search");
+      } else if (e.key.toLowerCase() === "g" && e.shiftKey) {
+        e.preventDefault();
+        setSidebarTab(sidebarTab === "source-control" ? "explorer" : "source-control");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setSidebarTab]);
+  }, [setSidebarTab, sidebarTab]);
+
+  const {
+    conflictPath,
+    setConflictPath,
+    openFileDiff: handleOpenGitHubDiff,
+    discardFile: handleDiscardGitHubFile,
+    refreshAfterResolve,
+  } = useIdeGitHubActions(project?.id, mode, revision, () => setWorkspaceTab("code"));
 
   const activeTab = useMemo(
     () => openTabs.find((t) => t.path === activeTabPath) ?? null,
@@ -394,7 +414,12 @@ export function ProjectIdePage() {
             </Button>
           )}
 
-          <GitHubToolbarButton projectId={project.id} dirtyLocal={dirty} onSynced={() => void enterProject(project.id, mode)} />
+          <GitHubToolbarButton
+            projectId={project.id} dirtyLocal={dirty} active={sidebarTab === "source-control"}
+            changeCount={ghChangeCount} branchName={ghStatus?.binding?.branch}
+            onSynced={() => void enterProject(project.id, mode)}
+            onToggleSidebar={() => setSidebarTab(sidebarTab === "source-control" ? "explorer" : "source-control")}
+          />
           <ThemeToggle />
           <UserMenu />
         </div>
@@ -422,41 +447,12 @@ export function ProjectIdePage() {
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <nav
-          aria-label="IDE sidebar sections"
-          className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2"
-        >
-          <Button
-            type="button"
-            variant={sidebarTab === "explorer" ? "secondary" : "ghost"}
-            size="icon-sm"
-            aria-label="Explorer"
-            title="Explorer"
-            onClick={() => setSidebarTab("explorer")}
-          >
-            <Files className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant={sidebarTab === "search" ? "secondary" : "ghost"}
-            size="icon-sm"
-            aria-label="Search"
-            title="Search (Ctrl+Shift+F)"
-            onClick={() => setSidebarTab("search")}
-          >
-            <Search className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant={sidebarTab === "history" ? "secondary" : "ghost"}
-            size="icon-sm"
-            aria-label={mode === "highcode" ? "Revision History" : "Snapshots"}
-            title={mode === "highcode" ? "Revision History" : "Snapshots"}
-            onClick={() => setSidebarTab("history")}
-          >
-            <History className="size-4" />
-          </Button>
-        </nav>
+        <IdeActivityBar
+          sidebarTab={sidebarTab}
+          mode={mode}
+          changeCount={ghChangeCount}
+          onSelectTab={setSidebarTab}
+        />
 
         <aside style={{ width: sidebarWidth }} className="flex min-h-0 shrink-0 flex-col border-r border-border bg-card/40">
           {sidebarTab === "explorer" && (
@@ -480,6 +476,17 @@ export function ProjectIdePage() {
                 setRevealLine({ path: p, line });
                 void openFile(p);
               }}
+            />
+          )}
+          {sidebarTab === "source-control" && (
+            <GitHubSourceControlPanel
+              variant="sidebar"
+              projectId={project.id}
+              dirtyLocal={dirty}
+              onSynced={() => void enterProject(project.id, mode)}
+              onOpenFileDiff={(p) => void handleOpenGitHubDiff(p)}
+              onResolveConflict={(p) => setConflictPath(p)}
+              onDiscardFile={mode === "highcode" ? handleDiscardGitHubFile : undefined}
             />
           )}
           {sidebarTab === "history" && (
@@ -765,31 +772,18 @@ export function ProjectIdePage() {
         />
       )}
 
-      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-[11px] text-muted-foreground">
-        <div className="flex items-center gap-3">
-          <span>{mode === "highcode" ? `High-Code · r${revision}` : "Low-Code · Read-Only Inspection"}</span>
-          <span className="hidden sm:inline">SSE: {sseStatus}</span>
-          <span className="hidden md:inline">
-            {mode === "highcode"
-              ? `Sandbox: ${capabilities?.strictReady ? capabilities.sandbox.activeDriver : "blocked"} · LSP: ${
-                  lspServers.filter((s) => s.status === "supported").map((s) => s.server).join(", ") || "unavailable"
-                }`
-              : "Read-only artifact browser"}
-          </span>
-        </div>
-        {activeTab && !activeTab.binary && (
-          <span className="font-mono">
-            Ln {cursorPos.line}, Col {cursorPos.col}
-          </span>
-        )}
-      </footer>
-
-      <QuickOpenDialog
-        open={quickOpen}
-        files={tree}
-        onOpenChange={setQuickOpen}
-        onSelect={(p) => void openFile(p)}
+      <IdeFooter
+        mode={mode}
+        revision={revision}
+        sseStatus={sseStatus}
+        capabilities={capabilities}
+        lspServers={lspServers}
+        activeTab={activeTab}
+        cursorPos={cursorPos}
       />
+
+      <QuickOpenDialog open={quickOpen} files={tree} onOpenChange={setQuickOpen} onSelect={(p) => void openFile(p)} />
+      <GitHubConflictResolver open={Boolean(conflictPath)} projectId={project.id} filePath={conflictPath} revision={revision} onClose={() => setConflictPath(null)} onResolved={refreshAfterResolve} />
     </div>
   );
 }

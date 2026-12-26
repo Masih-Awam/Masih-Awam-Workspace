@@ -228,6 +228,28 @@ export async function switchProjectGitHubBranchApi(
   return parseJsonOrThrow<GitHubProjectBinding>(res);
 }
 
+export interface GitHubFileDiff {
+  path: string;
+  status: "added" | "modified" | "deleted" | "unchanged";
+  binary?: boolean;
+  localContent: string;
+  remoteContent: string;
+  remoteHeadSha?: string;
+  localRevision: number;
+}
+
+export async function getProjectGitHubFileDiffApi(
+  projectId: string,
+  path: string,
+): Promise<GitHubFileDiff> {
+  const params = new URLSearchParams({ path });
+  const res = await fetch(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/github/file-diff?${params.toString()}`,
+    { credentials: "same-origin" },
+  );
+  return parseJsonOrThrow<GitHubFileDiff>(res);
+}
+
 export async function commitPushGitHubApi(
   projectId: string,
   input: {
@@ -239,6 +261,7 @@ export async function commitPushGitHubApi(
     confirmSensitive?: boolean;
     allowNonEmptyRemote?: boolean;
     includeGenerated?: boolean;
+    paths?: string[];
   },
 ): Promise<{ commitSha: string; htmlUrl?: string; localRevision: number; reconciled?: boolean }> {
   const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/commit-push`, {

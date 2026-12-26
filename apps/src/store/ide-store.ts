@@ -89,6 +89,7 @@ interface IdeState {
   // Conflict & diff
   resolveConflict: (filePath: string, strategy: "reload" | "keep-local") => void;
   openConflictDiff: (filePath: string) => void;
+  openCustomDiff: (view: IdeDiffViewState) => void;
   openRevisionDiff: (fromRevision: number, toRevision: number, filePath?: string) => Promise<void>;
   closeDiffView: () => void;
 
@@ -640,6 +641,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       },
     });
   },
+
+  openCustomDiff: (view) => set({ diffView: view }),
 
   closeDiffView: () => set({ diffView: null }),
 

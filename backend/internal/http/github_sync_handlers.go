@@ -281,6 +281,26 @@ func (s *server) revokeGitHubGrant(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"revoked": true})
 }
 
+func (s *server) projectGitHubFileDiff(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	p, user, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
+		return err
+	}
+	if s.github == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
+	}
+	targetPath := strings.TrimSpace(c.Query("path"))
+	if targetPath == "" {
+		return writeProblem(c, fiber.StatusBadRequest, "missing_path", "path query parameter is required.")
+	}
+	diff, err := s.github.ProjectFileDiff(c.UserContext(), user.ID, p.ID, targetPath)
+	if err != nil {
+		return githubProblem(c, err)
+	}
+	return c.JSON(diff)
+}
+
 func githubProblem(c *fiber.Ctx, err error) error {
 	var pe *githubsvc.ProviderError
 	if errors.As(err, &pe) {

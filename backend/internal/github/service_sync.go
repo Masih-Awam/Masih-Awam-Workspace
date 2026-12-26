@@ -53,6 +53,7 @@ type CommitPushRequest struct {
 	ConfirmSensitive    bool                `json:"confirmSensitive,omitempty"`
 	AllowNonEmptyRemote bool                `json:"allowNonEmptyRemote,omitempty"`
 	IncludeGenerated    bool                `json:"includeGenerated,omitempty"`
+	Paths               []string            `json:"paths,omitempty"`
 	ActorID             string              `json:"-"`
 	CredentialID        string              `json:"-"`
 	Authorize           AuthorizeTargetFunc `json:"-"`
@@ -342,8 +343,21 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 		}
 	}
 
+	selectedPaths := make(map[string]struct{}, len(req.Paths))
+	for _, rawPath := range req.Paths {
+		norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/"), "/")
+		if norm != "" {
+			selectedPaths[norm] = struct{}{}
+		}
+	}
+
 	additions := make([]CommitFileChange, 0)
 	for pathKey, content := range localFiles {
+		if len(selectedPaths) > 0 {
+			if _, ok := selectedPaths[pathKey]; !ok {
+				continue
+			}
+		}
 		prev, exists := remoteFiles[pathKey]
 		if !exists || !bytes.Equal(prev, content) {
 			additions = append(additions, CommitFileChange{Path: pathKey, Content: content})
@@ -352,6 +366,11 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	// Only delete export-allowed paths previously managed by Workspace; never delete unrelated or workflow files.
 	deletions := make([]string, 0)
 	for _, managedPath := range binding.ManagedPaths {
+		if len(selectedPaths) > 0 {
+			if _, ok := selectedPaths[managedPath]; !ok {
+				continue
+			}
+		}
 		if _, reason := ValidateExportPath(managedPath); reason != "" {
 			continue
 		}

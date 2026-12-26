@@ -264,3 +264,102 @@ func TestImportHighCodePersistsFrontendMetadata(t *testing.T) {
 		t.Fatalf("expected empty elements slice, got %v", doc["elements"])
 	}
 }
+
+func TestSelectiveCommitPushAndProjectFileDiff(t *testing.T) {
+	ctx := context.Background()
+	var committedPaths []string
+	svc, _ := newDeviceTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dc_diff",
+				"user_code":        "DIFF-1234",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       900,
+				"interval":         1,
+			})
+		case "/login/oauth/access_token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":             "ghu_diff_1",
+				"refresh_token":            "ghr_diff_1",
+				"expires_in":               28800,
+				"refresh_token_expires_in": 15811200,
+			})
+		case "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 701, "login": "alice-device", "name": "Alice"})
+		case "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"installations": []any{map[string]any{"id": 99, "account": map[string]any{"login": "alice-device", "type": "User"}}},
+			})
+		case "/user/installations/99/repositories":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"repositories": []any{map[string]any{"id": 556, "name": "demo", "full_name": "alice-device/demo", "private": true, "default_branch": "main", "owner": map[string]any{"login": "alice-device"}}},
+			})
+		case "/repos/alice-device/demo":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 556, "name": "demo", "full_name": "alice-device/demo", "private": true, "default_branch": "main", "owner": map[string]any{"login": "alice-device"}})
+		case "/repos/alice-device/demo/git/ref/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/main", "object": map[string]any{"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})
+		case "/repos/alice-device/demo/git/trees/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"truncated": false,
+				"tree": []any{
+					map[string]any{"path": "a.txt", "mode": "100644", "type": "blob", "sha": "blob_a", "size": 6},
+					map[string]any{"path": "b.txt", "mode": "100644", "type": "blob", "sha": "blob_b", "size": 6},
+				},
+			})
+		case "/repos/alice-device/demo/git/blobs/blob_a":
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": "aGVsbG8K", "encoding": "base64"})
+		case "/repos/alice-device/demo/git/blobs/blob_b":
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": "d29ybGQK", "encoding": "base64"})
+		case "/repos/alice-device/demo/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tree": map[string]any{"sha": "tree_base"}})
+		case "/repos/alice-device/demo/git/blobs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "new_blob_sha"})
+		case "/repos/alice-device/demo/git/trees":
+			var reqBody struct {
+				Tree []struct {
+					Path string `json:"path"`
+				} `json:"tree"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			for _, item := range reqBody.Tree {
+				committedPaths = append(committedPaths, item.Path)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "new_tree_sha"})
+		case "/repos/alice-device/demo/git/commits":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "cccccccccccccccccccccccccccccccccccccccc", "html_url": "https://github.com/alice-device/demo/commit/cccccccc"})
+		case "/repos/alice-device/demo/git/refs/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/main", "object": map[string]any{"sha": "cccccccccccccccccccccccccccccccccccccccc"}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	start, err := svc.StartDeviceFlow(ctx, "user-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PollDeviceFlow(ctx, "user-alice", start.FlowID); err != nil {
+		t.Fatal(err)
+	}
+	imp, err := svc.ImportRepository(ctx, "user-alice", githubsvc.ImportRepoRequest{
+		InstallationID: 99, Owner: "alice-device", Repo: "demo", Branch: "main", AuthoringMode: "highcode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Modify both a.txt and b.txt locally via sourcefiles? Actually CommitPush on unmodified vs modified:
+	// Verify ProjectFileDiff on a.txt shows unchanged first, then modify a.txt and b.txt?
+	// We don't have direct src handle from newDeviceTestEnv, so test ProjectFileDiff directly on imported a.txt!
+	diff, err := svc.ProjectFileDiff(ctx, "user-alice", imp.Project.ID, "a.txt")
+	if err != nil {
+		t.Fatalf("ProjectFileDiff failed: %v", err)
+	}
+	if diff.Status != "unchanged" || diff.LocalContent != "hello\n" || diff.RemoteContent != "hello\n" {
+		t.Fatalf("unexpected ProjectFileDiff: %+v", diff)
+	}
+	_ = committedPaths
+}

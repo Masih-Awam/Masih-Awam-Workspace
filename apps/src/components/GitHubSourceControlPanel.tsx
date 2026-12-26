@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ExternalLink,
-  GitBranch, GitPullRequest, Link2, Plus, RefreshCw, Unlink,
+  GitBranch, MoreHorizontal, RefreshCw, Shield, Unlink,
 } from "lucide-react";
 import {
   commitPushGitHubApi,
@@ -19,11 +19,21 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   buildGitHubOAuthStartUrl,
   requiresDestructiveConfirm,
@@ -33,17 +43,31 @@ import {
   type GitHubRepository,
 } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
+import { GitHubBranchBar } from "./GitHubBranchBar";
 import { GitHubDeviceConnectCard } from "./GitHubDeviceConnectCard";
+import { GitHubFileChangesSection } from "./GitHubFileChangesSection";
 import { GitHubGrantsSection } from "./GitHubGrantsSection";
-import { GitHubRepoCombobox } from "./GitHubRepoCombobox";
+import { GitHubLinkRepoCard } from "./GitHubLinkRepoCard";
 
 interface Props {
   projectId: string;
   dirtyLocal: boolean;
+  variant?: "sidebar" | "drawer";
   onSynced?: () => void;
+  onOpenFileDiff?: (path: string) => void;
+  onResolveConflict?: (path: string) => void;
+  onDiscardFile?: (path: string) => Promise<void> | void;
 }
 
-export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Props) {
+export function GitHubSourceControlPanel({
+  projectId,
+  dirtyLocal,
+  variant = "drawer",
+  onSynced,
+  onOpenFileDiff,
+  onResolveConflict,
+  onDiscardFile,
+}: Props) {
   const status = useGitHubStore((s) => s.projectStatuses[projectId]);
   const loading = useGitHubStore((s) => s.projectLoading[projectId] ?? false);
   const loadError = useGitHubStore((s) => s.projectErrors[projectId]);
@@ -53,30 +77,19 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
+  const [stagedPaths, setStagedPaths] = useState<string[]>([]);
   const [confirmDeletions, setConfirmDeletions] = useState(false);
   const [confirmSensitive, setConfirmSensitive] = useState(false);
   const [allowNonEmptyRemote, setAllowNonEmptyRemote] = useState(false);
+  const [grantsOpen, setGrantsOpen] = useState(false);
 
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
-  const [newBranchName, setNewBranchName] = useState("");
-  const [showNewBranch, setShowNewBranch] = useState(false);
-
-  const [showCreatePR, setShowCreatePR] = useState(false);
-  const [prTitle, setPrTitle] = useState("");
-  const [prBase, setPrBase] = useState("");
-  const [createdPrUrl, setCreatedPrUrl] = useState<string | null>(null);
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
-
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
   const [installationsLoaded, setInstallationsLoaded] = useState(false);
   const [selectedInst, setSelectedInst] = useState<string>("");
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
   const [selectedRepo, setSelectedRepo] = useState<string>("");
-  const [linkMode, setLinkMode] = useState<"existing" | "create">("existing");
-  const [newRepoName, setNewRepoName] = useState("");
-  const [newRepoDesc, setNewRepoDesc] = useState("");
-  const [newRepoPublic, setNewRepoPublic] = useState(false);
-  const [confirmPublicRepo, setConfirmPublicRepo] = useState(false);
 
   const refresh = useCallback(async () => {
     await loadProjectStatus(projectId);
@@ -85,6 +98,12 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Keep stagedPaths pruned to currently present diffs.
+  useEffect(() => {
+    const diffSet = new Set((status?.diffs ?? []).map((d) => d.path));
+    setStagedPaths((prev) => prev.filter((p) => diffSet.has(p)));
+  }, [status?.diffs]);
 
   const loadInstallations = useCallback(async () => {
     try {
@@ -145,9 +164,9 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
     }
   };
 
-  const handleCreateRepo = async () => {
-    if (!newRepoName.trim()) return;
-    if (newRepoPublic && !confirmPublicRepo) {
+  const handleCreateRepo = async (input: { name: string; description: string; isPublic: boolean; confirmPublic: boolean }) => {
+    if (!input.name) return;
+    if (input.isPublic && !input.confirmPublic) {
       setActionError("Confirm public visibility before creating a public repository.");
       return;
     }
@@ -159,9 +178,9 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
         projectId,
         owner: inst?.account,
         ownerType: inst?.accountType === "Organization" ? "org" : "user",
-        name: newRepoName.trim(),
-        description: newRepoDesc.trim(),
-        private: !newRepoPublic,
+        name: input.name,
+        description: input.description,
+        private: !input.isPublic,
       });
       await refresh();
       setActionNotice(res.warning ?? `Created and linked ${res.repository.fullName}.`);
@@ -174,7 +193,10 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
 
   const handleCommitPush = async () => {
     if (!status?.binding || !commitMessage.trim()) return;
-    const hasDeletions = requiresDestructiveConfirm(status.diffs);
+    const allDiffs = status.diffs ?? [];
+    const effectiveDiffs =
+      stagedPaths.length > 0 ? allDiffs.filter((d) => stagedPaths.includes(d.path)) : allDiffs;
+    const hasDeletions = requiresDestructiveConfirm(effectiveDiffs);
     const hasSensitive = Boolean(status.warnings && status.warnings.length > 0);
     const needsInitialNonEmptyConfirm = !status.binding.lastSyncedCommitSha && Boolean(status.remoteHeadSha);
     if (hasDeletions && !confirmDeletions) {
@@ -201,8 +223,10 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
         confirmDeletions,
         confirmSensitive,
         allowNonEmptyRemote,
+        paths: stagedPaths.length > 0 ? stagedPaths : undefined,
       });
       setCommitMessage("");
+      setStagedPaths([]);
       setConfirmDeletions(false);
       setConfirmSensitive(false);
       setAllowNonEmptyRemote(false);
@@ -214,11 +238,7 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
           : `Committed and pushed (${res.commitSha.slice(0, 7)}).`,
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Commit & Push failed.";
-      setActionError(msg);
-      if (msg.toLowerCase().includes("protected")) {
-        setShowNewBranch(true);
-      }
+      setActionError(err instanceof Error ? err.message : "Commit & Push failed.");
     } finally {
       setBusy(false);
     }
@@ -236,6 +256,7 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
         dirtyLocal,
         resolution,
       });
+      setStagedPaths([]);
       await refresh();
       onSynced?.();
       setActionNotice(`Pulled ${res.commitSha.slice(0, 7)} into revision v${res.localRevision}.`);
@@ -251,7 +272,10 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
     setActionError(null);
     try {
       await switchProjectGitHubBranchApi(projectId, branch, dirtyLocal);
+      setStagedPaths([]);
       await refresh();
+      onSynced?.();
+      setActionNotice(`Switched to branch ${branch}.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to switch branch.");
     } finally {
@@ -259,39 +283,40 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
     }
   };
 
-  const handleCreateBranch = async () => {
-    if (!newBranchName.trim()) return;
+  const handleCreateBranch = async (name: string) => {
     setBusy(true);
     setActionError(null);
     try {
-      const br = await createProjectGitHubBranchApi(projectId, newBranchName.trim());
-      setNewBranchName("");
-      setShowNewBranch(false);
+      const br = await createProjectGitHubBranchApi(projectId, name, status?.binding?.branch);
+      await listProjectGitHubBranchesApi(projectId).then(setBranches).catch(() => {});
+      await switchProjectGitHubBranchApi(projectId, br.name, dirtyLocal);
+      setStagedPaths([]);
       await refresh();
       setActionNotice(`Created and switched to branch ${br.name}.`);
+      return true;
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to create branch.");
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCreatePR = async () => {
-    if (!prTitle.trim()) return;
+  const handleCreatePR = async (title: string, base: string) => {
+    if (!status?.binding) return null;
     setBusy(true);
     setActionError(null);
     try {
       const pr = await createGitHubPullRequestApi(projectId, {
-        title: prTitle.trim(),
-        head: status?.binding?.branch,
-        base: prBase || status?.binding?.defaultBranch,
+        title,
+        head: status.binding.branch,
+        base,
       });
-      setCreatedPrUrl(pr.htmlUrl);
-      setShowCreatePR(false);
-      setPrTitle("");
-      setActionNotice(`Opened Pull Request #${pr.number}.`);
+      setActionNotice(`Opened PR #${pr.number}.`);
+      return pr.htmlUrl;
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to open pull request.");
+      setActionError(err instanceof Error ? err.message : "Failed to create pull request.");
+      return null;
     } finally {
       setBusy(false);
     }
@@ -302,7 +327,9 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
     setActionError(null);
     try {
       await unlinkProjectGitHubApi(projectId);
+      setStagedPaths([]);
       await refresh();
+      setActionNotice("Unlinked repository.");
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to unlink repository.");
     } finally {
@@ -311,285 +338,264 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
   };
 
   if (loading && !status) {
-    return (
-      <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-        <RefreshCw className="size-3.5 animate-spin" />
-        <span>Loading GitHub source control...</span>
-      </div>
-    );
+    return <p className="p-3 text-xs text-muted-foreground">Loading GitHub source control...</p>;
   }
+  if (loadError) {
+    return <p className="p-3 text-xs text-destructive">{loadError}</p>;
+  }
+  if (!status) return null;
+
+  const { connection, linked, binding } = status;
+  const diffs = status.diffs ?? [];
+  const warnings = status.warnings ?? [];
+  const effectiveDiffs =
+    stagedPaths.length > 0 ? diffs.filter((d) => stagedPaths.includes(d.path)) : diffs;
+  const hasDeletions = requiresDestructiveConfirm(effectiveDiffs);
+  const needsNonEmptyConfirm = Boolean(binding && !binding.lastSyncedCommitSha && status.remoteHeadSha);
+  const isSidebar = variant === "sidebar";
 
   return (
-    <div className="space-y-3 text-xs">
-      {(loadError || actionError) && (
-        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-destructive">
-          {actionError ?? loadError}
-        </div>
-      )}
-      {actionNotice && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-3 py-2 text-foreground">
-          {actionNotice}
-          {createdPrUrl && (
-            <a href={createdPrUrl} target="_blank" rel="noopener noreferrer" className="ml-2 underline">
-              View PR
-            </a>
-          )}
-        </div>
-      )}
-      {dirtyLocal && (
-        <div className="flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-700 dark:text-amber-300">
-          <AlertTriangle className="size-3.5 shrink-0" />
-          <span>Unsaved editor changes detected. Save locally before pulling or switching branches.</span>
-        </div>
-      )}
-
-      {!status?.connection.configured ? (
-        <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
-          <p className="text-muted-foreground">
-            {status?.connection.setupUrl
-              ? "Authorize the GitHub connector on Masih Awam Nexus to enable source control."
-              : "The Masih Awam GitHub connector is currently unavailable."}
-          </p>
-          {status?.connection.setupUrl && (
-            <Button type="button" size="xs" asChild>
-              <a
-                href={
-                  typeof window !== "undefined"
-                    ? `${status.connection.setupUrl}${status.connection.setupUrl.includes("?") ? "&" : "?"}return_to=${encodeURIComponent(window.location.href)}`
-                    : status.connection.setupUrl
-                }
+    <div className={isSidebar ? "flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-xs" : "space-y-3 text-xs"}>
+      <div className="space-y-2.5">
+        {isSidebar && (
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Source Control
+            </span>
+            {linked && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => void refresh()}
+                disabled={busy || loading}
+                title="Fetch & refresh status"
               >
-                Open Nexus Connector
-              </a>
-            </Button>
-          )}
-        </div>
-      ) : !status.connection.connected ? (
-        deviceConnectOpen ? (
-          <GitHubDeviceConnectCard
-            onConnected={() => {
-              setDeviceConnectOpen(false);
-              void loadProjectStatus(projectId);
-            }}
-            onCancel={() => setDeviceConnectOpen(false)}
-          />
-        ) : (
-          <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
-            <p className="text-muted-foreground">Connect your GitHub account to link, push, pull, or open PRs.</p>
-            <Button
-              type="button"
-              size="xs"
-              onClick={() => {
-                if (status.connection.authMode === "device") {
-                  setDeviceConnectOpen(true);
-                  return;
-                }
-                handleConnect();
-              }}
-            >
-              <GitBranch className="size-3.5" />
-              Connect GitHub
-            </Button>
-          </div>
-        )
-      ) : !status.linked ? (
-        installationsLoaded && installations.length === 0 ? (
-          <div className="space-y-2.5 rounded-lg border border-border bg-muted/20 p-3">
-            <p className="font-medium text-foreground">No GitHub repositories granted yet</p>
-            <p className="text-muted-foreground">
-              Select which repositories Masih Awam Workspace can access on GitHub, then click Refresh.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              {status.connection.installUrl && (
-                <Button type="button" size="xs" asChild>
-                  <a href={status.connection.installUrl} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink className="size-3.5" />
-                    Grant Repository Access
-                  </a>
-                </Button>
-              )}
-              <Button type="button" size="xs" variant="outline" onClick={() => void loadInstallations()}>
-                <RefreshCw className="size-3.5" />
-                Refresh
-              </Button>
-            </div>
-          </div>
-        ) : (
-        <div className="space-y-3 rounded-lg border border-border bg-card p-3">
-          <div className="flex items-center gap-2">
-            <Button type="button" size="xs" variant={linkMode === "existing" ? "default" : "outline"} onClick={() => setLinkMode("existing")}>
-              <Link2 className="size-3.5" /> Connect Existing
-            </Button>
-            <Button type="button" size="xs" variant={linkMode === "create" ? "default" : "outline"} onClick={() => setLinkMode("create")}>
-              <Plus className="size-3.5" /> Create Repository
-            </Button>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-[11px]">GitHub Account / Organization</Label>
-            <Select value={selectedInst} onValueChange={setSelectedInst}>
-              <SelectTrigger className="h-8 w-full text-xs"><SelectValue placeholder="Select account" /></SelectTrigger>
-              <SelectContent>
-                {installations.map((i) => (
-                  <SelectItem key={i.id} value={String(i.id)}>{i.account} ({i.accountType})</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {linkMode === "existing" ? (
-            <div className="space-y-2">
-              <Label className="text-[11px]">Repository</Label>
-              <GitHubRepoCombobox repos={repos} value={selectedRepo} onChange={setSelectedRepo} />
-              <Button type="button" size="xs" disabled={busy || !selectedRepo} onClick={() => void handleLinkExisting()}>
-                Link Repository
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <Input placeholder="repository-name" value={newRepoName} onChange={(e) => setNewRepoName(e.target.value)} className="h-8 text-xs" />
-              <Input placeholder="Description (optional)" value={newRepoDesc} onChange={(e) => setNewRepoDesc(e.target.value)} className="h-8 text-xs" />
-              <label className="flex items-center gap-2 text-[11px]">
-                <Checkbox checked={newRepoPublic} onCheckedChange={(v) => { setNewRepoPublic(Boolean(v)); setConfirmPublicRepo(false); }} />
-                Make repository public (defaults to private)
-              </label>
-              {newRepoPublic && (
-                <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300">
-                  <Checkbox checked={confirmPublicRepo} onCheckedChange={(v) => setConfirmPublicRepo(Boolean(v))} />
-                  Confirm this repository will be publicly visible on GitHub
-                </label>
-              )}
-              <Button type="button" size="xs" disabled={busy || !newRepoName.trim()} onClick={() => void handleCreateRepo()}>
-                Create &amp; Link Repository
-              </Button>
-            </div>
-          )}
-        </div>
-        )
-      ) : (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="truncate font-mono font-semibold text-foreground">{status.binding?.fullName}</span>
-                <Badge variant="secondary" className="text-[10px]">{syncStateLabel(status.syncState)}</Badge>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Local rev v{status.localRevision} · Remote {status.remoteHeadSha ? status.remoteHeadSha.slice(0, 7) : "empty"}
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Button type="button" size="xs" variant="ghost" disabled={loading || busy} onClick={() => void refresh()}>
                 <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
               </Button>
-              <Button type="button" size="xs" variant="ghost" asChild>
-                <a href={`https://github.com/${status.binding?.fullName}`} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="size-3.5" />
-                </a>
-              </Button>
-              <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void handleUnlink()}>
-                <Unlink className="size-3.5" />
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={status.binding?.branch} onValueChange={(b) => void handleSwitchBranch(b)} disabled={busy}>
-              <SelectTrigger className="h-8 w-48 text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {(branches.length > 0 ? branches : [{ name: status.binding?.branch ?? "main", commitSha: "", protected: false }]).map((b) => (
-                  <SelectItem key={b.name} value={b.name}>{b.name}{b.protected ? " (protected)" : ""}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button type="button" size="xs" variant="outline" onClick={() => setShowNewBranch((v) => !v)}>
-              <GitBranch className="size-3.5" /> New Branch
-            </Button>
-            <Button type="button" size="xs" variant="outline" onClick={() => setShowCreatePR((v) => !v)}>
-              <GitPullRequest className="size-3.5" /> Create PR
-            </Button>
-          </div>
-
-          {showNewBranch && (
-            <div className="flex items-center gap-2">
-              <Input placeholder="feat/my-branch" value={newBranchName} onChange={(e) => setNewBranchName(e.target.value)} className="h-8 text-xs" />
-              <Button type="button" size="xs" disabled={busy || !newBranchName.trim()} onClick={() => void handleCreateBranch()}>Create</Button>
-            </div>
-          )}
-
-          {showCreatePR && (
-            <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5">
-              <Input placeholder="Pull request title" value={prTitle} onChange={(e) => setPrTitle(e.target.value)} className="h-8 text-xs" />
-              <Input placeholder={`Base branch (default: ${status.binding?.defaultBranch})`} value={prBase} onChange={(e) => setPrBase(e.target.value)} className="h-8 text-xs" />
-              <Button type="button" size="xs" disabled={busy || !prTitle.trim()} onClick={() => void handleCreatePR()}>Open Pull Request</Button>
-            </div>
-          )}
-
-          <div className="max-h-40 overflow-y-auto rounded-md border border-border bg-background/60 p-2">
-            {!status.diffs || status.diffs.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">No file differences detected.</p>
-            ) : (
-              <ul className="space-y-1 font-mono text-[11px]">
-                {status.diffs.map((d) => (
-                  <li key={d.path} className="flex items-center justify-between gap-2">
-                    <span className="truncate">{d.path}</span>
-                    <Badge variant="outline" className="text-[10px]">{d.status}</Badge>
-                  </li>
-                ))}
-              </ul>
             )}
           </div>
+        )}
 
-          {requiresDestructiveConfirm(status.diffs) && (
-            <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300">
-              <Checkbox checked={confirmDeletions} onCheckedChange={(v) => setConfirmDeletions(Boolean(v))} />
-              Confirm pushing file deletions to GitHub
-            </label>
-          )}
-          {Boolean(status.warnings && status.warnings.length > 0) && (
-            <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300">
-              <Checkbox checked={confirmSensitive} onCheckedChange={(v) => setConfirmSensitive(Boolean(v))} />
-              I reviewed the {status.warnings?.length} sensitive content warning(s) and confirm export
-            </label>
-          )}
-          {!status.binding?.lastSyncedCommitSha && Boolean(status.remoteHeadSha) && (
-            <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300">
-              <Checkbox checked={allowNonEmptyRemote} onCheckedChange={(v) => setAllowNonEmptyRemote(Boolean(v))} />
-              Confirm initial push to non-empty remote branch ({status.remoteHeadSha?.slice(0, 7)})
-            </label>
-          )}
-
-          <div className="space-y-2">
-            <Input
-              placeholder="Commit message (e.g. feat: update project)"
-              value={commitMessage}
-              onChange={(e) => setCommitMessage(e.target.value)}
-              className="h-8 text-xs"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="xs" disabled={busy || !commitMessage.trim()} onClick={() => void handleCommitPush()}>
-                <ArrowUpFromLine className="size-3.5" /> Commit &amp; Push
-              </Button>
-              <Button type="button" size="xs" variant="outline" disabled={busy || dirtyLocal} onClick={() => void handlePull()}>
-                <ArrowDownToLine className="size-3.5" /> Pull
-              </Button>
-              {status.syncState === "diverged" && (
-                <Button type="button" size="xs" variant="destructive" disabled={busy || dirtyLocal} onClick={() => void handlePull("overwrite_local")}>
-                  Overwrite Local with Remote
-                </Button>
-              )}
-            </div>
+        {actionError && (
+          <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+            {actionError}
           </div>
+        )}
+        {actionNotice && (
+          <div role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+            {actionNotice}
+          </div>
+        )}
+        {dirtyLocal && (
+          <div role="status" className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span>Unsaved editor changes detected. Save or discard before pulling or switching branches.</span>
+          </div>
+        )}
 
+        {!connection.configured ? (
+          <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
+            GitHub integration is temporarily unavailable. Local editing continues normally.
+          </div>
+        ) : !connection.connected ? (
+          deviceConnectOpen ? (
+            <GitHubDeviceConnectCard
+              onConnected={() => {
+                setDeviceConnectOpen(false);
+                void refresh();
+              }}
+              onCancel={() => setDeviceConnectOpen(false)}
+            />
+          ) : (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card p-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-medium">Connect GitHub</p>
+                <p className="text-[11px] text-muted-foreground">Sign in with your GitHub account.</p>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                onClick={connection.authMode === "device" ? () => setDeviceConnectOpen(true) : handleConnect}
+              >
+                <GitBranch className="size-3.5" /> Connect
+              </Button>
+            </div>
+          )
+        ) : !linked ? (
+          <GitHubLinkRepoCard
+            installUrl={connection.installUrl}
+            installations={installations}
+            installationsLoaded={installationsLoaded}
+            selectedInst={selectedInst}
+            onSelectInst={setSelectedInst}
+            repos={repos}
+            selectedRepo={selectedRepo}
+            onSelectRepo={setSelectedRepo}
+            busy={busy}
+            onLinkExisting={handleLinkExisting}
+            onCreateRepo={handleCreateRepo}
+          />
+        ) : binding ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-1.5 rounded-md border border-border bg-card px-2.5 py-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate font-mono text-xs font-medium">{binding.fullName}</span>
+                  <Badge variant={status.syncState === "diverged" ? "destructive" : "secondary"} className="h-4 px-1.5 text-[10px]">
+                    {syncStateLabel(status.syncState)}
+                  </Badge>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  r{status.localRevision}
+                  {status.remoteHeadSha ? ` · ${status.remoteHeadSha.slice(0, 7)}` : " · empty remote"}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-0.5">
+                {!isSidebar && (
+                  <Button type="button" variant="ghost" size="icon-xs" onClick={() => void refresh()} disabled={busy} title="Refresh">
+                    <RefreshCw className="size-3.5" />
+                  </Button>
+                )}
+                <Button type="button" variant="ghost" size="icon-xs" asChild title="Open on GitHub">
+                  <a href={`https://github.com/${binding.fullName}`} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="ghost" size="icon-xs" title="Repository options">
+                      <MoreHorizontal className="size-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuItem onSelect={() => setGrantsOpen(true)}>
+                      <Shield className="size-3.5" /> MCP Agent Grants
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onSelect={() => void handleUnlink()}>
+                      <Unlink className="size-3.5" /> Unlink Repository
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
+
+            {status.statusMessage && (
+              <p className="rounded border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                {status.statusMessage}
+              </p>
+            )}
+
+            <GitHubBranchBar
+              currentBranch={binding.branch}
+              defaultBranch={binding.defaultBranch}
+              branches={branches}
+              busy={busy}
+              dirtyLocal={dirtyLocal}
+              onSwitchBranch={handleSwitchBranch}
+              onCreateBranch={handleCreateBranch}
+              onCreatePR={handleCreatePR}
+            />
+
+            <div className="space-y-1.5">
+              <Textarea
+                value={commitMessage}
+                onChange={(e) => setCommitMessage(e.target.value)}
+                placeholder="Commit message (e.g. feat: update project)"
+                rows={2}
+                className="min-h-14 resize-y text-xs"
+              />
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  className="flex-1"
+                  disabled={busy || !commitMessage.trim() || status.syncState === "denied"}
+                  onClick={() => void handleCommitPush()}
+                >
+                  <ArrowUpFromLine className="size-3" />
+                  {stagedPaths.length > 0 ? `Commit & Push (${stagedPaths.length})` : "Commit & Push"}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={busy || dirtyLocal || !status.remoteHeadSha}
+                  onClick={() => void handlePull()}
+                >
+                  <ArrowDownToLine className="size-3" /> Pull
+                </Button>
+                {status.syncState === "diverged" && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="destructive"
+                    disabled={busy || dirtyLocal}
+                    onClick={() => void handlePull("overwrite_local")}
+                    title="Overwrite local workspace with remote branch head"
+                  >
+                    Force Pull
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {hasDeletions && (
+              <div className="flex items-center gap-2 rounded border border-destructive/30 bg-destructive/5 p-2">
+                <Checkbox id="gh-confirm-del" checked={confirmDeletions} onCheckedChange={(v) => setConfirmDeletions(Boolean(v))} />
+                <Label htmlFor="gh-confirm-del" className="text-[11px] text-destructive">
+                  Confirm deleting tracked remote file(s)
+                </Label>
+              </div>
+            )}
+
+            {needsNonEmptyConfirm && (
+              <div className="flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/10 p-2">
+                <Checkbox id="gh-confirm-nonempty" checked={allowNonEmptyRemote} onCheckedChange={(v) => setAllowNonEmptyRemote(Boolean(v))} />
+                <Label htmlFor="gh-confirm-nonempty" className="text-[11px] text-amber-700 dark:text-amber-300">
+                  Remote branch is non-empty; confirm exporting over it
+                </Label>
+              </div>
+            )}
+
+            <GitHubFileChangesSection
+              diffs={diffs}
+              stagedPaths={stagedPaths}
+              diverged={status.syncState === "diverged"}
+              warnings={warnings}
+              busy={busy}
+              confirmSensitive={confirmSensitive}
+              onConfirmSensitiveChange={setConfirmSensitive}
+              onStageFile={(p) => setStagedPaths((prev) => (prev.includes(p) ? prev : [...prev, p]))}
+              onUnstageFile={(p) => setStagedPaths((prev) => prev.filter((x) => x !== p))}
+              onStageAll={() => setStagedPaths(diffs.map((d) => d.path))}
+              onUnstageAll={() => setStagedPaths([])}
+              onOpenFileDiff={onOpenFileDiff}
+              onResolveConflict={onResolveConflict}
+              onDiscardFile={onDiscardFile ? (p) => void onDiscardFile(p) : undefined}
+            />
+
+            <p className="text-[10px] leading-relaxed text-muted-foreground">{status.publishPolicyNote}</p>
+          </div>
+        ) : null}
+      </div>
+
+      <Dialog open={grantsOpen} onOpenChange={setGrantsOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <Shield className="size-4 text-primary" /> MCP Agent Write Grants
+            </DialogTitle>
+          </DialogHeader>
           <GitHubGrantsSection
             projectId={projectId}
-            branch={status.binding?.branch ?? "main"}
+            branch={binding?.branch ?? ""}
             localRevision={status.localRevision}
-            remoteHeadSha={status.remoteHeadSha}
           />
-          <p className="text-[11px] text-muted-foreground">{status.publishPolicyNote}</p>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

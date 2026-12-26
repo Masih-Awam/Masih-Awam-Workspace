@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
@@ -475,4 +477,90 @@ func (s *Service) CreatePullRequest(ctx context.Context, userID, projectID strin
 	}
 	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(actorID, userID), credID, "create_pr", binding.RepoID, req.Head, 0, "", "", "ok", fmt.Sprintf("Opened PR #%d", pr.Number))
 	return pr, nil
+}
+
+// FileDiffDTO describes local vs remote content for a single file in a linked GitHub project.
+type FileDiffDTO struct {
+	Path          string `json:"path"`
+	Status        string `json:"status"` // "added" | "modified" | "deleted" | "unchanged"
+	Binary        bool   `json:"binary,omitempty"`
+	LocalContent  string `json:"localContent"`
+	RemoteContent string `json:"remoteContent"`
+	RemoteHeadSHA string `json:"remoteHeadSha,omitempty"`
+	LocalRevision int64  `json:"localRevision"`
+}
+
+func isBinaryContent(b []byte) bool {
+	return len(b) > 0 && (bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b))
+}
+
+// ProjectFileDiff returns the local vs remote content for a single exportable file path.
+func (s *Service) ProjectFileDiff(ctx context.Context, userID, projectID, targetPath string) (FileDiffDTO, error) {
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+
+	cleanPath, reason := ValidateExportPath(targetPath)
+	if cleanPath == "" || reason != "" {
+		return FileDiffDTO{}, &ProviderError{
+			Sentinel:   ErrInvalidInput,
+			StatusCode: http.StatusBadRequest,
+			Code:       "invalid_path",
+			Message:    "Invalid or non-exportable file path.",
+		}
+	}
+
+	p, binding, tok, _, _, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
+	if err != nil {
+		return FileDiffDTO{}, err
+	}
+	localFiles, localRev, _, _, err := s.loadLocalPortableTree(ctx, p, false)
+	if err != nil {
+		return FileDiffDTO{}, err
+	}
+
+	headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
+	isEmpty := errors.Is(hErr, ErrEmptyRepo)
+	if hErr != nil && !isEmpty {
+		return FileDiffDTO{}, hErr
+	}
+	if isEmpty {
+		headSHA = ""
+	}
+
+	remoteFiles := make(map[string][]byte)
+	if headSHA != "" {
+		snap, sErr := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
+		if sErr != nil {
+			return FileDiffDTO{}, sErr
+		}
+		for _, f := range snap.Files {
+			remoteFiles[f.Path] = f.Content
+		}
+	}
+
+	localBytes, hasLocal := localFiles[cleanPath]
+	remoteBytes, hasRemote := remoteFiles[cleanPath]
+	status := "unchanged"
+	switch {
+	case hasLocal && !hasRemote:
+		status = "added"
+	case !hasLocal && hasRemote:
+		status = "deleted"
+	case hasLocal && hasRemote && !bytes.Equal(localBytes, remoteBytes):
+		status = "modified"
+	}
+
+	binary := isBinaryContent(localBytes) || isBinaryContent(remoteBytes)
+	out := FileDiffDTO{
+		Path:          cleanPath,
+		Status:        status,
+		Binary:        binary,
+		RemoteHeadSHA: headSHA,
+		LocalRevision: localRev,
+	}
+	if !binary {
+		out.LocalContent = string(localBytes)
+		out.RemoteContent = string(remoteBytes)
+	}
+	return out, nil
 }

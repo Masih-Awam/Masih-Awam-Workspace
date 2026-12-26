@@ -25,6 +25,7 @@ func openapiPathsGitHub() map[string]any {
 	p["/api/v1/github/import"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Import a GitHub repository into Workspace", "security": sec, "requestBody": objBody, "responses": createdJSON}}
 
 	p["/api/v1/projects/{project}/github"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Get project GitHub source control status and diffs", "security": sec, "parameters": []oaMap{projectParam}, "responses": okJSON}}
+	p["/api/v1/projects/{project}/github/file-diff"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Get local vs remote content diff for a single project file", "security": sec, "parameters": []oaMap{projectParam}, "responses": okJSON}}
 	p["/api/v1/projects/{project}/github/link"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Link project to a GitHub repository", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/projects/{project}/github/unlink"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Unlink project from GitHub repository", "security": sec, "parameters": []oaMap{projectParam}, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/projects/{project}/github/branches"] = oaMap{

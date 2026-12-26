@@ -13,7 +13,7 @@ import type {
 } from "@/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
 
-export type IdeSidebarTab = "explorer" | "search" | "history";
+export type IdeSidebarTab = "explorer" | "search" | "source-control" | "history";
 export type IdeSseStatus = "disconnected" | "connected" | "error";
 
 export interface IdeDiffViewState {
