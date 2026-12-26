@@ -46,6 +46,24 @@ var toolchainCatalog = map[string]ToolchainSpec{
 		Version: "4.0",
 		Tools:   []string{"remotion", "chromium", "ffmpeg", "playwright"},
 	},
+	"ts-lsp": {
+		Stack:   "ts-lsp",
+		Name:    "TypeScript Language Server",
+		Version: pinnedTSLSPVersion,
+		Tools:   []string{"typescript-language-server", "tsc"},
+	},
+	"rust-lsp": {
+		Stack:   "rust-lsp",
+		Name:    "Rust Analyzer (LSP)",
+		Version: rustAnalyzerReleaseTag,
+		Tools:   []string{"rust-analyzer"},
+	},
+	"go-lsp": {
+		Stack:   "go-lsp",
+		Name:    "Go Language Server (gopls)",
+		Version: pinnedGoplsVersion,
+		Tools:   []string{"gopls"},
+	},
 }
 
 type toolchainState struct {
@@ -378,6 +396,9 @@ func (s *ToolchainStore) isInstalledOnDisk(stack string, st toolchainState) bool
 		}
 		return true
 	}
+	if isLSPStack(stack) {
+		return s.isLSPInstalledOnDisk(stack)
+	}
 	return false
 }
 
@@ -415,65 +436,6 @@ func (s *ToolchainStore) installedVersionOnDisk(stack string, st toolchainState)
 		}
 	}
 	return st.Installed
-}
-
-func defaultLookupLatestVersion(ctx context.Context, stack string) (string, error) {
-	lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	client := newToolchainHTTPClient(4 * time.Second)
-
-	switch stack {
-	case "nodejs":
-		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://nodejs.org/dist/index.json", nil)
-		if err != nil {
-			return "", err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("nodejs index status %d", resp.StatusCode)
-		}
-		var releases []struct {
-			Version string `json:"version"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
-			return "", err
-		}
-		for _, r := range releases {
-			if strings.HasPrefix(r.Version, "v26.") {
-				return strings.TrimPrefix(r.Version, "v"), nil
-			}
-		}
-		return "", fmt.Errorf("no v26.x release found")
-	case "video":
-		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://registry.npmjs.org/remotion/latest", nil)
-		if err != nil {
-			return "", err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("npm registry status %d", resp.StatusCode)
-		}
-		var pkg struct {
-			Version string `json:"version"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pkg); err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(pkg.Version) == "" {
-			return "", fmt.Errorf("empty remotion version")
-		}
-		return strings.TrimSpace(pkg.Version), nil
-	default:
-		return "", fmt.Errorf("no upstream lookup for %s", stack)
-	}
 }
 
 func (s *ToolchainStore) resolveTargetVersion(ctx context.Context, stack string, spec ToolchainSpec) string {
@@ -515,7 +477,9 @@ func (s *ToolchainStore) resolveTargetVersion(ctx context.Context, stack string,
 func (s *ToolchainStore) itemWithLatest(stack string, spec ToolchainSpec, st toolchainState, latest string) toolchain.Item {
 	installed := ""
 	var profiles []string
-	if s.isInstalledOnDisk(stack, st) {
+	if isLSPStack(stack) {
+		installed = s.resolveLSPInstalledVersion(stack, st)
+	} else if s.isInstalledOnDisk(stack, st) {
 		installed = s.installedVersionOnDisk(stack, st)
 		if len(st.Profiles) > 0 {
 			profiles = append([]string(nil), st.Profiles...)
@@ -526,6 +490,20 @@ func (s *ToolchainStore) itemWithLatest(stack string, spec ToolchainSpec, st too
 	}
 	goos, goarch := s.currentPlatform()
 	supported, note := platformSupportFor(stack, goos, goarch)
+	if supported && stack == "rust-lsp" {
+		if asset, aErr := rustAnalyzerAsset(goos, goarch); aErr != nil || len(rustAnalyzerChecksums[asset]) != 64 {
+			supported = false
+			note = "BLOCKED: pinned SHA-256 checksum not provisioned for rust-analyzer " + rustAnalyzerReleaseTag
+		}
+	}
+	if supported && stack == "go-lsp" && installed == "" {
+		supported = false
+		note = "BLOCKED: isolated checksum-verified gopls provisioning not configured"
+	}
+	if supported && stack == "ts-lsp" && installed == "" {
+		supported = false
+		note = "BLOCKED: reviewed locked dependency manifest and isolated probe not provisioned for ts-lsp " + pinnedTSLSPVersion
+	}
 	return toolchain.Item{
 		Stack:             stack,
 		Name:              spec.Name,
@@ -687,6 +665,10 @@ func (s *ToolchainStore) InstallWithProfiles(ctx context.Context, stack string, 
 		}
 	} else if stack == "video" {
 		if err := s.installVideoToolchain(ctx, targetVer); err != nil {
+			return toolchain.Item{}, err
+		}
+	} else if isLSPStack(stack) {
+		if err := s.installLSPToolchain(ctx, stack); err != nil {
 			return toolchain.Item{}, err
 		}
 	}

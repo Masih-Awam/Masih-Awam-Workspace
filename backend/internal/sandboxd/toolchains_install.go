@@ -519,6 +519,65 @@ func (s *ToolchainStore) lookupLockfile(profiles []string) ([]byte, error) {
 	return toolchain.LockfileForProfiles(profiles)
 }
 
+func defaultLookupLatestVersion(ctx context.Context, stack string) (string, error) {
+	lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	client := newToolchainHTTPClient(4 * time.Second)
+
+	switch stack {
+	case "nodejs":
+		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://nodejs.org/dist/index.json", nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("nodejs index status %d", resp.StatusCode)
+		}
+		var releases []struct {
+			Version string `json:"version"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
+			return "", err
+		}
+		for _, r := range releases {
+			if strings.HasPrefix(r.Version, "v26.") {
+				return strings.TrimPrefix(r.Version, "v"), nil
+			}
+		}
+		return "", fmt.Errorf("no v26.x release found")
+	case "video":
+		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://registry.npmjs.org/remotion/latest", nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("npm registry status %d", resp.StatusCode)
+		}
+		var pkg struct {
+			Version string `json:"version"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pkg); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(pkg.Version) == "" {
+			return "", fmt.Errorf("empty remotion version")
+		}
+		return strings.TrimSpace(pkg.Version), nil
+	default:
+		return "", fmt.Errorf("no upstream lookup for %s", stack)
+	}
+}
+
 // installNodeDeps installs npm dependencies into stagingDir strictly using the shipped reviewed
 // package-lock.json and frozen `npm ci --ignore-scripts` from the very first clean install (MA-12, MA-13).
 func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagingDir, npmCacheDir, pkgJSON string, profiles, installedPkgs []string) error {

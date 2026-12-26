@@ -71,6 +71,8 @@ func sandboxProblem(c *fiber.Ctx, err error) error {
 	case errors.Is(err, sandbox.ErrNotConfigured):
 		return writeProblem(c, fiber.StatusServiceUnavailable, "sandbox_not_configured", "The sandbox service is not configured.")
 	case errors.Is(err, sandbox.ErrEgressUnavailable):
+		fields := append([]any{"path", c.Path(), "err", err}, traceLogFields(c)...)
+		slog.Warn("sandbox egress unavailable", fields...)
 		return writeProblem(c, fiber.StatusBadGateway, "sandbox_egress_unavailable", "The sandbox could not reach the allowlisted toolchain registry. Check sandbox HTTPS egress and DNS.")
 	case errors.Is(err, sandbox.ErrToolchainChecksum):
 		return writeProblem(c, fiber.StatusBadGateway, "toolchain_checksum_mismatch", "Downloaded toolchain archive failed SHA-256 verification. Retry installation.")

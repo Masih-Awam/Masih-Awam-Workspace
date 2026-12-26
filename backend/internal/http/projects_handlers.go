@@ -39,9 +39,12 @@ type AtomicProjectStore interface {
 	SaveProjectWithRevision(ctx context.Context, p domain.Project, expectedVersion *int64) (domain.Project, int64, error)
 }
 
-// isProjectDocumentPath matches /api/v1/projects and /api/v1/projects/<id> (excluding nested routes like /connection or /data).
+// isProjectDocumentPath matches /api/v1/projects, /api/v1/projects/<id>, and /api/v1/projects/<id>/files/changeset.
 func isProjectDocumentPath(p string) bool {
 	if p == "/api/v1/projects" {
+		return true
+	}
+	if strings.HasPrefix(p, "/api/v1/projects/") && strings.HasSuffix(p, "/files/changeset") {
 		return true
 	}
 	rest, ok := strings.CutPrefix(p, "/api/v1/projects/")
@@ -93,25 +96,45 @@ func parseProjectPayload(raw []byte, expectedID string, requireAvailable bool) (
 		return nil, domain.ErrInvalidProject
 	}
 
-	kind := str("kind")
-	if !domain.ValidProjectKind(kind) {
+	rawMode := strings.TrimSpace(str("authoringMode"))
+	if !domain.ValidAuthoringMode(rawMode) {
 		return nil, domain.ErrInvalidProject
 	}
+	mode := domain.NormalizeAuthoringMode(rawMode)
 
+	kind := str("kind")
 	stackID := strings.TrimSpace(str("stackId"))
 	if stackID == "" || len(stackID) > 64 {
 		return nil, domain.ErrInvalidProject
 	}
 
 	frameworkID := strings.TrimSpace(str("frameworkId"))
-	if requireAvailable {
-		if err := domain.ValidateAvailableStack(kind, stackID, frameworkID); err != nil {
-			return nil, err
+	if mode == domain.AuthoringModeHighCode {
+		if !domain.ValidHighCodeKind(kind) {
+			return nil, domain.ErrInvalidProject
+		}
+		if requireAvailable {
+			if err := domain.ValidateHighCodeStack(kind, stackID); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		if !domain.ValidProjectKind(kind) {
+			return nil, domain.ErrInvalidProject
+		}
+		if requireAvailable {
+			if err := domain.ValidateAvailableStack(kind, stackID, frameworkID); err != nil {
+				return nil, err
+			}
 		}
 	}
 
 	now := time.Now().UTC()
 	doc["name"] = name
+	delete(doc, "ownerId")
+	if rawMode != "" {
+		doc["authoringMode"] = mode
+	}
 	doc["updatedAt"] = now.UnixMilli()
 	if studio.VersionOf(doc) <= 1 {
 		if _, ok := doc["version"]; !ok {
@@ -125,13 +148,14 @@ func parseProjectPayload(raw []byte, expectedID string, requireAvailable bool) (
 	}
 
 	return &domain.Project{
-		ID:        id,
-		Name:      name,
-		Kind:      kind,
-		StackID:   stackID,
-		Data:      string(encoded),
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:            id,
+		Name:          name,
+		Kind:          kind,
+		StackID:       stackID,
+		AuthoringMode: mode,
+		Data:          string(encoded),
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}, nil
 }
 
@@ -181,24 +205,44 @@ func sendRawJSON(c *fiber.Ctx, status int, raw string) error {
 	return c.SendString(raw)
 }
 
+func canAccessProject(user *domain.User, p *domain.Project) bool {
+	if p == nil {
+		return false
+	}
+	if p.OwnerID == "" {
+		return true
+	}
+	return user != nil && p.OwnerID == user.ID
+}
+
 func (s *server) listProjects(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	items, err := s.opt.Projects.ListProjects(c.UserContext())
 	if err != nil {
 		return err
 	}
 	out := make([]json.RawMessage, 0, len(items))
-	for _, item := range items {
-		out = append(out, json.RawMessage(item.Data))
+	for i := range items {
+		if canAccessProject(user, &items[i]) {
+			out = append(out, json.RawMessage(items[i].Data))
+		}
 	}
 	return c.JSON(out)
 }
 
 func (s *server) getProject(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
@@ -207,6 +251,9 @@ func (s *server) getProject(c *fiber.Ctx) error {
 	p, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
 	if err != nil {
 		return projectError(c, err)
+	}
+	if !canAccessProject(user, p) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
 	if doc, err := studio.ParseDocument(p.Data); err == nil {
 		c.Set("ETag", formatProjectETag(studio.VersionOf(doc)))
@@ -218,15 +265,33 @@ func (s *server) createProject(c *fiber.Ctx) error {
 	if ok, err := s.requireProjects(c); !ok {
 		return err
 	}
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
 	p, err := parseProjectPayload(c.Body(), "", true)
 	if err != nil {
 		return projectError(c, err)
 	}
-	if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {
-		return err
+	if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
+		doc["ownerId"] = user.ID
+		if encoded, mErr := json.Marshal(doc); mErr == nil {
+			p.Data = string(encoded)
+			p.OwnerID = user.ID
+		}
+	}
+	if p.AuthoringMode != domain.AuthoringModeHighCode {
+		if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {
+			return err
+		}
 	}
 	if err := s.opt.Projects.CreateProject(c.UserContext(), p); err != nil {
 		return projectError(c, err)
+	}
+	if p.AuthoringMode == domain.AuthoringModeHighCode && s.sourceFiles != nil {
+		if _, initErr := s.sourceFiles.InitWithTemplate(c.UserContext(), p.ID, p.Name, p.StackID, user.Email); initErr != nil {
+			slog.Warn("failed to initialize high-code source tree", "project", p.ID, "template", p.StackID, "err", initErr)
+		}
 	}
 	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: 1, Source: "http"})
 	c.Set("ETag", formatProjectETag(1))
@@ -234,8 +299,12 @@ func (s *server) createProject(c *fiber.Ctx) error {
 }
 
 func (s *server) saveProject(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
@@ -257,8 +326,27 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 		expectedPtr = &exp
 	}
 
-	if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {
-		return err
+	if p.AuthoringMode != domain.AuthoringModeHighCode {
+		if rejected, err := rejectHardProjectDiagnostics(c, *p); rejected {
+			return err
+		}
+	}
+
+	existing, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
+	if err != nil {
+		return projectError(c, err)
+	}
+	if !canAccessProject(user, existing) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
+	if existing.OwnerID != "" {
+		p.OwnerID = existing.OwnerID
+		if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
+			doc["ownerId"] = existing.OwnerID
+			if encoded, mErr := json.Marshal(doc); mErr == nil {
+				p.Data = string(encoded)
+			}
+		}
 	}
 
 	var savedData string
@@ -343,12 +431,23 @@ func parseProjectETag(raw string) (int64, bool, error) {
 }
 
 func (s *server) deleteProject(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
 	id := c.Params("project")
 	if !domain.ValidProjectID(id) {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
+	}
+	existing, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
+	if err != nil {
+		return projectError(c, err)
+	}
+	if !canAccessProject(user, existing) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
 	if err := s.opt.Projects.DeleteProject(c.UserContext(), id); err != nil {
 		return projectError(c, err)

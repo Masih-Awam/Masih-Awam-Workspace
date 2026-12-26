@@ -10,7 +10,7 @@ import { buildDesignTokens } from "./design-system";
 import { SHADCN_UI_COMPONENTS, buildShadcnUiComponent, shadcnSpecBySlug } from "./shadcn-catalog";
 import { COMPONENT_BASES, WIDGET_DEFS } from "./widgets";
 import { defaultConnection, redactConnection, type DbConnection, type DbEngineId } from "./database";
-import type { Project, ProjectKind, RedisConfig, TableImport } from "./project";
+import type { AuthoringMode, Project, ProjectKind, RedisConfig, TableImport } from "./project";
 import { createDefaultDesign } from "./ui-styles";
 
 export {  uniqueName };
@@ -269,6 +269,7 @@ export interface NewProjectInput {
   kind: ProjectKind;
   stackId: string;
   frameworkId?: string;
+  authoringMode?: AuthoringMode;
   colorId: string;
   logo?: string;
   database?: DbConnection;
@@ -282,6 +283,21 @@ function frameworkFor(input: NewProjectInput): string | undefined {
 }
 
 export function createProject(input: NewProjectInput): Project {
+  const mode: AuthoringMode = input.authoringMode === "highcode" ? "highcode" : "lowcode";
+  if (mode === "highcode") {
+    return {
+      id: createId(),
+      name: input.name.trim(),
+      description: input.description.trim(),
+      kind: input.kind,
+      stackId: input.stackId,
+      authoringMode: "highcode",
+      colorId: input.colorId,
+      logo: input.logo,
+      updatedAt: Date.now(),
+      elements: [],
+    };
+  }
   const elements: ModelElement[] = [];
   if (input.kind === "frontend" || input.kind === "fullstack") {
     elements.push(buildElement("screen", "Home"), buildElement("designTokens", "Tokens"), ...defaultShadcnUiComponents());

@@ -110,18 +110,18 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools failed: %v", err)
 	}
-	if len(toolsRes.Tools) != 36 {
-		t.Fatalf("expected 36 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != len(expectedMCPTools) {
+		t.Fatalf("expected %d tools, got %d", len(expectedMCPTools), len(toolsRes.Tools))
 	}
 
 	resList, err := session.ListResources(ctx, nil)
-	if err != nil || len(resList.Resources) != 6 {
-		t.Fatalf("expected 6 static resources, got %v (err=%v)", len(resList.Resources), err)
+	if err != nil || len(resList.Resources) != 7 {
+		t.Fatalf("expected 7 static resources, got %v (err=%v)", len(resList.Resources), err)
 	}
 
 	tplList, err := session.ListResourceTemplates(ctx, nil)
-	if err != nil || len(tplList.ResourceTemplates) != 6 {
-		t.Fatalf("expected 6 resource templates, got %v (err=%v)", len(tplList.ResourceTemplates), err)
+	if err != nil || len(tplList.ResourceTemplates) != 7 {
+		t.Fatalf("expected 7 resource templates, got %v (err=%v)", len(tplList.ResourceTemplates), err)
 	}
 
 	// 2. Read static catalog resources

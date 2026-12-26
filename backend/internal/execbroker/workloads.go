@@ -1,0 +1,270 @@
+package execbroker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+)
+
+var ErrInvalidWorkloadDescriptor = errors.New("invalid mawam.workspace.json descriptor")
+
+// PreviewSpec describes how an HTTP/Web/API High-Code project launches its isolated preview server.
+type PreviewSpec struct {
+	Supported bool     `json:"supported"`
+	Tool      string   `json:"tool,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
+}
+
+// CLISpec describes how a CLI or Worker workload runs its bounded entrypoint.
+type CLISpec struct {
+	Supported bool     `json:"supported"`
+	Tool      string   `json:"tool,omitempty"`
+	Args      []string `json:"args,omitempty"`
+}
+
+// WorkloadDescriptor summarizes the applicable Milestone 5 tabs and capabilities for a High-Code project.
+type WorkloadDescriptor struct {
+	ProjectID           string            `json:"projectId"`
+	Revision            int64             `json:"revision"`
+	TreeDigest          string            `json:"treeDigest"`
+	Profile             string            `json:"profile"`
+	WorkloadKind        string            `json:"workloadKind"` // "blank" | "web" | "api" | "fullstack" | "cli" | "library" | "worker" | "sql" | "media"
+	Language            string            `json:"language"`
+	ApplicableTabs      []string          `json:"applicableTabs"`
+	Preview             PreviewSpec       `json:"preview"`
+	CLI                 CLISpec           `json:"cli"`
+	OpenAPIPath         string            `json:"openapiPath,omitempty"`
+	SQLDir              string            `json:"sqlDir,omitempty"`
+	MediaSpecPath       string            `json:"mediaSpecPath,omitempty"`
+	BlockedCapabilities map[string]string `json:"blockedCapabilities,omitempty"`
+}
+
+type workspaceManifest struct {
+	SchemaVersion         int    `json:"schemaVersion"`
+	Profile               string `json:"profile"`
+	WorkloadKind          string `json:"workloadKind"`
+	Language              string `json:"language"`
+	DependenciesInstalled *bool  `json:"dependenciesInstalled"`
+	OpenAPIPath           string `json:"openapiPath"`
+	SQLDir                string `json:"sqlDir"`
+	MediaSpec             string `json:"mediaSpec"`
+	Preview               *struct {
+		Tool string   `json:"tool"`
+		Args []string `json:"args"`
+	} `json:"preview"`
+	CLI *struct {
+		Tool string   `json:"tool"`
+		Args []string `json:"args"`
+	} `json:"cli"`
+}
+
+// DescribeWorkload inspects the canonical source tree of projectID and derives applicable workload tabs and capabilities.
+func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID string) (WorkloadDescriptor, error) {
+	tree, err := src.Tree(ctx, projectID)
+	if err != nil {
+		return WorkloadDescriptor{}, err
+	}
+	has := make(map[string]bool, len(tree.Files))
+	for _, e := range tree.Files {
+		has[e.Path] = true
+	}
+	readOpt := func(rel string) ([]byte, bool) {
+		if !has[rel] {
+			return nil, false
+		}
+		f, rErr := src.ReadFile(ctx, projectID, rel, 0)
+		if rErr != nil {
+			return nil, false
+		}
+		return []byte(f.Content), true
+	}
+	return buildWorkloadDescriptor(projectID, tree.Revision, tree.TreeDigest, has, readOpt)
+}
+
+// DescribeWorkloadFromDir derives and validates WorkloadDescriptor from an immutable checked-out workDir.
+func DescribeWorkloadFromDir(workDir, projectID string, rev int64, digest string) (WorkloadDescriptor, error) {
+	has := map[string]bool{}
+	_ = filepath.WalkDir(workDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if rel, rErr := filepath.Rel(workDir, path); rErr == nil {
+			has[filepath.ToSlash(rel)] = true
+		}
+		return nil
+	})
+	readOpt := func(rel string) ([]byte, bool) {
+		b, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, false
+		}
+		return b, true
+	}
+	return buildWorkloadDescriptor(projectID, rev, digest, has, readOpt)
+}
+
+func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map[string]bool, readFile func(string) ([]byte, bool)) (WorkloadDescriptor, error) {
+	var hasSQL bool
+	for p := range has {
+		if strings.HasSuffix(strings.ToLower(p), ".sql") {
+			hasSQL = true
+			break
+		}
+	}
+
+	desc := WorkloadDescriptor{
+		ProjectID:           projectID,
+		Revision:            rev,
+		TreeDigest:          digest,
+		Profile:             "blank",
+		WorkloadKind:        "blank",
+		Language:            "multi",
+		ApplicableTabs:      []string{"code"},
+		BlockedCapabilities: map[string]string{},
+	}
+
+	var depsUninstalled bool
+	if raw, ok := readFile("mawam.workspace.json"); ok {
+		var mf workspaceManifest
+		if err := json.Unmarshal(raw, &mf); err != nil {
+			return WorkloadDescriptor{}, fmt.Errorf("%w: %v", ErrInvalidWorkloadDescriptor, err)
+		}
+		if mf.SchemaVersion != 0 && mf.SchemaVersion != 1 {
+			return WorkloadDescriptor{}, fmt.Errorf("%w: unsupported schemaVersion %d", ErrInvalidWorkloadDescriptor, mf.SchemaVersion)
+		}
+		if mf.Profile != "" {
+			desc.Profile = mf.Profile
+		}
+		if mf.WorkloadKind != "" {
+			desc.WorkloadKind = mf.WorkloadKind
+		}
+		if mf.Language != "" {
+			desc.Language = mf.Language
+		}
+		desc.OpenAPIPath = mf.OpenAPIPath
+		desc.SQLDir = mf.SQLDir
+		desc.MediaSpecPath = mf.MediaSpec
+		if mf.DependenciesInstalled != nil && !*mf.DependenciesInstalled {
+			depsUninstalled = true
+		}
+		if mf.Preview != nil && mf.Preview.Tool != "" {
+			if err := validateAllowlistedPreviewLaunch(mf.Preview.Tool, mf.Preview.Args); err != nil {
+				return WorkloadDescriptor{}, err
+			}
+			desc.Preview = PreviewSpec{Supported: true, Tool: mf.Preview.Tool, Args: mf.Preview.Args}
+		}
+		if mf.CLI != nil && mf.CLI.Tool != "" {
+			if err := validateAllowlistedPreviewLaunch(mf.CLI.Tool, mf.CLI.Args); err != nil {
+				return WorkloadDescriptor{}, err
+			}
+			desc.CLI = CLISpec{Supported: true, Tool: mf.CLI.Tool, Args: mf.CLI.Args}
+		}
+	}
+
+	if desc.OpenAPIPath == "" && has["openapi.json"] {
+		desc.OpenAPIPath = "openapi.json"
+	}
+	if desc.MediaSpecPath == "" && has["media.spec.json"] {
+		desc.MediaSpecPath = "media.spec.json"
+		if desc.WorkloadKind == "blank" {
+			desc.WorkloadKind = "media"
+		}
+	}
+	if desc.SQLDir == "" && hasSQL {
+		desc.SQLDir = "migrations"
+		if desc.WorkloadKind == "blank" {
+			desc.WorkloadKind = "sql"
+		}
+	}
+
+	if depsUninstalled {
+		reason := fmt.Sprintf("curated starter %q dependencies are not installed; use agent-side compute or BLOCKED registry.restore", desc.Profile)
+		desc.Preview = PreviewSpec{Supported: false, Reason: reason}
+		desc.BlockedCapabilities["preview"] = reason
+	} else if !desc.Preview.Supported {
+		switch {
+		case has["server.mjs"]:
+			desc.Preview = PreviewSpec{Supported: true, Tool: "node", Args: []string{"server.mjs"}}
+			if desc.WorkloadKind == "blank" {
+				desc.WorkloadKind = "web"
+			}
+		case has["go.mod"] && has["main.go"]:
+			if mainRaw, ok := readFile("main.go"); ok && strings.Contains(string(mainRaw), "MAWAM_PREVIEW_SOCKET") {
+				desc.Preview = PreviewSpec{Supported: true, Tool: "go", Args: []string{"run", "."}}
+				if desc.WorkloadKind == "blank" {
+					desc.WorkloadKind = "api"
+				}
+			}
+		case has["package.json"] && has["index.html"] && (has["vite.config.ts"] || has["vite.config.js"] || has["vite.config.mjs"]):
+			desc.Preview = PreviewSpec{Supported: false, Tool: "vite", Reason: "BLOCKED: Vite preview requires unverified shared dependency-backed build environment"}
+			desc.BlockedCapabilities["preview"] = desc.Preview.Reason
+			if desc.WorkloadKind == "blank" {
+				desc.WorkloadKind = "web"
+			}
+		case has["index.html"]:
+			desc.Preview = PreviewSpec{Supported: true, Tool: "static", Args: []string{"."}}
+			if desc.WorkloadKind == "blank" {
+				desc.WorkloadKind = "web"
+			}
+		case desc.Profile == "rust_axum" || has["Cargo.toml"]:
+			desc.Preview = PreviewSpec{Supported: false, Reason: "Rust Axum/Tokio crate preview is BLOCKED pending registry egress proxy"}
+			desc.BlockedCapabilities["preview"] = desc.Preview.Reason
+		}
+	}
+
+	tabs := []string{"code"}
+	if desc.Preview.Supported {
+		tabs = append(tabs, "preview")
+	}
+	if desc.OpenAPIPath != "" && (desc.WorkloadKind == "api" || desc.WorkloadKind == "fullstack") {
+		tabs = append(tabs, "api")
+	}
+	if desc.SQLDir != "" || hasSQL {
+		tabs = append(tabs, "sql")
+		desc.BlockedCapabilities["sql.migrate"] = "raw SQL migration execution is BLOCKED by AGENTS.md §6"
+	}
+	if desc.MediaSpecPath != "" || desc.WorkloadKind == "media" {
+		tabs = append(tabs, "media")
+		desc.BlockedCapabilities["media.native_cpp"] = "optional native C/C++ media SDK rendering is BLOCKED pending host SDK provisioning"
+	}
+	desc.BlockedCapabilities["registry.restore"] = "controlled dependency egress is BLOCKED pending isolated egress proxy"
+	desc.ApplicableTabs = tabs
+	return desc, nil
+}
+
+func validateAllowlistedPreviewLaunch(tool string, args []string) error {
+	if len(args) > 4 {
+		return fmt.Errorf("%w: too many launch args", ErrInvalidWorkloadDescriptor)
+	}
+	for _, a := range args {
+		if strings.ContainsAny(a, ";|&$`><") || strings.Contains(a, "..") {
+			return fmt.Errorf("%w: unsafe launch arg %q", ErrInvalidWorkloadDescriptor, a)
+		}
+	}
+	switch tool {
+	case "node":
+		if len(args) >= 1 && (args[0] == "server.mjs" || args[0] == "index.mjs") {
+			return nil
+		}
+	case "go":
+		if len(args) == 2 && args[0] == "run" && args[1] == "." {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: launch profile %s %v is not allowlisted", ErrInvalidWorkloadDescriptor, tool, args)
+}
+
+func sanitizeWorkDirText(raw, workDir string) string {
+	out := raw
+	if workDir != "" {
+		out = strings.ReplaceAll(out, workDir, "/workspace")
+	}
+	return out
+}

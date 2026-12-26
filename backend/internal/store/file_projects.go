@@ -701,12 +701,14 @@ func mergeProjectDocument(modelYAML, layoutJSON []byte) (*domain.Project, error)
 		updatedAt = time.UnixMilli(int64(ms)).UTC()
 	}
 	return &domain.Project{
-		ID:        str("id"),
-		Name:      str("name"),
-		Kind:      str("kind"),
-		StackID:   str("stackId"),
-		Data:      string(encoded),
-		UpdatedAt: updatedAt,
+		ID:            str("id"),
+		Name:          str("name"),
+		Kind:          str("kind"),
+		StackID:       str("stackId"),
+		AuthoringMode: domain.NormalizeAuthoringMode(str("authoringMode")),
+		OwnerID:       str("ownerId"),
+		Data:          string(encoded),
+		UpdatedAt:     updatedAt,
 	}, nil
 }
 

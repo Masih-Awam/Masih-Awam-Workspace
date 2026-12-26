@@ -5,13 +5,15 @@ import (
 	"time"
 )
 
-// ProjectEvent is emitted whenever a project is created, mutated, or deleted via HTTP or MCP.
+// ProjectEvent is emitted whenever a project or its canonical source is created, mutated, or deleted via HTTP or MCP.
 type ProjectEvent struct {
-	Type      string `json:"type"` // "project.updated" | "project.deleted"
-	ProjectID string `json:"projectId"`
-	Version   int64  `json:"version,omitempty"`
-	Source    string `json:"source"` // "http" | "mcp"
-	Timestamp string `json:"timestamp"`
+	Type         string   `json:"type"` // "project.updated" | "project.deleted" | "source.updated"
+	ProjectID    string   `json:"projectId"`
+	Version      int64    `json:"version,omitempty"`
+	Revision     int64    `json:"revision,omitempty"`
+	ChangedPaths []string `json:"changedPaths,omitempty"`
+	Source       string   `json:"source"` // "http" | "mcp"
+	Timestamp    string   `json:"timestamp"`
 }
 
 // EventBus broadcasts ProjectEvents to per-project SSE subscribers in memory.

@@ -37,11 +37,13 @@ func (r *Repo) CreateProject(ctx context.Context, p *domain.Project) error {
 
 func (r *Repo) SaveProject(ctx context.Context, p *domain.Project) error {
 	res := r.q(ctx).Model(&domain.Project{}).Where("id = ?", p.ID).Updates(map[string]any{
-		"name":       p.Name,
-		"kind":       p.Kind,
-		"stack_id":   p.StackID,
-		"data":       p.Data,
-		"updated_at": p.UpdatedAt,
+		"name":           p.Name,
+		"kind":           p.Kind,
+		"stack_id":       p.StackID,
+		"authoring_mode": domain.NormalizeAuthoringMode(p.AuthoringMode),
+		"owner_id":       p.OwnerID,
+		"data":           p.Data,
+		"updated_at":     p.UpdatedAt,
 	})
 	if res.Error != nil {
 		return res.Error

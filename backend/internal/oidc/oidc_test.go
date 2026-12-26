@@ -76,6 +76,16 @@ func (m *memRepo) ActiveMCPTokenByUser(_ context.Context, userID string, now tim
 	return best, nil
 }
 
+func (m *memRepo) ListActiveMCPTokensByUser(_ context.Context, userID string, now time.Time) ([]domain.MCPToken, error) {
+	var out []domain.MCPToken
+	for _, t := range m.mcpTokens {
+		if t.UserID == userID && t.RevokedAt == nil && now.Before(t.ExpiresAt) {
+			out = append(out, *t)
+		}
+	}
+	return out, nil
+}
+
 func (m *memRepo) CreateMCPToken(_ context.Context, tok *domain.MCPToken) error {
 	m.mcpTokens[tok.TokenHash] = tok
 	return nil

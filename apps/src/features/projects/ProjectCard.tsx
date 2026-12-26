@@ -10,7 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { kindLabel, techLabel, type Project } from "@/domain/project";
+import { authoringModeOf, kindLabel, techLabel, type Project } from "@/domain/project";
 import { ProjectIcon } from "./ProjectIcon";
 
 interface Props {
@@ -20,6 +20,7 @@ interface Props {
   runtime?: RuntimeStatus | null;
   stopping?: boolean;
   onOpen: () => void;
+  onInspectCode?: () => void;
   onRename: () => void;
   onDelete: () => void;
   onConfigureDatabase?: () => void;
@@ -33,11 +34,13 @@ export function ProjectCard({
   runtime = null,
   stopping = false,
   onOpen,
+  onInspectCode,
   onRename,
   onDelete,
   onConfigureDatabase,
   onStop,
 }: Props) {
+  const isHighCode = authoringModeOf(project) === "highcode";
   return (
     <Card className="workspace-tile group relative gap-3.5 rounded-2xl p-4 transition-colors hover:border-ring/45">
       <div className="flex items-start gap-3">
@@ -70,6 +73,9 @@ export function ProjectCard({
             <DropdownMenuItem disabled={checking} onSelect={onOpen}>
               Open
             </DropdownMenuItem>
+            {!isHighCode && onInspectCode && (
+              <DropdownMenuItem onSelect={onInspectCode}>Inspect Code</DropdownMenuItem>
+            )}
             {runtime?.running && onStop && (
               <DropdownMenuItem disabled={stopping} onSelect={onStop}>
                 Stop server
@@ -86,7 +92,8 @@ export function ProjectCard({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {isHighCode && <Badge variant="default">High-Code</Badge>}
         <Badge variant="secondary">{kindLabel(project.kind)}</Badge>
         <Badge variant="outline">{techLabel(project)}</Badge>
         <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">

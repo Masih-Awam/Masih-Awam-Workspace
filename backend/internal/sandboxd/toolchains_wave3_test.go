@@ -164,6 +164,12 @@ func TestToolchainStorePlatformSupport_MA22(t *testing.T) {
 				t.Fatalf("List(): %v", err)
 			}
 			for _, it := range items {
+				if tc.supported && (it.Stack == "rust-lsp" || it.Stack == "go-lsp" || it.Stack == "ts-lsp") && strings.HasPrefix(it.CompatibilityNote, "BLOCKED:") {
+					if it.Supported {
+						t.Errorf("stack %s Supported=true, want false when %s", it.Stack, it.CompatibilityNote)
+					}
+					continue
+				}
 				if it.Supported != tc.supported {
 					t.Errorf("stack %s Supported=%v, want %v", it.Stack, it.Supported, tc.supported)
 				}

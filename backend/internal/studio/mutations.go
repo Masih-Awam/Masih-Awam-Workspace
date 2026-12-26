@@ -13,14 +13,15 @@ import (
 
 // CreateProjectInput holds parameters for creating a new workspace project.
 type CreateProjectInput struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	Kind        string         `json:"kind"`
-	StackID     string         `json:"stackId"`
-	FrameworkID string         `json:"frameworkId,omitempty"`
-	ColorID     string         `json:"colorId,omitempty"`
-	Database    map[string]any `json:"database,omitempty"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Description   string         `json:"description,omitempty"`
+	Kind          string         `json:"kind"`
+	StackID       string         `json:"stackId"`
+	FrameworkID   string         `json:"frameworkId,omitempty"`
+	AuthoringMode string         `json:"authoringMode,omitempty"`
+	ColorID       string         `json:"colorId,omitempty"`
+	Database      map[string]any `json:"database,omitempty"`
 }
 
 // UpdateSettingsInput holds mutable top-level project settings.
@@ -83,10 +84,14 @@ func BumpVersion(doc map[string]any, expected *int64) (int64, error) {
 	return next, nil
 }
 
-// EncodeProject marshals doc back into a domain.Project ready for persistence.
+// EncodeProject marshals doc back into a domain.Project ready for persistence,
+// preserving server-controlled ownership metadata from existing.
 func EncodeProject(doc map[string]any, existing domain.Project) (*domain.Project, error) {
 	if doc == nil {
 		return nil, ErrInvalidDocument
+	}
+	if existing.OwnerID != "" {
+		doc["ownerId"] = existing.OwnerID
 	}
 	encoded, err := json.Marshal(doc)
 	if err != nil {
@@ -105,14 +110,20 @@ func EncodeProject(doc map[string]any, existing domain.Project) (*domain.Project
 	if stackID == "" {
 		stackID = existing.StackID
 	}
+	ownerID := existing.OwnerID
+	if ownerID == "" {
+		ownerID = strField(doc, "ownerId")
+	}
 	return &domain.Project{
-		ID:        existing.ID,
-		Name:      name,
-		Kind:      kind,
-		StackID:   stackID,
-		Data:      string(encoded),
-		CreatedAt: existing.CreatedAt,
-		UpdatedAt: now,
+		ID:            existing.ID,
+		Name:          name,
+		Kind:          kind,
+		StackID:       stackID,
+		AuthoringMode: domain.NormalizeAuthoringMode(strField(doc, "authoringMode")),
+		OwnerID:       ownerID,
+		Data:          string(encoded),
+		CreatedAt:     existing.CreatedAt,
+		UpdatedAt:     now,
 	}, nil
 }
 
@@ -129,17 +140,27 @@ func CreateProjectDocument(in CreateProjectInput) (*domain.Project, error) {
 	if name == "" || len(name) > 200 {
 		return nil, domain.ErrInvalidProject
 	}
-	kind := strings.TrimSpace(in.Kind)
-	if !domain.ValidProjectKind(kind) {
+	if !domain.ValidAuthoringMode(strings.TrimSpace(in.AuthoringMode)) {
 		return nil, domain.ErrInvalidProject
 	}
+	mode := domain.NormalizeAuthoringMode(strings.TrimSpace(in.AuthoringMode))
+	kind := strings.TrimSpace(in.Kind)
 	stackID := strings.TrimSpace(in.StackID)
 	if stackID == "" || len(stackID) > 64 {
 		return nil, domain.ErrInvalidProject
 	}
 	frameworkID := strings.TrimSpace(in.FrameworkID)
-	if err := domain.ValidateAvailableStack(kind, stackID, frameworkID); err != nil {
-		return nil, err
+	if mode == domain.AuthoringModeHighCode {
+		if err := domain.ValidateHighCodeStack(kind, stackID); err != nil {
+			return nil, err
+		}
+	} else {
+		if !domain.ValidProjectKind(kind) {
+			return nil, domain.ErrInvalidProject
+		}
+		if err := domain.ValidateAvailableStack(kind, stackID, frameworkID); err != nil {
+			return nil, err
+		}
 	}
 	colorID := strings.TrimSpace(in.ColorID)
 	if colorID == "" {
@@ -148,25 +169,26 @@ func CreateProjectDocument(in CreateProjectInput) (*domain.Project, error) {
 
 	now := time.Now().UTC()
 	elements := []any{}
-	if kind == "frontend" || kind == "fullstack" {
+	if mode == domain.AuthoringModeLowCode && (kind == "frontend" || kind == "fullstack") {
 		elements = defaultFrontendElements()
 	}
 	doc := map[string]any{
-		"id":          id,
-		"name":        name,
-		"description": strings.TrimSpace(in.Description),
-		"kind":        kind,
-		"stackId":     stackID,
-		"colorId":     colorID,
-		"version":     int64(1),
-		"updatedAt":   now.UnixMilli(),
-		"folders":     []any{},
-		"elements":    elements,
+		"id":            id,
+		"name":          name,
+		"description":   strings.TrimSpace(in.Description),
+		"kind":          kind,
+		"stackId":       stackID,
+		"authoringMode": mode,
+		"colorId":       colorID,
+		"version":       int64(1),
+		"updatedAt":     now.UnixMilli(),
+		"folders":       []any{},
+		"elements":      elements,
 	}
 	if frameworkID != "" {
 		doc["frameworkId"] = frameworkID
 	}
-	if kind == "backend" || kind == "fullstack" || kind == "database" {
+	if mode == domain.AuthoringModeLowCode && (kind == "backend" || kind == "fullstack" || kind == "database") {
 		if len(in.Database) > 0 {
 			doc["database"] = in.Database
 		} else if db := defaultDatabaseForKind(kind, stackID); db != nil {
@@ -178,13 +200,14 @@ func CreateProjectDocument(in CreateProjectInput) (*domain.Project, error) {
 		return nil, domain.ErrInvalidProject
 	}
 	return &domain.Project{
-		ID:        id,
-		Name:      name,
-		Kind:      kind,
-		StackID:   stackID,
-		Data:      string(encoded),
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:            id,
+		Name:          name,
+		Kind:          kind,
+		StackID:       stackID,
+		AuthoringMode: mode,
+		Data:          string(encoded),
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}, nil
 }
 

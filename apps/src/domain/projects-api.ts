@@ -32,6 +32,7 @@ export function parseProject(raw: unknown): Project | null {
   });
   const parsed: Project = {
     ...(raw as unknown as Project),
+    authoringMode: raw.authoringMode === "highcode" ? "highcode" : "lowcode",
     description: typeof raw.description === "string" ? raw.description : "",
     elements: elements as Project["elements"],
   };

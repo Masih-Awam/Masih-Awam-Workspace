@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, Upload, Wrench, X } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Code2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, ShieldCheck, Terminal, Upload, Wrench, X } from "lucide-react";
 import { fetchToolchainsApi, installToolchainApi, type FetchToolchainsResult, type ToolchainItem } from "@/adapters/codegen-api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { defaultConnection, validateConnection, type DbConnection } from "@/domain/database";
 import { validateLogoFile } from "@/domain/logo";
 import type { NewProjectInput } from "@/domain/factories";
-import { isProjectKindAvailable, PROJECT_COLORS, PROJECT_KINDS, type ProjectKind } from "@/domain/project";
+import { isProjectKindAvailable, PROJECT_COLORS, PROJECT_KINDS, type AuthoringMode, type ProjectKind } from "@/domain/project";
 import { defaultFrameworkId, frameworksFor, isStackAvailable, stacksFor } from "@/domain/stacks";
 import { cn } from "@/lib/utils";
 import { DatabaseForm } from "./DatabaseForm";
@@ -24,7 +24,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { BrandLogo } from "./BrandLogo";
 import { OptionCard } from "./OptionCard";
 
-const KIND_ICONS = { frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
+const KIND_ICONS = { general: Code2, frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
 
 export type CreateProjectOutcome =
   | { kind: "created" }
@@ -44,8 +44,10 @@ interface Props {
 }
 
 export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, onClose }: Props) {
+  const [authoringMode, setAuthoringMode] = useState<AuthoringMode>("lowcode");
   const [step, setStep] = useState(0);
   const [database, setDatabase] = useState<DbConnection>(defaultConnection());
+  const [highCodeUseDb, setHighCodeUseDb] = useState(true);
   const [dbPassword, setDbPassword] = useState("");
   const [redisEnabled, setRedisEnabled] = useState(false);
   const [kind, setKind] = useState<ProjectKind | null>(null);
@@ -121,21 +123,30 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
     reader.readAsDataURL(file);
   };
 
-  const hasDatabase = kind !== null && kind !== "frontend" && kind !== "design";
+  const hasDatabase = authoringMode === "highcode" ? highCodeUseDb : kind !== null && kind !== "frontend" && kind !== "design";
   // A Database project has no language or framework, so it skips the Stack step, and so does Design System.
   const steps =
-    kind === "design"
-      ? (["Type", "Details"] as const)
-      : kind === "database"
+    authoringMode === "highcode"
       ? (["Type", "Database", "Details"] as const)
-      : hasDatabase
-        ? (["Type", "Stack", "Database", "Details"] as const)
-        : (["Type", "Stack", "Details"] as const);
+      : kind === "design"
+        ? (["Type", "Details"] as const)
+        : kind === "database"
+          ? (["Type", "Database", "Details"] as const)
+          : hasDatabase
+            ? (["Type", "Stack", "Database", "Details"] as const)
+            : (["Type", "Stack", "Details"] as const);
   // The engine stands in for the stack of a Database project.
-  const chosenStackId = kind === "database" ? database.engine : kind === "design" ? "tailwind" : stackId;
+  const chosenStackId =
+    authoringMode === "highcode"
+      ? "blank"
+      : kind === "database"
+        ? database.engine
+        : kind === "design"
+          ? "tailwind"
+          : stackId;
   const current = steps[step];
 
-  const needsNodeToolchain = stackId === "nodejs" || kind === "frontend" || kind === "fullstack";
+  const needsNodeToolchain = authoringMode === "lowcode" && (stackId === "nodejs" || kind === "frontend" || kind === "fullstack");
   const requiredNodeProfiles: string[] =
     kind === "backend"
       ? ["backend"]
@@ -153,7 +164,9 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
 
   const canContinue =
     current === "Type"
-      ? kind !== null && isProjectKindAvailable(kind)
+      ? authoringMode === "highcode"
+        ? true
+        : kind !== null && isProjectKindAvailable(kind)
       : current === "Stack"
         ? stackId !== null &&
           isStackAvailable(stackId) &&
@@ -163,8 +176,20 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
               !needsProfileInstall &&
               installingStack === null))
         : current === "Database"
-          ? Object.keys(validateConnection(database)).length === 0
+          ? (authoringMode === "highcode" && !highCodeUseDb) || Object.keys(validateConnection(database)).length === 0
           : name.trim() !== "";
+
+  const chooseMode = (nextMode: AuthoringMode) => {
+    setAuthoringMode(nextMode);
+    setStep(0);
+    if (nextMode === "highcode") {
+      setKind("general");
+    } else {
+      setKind(null);
+      setStackId(null);
+      setFrameworkId(undefined);
+    }
+  };
 
   const chooseKind = (next: ProjectKind) => {
     if (!isProjectKindAvailable(next)) return;
@@ -176,9 +201,10 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   };
 
   const next = async () => {
+    const resolvedKind = authoringMode === "highcode" ? (kind ?? "general") : kind;
     if (step < steps.length - 1) {
       setStep(step + 1);
-    } else if (kind && chosenStackId && !creating) {
+    } else if (resolvedKind && chosenStackId && !creating) {
       setCreating(true);
       setCreateError(null);
       try {
@@ -186,17 +212,18 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
           {
             name,
             description,
-            kind,
+            kind: resolvedKind,
             stackId: chosenStackId,
-            frameworkId,
+            frameworkId: authoringMode === "highcode" ? undefined : frameworkId,
+            authoringMode,
             colorId,
             logo,
             database: hasDatabase ? database : undefined,
-            redis: (kind === "backend" || kind === "fullstack") && redisEnabled
+            redis: authoringMode === "lowcode" && (resolvedKind === "backend" || resolvedKind === "fullstack") && redisEnabled
               ? { enabled: true, host: "redis", port: 6379 }
               : undefined,
           },
-          dbPassword,
+          hasDatabase ? dbPassword : "",
         );
         if (outcome.kind === "error") {
           setCreateError(outcome.message);
@@ -283,27 +310,75 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
           <>
 
         {current === "Type" && (
-          <div role="radiogroup" aria-label="Project type" className="grid gap-3 sm:grid-cols-2">
-            {PROJECT_KINDS.map((entry) => {
-              const Icon = KIND_ICONS[entry.id];
-              return (
+          <div className="grid gap-4">
+            <div className="grid gap-2">
+              <Label>Authoring Mode</Label>
+              <div role="radiogroup" aria-label="Authoring mode" className="grid gap-2 sm:grid-cols-2">
                 <OptionCard
-                  key={entry.id}
-                  selected={kind === entry.id}
-                  disabled={!entry.available}
-                  onClick={() => chooseKind(entry.id)}
+                  selected={authoringMode === "lowcode"}
+                  onClick={() => chooseMode("lowcode")}
+                  className="p-3"
                 >
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <Icon className="size-6 text-primary" />
-                    {!entry.available && (
-                      <span className="rounded border px-1 text-[10px] uppercase text-muted-foreground">Coming soon</span>
-                    )}
+                  <div className="flex items-center gap-2 font-medium">
+                    <Layers className="size-4 text-primary" />
+                    <span>Low-Code Studio</span>
                   </div>
-                  <div className="font-medium">{entry.label}</div>
-                  <p className="mt-1 text-xs text-muted-foreground">{entry.description}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Model-first visual screens, flows, entities, and deterministic codegen.
+                  </p>
                 </OptionCard>
-              );
-            })}
+                <OptionCard
+                  selected={authoringMode === "highcode"}
+                  onClick={() => chooseMode("highcode")}
+                  className="p-3"
+                >
+                  <div className="flex items-center gap-2 font-medium">
+                    <Code2 className="size-4 text-primary" />
+                    <span>High-Code Workspace</span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Source-first canonical files, revisions, and scoped MCP editing in the Project IDE.
+                  </p>
+                </OptionCard>
+              </div>
+            </div>
+
+            {authoringMode === "highcode" ? (
+              <div className="grid gap-2.5 rounded-lg border border-border bg-muted/20 p-3 text-xs">
+                <span className="font-medium text-foreground">Blank Workspace</span>
+                <div className="grid grid-cols-2 gap-2 text-muted-foreground sm:grid-cols-3">
+                  <span className="flex items-center gap-1.5"><Code2 className="size-3.5 text-primary" /> Source &amp; Revisions</span>
+                  <span className="flex items-center gap-1.5"><Bot className="size-3.5 text-primary" /> Scoped MCP</span>
+                  <span className="flex items-center gap-1.5"><Terminal className="size-3.5 text-primary" /> Sandboxed Run</span>
+                  <span className="flex items-center gap-1.5"><Globe className="size-3.5 text-primary" /> Preview &amp; OpenAPI</span>
+                  <span className="flex items-center gap-1.5"><Database className="size-3.5 text-primary" /> SQL &amp; Media</span>
+                  <span className="flex items-center gap-1.5"><ShieldCheck className="size-3.5 text-primary" /> Trusted Verify</span>
+                </div>
+              </div>
+            ) : (
+              <div role="radiogroup" aria-label="Project type" className="grid gap-3 sm:grid-cols-2">
+                {PROJECT_KINDS.map((entry) => {
+                  const Icon = KIND_ICONS[entry.id];
+                  return (
+                    <OptionCard
+                      key={entry.id}
+                      selected={kind === entry.id}
+                      disabled={!entry.available}
+                      onClick={() => chooseKind(entry.id)}
+                    >
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <Icon className="size-6 text-primary" />
+                        {!entry.available && (
+                          <span className="rounded border px-1 text-[10px] uppercase text-muted-foreground">Coming soon</span>
+                        )}
+                      </div>
+                      <div className="font-medium">{entry.label}</div>
+                      <p className="mt-1 text-xs text-muted-foreground">{entry.description}</p>
+                    </OptionCard>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -531,12 +606,30 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
 
         {current === "Database" && (
           <div className="grid gap-4">
-            <DatabaseForm
-              value={database}
-              password={dbPassword}
-              onChange={setDatabase}
-              onPasswordChange={setDbPassword}
-            />
+            {authoringMode === "highcode" && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+                <Checkbox
+                  checked={highCodeUseDb}
+                  onCheckedChange={(checked) => setHighCodeUseDb(Boolean(checked))}
+                  className="mt-0.5"
+                />
+                <div className="grid gap-0.5">
+                  <span className="font-medium">Include project database (optional)</span>
+                  <span className="text-xs text-muted-foreground">
+                    Uncheck for general-purpose High-Code projects that do not need a database.
+                  </span>
+                </div>
+              </label>
+            )}
+
+            {hasDatabase && (
+              <DatabaseForm
+                value={database}
+                password={dbPassword}
+                onChange={setDatabase}
+                onPasswordChange={setDbPassword}
+              />
+            )}
 
             {(kind === "backend" || kind === "fullstack") && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">

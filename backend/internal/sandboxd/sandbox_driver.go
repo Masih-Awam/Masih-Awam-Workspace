@@ -21,16 +21,17 @@ const (
 
 // SandboxCapabilities describes the unprivileged OS isolation mechanisms available on this host.
 type SandboxCapabilities struct {
-	ActiveDriver        SandboxDriver `json:"activeDriver"`
-	BwrapAvailable      bool          `json:"bwrapAvailable"`
-	LandlockABI         int           `json:"landlockAbi"`
-	Seatbelt            bool          `json:"seatbelt"`
-	FilesystemIsolation bool          `json:"filesystemIsolation"`
-	ProcessIsolation    bool          `json:"processIsolation"`
-	NetworkIsolation    bool          `json:"networkIsolation"`
-	ResourceLimits      bool          `json:"resourceLimits"`
-	DegradedMode        bool          `json:"degradedMode"`
-	BlockedReason       string        `json:"blockedReason,omitempty"`
+	ActiveDriver          SandboxDriver `json:"activeDriver"`
+	BwrapAvailable        bool          `json:"bwrapAvailable"`
+	LandlockABI           int           `json:"landlockAbi"`
+	Seatbelt              bool          `json:"seatbelt"`
+	FilesystemIsolation   bool          `json:"filesystemIsolation"`
+	ProcessIsolation      bool          `json:"processIsolation"`
+	NetworkIsolation      bool          `json:"networkIsolation"`
+	ResourceLimits        bool          `json:"resourceLimits"`
+	StorageQuotaIsolation bool          `json:"storageQuotaIsolation"`
+	DegradedMode          bool          `json:"degradedMode"`
+	BlockedReason         string        `json:"blockedReason,omitempty"`
 }
 
 func requireOSSandbox() bool {
@@ -65,13 +66,18 @@ func (c SandboxCapabilities) StrictReady() bool {
 
 // SandboxOptions configures OS-level isolation for a single workload command.
 type SandboxOptions struct {
-	ToolchainDir   string
-	ExtraReadPaths []string
-	TmpDir         string
-	IsolateNet     bool
-	BindPort       int
-	Limits         WorkloadLimits
-	Driver         SandboxDriver
+	ToolchainDir     string
+	ExtraReadPaths   []string
+	TmpDir           string
+	SocketBindDir    string
+	OutputBindDir    string
+	ReadOnlyWorkDir  bool
+	TmpfsSizeBytes   int64
+	QuotaScratchDirs []string
+	IsolateNet       bool
+	BindPort         int
+	Limits           WorkloadLimits
+	Driver           SandboxDriver
 }
 
 // DetectCapabilities probes the host OS for supported unprivileged sandboxing features
@@ -88,6 +94,11 @@ func requestedDriverFromEnv() SandboxDriver {
 	default:
 		return DriverAuto
 	}
+}
+
+// PrepareIsolatedWorkload applies the strict OS-level isolation boundary for an untrusted workload command.
+func PrepareIsolatedWorkload(workloadKey, workDir string, cmd *exec.Cmd, opts SandboxOptions) (func(), error) {
+	return prepareIsolatedWorkloadWithOptions(workloadKey, workDir, cmd, opts)
 }
 
 // prepareIsolatedWorkload is the unified OS isolation boundary for all untrusted workloads

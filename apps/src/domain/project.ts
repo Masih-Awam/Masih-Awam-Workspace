@@ -3,7 +3,9 @@ import type { ProjectFolder } from "./folders";
 import type { ModelElement, ProjectDesign } from "./model";
 import { stackDisplay } from "./stacks";
 
-export type ProjectKind = "frontend" | "backend" | "fullstack" | "database" | "design";
+export type AuthoringMode = "lowcode" | "highcode";
+
+export type ProjectKind = "general" | "frontend" | "backend" | "fullstack" | "database" | "design";
 
 export const PROJECT_KINDS: readonly {
   id: ProjectKind;
@@ -75,6 +77,8 @@ export interface Project {
   description: string;
   kind: ProjectKind;
   stackId: string;
+  /** Authoring mode: "lowcode" (model-first, default when omitted) or "highcode" (source-first). */
+  authoringMode?: AuthoringMode;
   /** Backend framework within the stack, when the stack has several. */
   frameworkId?: string;
   colorId: string;
@@ -108,16 +112,37 @@ export interface Project {
   elements: ModelElement[];
 }
 
+export function authoringModeOf(project: Pick<Project, "authoringMode"> | null | undefined): AuthoringMode {
+  return project?.authoringMode === "highcode" ? "highcode" : "lowcode";
+}
+
 export function projectColor(colorId: string): string {
   return PROJECT_COLORS.find((color) => color.id === colorId)?.hex ?? PROJECT_COLORS[0].hex;
 }
 
 export function kindLabel(kind: ProjectKind): string {
+  if (kind === "general") return "General";
   return PROJECT_KINDS.find((entry) => entry.id === kind)?.label ?? kind;
 }
 
+const HIGHCODE_STACK_LABELS: Record<string, string> = {
+  blank: "Blank / Custom",
+  go: "Go",
+  rust: "Rust",
+  nodejs: "Node.js",
+  react: "React",
+  nextjs: "Next.js",
+  sqlite: "SQLite",
+  postgres: "PostgreSQL",
+  mysql: "MySQL",
+  mariadb: "MariaDB",
+};
+
 /** The technology shown in badges: the stack, the database engine for a Database project, or Tailwind for a Design System. */
-export function techLabel(project: Pick<Project, "kind" | "stackId" | "frameworkId">): string {
+export function techLabel(project: Pick<Project, "kind" | "stackId" | "frameworkId" | "authoringMode">): string {
+  if (project.authoringMode === "highcode") {
+    return HIGHCODE_STACK_LABELS[project.stackId] ?? project.stackId;
+  }
   if (project.kind === "design") return "Tailwind";
   return project.kind === "database"
     ? engineOf(project.stackId as DbEngineId).label

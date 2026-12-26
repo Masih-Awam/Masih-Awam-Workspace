@@ -27,6 +27,8 @@ var expectedMCPTools = []string{
 	"project_dependency_graph",
 	"project_verify_publish",
 	"skills_route",
+	"skills_list",
+	"skills_get",
 	// 2. Data Layer (5)
 	"data_upsert_entity",
 	"data_upsert_entity_diagram",
@@ -54,10 +56,40 @@ var expectedMCPTools = []string{
 	"asset_upsert_model",
 	"asset_upsert_file",
 	"tests_upsert_suite",
+	// 6. High-Code Canonical Source, Checkout, Handoff & Reports (12)
+	"source_list",
+	"source_read",
+	"source_search",
+	"source_apply_changeset",
+	"source_history",
+	"source_revert",
+	"source_checkout",
+	"source_checkpoint",
+	"source_handoff_update",
+	"source_resume",
+	"source_report_submit",
+	"source_reports_list",
+	// 7. High-Code Toolchain Capabilities, Sandbox Execution & LSP (5)
+	"source_capabilities",
+	"source_job_start",
+	"source_job_get",
+	"source_job_cancel",
+	"source_lsp_diagnostics",
+	// 8. High-Code Workloads, Preview, Annotations, Media, Verify & Publish (9)
+	"source_workload_describe",
+	"source_preview_start",
+	"source_preview_stop",
+	"source_preview_status",
+	"source_annotation_update",
+	"source_annotations_list",
+	"source_media_render",
+	"source_verify",
+	"source_publish_status",
 }
 
 var expectedStaticResources = []string{
 	"workspace://projects",
+	"workspace://skills",
 	"workspace://catalogs/widgets",
 	"workspace://catalogs/patterns",
 	"workspace://catalogs/flow-nodes",
@@ -72,6 +104,7 @@ var expectedResourceTemplates = []string{
 	"workspace://projects/{id}/components",
 	"workspace://projects/{id}/blocks",
 	"workspace://projects/{id}/contracts",
+	"workspace://skills/{name}",
 }
 
 var expectedFlowNodeIDs = []string{
@@ -163,8 +196,8 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 
 	wantTools := slices.Clone(expectedMCPTools)
 	sort.Strings(wantTools)
-	if len(gotTools) != 36 {
-		t.Fatalf("expected 36 registered MCP tools, got %d: %v", len(gotTools), gotTools)
+	if len(gotTools) != len(wantTools) {
+		t.Fatalf("expected %d registered MCP tools, got %d: %v", len(wantTools), len(gotTools), gotTools)
 	}
 	if !slices.Equal(gotTools, wantTools) {
 		t.Fatalf("MCP tool parity mismatch:\n  got:  %v\n  want: %v", gotTools, wantTools)
@@ -182,8 +215,8 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 	sort.Strings(gotResources)
 	wantResources := slices.Clone(expectedStaticResources)
 	sort.Strings(wantResources)
-	if len(gotResources) != 6 {
-		t.Fatalf("expected 6 static MCP resources, got %d: %v", len(gotResources), gotResources)
+	if len(gotResources) != len(wantResources) {
+		t.Fatalf("expected %d static MCP resources, got %d: %v", len(wantResources), len(gotResources), gotResources)
 	}
 	if !slices.Equal(gotResources, wantResources) {
 		t.Fatalf("static resource parity mismatch:\n  got:  %v\n  want: %v", gotResources, wantResources)
@@ -201,8 +234,8 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 	sort.Strings(gotTemplates)
 	wantTemplates := slices.Clone(expectedResourceTemplates)
 	sort.Strings(wantTemplates)
-	if len(gotTemplates) != 6 {
-		t.Fatalf("expected 6 MCP resource templates, got %d: %v", len(gotTemplates), gotTemplates)
+	if len(gotTemplates) != len(wantTemplates) {
+		t.Fatalf("expected %d MCP resource templates, got %d: %v", len(wantTemplates), len(gotTemplates), gotTemplates)
 	}
 	if !slices.Equal(gotTemplates, wantTemplates) {
 		t.Fatalf("resource template parity mismatch:\n  got:  %v\n  want: %v", gotTemplates, wantTemplates)

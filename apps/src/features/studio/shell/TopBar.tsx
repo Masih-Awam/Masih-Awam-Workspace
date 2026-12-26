@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Loader2, MoreVertical, Redo2, Undo2, Wrench, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, Code2, ExternalLink, Loader2, MoreVertical, Redo2, Undo2, Wrench, X } from "lucide-react";
 import { useStore } from "zustand";
 import { Link } from "react-router-dom";
 import { viewAppApi } from "@/adapters/runtime-api";
@@ -237,6 +237,18 @@ export function TopBar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <Button
+          variant="outline"
+          size="sm"
+          asChild
+          className="h-8 gap-1.5 px-2.5 text-xs"
+          aria-label="Inspect Code"
+        >
+          <Link to={`/projects/${project.id}/code`}>
+            <Code2 className="size-3.5" />
+            <span className="hidden sm:inline">Code</span>
+          </Link>
+        </Button>
         <Button
           variant="outline"
           size="sm"

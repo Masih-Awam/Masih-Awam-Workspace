@@ -1,0 +1,148 @@
+package mcpserver
+
+import (
+	"context"
+	"errors"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+)
+
+type sourceJobStartInput struct {
+	ProjectID      string `json:"projectId" jsonschema:"The unique project identifier"`
+	TaskID         string `json:"taskId" jsonschema:"Allowlisted task profile ID (e.g. go_test, go_vet, cargo_test, node_test)"`
+	ExecutionMode  string `json:"executionMode" jsonschema:"Must be workspace_sandbox (explicit opt-in)"`
+	GrantID        string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
+	TimeoutSeconds int    `json:"timeoutSeconds,omitempty" jsonschema:"Optional timeout in seconds (max 120)"`
+}
+
+type sourceJobGetInput struct {
+	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
+	JobID     string `json:"jobId" jsonschema:"Sandbox job identifier"`
+	Offset    int    `json:"offset,omitempty" jsonschema:"Optional output byte offset"`
+}
+
+type sourceJobCancelInput struct {
+	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
+	JobID     string `json:"jobId" jsonschema:"Sandbox job identifier"`
+}
+
+type sourceLSPDiagnosticsInput struct {
+	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
+	Language  string `json:"language" jsonschema:"Language identifier: go, rust, or typescript"`
+	Path      string `json:"path" jsonschema:"Project-relative source file path"`
+	Content   string `json:"content" jsonschema:"Current file buffer contents"`
+	GrantID   string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
+}
+
+func scopeIdentity(ctx context.Context) (actorID, credID string, isOwner bool) {
+	if scope, ok := AuthScopeFromContext(ctx); ok && scope.UserID != "" {
+		return scope.UserID, scope.CredentialID, scope.IsOwnerSession
+	}
+	return "mcp", "", false
+}
+
+func registerExecTools(s *mcp.Server, deps Dependencies) {
+	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "source_capabilities",
+		Title:       "Discover Toolchain & Sandbox Capabilities",
+		Description: "Discover real host OS sandbox, Go/Rust/Node.js toolchains, LSP availability, and active execution policy for a High-Code project.",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDInput) (*mcp.CallToolResult, execbroker.CapabilityReport, error) {
+		if _, err := loadHighCodeProject(ctx, deps, in.ProjectID); err != nil {
+			return nil, execbroker.CapabilityReport{}, err
+		}
+		return nil, execbroker.DiscoverCapabilities(), nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "source_job_start",
+		Title:       "Start Scoped Sandbox Job",
+		Description: "Run an allowlisted, non-shell task profile inside the project's strict OS sandbox when authorized by a scoped grant or reusable dev_session.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobStartInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		if deps.ExecBroker == nil {
+			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
+		}
+		actorID, credID, isOwner := scopeIdentity(ctx)
+		rec, err := deps.ExecBroker.StartJob(ctx, p.ID, actorID, execbroker.StartJobRequest{
+			TaskID:         in.TaskID,
+			ExecutionMode:  in.ExecutionMode,
+			GrantID:        in.GrantID,
+			CredentialID:   credID,
+			IsOwnerSession: isOwner,
+			TimeoutSeconds: in.TimeoutSeconds,
+		})
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		return nil, rec, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "source_job_get",
+		Title:       "Get Sandbox Job Status & Output",
+		Description: "Inspect status, exit code, and bounded sanitized output for a High-Code sandbox job.",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobGetInput) (*mcp.CallToolResult, execbroker.JobDetail, error) {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
+			return nil, execbroker.JobDetail{}, err
+		}
+		if deps.ExecBroker == nil {
+			return nil, execbroker.JobDetail{}, errors.New("execution broker is not configured")
+		}
+		detail, err := deps.ExecBroker.GetJob(p.ID, in.JobID, in.Offset)
+		if err != nil {
+			return nil, execbroker.JobDetail{}, err
+		}
+		return nil, detail, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "source_job_cancel",
+		Title:       "Cancel Owned Sandbox Job",
+		Description: "Cancel an active High-Code sandbox job owned by the caller's identity/credential and terminate its process tree.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobCancelInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		if deps.ExecBroker == nil {
+			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
+		}
+		actorID, credID, isOwner := scopeIdentity(ctx)
+		rec, err := deps.ExecBroker.CancelJob(p.ID, in.JobID, actorID, credID, isOwner)
+		if err != nil {
+			return nil, execbroker.JobRecord{}, err
+		}
+		return nil, rec, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "source_lsp_diagnostics",
+		Title:       "Get Sandboxed LSP Diagnostics",
+		Description: "Query a supervised sandboxed language server for sanitized diagnostics when authorized by a scoped grant or reusable dev_session.",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceLSPDiagnosticsInput) (*mcp.CallToolResult, map[string]any, error) {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if deps.LSPManager == nil {
+			return nil, nil, errors.New("LSP manager is not configured")
+		}
+		actorID, credID, isOwner := scopeIdentity(ctx)
+		diags, err := deps.LSPManager.Diagnostics(ctx, actorID, credID, p.ID, in.Language, in.Path, in.Content, isOwner, in.GrantID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, map[string]any{"projectId": p.ID, "path": in.Path, "diagnostics": diags}, nil
+	})
+}

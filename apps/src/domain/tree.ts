@@ -104,6 +104,7 @@ const FOLDERS: Record<StudioTab, readonly FolderDef[]> = {
 };
 
 const TABS_BY_PROJECT_KIND: Record<ProjectKind, readonly StudioTab[]> = {
+  general: ["interface"],
   frontend: ["interface", "logic", "data"],
   backend: ["handlers", "logic", "repository", "data"],
   fullstack: ["interface", "logic", "data"],

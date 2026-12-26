@@ -29,8 +29,11 @@ var (
 )
 
 var allowedToolchainHosts = map[string]bool{
-	"nodejs.org":         true,
-	"registry.npmjs.org": true,
+	"nodejs.org":                           true,
+	"registry.npmjs.org":                   true,
+	"github.com":                           true,
+	"release-assets.githubusercontent.com": true,
+	"objects.githubusercontent.com":        true,
 }
 
 // isSafePublicIP rejects loopback, private (RFC 1918 / ULA), link-local, metadata, CGNAT,

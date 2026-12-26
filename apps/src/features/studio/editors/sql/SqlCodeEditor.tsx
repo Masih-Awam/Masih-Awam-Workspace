@@ -16,7 +16,8 @@ import {
   sql,
   type SQLDialect,
 } from "@codemirror/lang-sql";
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching } from "@codemirror/language";
+import { workspaceSyntaxHighlighting } from "@/lib/codemirror-highlight";
 import { searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import {
@@ -267,7 +268,7 @@ export function SqlCodeEditor({
         history(),
         bracketMatching(),
         autocompletion({ activateOnTyping: true, maxRenderedOptions: 25 }),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        workspaceSyntaxHighlighting,
         sqlCompartmentRef.current.of(sqlExtensions),
         placeholder("Write SQL or drag tables from Toolbox... (Ctrl+Space autocomplete · Ctrl+Enter run)"),
         runBinding,

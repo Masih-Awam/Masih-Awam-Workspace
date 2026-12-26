@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { connectionSummary } from "@/domain/database";
 import { simulatePublish } from "@/domain/publish";
 import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
-import { techLabel } from "@/domain/project";
+import { authoringModeOf, techLabel } from "@/domain/project";
 import { syncBackendServiceEnvs } from "@/domain/service-env";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { getRuntimeStatusApi, listRuntimeStatusesApi, runAppApi } from "@/adapters/runtime-api";
@@ -42,6 +42,9 @@ const DataStudioShell = lazy(() =>
 );
 const WorkspaceStudioShell = lazy(() =>
   import("./workspace/WorkspaceStudioShell").then((module) => ({ default: module.WorkspaceStudioShell })),
+);
+const ProjectIdePage = lazy(() =>
+  import("@/features/ide/ProjectIdePage").then((module) => ({ default: module.ProjectIdePage })),
 );
 
 /** Loads the Google Fonts a project's screens use, while it is open, so the canvas draws them as they will look. */
@@ -255,6 +258,16 @@ export function StudioPage() {
     return <Navigate to="/projects" replace />;
   }
   if (!ready) return <StudioShellSkeleton label="Loading studio..." />;
+
+  if (authoringModeOf(project) === "highcode") {
+    return (
+      <TooltipProvider>
+        <Suspense fallback={<StudioShellSkeleton label="Loading Project IDE..." />}>
+          <ProjectIdePage />
+        </Suspense>
+      </TooltipProvider>
+    );
+  }
 
   if (project.database) {
     const dbCheck = publishCheck.projectId === project.id ? publishCheck : null;

@@ -225,6 +225,7 @@ export function ProjectsPage() {
                   runtime={runtimes[project.id] ?? null}
                   stopping={Boolean(stoppingIds[project.id])}
                   onOpen={() => void handleOpen(project)}
+                  onInspectCode={() => navigate(`/projects/${project.id}/code`)}
                   onRename={() => setRenaming(project)}
                   onDelete={() => setDeleting(project)}
                   onConfigureDatabase={project.database ? () => setConfiguringDb(project) : undefined}
