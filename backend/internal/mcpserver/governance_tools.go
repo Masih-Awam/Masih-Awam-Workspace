@@ -18,15 +18,16 @@ type researchFetchInput struct {
 }
 
 type researchRegisterInput struct {
-	TaskID          string   `json:"taskId" jsonschema:"Task identifier matching prior research_fetch calls"`
-	ProjectID       string   `json:"projectId,omitempty" jsonschema:"Target project ID (required unless creationIntent is set for project_create)"`
-	CreationIntent  string   `json:"creationIntent,omitempty" jsonschema:"Target project creation intent when projectId does not exist yet"`
-	AuthoringMode   string   `json:"authoringMode" jsonschema:"Target authoring mode: lowcode or highcode"`
-	BaseRevision    string   `json:"baseRevision,omitempty" jsonschema:"Current project version or source revision being researched"`
-	RetrievalIDs    []string `json:"retrievalIds" jsonschema:"Server-issued retrievalIds returned by research_fetch"`
-	VersionSection  string   `json:"versionSection" jsonschema:"Exact standard/framework version or section consulted"`
-	Relevance       string   `json:"relevance" jsonschema:"Why this source applies to the current task"`
-	DecisionSummary string   `json:"decisionSummary" jsonschema:"Concise engineering decision derived from the research"`
+	TaskID           string   `json:"taskId" jsonschema:"Task identifier matching prior research_fetch calls"`
+	ProjectID        string   `json:"projectId,omitempty" jsonschema:"Target project ID (required unless creationIntent is set for project_create)"`
+	CreationIntent   string   `json:"creationIntent,omitempty" jsonschema:"Target project creation intent when projectId does not exist yet"`
+	AuthoringMode    string   `json:"authoringMode" jsonschema:"Target authoring mode: lowcode or highcode"`
+	ScopeFingerprint string   `json:"scopeFingerprint,omitempty" jsonschema:"Material scope fingerprint (defaults to authoringMode:projectId|creationIntent)"`
+	BaseRevision     string   `json:"baseRevision,omitempty" jsonschema:"Current project version or source revision being researched"`
+	RetrievalIDs     []string `json:"retrievalIds" jsonschema:"Server-issued retrievalIds returned by research_fetch"`
+	VersionSection   string   `json:"versionSection" jsonschema:"Exact standard/framework version or section consulted"`
+	Relevance        string   `json:"relevance" jsonschema:"Why this source applies to the current task"`
+	DecisionSummary  string   `json:"decisionSummary" jsonschema:"Concise engineering decision derived from the research"`
 }
 
 func registerGovernanceTools(s *mcp.Server, deps Dependencies) {
@@ -81,18 +82,27 @@ func registerGovernanceTools(s *mcp.Server, deps Dependencies) {
 			}
 		}
 		actorID, credID, _ := scopeIdentity(ctx)
+		scopeFP := strings.TrimSpace(in.ScopeFingerprint)
+		if scopeFP == "" {
+			target := strings.TrimSpace(in.ProjectID)
+			if target == "" {
+				target = strings.TrimSpace(in.CreationIntent)
+			}
+			scopeFP = domain.NormalizeAuthoringMode(in.AuthoringMode) + ":" + target
+		}
 		ev, err := deps.Governance.RegisterEvidence(ctx, governance.RegisterEvidenceInput{
-			TaskID:          in.TaskID,
-			ActorID:         actorID,
-			CredentialID:    credID,
-			ProjectID:       in.ProjectID,
-			CreationIntent:  in.CreationIntent,
-			AuthoringMode:   in.AuthoringMode,
-			BaseRevision:    in.BaseRevision,
-			RetrievalIDs:    in.RetrievalIDs,
-			VersionSection:  in.VersionSection,
-			Relevance:       in.Relevance,
-			DecisionSummary: in.DecisionSummary,
+			TaskID:           in.TaskID,
+			ActorID:          actorID,
+			CredentialID:     credID,
+			ProjectID:        in.ProjectID,
+			CreationIntent:   in.CreationIntent,
+			AuthoringMode:    in.AuthoringMode,
+			ScopeFingerprint: scopeFP,
+			BaseRevision:     in.BaseRevision,
+			RetrievalIDs:     in.RetrievalIDs,
+			VersionSection:   in.VersionSection,
+			Relevance:        in.Relevance,
+			DecisionSummary:  in.DecisionSummary,
 		})
 		if err != nil {
 			return nil, governance.ResearchEvidence{}, err
@@ -114,15 +124,21 @@ func admitGovernanceMutation(ctx context.Context, deps Dependencies, projectID, 
 		taskID = scope.TaskID
 		evidenceID = scope.EvidenceID
 	}
+	normMode := domain.NormalizeAuthoringMode(mode)
+	target := strings.TrimSpace(projectID)
+	if target == "" {
+		target = strings.TrimSpace(creationIntent)
+	}
 	_, err := deps.Governance.AdmitMutation(ctx, governance.AdmissionRequest{
-		TaskID:          taskID,
-		EvidenceID:      evidenceID,
-		ActorID:         actorID,
-		CredentialID:    credID,
-		ProjectID:       projectID,
-		CreationIntent:  creationIntent,
-		AuthoringMode:   domain.NormalizeAuthoringMode(mode),
-		CurrentRevision: currentRev,
+		TaskID:           taskID,
+		EvidenceID:       evidenceID,
+		ActorID:          actorID,
+		CredentialID:     credID,
+		ProjectID:        projectID,
+		CreationIntent:   creationIntent,
+		AuthoringMode:    normMode,
+		ScopeFingerprint: normMode + ":" + target,
+		CurrentRevision:  currentRev,
 	})
 	if err != nil {
 		return fmt.Errorf("research_blocked: %w", err)

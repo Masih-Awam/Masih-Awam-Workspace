@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -28,7 +30,7 @@ func (s *server) postGovernanceResearchFetch(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	res, err := s.governance.Fetch(c.UserContext(), user.ID, "session:"+user.ID, body.TaskID, body.URL)
+	res, err := s.governance.Fetch(c.UserContext(), user.ID, sessionCredentialID(c, user.ID), body.TaskID, body.URL)
 	if err != nil {
 		if errors.Is(err, governance.ErrResearchSSRFBlocked) {
 			return writeProblem(c, fiber.StatusUnprocessableEntity, "research_ssrf_blocked", err.Error())
@@ -73,14 +75,22 @@ func (s *server) postGovernanceResearchEvidence(c *fiber.Ctx) error {
 			return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 		}
 	}
+	scopeFP := strings.TrimSpace(body.ScopeFingerprint)
+	if scopeFP == "" {
+		target := strings.TrimSpace(body.ProjectID)
+		if target == "" {
+			target = strings.TrimSpace(body.CreationIntent)
+		}
+		scopeFP = domain.NormalizeAuthoringMode(body.AuthoringMode) + ":" + target
+	}
 	ev, err := s.governance.RegisterEvidence(c.UserContext(), governance.RegisterEvidenceInput{
 		TaskID:           body.TaskID,
 		ActorID:          user.ID,
-		CredentialID:     "session:" + user.ID,
+		CredentialID:     sessionCredentialID(c, user.ID),
 		ProjectID:        body.ProjectID,
 		CreationIntent:   body.CreationIntent,
 		AuthoringMode:    body.AuthoringMode,
-		ScopeFingerprint: body.ScopeFingerprint,
+		ScopeFingerprint: scopeFP,
 		BaseRevision:     body.BaseRevision,
 		RetrievalIDs:     body.RetrievalIDs,
 		VersionSection:   body.VersionSection,
@@ -107,15 +117,24 @@ func (s *server) admitAgentRESTMutation(c *fiber.Ctx, user *domain.User, project
 	if s.governance == nil {
 		return false, writeProblem(c, fiber.StatusServiceUnavailable, "governance_unavailable", "Governance research admission is not configured.")
 	}
+	normMode := domain.NormalizeAuthoringMode(mode)
+	scopeFP := strings.TrimSpace(c.Get("X-Mawam-Scope-Fingerprint"))
+	if scopeFP == "" {
+		target := strings.TrimSpace(projectID)
+		if target == "" {
+			target = strings.TrimSpace(creationIntent)
+		}
+		scopeFP = normMode + ":" + target
+	}
 	_, err := s.governance.AdmitMutation(c.UserContext(), governance.AdmissionRequest{
 		TaskID:           strings.TrimSpace(c.Get("X-Mawam-Task-Id")),
 		EvidenceID:       strings.TrimSpace(c.Get("X-Mawam-Evidence-Id")),
 		ActorID:          user.ID,
-		CredentialID:     "session:" + user.ID,
+		CredentialID:     sessionCredentialID(c, user.ID),
 		ProjectID:        projectID,
 		CreationIntent:   creationIntent,
-		AuthoringMode:    domain.NormalizeAuthoringMode(mode),
-		ScopeFingerprint: strings.TrimSpace(c.Get("X-Mawam-Scope-Fingerprint")),
+		AuthoringMode:    normMode,
+		ScopeFingerprint: scopeFP,
 		CurrentRevision:  currentRev,
 	})
 	if err != nil {
@@ -137,7 +156,16 @@ func (s *server) rebindAgentRESTRevision(c *fiber.Ctx, user *domain.User, projec
 	if s.governance == nil || !isAgentRESTRequest(c) {
 		return
 	}
-	s.governance.RebindRevision(user.ID, "session:"+user.ID, strings.TrimSpace(c.Get("X-Mawam-Task-Id")), projectID, oldRev, newRev)
+	s.governance.RebindRevision(user.ID, sessionCredentialID(c, user.ID), strings.TrimSpace(c.Get("X-Mawam-Task-Id")), projectID, oldRev, newRev)
+}
+
+func sessionCredentialID(c *fiber.Ctx, userID string) string {
+	cookie := strings.TrimSpace(c.Cookies(sessionCookie))
+	if cookie == "" {
+		return "session:" + userID
+	}
+	sum := sha256.Sum256([]byte(cookie))
+	return "session:" + userID + ":" + hex.EncodeToString(sum[:6])
 }
 
 func (s *server) currentProjectOrSourceRevision(c *fiber.Ctx, p *domain.Project) string {

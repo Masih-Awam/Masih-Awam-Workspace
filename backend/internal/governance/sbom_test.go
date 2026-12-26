@@ -15,7 +15,7 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 			"lockfileVersion": 3,
 			"packages": {
 				"": {"name": "web", "version": "1.0.0"},
-				"node_modules/react": {"version": "19.1.0", "integrity": "sha512-abc123=="},
+				"node_modules/react": {"version": "19.1.0", "integrity": "sha512-abc123==", "dependencies": {"scheduler": "^0.26.0"}},
 				"node_modules/scheduler": {"version": "0.26.0", "integrity": "sha512-def456=="}
 			}
 		}`),
@@ -30,12 +30,20 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 	if sbom.BOMFormat != "CycloneDX" || sbom.SpecVersion != "1.6" || !strings.HasPrefix(sbom.SerialNumber, "urn:uuid:") {
 		t.Fatalf("unexpected SBOM header: %+v", sbom)
 	}
-	// 1 Go + 2 npm (direct react + transitive scheduler) + 1 Cargo = 4 exact resolved components
 	if len(sbom.Components) != 4 {
 		t.Fatalf("expected 4 resolved components, got %d: %+v", len(sbom.Components), sbom.Components)
 	}
 	if len(digest) != 64 || !strings.Contains(string(encoded), "pkg:npm/scheduler@0.26.0") {
 		t.Fatalf("missing transitive resolved npm component: %s", string(encoded))
+	}
+	foundTransitiveEdge := false
+	for _, d := range sbom.Dependencies {
+		if d.Ref == "pkg:npm/react@19.1.0" && len(d.DependsOn) == 1 && d.DependsOn[0] == "pkg:npm/scheduler@0.26.0" {
+			foundTransitiveEdge = true
+		}
+	}
+	if !foundTransitiveEdge {
+		t.Fatalf("expected resolved transitive dependency edge react -> scheduler, got %+v", sbom.Dependencies)
 	}
 
 	// Negative: missing lockfile when external dependencies are declared MUST fail closed.
@@ -50,6 +58,26 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 		if _, _, _, err := BuildCycloneDXSBOM("bad", tc.files); !errors.Is(err, ErrMissingResolvedLockfile) {
 			t.Fatalf("%s: expected ErrMissingResolvedLockfile, got %v", tc.name, err)
 		}
+	}
+
+	// Negative: manifest/lockfile mismatch (declared dep missing from lockfile) MUST fail closed.
+	if _, _, _, err := BuildCycloneDXSBOM("mismatch-go", map[string][]byte{
+		"go.mod": []byte("module example.com/app\n\ngo 1.27\nrequire github.com/google/uuid v1.6.0\n"),
+		"go.sum": []byte("github.com/other/pkg v1.0.0 h1:abc=\n"),
+	}); !errors.Is(err, ErrLockfileManifestMismatch) {
+		t.Fatalf("expected ErrLockfileManifestMismatch for Go, got %v", err)
+	}
+	if _, _, _, err := BuildCycloneDXSBOM("mismatch-npm", map[string][]byte{
+		"package.json":      []byte(`{"dependencies":{"react":"^19.0.0","lodash":"^4.17.21"}}`),
+		"package-lock.json": files["web/package-lock.json"],
+	}); !errors.Is(err, ErrLockfileManifestMismatch) {
+		t.Fatalf("expected ErrLockfileManifestMismatch for npm, got %v", err)
+	}
+	if _, _, _, err := BuildCycloneDXSBOM("mismatch-cargo", map[string][]byte{
+		"Cargo.toml": []byte("[dependencies]\ntokio = \"1\"\n"),
+		"Cargo.lock": files["rust/Cargo.lock"],
+	}); !errors.Is(err, ErrLockfileManifestMismatch) {
+		t.Fatalf("expected ErrLockfileManifestMismatch for Cargo, got %v", err)
 	}
 
 	// Negative: unresolved semver range in SBOM fails ValidateCycloneDXSBOM.
@@ -69,13 +97,12 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 		t.Fatalf("expected valid empty stdlib SBOM, got %+v err=%v", stdlibSBOM, err)
 	}
 
-	prov := BuildProvenanceSummary("proj-1", "r3", "tree-abc", "man-def", "art-ghi", digest, map[string]string{"go": "sha-go"})
-	if prov.Type != "https://in-toto.io/Statement/v1" || prov.PredicateType != "https://slsa.dev/provenance/v1" || prov.AssuranceClaim != "local-server-verified-no-slsa-level-certification" {
-		t.Fatalf("unexpected provenance: %+v", prov)
+	// Negative: BuildProvenanceSummary rejects missing artifactDigest or sbomDigest.
+	if _, err := BuildProvenanceSummary("proj-1", "r3", "tree-abc", "man-def", "", digest, nil); !errors.Is(err, ErrInvalidSBOM) {
+		t.Fatalf("expected ErrInvalidSBOM for empty artifactDigest, got %v", err)
 	}
-
-	sum := Summary()
-	if sum.PolicyVersion != PolicyVersion || sum.MaxFileLines != 800 || len(sum.Standards) < 10 {
-		t.Fatalf("unexpected policy summary: %+v", sum)
+	prov, err := BuildProvenanceSummary("proj-1", "r3", "tree-abc", "man-def", "art-ghi", digest, map[string]string{"go": "sha-go"})
+	if err != nil || prov.Type != "https://in-toto.io/Statement/v1" || prov.PredicateType != "https://slsa.dev/provenance/v1" || prov.AssuranceClaim != "unattested-local-metadata-only-not-slsa-verified" {
+		t.Fatalf("unexpected provenance: %+v err=%v", prov, err)
 	}
 }

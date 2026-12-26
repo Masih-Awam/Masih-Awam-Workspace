@@ -97,6 +97,7 @@ type Service struct {
 	evidence              map[string]ResearchEvidence
 	latestByKey           map[string]string // actor|cred|task -> evidenceID
 	activeTaskByActorProj map[string]string // actor|cred|project -> taskID
+	consumedIntents       map[string]bool   // actor|cred|task|intent -> consumed
 }
 
 // NewService constructs a governance Service using fetcher (or a default SSRF-hardened fetcher).
@@ -112,6 +113,7 @@ func NewService(fetcher *ResearchFetcher) *Service {
 		evidence:              map[string]ResearchEvidence{},
 		latestByKey:           map[string]string{},
 		activeTaskByActorProj: map[string]string{},
+		consumedIntents:       map[string]bool{},
 	}
 }
 
@@ -171,6 +173,7 @@ func (s *Service) RegisterEvidence(_ context.Context, in RegisterEvidenceInput) 
 	projID := strings.TrimSpace(in.ProjectID)
 	intent := strings.TrimSpace(in.CreationIntent)
 	mode := strings.ToLower(strings.TrimSpace(in.AuthoringMode))
+	scopeFP := strings.TrimSpace(in.ScopeFingerprint)
 	baseRev := strings.TrimSpace(in.BaseRevision)
 	verSec := strings.TrimSpace(in.VersionSection)
 	rel := strings.TrimSpace(in.Relevance)
@@ -181,6 +184,9 @@ func (s *Service) RegisterEvidence(_ context.Context, in RegisterEvidenceInput) 
 	}
 	if projID == "" && intent == "" {
 		return ResearchEvidence{}, fmt.Errorf("%w: projectId or creationIntent is required", ErrResearchInvalid)
+	}
+	if scopeFP == "" {
+		return ResearchEvidence{}, fmt.Errorf("%w: scopeFingerprint is required", ErrResearchInvalid)
 	}
 	if projID != "" && baseRev == "" {
 		return ResearchEvidence{}, fmt.Errorf("%w: baseRevision is required when registering evidence for an existing project", ErrResearchInvalid)
@@ -229,7 +235,7 @@ func (s *Service) RegisterEvidence(_ context.Context, in RegisterEvidenceInput) 
 		ProjectID:        projID,
 		CreationIntent:   intent,
 		AuthoringMode:    mode,
-		ScopeFingerprint: strings.TrimSpace(in.ScopeFingerprint),
+		ScopeFingerprint: scopeFP,
 		PolicyVersion:    PolicyVersion,
 		BaseRevision:     baseRev,
 		RetrievalIDs:     seenIDs,
@@ -300,14 +306,20 @@ func (s *Service) AdmitMutation(_ context.Context, req AdmissionRequest) (Resear
 		if strings.TrimSpace(req.CurrentRevision) == "" || ev.BaseRevision == "" || ev.BaseRevision != strings.TrimSpace(req.CurrentRevision) {
 			return ResearchEvidence{}, fmt.Errorf("%w: project revision %q does not match evidence baseRevision %q; re-research or re-register against current revision", ErrResearchRevisionMismatch, req.CurrentRevision, ev.BaseRevision)
 		}
-	} else if req.CreationIntent != "" && ev.CreationIntent != req.CreationIntent {
-		return ResearchEvidence{}, fmt.Errorf("%w: evidence %q creationIntent mismatch", ErrResearchScopeMismatch, ev.EvidenceID)
+	} else if req.CreationIntent != "" {
+		if ev.CreationIntent != req.CreationIntent {
+			return ResearchEvidence{}, fmt.Errorf("%w: evidence %q creationIntent mismatch", ErrResearchScopeMismatch, ev.EvidenceID)
+		}
+		if s.consumedIntents[intentKey(ev.ActorID, ev.CredentialID, ev.TaskID, ev.CreationIntent)] {
+			return ResearchEvidence{}, fmt.Errorf("%w: creationIntent %q was already consumed by a prior project creation", ErrResearchScopeMismatch, ev.CreationIntent)
+		}
 	}
 	if req.AuthoringMode != "" && ev.AuthoringMode != strings.ToLower(strings.TrimSpace(req.AuthoringMode)) {
 		return ResearchEvidence{}, fmt.Errorf("%w: evidence mode %q does not match %q", ErrResearchScopeMismatch, ev.AuthoringMode, req.AuthoringMode)
 	}
-	if fp := strings.TrimSpace(req.ScopeFingerprint); fp != "" && ev.ScopeFingerprint != "" && ev.ScopeFingerprint != fp {
-		return ResearchEvidence{}, fmt.Errorf("%w: material scope changed (%q != %q); fresh research required", ErrResearchScopeMismatch, ev.ScopeFingerprint, fp)
+	fp := strings.TrimSpace(req.ScopeFingerprint)
+	if fp == "" || ev.ScopeFingerprint != fp {
+		return ResearchEvidence{}, fmt.Errorf("%w: material scope mismatch or missing scopeFingerprint (%q != %q); fresh research required", ErrResearchScopeMismatch, ev.ScopeFingerprint, fp)
 	}
 	return ev, nil
 }
@@ -335,10 +347,13 @@ func (s *Service) RebindRevision(actorID, credentialID, taskID, projectID, oldRe
 			continue
 		}
 		if ev.ProjectID == "" && projectID != "" {
+			if ev.CreationIntent != "" {
+				s.consumedIntents[intentKey(ev.ActorID, ev.CredentialID, ev.TaskID, ev.CreationIntent)] = true
+			}
 			ev.ProjectID = projectID
 			s.activeTaskByActorProj[actorProjKey(actorID, credentialID, projectID)] = ev.TaskID
 		}
-		if ev.BaseRevision == "" || ev.BaseRevision == oldRev {
+		if (ev.BaseRevision == "" && oldRev == "") || ev.BaseRevision == oldRev {
 			ev.BaseRevision = newRev
 			s.evidence[id] = ev
 		}
@@ -395,4 +410,8 @@ func actorTaskKey(actorID, credentialID, taskID string) string {
 
 func actorProjKey(actorID, credentialID, projectID string) string {
 	return actorID + "|" + credentialID + "|" + projectID
+}
+
+func intentKey(actorID, credentialID, taskID, intent string) string {
+	return actorID + "|" + credentialID + "|" + taskID + "|" + intent
 }

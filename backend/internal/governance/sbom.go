@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	ErrMissingResolvedLockfile = errors.New("sbom_missing_resolved_lockfile")
-	ErrInvalidSBOM             = errors.New("sbom_invalid")
+	ErrMissingResolvedLockfile  = errors.New("sbom_missing_resolved_lockfile")
+	ErrLockfileManifestMismatch = errors.New("sbom_lockfile_manifest_mismatch")
+	ErrInvalidSBOM              = errors.New("sbom_invalid")
 )
 
 // CycloneDXHash records a cryptographic hash for a resolved component.
@@ -123,37 +124,38 @@ func BuildCycloneDXSBOM(projectName string, files map[string][]byte) (CycloneDXS
 	sort.Strings(dirs)
 
 	seen := map[string]CycloneDXComponent{}
+	depEdges := map[string]map[string]bool{}
 	for _, dir := range dirs {
 		m := byDir[dir]
 		if goMod, ok := m["go.mod"]; ok {
-			if hasGoExternalReqs(goMod) {
+			if reqs := parseGoDirectReqs(goMod); len(reqs) > 0 {
 				goSum, hasSum := m["go.sum"]
 				if !hasSum || len(bytes.TrimSpace(goSum)) == 0 {
 					return CycloneDXSBOM{}, nil, "", fmt.Errorf("%w: go.sum required for resolved Go dependencies in %s", ErrMissingResolvedLockfile, dir)
 				}
-				if err := parseGoSumComponents(goSum, seen); err != nil {
+				if err := parseGoSumComponents(goSum, reqs, seen); err != nil {
 					return CycloneDXSBOM{}, nil, "", err
 				}
 			}
 		}
 		if pkgJSON, ok := m["package.json"]; ok {
-			if hasNodeExternalDeps(pkgJSON) {
+			if direct := parseNodeDirectDeps(pkgJSON); len(direct) > 0 {
 				lockRaw, hasLock := m["package-lock.json"]
 				if !hasLock || len(bytes.TrimSpace(lockRaw)) == 0 {
 					return CycloneDXSBOM{}, nil, "", fmt.Errorf("%w: package-lock.json required for resolved npm dependencies in %s", ErrMissingResolvedLockfile, dir)
 				}
-				if err := parsePackageLockComponents(lockRaw, seen); err != nil {
+				if err := parsePackageLockComponents(lockRaw, direct, seen, depEdges); err != nil {
 					return CycloneDXSBOM{}, nil, "", err
 				}
 			}
 		}
 		if cargoToml, ok := m["Cargo.toml"]; ok {
-			if hasCargoExternalDeps(cargoToml) {
+			if direct := parseCargoDirectDeps(cargoToml); len(direct) > 0 {
 				cargoLock, hasLock := m["Cargo.lock"]
 				if !hasLock || len(bytes.TrimSpace(cargoLock)) == 0 {
 					return CycloneDXSBOM{}, nil, "", fmt.Errorf("%w: Cargo.lock required for resolved Cargo dependencies in %s", ErrMissingResolvedLockfile, dir)
 				}
-				if err := parseCargoLockComponents(cargoLock, seen); err != nil {
+				if err := parseCargoLockComponents(cargoLock, direct, seen, depEdges); err != nil {
 					return CycloneDXSBOM{}, nil, "", err
 				}
 			}
@@ -173,7 +175,14 @@ func BuildCycloneDXSBOM(projectName string, files map[string][]byte) (CycloneDXS
 		comp := seen[k]
 		components = append(components, comp)
 		rootDependsOn = append(rootDependsOn, comp.BOMRef)
-		deps = append(deps, CycloneDXDependency{Ref: comp.BOMRef})
+		var childRefs []string
+		for target := range depEdges[comp.BOMRef] {
+			if _, exists := seen[target]; exists {
+				childRefs = append(childRefs, target)
+			}
+		}
+		sort.Strings(childRefs)
+		deps = append(deps, CycloneDXDependency{Ref: comp.BOMRef, DependsOn: childRefs})
 	}
 	rootRef := "app:" + projectName
 	deps = append([]CycloneDXDependency{{Ref: rootRef, DependsOn: rootDependsOn}}, deps...)
@@ -247,15 +256,16 @@ func ValidateCycloneDXSBOM(sbom CycloneDXSBOM) error {
 	return nil
 }
 
-// BuildProvenanceSummary constructs an honest SLSA v1.2 in-toto aligned local provenance record.
-func BuildProvenanceSummary(projectID, revision, treeDigest, manifestDigest, artifactDigest, sbomDigest string, toolchains map[string]string) ProvenanceSummary {
-	var subjects []ProvenanceSubject
-	if artifactDigest != "" {
-		subjects = append(subjects, ProvenanceSubject{
-			Name:   projectID + "-" + revision,
-			Digest: map[string]string{"sha256": artifactDigest},
-		})
+// BuildProvenanceSummary constructs an artifact-bound local provenance metadata record.
+// It fails closed if artifactDigest or sbomDigest is missing, and never claims independent SLSA attestation.
+func BuildProvenanceSummary(projectID, revision, treeDigest, manifestDigest, artifactDigest, sbomDigest string, toolchains map[string]string) (ProvenanceSummary, error) {
+	if strings.TrimSpace(artifactDigest) == "" || strings.TrimSpace(sbomDigest) == "" {
+		return ProvenanceSummary{}, fmt.Errorf("%w: artifactDigest and sbomDigest are required for provenance binding", ErrInvalidSBOM)
 	}
+	subjects := []ProvenanceSubject{{
+		Name:   projectID + "-" + revision,
+		Digest: map[string]string{"sha256": artifactDigest},
+	}}
 	return ProvenanceSummary{
 		Type:           "https://in-toto.io/Statement/v1",
 		PredicateType:  "https://slsa.dev/provenance/v1",
@@ -268,12 +278,13 @@ func BuildProvenanceSummary(projectID, revision, treeDigest, manifestDigest, art
 		ManifestDigest: manifestDigest,
 		ArtifactDigest: artifactDigest,
 		SBOMDigest:     sbomDigest,
-		AssuranceClaim: "local-server-verified-no-slsa-level-certification",
+		AssuranceClaim: "unattested-local-metadata-only-not-slsa-verified",
 		Toolchains:     toolchains,
-	}
+	}, nil
 }
 
-func hasGoExternalReqs(raw []byte) bool {
+func parseGoDirectReqs(raw []byte) map[string]string {
+	reqs := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	inBlock := false
 	for sc.Scan() {
@@ -294,26 +305,37 @@ func hasGoExternalReqs(raw []byte) bool {
 		}
 		if inBlock || strings.HasPrefix(line, "require ") {
 			if fields := strings.Fields(strings.TrimPrefix(line, "require ")); len(fields) >= 2 {
-				return true
+				reqs[fields[0]] = fields[1]
 			}
 		}
 	}
-	return false
+	return reqs
 }
 
-func hasNodeExternalDeps(raw []byte) bool {
+func parseNodeDirectDeps(raw []byte) map[string]bool {
 	var pkg struct {
 		Dependencies         map[string]string `json:"dependencies"`
 		DevDependencies      map[string]string `json:"devDependencies"`
 		OptionalDependencies map[string]string `json:"optionalDependencies"`
 	}
 	if json.Unmarshal(raw, &pkg) != nil {
-		return false
+		return nil
 	}
-	return len(pkg.Dependencies)+len(pkg.DevDependencies)+len(pkg.OptionalDependencies) > 0
+	direct := map[string]bool{}
+	for k := range pkg.Dependencies {
+		direct[k] = true
+	}
+	for k := range pkg.DevDependencies {
+		direct[k] = true
+	}
+	for k := range pkg.OptionalDependencies {
+		direct[k] = true
+	}
+	return direct
 }
 
-func hasCargoExternalDeps(raw []byte) bool {
+func parseCargoDirectDeps(raw []byte) map[string]bool {
+	direct := map[string]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	inDeps := false
 	for sc.Scan() {
@@ -329,16 +351,19 @@ func hasCargoExternalDeps(raw []byte) bool {
 			inDeps = sec == "dependencies" || sec == "dev-dependencies" || sec == "build-dependencies"
 			continue
 		}
-		if inDeps && strings.Contains(line, "=") {
-			return true
+		if inDeps {
+			if k, _, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) != "" {
+				direct[strings.TrimSpace(k)] = true
+			}
 		}
 	}
-	return false
+	return direct
 }
 
-func parseGoSumComponents(raw []byte, out map[string]CycloneDXComponent) error {
+func parseGoSumComponents(raw []byte, direct map[string]string, out map[string]CycloneDXComponent) error {
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	found := false
+	matched := map[string]bool{}
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
 		if len(fields) != 3 {
@@ -351,6 +376,9 @@ func parseGoSumComponents(raw []byte, out map[string]CycloneDXComponent) error {
 			continue
 		}
 		found = true
+		if reqVer, ok := direct[mod]; ok && reqVer == ver {
+			matched[mod] = true
+		}
 		purl := "pkg:golang/" + mod + "@" + ver
 		comp := out[purl]
 		if comp.BOMRef == "" {
@@ -370,15 +398,21 @@ func parseGoSumComponents(raw []byte, out map[string]CycloneDXComponent) error {
 	if !found {
 		return fmt.Errorf("%w: go.sum contains no resolved module checksums", ErrInvalidSBOM)
 	}
+	for mod, reqVer := range direct {
+		if !matched[mod] {
+			return fmt.Errorf("%w: go.mod module %s@%s missing from go.sum", ErrLockfileManifestMismatch, mod, reqVer)
+		}
+	}
 	return nil
 }
 
-func parsePackageLockComponents(raw []byte, out map[string]CycloneDXComponent) error {
+func parsePackageLockComponents(raw []byte, direct map[string]bool, out map[string]CycloneDXComponent, depEdges map[string]map[string]bool) error {
 	var lock struct {
 		LockfileVersion int `json:"lockfileVersion"`
 		Packages        map[string]struct {
-			Version   string `json:"version"`
-			Integrity string `json:"integrity"`
+			Version      string            `json:"version"`
+			Integrity    string            `json:"integrity"`
+			Dependencies map[string]string `json:"dependencies"`
 		} `json:"packages"`
 		Dependencies map[string]lockV1Dep `json:"dependencies"`
 	}
@@ -386,6 +420,7 @@ func parsePackageLockComponents(raw []byte, out map[string]CycloneDXComponent) e
 		return fmt.Errorf("%w: invalid package-lock.json: %v", ErrInvalidSBOM, err)
 	}
 	count := 0
+	byNamePURL := map[string]string{}
 	for pkgPath, meta := range lock.Packages {
 		if pkgPath == "" || meta.Version == "" {
 			continue
@@ -398,6 +433,7 @@ func parsePackageLockComponents(raw []byte, out map[string]CycloneDXComponent) e
 			continue
 		}
 		purl := "pkg:npm/" + name + "@" + meta.Version
+		byNamePURL[name] = purl
 		var hashes []CycloneDXHash
 		if alg, digest, ok := strings.Cut(meta.Integrity, "-"); ok && digest != "" {
 			hashes = []CycloneDXHash{{Alg: strings.ToUpper(alg), Content: digest}}
@@ -412,11 +448,34 @@ func parsePackageLockComponents(raw []byte, out map[string]CycloneDXComponent) e
 		}
 		count++
 	}
+	for pkgPath, meta := range lock.Packages {
+		if pkgPath == "" || meta.Version == "" || len(meta.Dependencies) == 0 {
+			continue
+		}
+		name := pkgPath
+		if idx := strings.LastIndex(pkgPath, "node_modules/"); idx >= 0 {
+			name = pkgPath[idx+len("node_modules/"):]
+		}
+		parentPURL := "pkg:npm/" + name + "@" + meta.Version
+		if depEdges[parentPURL] == nil {
+			depEdges[parentPURL] = map[string]bool{}
+		}
+		for depName := range meta.Dependencies {
+			if targetPURL, ok := byNamePURL[depName]; ok {
+				depEdges[parentPURL][targetPURL] = true
+			}
+		}
+	}
 	if count == 0 && len(lock.Dependencies) > 0 {
-		count += collectLockV1Deps(lock.Dependencies, out)
+		count += collectLockV1Deps(lock.Dependencies, out, byNamePURL)
 	}
 	if count == 0 {
 		return fmt.Errorf("%w: package-lock.json contains no resolved packages", ErrInvalidSBOM)
+	}
+	for depName := range direct {
+		if _, ok := byNamePURL[depName]; !ok {
+			return fmt.Errorf("%w: package.json dependency %q missing from package-lock.json", ErrLockfileManifestMismatch, depName)
+		}
 	}
 	return nil
 }
@@ -427,11 +486,12 @@ type lockV1Dep struct {
 	Dependencies map[string]lockV1Dep `json:"dependencies"`
 }
 
-func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXComponent) int {
+func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXComponent, byNamePURL map[string]string) int {
 	n := 0
 	for name, dep := range deps {
 		if dep.Version != "" {
 			purl := "pkg:npm/" + name + "@" + dep.Version
+			byNamePURL[name] = purl
 			var hashes []CycloneDXHash
 			if alg, digest, ok := strings.Cut(dep.Integrity, "-"); ok && digest != "" {
 				hashes = []CycloneDXHash{{Alg: strings.ToUpper(alg), Content: digest}}
@@ -447,19 +507,21 @@ func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXCompon
 			n++
 		}
 		if len(dep.Dependencies) > 0 {
-			n += collectLockV1Deps(dep.Dependencies, out)
+			n += collectLockV1Deps(dep.Dependencies, out, byNamePURL)
 		}
 	}
 	return n
 }
 
-func parseCargoLockComponents(raw []byte, out map[string]CycloneDXComponent) error {
+func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string]CycloneDXComponent, depEdges map[string]map[string]bool) error {
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	var curName, curVer, curSum string
+	resolvedByName := map[string]string{}
 	count := 0
 	flush := func() {
 		if curName != "" && curVer != "" {
 			purl := "pkg:cargo/" + curName + "@" + curVer
+			resolvedByName[curName] = purl
 			var hashes []CycloneDXHash
 			if curSum != "" {
 				hashes = []CycloneDXHash{{Alg: "SHA-256", Content: curSum}}
@@ -499,5 +561,11 @@ func parseCargoLockComponents(raw []byte, out map[string]CycloneDXComponent) err
 	if count == 0 {
 		return fmt.Errorf("%w: Cargo.lock contains no resolved packages", ErrInvalidSBOM)
 	}
+	for crate := range direct {
+		if _, ok := resolvedByName[crate]; !ok {
+			return fmt.Errorf("%w: Cargo.toml dependency %q missing from Cargo.lock", ErrLockfileManifestMismatch, crate)
+		}
+	}
+	_ = depEdges
 	return nil
 }

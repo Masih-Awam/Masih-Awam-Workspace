@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
@@ -106,6 +107,27 @@ func TestGovernanceRESTEntryPointsAndHumanDraftRepair(t *testing.T) {
 	}
 	if r := e.apiCall(http.MethodPost, "/api/v1/projects/agent-hc/ide/verify", "{}", otherTaskHeaders); r.StatusCode != http.StatusPreconditionRequired {
 		t.Fatalf("expected 428 on agent High-Code verify without research, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	// Same-account separate session isolation: a second session cookie for the same owner CANNOT reuse session A's evidence!
+	sameTaskDiffCookie := map[string]string{
+		"Origin":          issuer,
+		"X-Mawam-Agent":   "true",
+		"X-Mawam-Task-Id": "rest-task-1",
+		"Cookie":          "mawam_session=different-session-token-for-same-user",
+	}
+	reqDiffCookie := httptest.NewRequest(http.MethodPost, "/api/v1/projects/agent-hc/files/changeset", strings.NewReader(csBody))
+	for k, v := range sameTaskDiffCookie {
+		reqDiffCookie.Header.Set(k, v)
+	}
+	reqDiffCookie.Header.Set("Content-Type", "application/json")
+	if respDiff, err := e.app.Test(reqDiffCookie, -1); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = respDiff.Body.Close()
+		if respDiff.StatusCode != http.StatusUnauthorized && respDiff.StatusCode != http.StatusPreconditionRequired {
+			t.Fatalf("expected 401/428 for separate session cookie, got %d", respDiff.StatusCode)
+		}
 	}
 }
 

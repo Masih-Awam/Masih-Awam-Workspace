@@ -113,6 +113,16 @@ func TestResearchFetchSanitizationAndLedgerLifecycle(t *testing.T) {
 		t.Fatalf("expected ErrResearchInvalid for trivial relevance/summary, got %v", err)
 	}
 
+	// 3b. Missing ScopeFingerprint is rejected.
+	if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
+		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", BaseRevision: "1",
+		RetrievalIDs: []string{res.RetrievalID}, VersionSection: "2025",
+		Relevance: "Official spec alignment", DecisionSummary: "Follow specification rules",
+	}); !errors.Is(err, ErrResearchInvalid) {
+		t.Fatalf("expected ErrResearchInvalid for missing ScopeFingerprint, got %v", err)
+	}
+
 	// 4. Valid registration + cross-task isolation + scope fingerprint + revision rebind.
 	ev, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
 		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
@@ -171,16 +181,44 @@ func TestResearchFetchSanitizationAndLedgerLifecycle(t *testing.T) {
 	svc.RebindRevision("user-1", "mcp:tok-1", "task-1", "proj-1", "1", "2")
 	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
 		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
-		ProjectID: "proj-1", AuthoringMode: "highcode", CurrentRevision: "2",
+		ProjectID: "proj-1", AuthoringMode: "highcode", ScopeFingerprint: "go-cli-v1", CurrentRevision: "2",
 	}); err != nil {
 		t.Fatalf("AdmitMutation after RebindRevision: %v", err)
+	}
+
+	// Concurrent creation intents isolation: consuming intent-a binds only once.
+	resCreate, err := svc.Fetch(ctx, "user-1", "mcp:tok-1", "task-create", srv.URL+"/spec")
+	if err != nil {
+		t.Fatalf("Fetch task-create: %v", err)
+	}
+	evIntent, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
+		TaskID: "task-create", ActorID: "user-1", CredentialID: "mcp:tok-1",
+		CreationIntent: "intent-a", AuthoringMode: "highcode", ScopeFingerprint: "highcode:intent-a",
+		RetrievalIDs: []string{resCreate.RetrievalID}, VersionSection: "2025",
+		Relevance: "Creation intent isolation", DecisionSummary: "Create single project",
+	})
+	if err != nil {
+		t.Fatalf("RegisterEvidence creationIntent: %v", err)
+	}
+	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
+		TaskID: "task-create", EvidenceID: evIntent.EvidenceID, ActorID: "user-1", CredentialID: "mcp:tok-1",
+		CreationIntent: "intent-a", AuthoringMode: "highcode", ScopeFingerprint: "highcode:intent-a",
+	}); err != nil {
+		t.Fatalf("first creationIntent admit failed: %v", err)
+	}
+	svc.RebindRevision("user-1", "mcp:tok-1", "task-create", "proj-created-1", "", "1")
+	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
+		TaskID: "task-create", EvidenceID: evIntent.EvidenceID, ActorID: "user-1", CredentialID: "mcp:tok-1",
+		CreationIntent: "intent-a", AuthoringMode: "highcode", ScopeFingerprint: "highcode:intent-a",
+	}); !errors.Is(err, ErrResearchScopeMismatch) {
+		t.Fatalf("expected consumed creationIntent to be rejected for second creation, got %v", err)
 	}
 
 	// Expired retrieval cannot be registered; expired evidence cannot be admitted.
 	now = now.Add(31 * time.Minute)
 	if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
 		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
-		ProjectID: "proj-1", AuthoringMode: "highcode", BaseRevision: "2",
+		ProjectID: "proj-1", AuthoringMode: "highcode", ScopeFingerprint: "go-cli-v1", BaseRevision: "2",
 		RetrievalIDs: []string{res.RetrievalID}, VersionSection: "2025",
 		Relevance: "Official spec alignment", DecisionSummary: "Follow specification rules",
 	}); !errors.Is(err, ErrResearchExpired) {
@@ -214,7 +252,7 @@ func TestResearchLedgerBoundedRetention(t *testing.T) {
 		}
 		if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
 			TaskID: fmt.Sprintf("t-%d", i), ActorID: "u", CredentialID: "c",
-			ProjectID: "p", AuthoringMode: "highcode", BaseRevision: "1",
+			ProjectID: "p", AuthoringMode: "highcode", ScopeFingerprint: "highcode:p", BaseRevision: "1",
 			RetrievalIDs: []string{res.RetrievalID}, VersionSection: "1.0",
 			Relevance: "Bounded retention test", DecisionSummary: "Verify bounded eviction",
 		}); err != nil {

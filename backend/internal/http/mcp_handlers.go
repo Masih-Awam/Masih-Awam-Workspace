@@ -59,7 +59,7 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 	}
 	return mcpserver.AuthScope{
 		UserID:         user.ID,
-		CredentialID:   "session:" + user.ID,
+		CredentialID:   sessionCredentialID(c, user.ID),
 		IsOwnerSession: true,
 		TaskID:         taskID,
 		EvidenceID:     evidenceID,

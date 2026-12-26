@@ -68,7 +68,8 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 		t.Fatal("expected stale policy version receipt to be rejected")
 	}
 
-	// Positive stdlib-only Go E2E: >90% coverage, gofmt clean, SBOM valid, max_file_lines passed -> Publish succeeds!
+	// Diagnostic stdlib-only Go E2E: >90% coverage, gofmt clean, SBOM valid, max_file_lines passed,
+	// while vulnerability_audit (offline stdlib advisory) & trusted_evidence_boundary remain fail-closed blocked!
 	if pinsJSON, pErr := BuildHostTrustedPinsJSON("go"); pErr == nil {
 		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
 	}
@@ -94,12 +95,31 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Verify Go E2E: %v", err)
 		}
-		if goRec.Status != "passed" || !goRec.PublishReady || goRec.SBOMDigest == "" {
-			t.Fatalf("expected positive Go E2E pass, got %+v", goRec)
+		if goRec.Status != "blocked" || goRec.PublishReady || goRec.SBOMDigest == "" || goRec.CoveragePercent == nil || *goRec.CoveragePercent <= 90.0 {
+			t.Fatalf("expected diagnostic pass + fail-closed blocked Go receipt, got %+v", goRec)
 		}
-		art, err := vs.Publish(ctx, "hc-gov-go", "owner", goRec.ID)
-		if err != nil || art.Provenance != ProvenanceTrustedVerified {
-			t.Fatalf("expected positive Go Publish, got art=%+v err=%v", art, err)
+		if _, err := vs.Publish(ctx, "hc-gov-go", "owner", goRec.ID); err == nil {
+			t.Fatal("expected Publish to fail closed while trusted_evidence_boundary / vulnerability_audit are blocked")
+		}
+
+		// Adversarial negative test: forged Go coverage header / /sandbox-out in test source must fail tests_coverage.
+		if _, err := src.ApplyChangeset(ctx, "hc-gov-go", sourcefiles.ChangesetRequest{
+			ExpectedRevision: 2,
+			Message:          "attempt coverage tamper",
+			Author:           "owner",
+			Source:           "test",
+			Ops: []sourcefiles.ChangeOp{
+				{Op: "upsert", Path: "math_test.go", Content: "package govgo\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\t_ = \"mode: atomic\"\n}\n"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tamperRec, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-gov-go", ActorID: "owner", IsOwner: true, ExpectedRevision: 3})
+		if err != nil {
+			t.Fatalf("Verify Go tamper: %v", err)
+		}
+		if tamperRec.Status != "failed" || tamperRec.PublishReady {
+			t.Fatalf("expected failed status on coverage tamper attempt, got %+v", tamperRec)
 		}
 	}
 }

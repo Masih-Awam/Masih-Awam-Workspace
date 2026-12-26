@@ -36,6 +36,11 @@ func checkWorkDirTamperHygiene(workDir string, files []string) error {
 		if bytes.Contains(raw, []byte("/sandbox-out")) {
 			return fmt.Errorf("file %q references restricted verifier output path /sandbox-out", rel)
 		}
+		for _, marker := range [][]byte{[]byte("end_of_record"), []byte("mode: atomic"), []byte("SF:"), []byte("DA:")} {
+			if bytes.Contains(raw, marker) {
+				return fmt.Errorf("file %q contains restricted coverage instrumentation marker %q", rel, string(marker))
+			}
+		}
 	}
 	return nil
 }

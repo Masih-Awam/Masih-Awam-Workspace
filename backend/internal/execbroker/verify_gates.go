@@ -280,34 +280,13 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sql_engine_exec", Name: "Engine SQL Migration Verification", Status: "blocked", Required: true, Detail: "raw SQL migration execution is BLOCKED by AGENTS.md §6"})
 	}
 
-	hasBlocked := false
-	for _, ch := range rec.Checks {
-		if ch.Required && ch.Status == "blocked" {
-			hasBlocked = true
-			break
-		}
-	}
-	if strictOK && !hasBlocked {
-		rec.Checks = append(rec.Checks, VerificationCheck{
-			ID:       "trusted_evidence_boundary",
-			Name:     "Independent Trusted Verification Provenance",
-			Status:   "passed",
-			Required: true,
-			Detail:   "Strict OS sandbox (read-only workdir, isolated net, pinned host toolchains, non-workload-writable coverage provenance)",
-		})
-	} else {
-		reason := "strict OS sandbox or required stack verification capability is unavailable/blocked"
-		if !strictOK && strictReason != "" {
-			reason = strictReason
-		}
-		rec.Checks = append(rec.Checks, VerificationCheck{
-			ID:       "trusted_evidence_boundary",
-			Name:     "Independent Trusted Verification Provenance",
-			Status:   "blocked",
-			Required: true,
-			Detail:   reason,
-		})
-	}
+	rec.Checks = append(rec.Checks, VerificationCheck{
+		ID:       "trusted_evidence_boundary",
+		Name:     "Independent Trusted Verification Provenance",
+		Status:   "blocked",
+		Required: true,
+		Detail:   "High-Code verified promotion remains fail-closed: Go -coverprofile and Node stdout LCOV originate inside the workload process rather than independent out-of-process instrumentation",
+	})
 }
 
 func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
@@ -362,7 +341,7 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Go Vulnerability Audit", Status: "blocked", Required: true, Detail: "govulncheck database not provisioned in offline sandbox"})
 	} else {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "Go Dependency Lockfile Integrity", Status: "passed", Required: true, Detail: "zero external Go modules; stdlib-only"})
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Go Vulnerability Audit", Status: "passed", Required: true, Detail: "zero external Go modules; stdlib-only"})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Go Vulnerability Audit", Status: "blocked", Required: true, Detail: "runtime/stdlib advisory database (govulncheck) not provisioned in offline sandbox; cannot verify zero Go stdlib CVEs"})
 	}
 
 	if !strictOK {
@@ -463,7 +442,7 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Node.js Vulnerability Audit", Status: "blocked", Required: true, Detail: "npm audit database not provisioned in offline sandbox"})
 	} else {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "Node.js Lockfile Integrity", Status: "passed", Required: true, Detail: "zero third-party npm packages; stdlib-only"})
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Node.js Vulnerability Audit", Status: "passed", Required: true, Detail: "zero third-party npm packages; stdlib-only"})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "vulnerability_audit", Name: "Node.js Vulnerability Audit", Status: "blocked", Required: true, Detail: "runtime/stdlib advisory database (Node.js CVE feed) not provisioned in offline sandbox; cannot verify zero runtime CVEs"})
 	}
 
 	if !strictOK {
