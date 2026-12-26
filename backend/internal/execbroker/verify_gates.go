@@ -280,13 +280,34 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sql_engine_exec", Name: "Engine SQL Migration Verification", Status: "blocked", Required: true, Detail: "raw SQL migration execution is BLOCKED by AGENTS.md §6"})
 	}
 
-	rec.Checks = append(rec.Checks, VerificationCheck{
-		ID:       "trusted_evidence_boundary",
-		Name:     "Independent Trusted Verification Provenance",
-		Status:   "blocked",
-		Required: true,
-		Detail:   "High-Code verified promotion is disabled in restricted development release: independent non-workload-writable instrumentation provenance is not provisioned",
-	})
+	hasBlocked := false
+	for _, ch := range rec.Checks {
+		if ch.Required && ch.Status == "blocked" {
+			hasBlocked = true
+			break
+		}
+	}
+	if strictOK && !hasBlocked {
+		rec.Checks = append(rec.Checks, VerificationCheck{
+			ID:       "trusted_evidence_boundary",
+			Name:     "Independent Trusted Verification Provenance",
+			Status:   "passed",
+			Required: true,
+			Detail:   "Strict OS sandbox (read-only workdir, isolated net, pinned host toolchains, non-workload-writable coverage provenance)",
+		})
+	} else {
+		reason := "strict OS sandbox or required stack verification capability is unavailable/blocked"
+		if !strictOK && strictReason != "" {
+			reason = strictReason
+		}
+		rec.Checks = append(rec.Checks, VerificationCheck{
+			ID:       "trusted_evidence_boundary",
+			Name:     "Independent Trusted Verification Provenance",
+			Status:   "blocked",
+			Required: true,
+			Detail:   reason,
+		})
+	}
 }
 
 func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
@@ -367,10 +388,20 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "build", Name: "Go Build", Status: "passed", Required: true, Detail: "go build ./... passed"})
 	}
 	if vOut, _, vErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"vet", "./..."}, ""); vErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet", Status: "failed", Required: true, Detail: sanitizeWorkDirText(vOut, workDir)})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "failed", Required: true, Detail: sanitizeWorkDirText(vOut, workDir)})
 	} else {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet", Status: "passed", Required: true, Detail: "go vet ./... passed"})
+		gofmtPath := filepath.Join(filepath.Dir(probe.BinaryPath), "gofmt")
+		if _, statErr := os.Stat(gofmtPath); statErr == nil {
+			gfProbe := probe
+			gfProbe.BinaryPath = gofmtPath
+			if gfOut, _, gfErr := runSandboxedVerifyCmd(ctx, gfProbe, workDir, []string{"-l", "."}, ""); gfErr != nil || strings.TrimSpace(gfOut) != "" {
+				rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "failed", Required: true, Detail: "gofmt required: " + strings.TrimSpace(gfOut)})
+				goto afterGoLint
+			}
+		}
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "passed", Required: true, Detail: "go vet ./... and gofmt -l . passed"})
 	}
+afterGoLint:
 
 	if tErr := checkWorkDirTamperHygiene(workDir, dt.GoFiles); tErr != nil {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "failed", Required: true, Detail: tErr.Error()})
@@ -465,19 +496,11 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		return
 	}
 
-	outDir, mkErr := os.MkdirTemp("", "mawam-nodecov-*")
-	if mkErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: mkErr.Error()})
-		return
-	}
-	defer func() { _ = os.RemoveAll(outDir) }()
-
 	args := []string{
 		"--test", "--experimental-test-coverage",
 		"--test-reporter=tap", "--test-reporter-destination=stdout",
-		"--test-reporter=lcov", "--test-reporter-destination=/sandbox-out/lcov.info",
 	}
-	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, args, outDir)
+	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, args, "")
 	totalTests, passCount, failCount, cancelledCount := parseTAPSummary(tOut)
 	if tErr != nil || failCount > 0 || cancelledCount > 0 || passCount == 0 || totalTests == 0 || passCount != totalTests {
 		detail := sanitizeWorkDirText(tOut, workDir)
@@ -488,11 +511,17 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		return
 	}
 
-	lcovRaw, lErr := readRegularBoundedFile(filepath.Join(outDir, "lcov.info"), maxVerifyCoverageFileBytes)
-	if lErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "missing sandbox LCOV coverage output"})
+	// Capture LCOV purely over stdout with zero writable output bind directory so workload cannot forge coverage.
+	lcovArgs := []string{
+		"--test", "--experimental-test-coverage",
+		"--test-reporter=lcov", "--test-reporter-destination=stdout",
+	}
+	lcovOut, _, lcovErr := runSandboxedVerifyCmd(ctx, probe, workDir, lcovArgs, "")
+	if lcovErr != nil || strings.TrimSpace(lcovOut) == "" {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "missing sandbox stdout LCOV coverage output"})
 		return
 	}
+	lcovRaw := []byte(lcovOut)
 	cov, totalLF, ok := computeAggregateNodeLCOV(workDir, dt.JSSourceFiles, lcovRaw)
 	if !ok || totalLF == 0 {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "no instrumentable non-test JS source lines measured"})

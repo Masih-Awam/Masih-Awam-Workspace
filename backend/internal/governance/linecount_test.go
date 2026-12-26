@@ -98,4 +98,16 @@ func TestCheckDirLineLimits(t *testing.T) {
 	if len(violations) != 1 || violations[0].Path != "src/bad.go" {
 		t.Fatalf("expected only src/bad.go violation, got %+v", violations)
 	}
+
+	// Config files and generated files are included; lockfiles/assets excluded.
+	for _, p := range []string{"tsconfig.json", "biome.json", "package.json", "Makefile", "Dockerfile", ".github/workflows/ci.yml"} {
+		if !IsApplicableSourcePath(p) {
+			t.Fatalf("expected %q to be applicable", p)
+		}
+	}
+	for _, p := range []string{"package-lock.json", "go.sum", "Cargo.lock", "yarn.lock", "pnpm-lock.yaml", "assets/img.png"} {
+		if IsApplicableSourcePath(p) {
+			t.Fatalf("expected %q to be excluded", p)
+		}
+	}
 }

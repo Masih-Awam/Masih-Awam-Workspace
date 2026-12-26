@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/publish"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
@@ -73,6 +75,20 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	projectID := c.Params("project")
 	if !domain.ValidProjectID(projectID) {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
+	}
+	if s.opt.Projects != nil {
+		if proj, pErr := s.opt.Projects.ProjectByID(c.UserContext(), projectID); pErr == nil {
+			if !canAccessProject(user, proj) {
+				return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+			}
+			var ver int64 = 1
+			if doc, dErr := studio.ParseDocument(proj.Data); dErr == nil {
+				ver = studio.VersionOf(doc)
+			}
+			if admitted, aErr := s.admitAgentRESTMutation(c, user, proj.ID, "", proj.AuthoringMode, strconv.FormatInt(ver, 10)); !admitted {
+				return aErr
+			}
+		}
 	}
 
 	var bind publish.BindRequest

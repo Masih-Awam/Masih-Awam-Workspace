@@ -273,6 +273,11 @@ func (s *server) createProject(c *fiber.Ctx) error {
 	if err != nil {
 		return projectError(c, err)
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, "", p.ID, p.AuthoringMode, ""); !admitted {
+		if admitted2, _ := s.admitAgentRESTMutation(c, user, "", p.Name, p.AuthoringMode, ""); !admitted2 {
+			return aErr
+		}
+	}
 	if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
 		doc["ownerId"] = user.ID
 		if encoded, mErr := json.Marshal(doc); mErr == nil {
@@ -288,6 +293,7 @@ func (s *server) createProject(c *fiber.Ctx) error {
 	if err := s.opt.Projects.CreateProject(c.UserContext(), p); err != nil {
 		return projectError(c, err)
 	}
+	s.rebindAgentRESTRevision(c, user, p.ID, "", "1")
 	if p.AuthoringMode == domain.AuthoringModeHighCode && s.sourceFiles != nil {
 		if _, initErr := s.sourceFiles.InitWithTemplate(c.UserContext(), p.ID, p.Name, p.StackID, user.Email); initErr != nil {
 			slog.Warn("failed to initialize high-code source tree", "project", p.ID, "template", p.StackID, "err", initErr)
@@ -338,6 +344,13 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	}
 	if !canAccessProject(user, existing) {
 		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
+	var existingVer int64 = 1
+	if existingDoc, dErr := studio.ParseDocument(existing.Data); dErr == nil {
+		existingVer = studio.VersionOf(existingDoc)
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, existing.ID, "", existing.AuthoringMode, strconv.FormatInt(existingVer, 10)); !admitted {
+		return aErr
 	}
 	if existing.OwnerID != "" {
 		p.OwnerID = existing.OwnerID
@@ -391,6 +404,7 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	}
 
 	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: nextVer, Source: "http"})
+	s.rebindAgentRESTRevision(c, user, p.ID, strconv.FormatInt(existingVer, 10), strconv.FormatInt(nextVer, 10))
 	c.Set("ETag", formatProjectETag(nextVer))
 	return sendRawJSON(c, fiber.StatusOK, savedData)
 }
@@ -448,6 +462,13 @@ func (s *server) deleteProject(c *fiber.Ctx) error {
 	}
 	if !canAccessProject(user, existing) {
 		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
+	var existingDelVer int64 = 1
+	if existingDoc, dErr := studio.ParseDocument(existing.Data); dErr == nil {
+		existingDelVer = studio.VersionOf(existingDoc)
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, existing.ID, "", existing.AuthoringMode, strconv.FormatInt(existingDelVer, 10)); !admitted {
+		return aErr
 	}
 	if err := s.opt.Projects.DeleteProject(c.UserContext(), id); err != nil {
 		return projectError(c, err)

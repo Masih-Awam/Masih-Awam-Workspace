@@ -13,8 +13,11 @@ import (
 
 const (
 	// DefaultEvidenceTTL bounds how long registered research evidence remains valid for a task.
-	DefaultEvidenceTTL = 30 * time.Minute
-	maxTaskCacheItems  = 64
+	DefaultEvidenceTTL  = 30 * time.Minute
+	maxTaskCacheItems   = 64
+	maxStoredRetrievals = 256
+	maxStoredEvidence   = 256
+	minMetadataFieldLen = 8
 )
 
 var (
@@ -34,62 +37,66 @@ type storedRetrieval struct {
 }
 
 // ResearchEvidence is the server-verifiable record binding live public-web research
-// to a specific task, actor/credential, target project or creation intent, mode, policy, and revision.
+// to a specific task, actor/credential, target project or creation intent, mode, policy, scope, and revision.
 type ResearchEvidence struct {
-	EvidenceID      string    `json:"evidenceId"`
-	TaskID          string    `json:"taskId"`
-	ActorID         string    `json:"actorId"`
-	CredentialID    string    `json:"credentialId"`
-	ProjectID       string    `json:"projectId,omitempty"`
-	CreationIntent  string    `json:"creationIntent,omitempty"`
-	AuthoringMode   string    `json:"authoringMode"`
-	PolicyVersion   string    `json:"policyVersion"`
-	BaseRevision    string    `json:"baseRevision"`
-	RetrievalIDs    []string  `json:"retrievalIds"`
-	SourceURLs      []string  `json:"sourceUrls"`
-	VersionSection  string    `json:"versionSection"`
-	Relevance       string    `json:"relevance"`
-	DecisionSummary string    `json:"decisionSummary"`
-	RegisteredAt    time.Time `json:"registeredAt"`
-	ExpiresAt       time.Time `json:"expiresAt"`
+	EvidenceID       string    `json:"evidenceId"`
+	TaskID           string    `json:"taskId"`
+	ActorID          string    `json:"actorId"`
+	CredentialID     string    `json:"credentialId"`
+	ProjectID        string    `json:"projectId,omitempty"`
+	CreationIntent   string    `json:"creationIntent,omitempty"`
+	AuthoringMode    string    `json:"authoringMode"`
+	ScopeFingerprint string    `json:"scopeFingerprint,omitempty"`
+	PolicyVersion    string    `json:"policyVersion"`
+	BaseRevision     string    `json:"baseRevision"`
+	RetrievalIDs     []string  `json:"retrievalIds"`
+	SourceURLs       []string  `json:"sourceUrls"`
+	VersionSection   string    `json:"versionSection"`
+	Relevance        string    `json:"relevance"`
+	DecisionSummary  string    `json:"decisionSummary"`
+	RegisteredAt     time.Time `json:"registeredAt"`
+	ExpiresAt        time.Time `json:"expiresAt"`
 }
 
 // RegisterEvidenceInput describes a caller's research evidence registration request.
 type RegisterEvidenceInput struct {
-	TaskID          string
-	ActorID         string
-	CredentialID    string
-	ProjectID       string
-	CreationIntent  string
-	AuthoringMode   string
-	BaseRevision    string
-	RetrievalIDs    []string
-	VersionSection  string
-	Relevance       string
-	DecisionSummary string
+	TaskID           string
+	ActorID          string
+	CredentialID     string
+	ProjectID        string
+	CreationIntent   string
+	AuthoringMode    string
+	ScopeFingerprint string
+	BaseRevision     string
+	RetrievalIDs     []string
+	VersionSection   string
+	Relevance        string
+	DecisionSummary  string
 }
 
 // AdmissionRequest describes a protected mutation or verification boundary check.
 type AdmissionRequest struct {
-	TaskID          string
-	EvidenceID      string
-	ActorID         string
-	CredentialID    string
-	ProjectID       string
-	CreationIntent  string
-	AuthoringMode   string
-	CurrentRevision string
+	TaskID           string
+	EvidenceID       string
+	ActorID          string
+	CredentialID     string
+	ProjectID        string
+	CreationIntent   string
+	AuthoringMode    string
+	ScopeFingerprint string
+	CurrentRevision  string
 }
 
 // Service manages live research fetching, task-scoped transport caching, and fail-closed admission.
 type Service struct {
-	fetcher     *ResearchFetcher
-	ttl         time.Duration
-	mu          sync.Mutex
-	retrievals  map[string]storedRetrieval
-	taskCache   map[string]string // actor|cred|task|url -> retrievalID
-	evidence    map[string]ResearchEvidence
-	latestByKey map[string]string // actor|cred|task -> evidenceID
+	fetcher               *ResearchFetcher
+	ttl                   time.Duration
+	mu                    sync.Mutex
+	retrievals            map[string]storedRetrieval
+	taskCache             map[string]string // actor|cred|task|url -> retrievalID
+	evidence              map[string]ResearchEvidence
+	latestByKey           map[string]string // actor|cred|task -> evidenceID
+	activeTaskByActorProj map[string]string // actor|cred|project -> taskID
 }
 
 // NewService constructs a governance Service using fetcher (or a default SSRF-hardened fetcher).
@@ -98,12 +105,13 @@ func NewService(fetcher *ResearchFetcher) *Service {
 		fetcher = NewResearchFetcher()
 	}
 	return &Service{
-		fetcher:     fetcher,
-		ttl:         DefaultEvidenceTTL,
-		retrievals:  map[string]storedRetrieval{},
-		taskCache:   map[string]string{},
-		evidence:    map[string]ResearchEvidence{},
-		latestByKey: map[string]string{},
+		fetcher:               fetcher,
+		ttl:                   DefaultEvidenceTTL,
+		retrievals:            map[string]storedRetrieval{},
+		taskCache:             map[string]string{},
+		evidence:              map[string]ResearchEvidence{},
+		latestByKey:           map[string]string{},
+		activeTaskByActorProj: map[string]string{},
 	}
 }
 
@@ -140,17 +148,18 @@ func (s *Service) Fetch(ctx context.Context, actorID, credentialID, taskID, targ
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.taskCache) >= maxTaskCacheItems {
-		for k := range s.taskCache {
-			delete(s.taskCache, k)
-			break
-		}
-	}
+	s.evictRetrievalsLocked(s.now())
 	s.retrievals[res.RetrievalID] = storedRetrieval{
 		ActorID:      actorID,
 		CredentialID: credentialID,
 		TaskID:       taskID,
 		Result:       res,
+	}
+	if len(s.taskCache) >= maxTaskCacheItems {
+		for k := range s.taskCache {
+			delete(s.taskCache, k)
+			break
+		}
 	}
 	s.taskCache[cacheKey] = res.RetrievalID
 	return res, nil
@@ -162,6 +171,7 @@ func (s *Service) RegisterEvidence(_ context.Context, in RegisterEvidenceInput) 
 	projID := strings.TrimSpace(in.ProjectID)
 	intent := strings.TrimSpace(in.CreationIntent)
 	mode := strings.ToLower(strings.TrimSpace(in.AuthoringMode))
+	baseRev := strings.TrimSpace(in.BaseRevision)
 	verSec := strings.TrimSpace(in.VersionSection)
 	rel := strings.TrimSpace(in.Relevance)
 	summary := strings.TrimSpace(in.DecisionSummary)
@@ -172,14 +182,17 @@ func (s *Service) RegisterEvidence(_ context.Context, in RegisterEvidenceInput) 
 	if projID == "" && intent == "" {
 		return ResearchEvidence{}, fmt.Errorf("%w: projectId or creationIntent is required", ErrResearchInvalid)
 	}
+	if projID != "" && baseRev == "" {
+		return ResearchEvidence{}, fmt.Errorf("%w: baseRevision is required when registering evidence for an existing project", ErrResearchInvalid)
+	}
 	if mode != "lowcode" && mode != "highcode" {
 		return ResearchEvidence{}, fmt.Errorf("%w: authoringMode must be lowcode or highcode", ErrResearchInvalid)
 	}
 	if len(in.RetrievalIDs) == 0 {
 		return ResearchEvidence{}, fmt.Errorf("%w: at least one server-issued retrievalId from research_fetch is required", ErrResearchRequired)
 	}
-	if verSec == "" || rel == "" || summary == "" {
-		return ResearchEvidence{}, fmt.Errorf("%w: versionSection, relevance, and decisionSummary are required", ErrResearchInvalid)
+	if len(verSec) < 2 || len(rel) < minMetadataFieldLen || len(summary) < minMetadataFieldLen {
+		return ResearchEvidence{}, fmt.Errorf("%w: versionSection, substantive relevance (>=%d chars), and decisionSummary (>=%d chars) are required", ErrResearchInvalid, minMetadataFieldLen, minMetadataFieldLen)
 	}
 
 	now := s.now()
@@ -200,30 +213,38 @@ func (s *Service) RegisterEvidence(_ context.Context, in RegisterEvidenceInput) 
 		if now.Sub(rec.Result.RetrievedAt) > s.ttl {
 			return ResearchEvidence{}, fmt.Errorf("%w: retrievalId %q has expired; perform fresh research_fetch", ErrResearchExpired, id)
 		}
+		if strings.TrimSpace(rec.Result.Excerpt) == "" {
+			return ResearchEvidence{}, fmt.Errorf("%w: retrievalId %q has empty content excerpt", ErrResearchInvalid, id)
+		}
 		urls = append(urls, rec.Result.URL)
 		seenIDs = append(seenIDs, id)
 	}
 
+	s.evictEvidenceLocked(now)
 	ev := ResearchEvidence{
-		EvidenceID:      "ev-" + uuid.NewString()[:12],
-		TaskID:          taskID,
-		ActorID:         in.ActorID,
-		CredentialID:    in.CredentialID,
-		ProjectID:       projID,
-		CreationIntent:  intent,
-		AuthoringMode:   mode,
-		PolicyVersion:   PolicyVersion,
-		BaseRevision:    strings.TrimSpace(in.BaseRevision),
-		RetrievalIDs:    seenIDs,
-		SourceURLs:      urls,
-		VersionSection:  verSec,
-		Relevance:       rel,
-		DecisionSummary: summary,
-		RegisteredAt:    now,
-		ExpiresAt:       now.Add(s.ttl),
+		EvidenceID:       "ev-" + uuid.NewString()[:12],
+		TaskID:           taskID,
+		ActorID:          in.ActorID,
+		CredentialID:     in.CredentialID,
+		ProjectID:        projID,
+		CreationIntent:   intent,
+		AuthoringMode:    mode,
+		ScopeFingerprint: strings.TrimSpace(in.ScopeFingerprint),
+		PolicyVersion:    PolicyVersion,
+		BaseRevision:     baseRev,
+		RetrievalIDs:     seenIDs,
+		SourceURLs:       urls,
+		VersionSection:   verSec,
+		Relevance:        rel,
+		DecisionSummary:  summary,
+		RegisteredAt:     now,
+		ExpiresAt:        now.Add(s.ttl),
 	}
 	s.evidence[ev.EvidenceID] = ev
 	s.latestByKey[actorTaskKey(in.ActorID, in.CredentialID, taskID)] = ev.EvidenceID
+	if projID != "" {
+		s.activeTaskByActorProj[actorProjKey(in.ActorID, in.CredentialID, projID)] = taskID
+	}
 	return ev, nil
 }
 
@@ -233,25 +254,22 @@ func (s *Service) AdmitMutation(_ context.Context, req AdmissionRequest) (Resear
 	defer s.mu.Unlock()
 
 	evID := strings.TrimSpace(req.EvidenceID)
+	taskID := strings.TrimSpace(req.TaskID)
 	if evID == "" {
-		taskID := strings.TrimSpace(req.TaskID)
 		if taskID != "" {
 			evID = s.latestByKey[actorTaskKey(req.ActorID, req.CredentialID, taskID)]
-		} else {
+		} else if req.ProjectID != "" {
+			if activeTask := s.activeTaskByActorProj[actorProjKey(req.ActorID, req.CredentialID, req.ProjectID)]; activeTask != "" {
+				evID = s.latestByKey[actorTaskKey(req.ActorID, req.CredentialID, activeTask)]
+			}
+		} else if req.CreationIntent != "" {
 			var newest time.Time
 			for id, candidate := range s.evidence {
-				if candidate.ActorID != req.ActorID || candidate.CredentialID != req.CredentialID {
-					continue
-				}
-				if req.ProjectID != "" && candidate.ProjectID != req.ProjectID {
-					continue
-				}
-				if req.ProjectID == "" && req.CreationIntent != "" && candidate.CreationIntent != req.CreationIntent {
-					continue
-				}
-				if candidate.RegisteredAt.After(newest) {
-					newest = candidate.RegisteredAt
-					evID = id
+				if candidate.ActorID == req.ActorID && candidate.CredentialID == req.CredentialID && candidate.CreationIntent == req.CreationIntent {
+					if candidate.RegisteredAt.After(newest) {
+						newest = candidate.RegisteredAt
+						evID = id
+					}
 				}
 			}
 		}
@@ -272,12 +290,15 @@ func (s *Service) AdmitMutation(_ context.Context, req AdmissionRequest) (Resear
 	if ev.ActorID != req.ActorID || ev.CredentialID != req.CredentialID {
 		return ResearchEvidence{}, fmt.Errorf("%w: evidence %q belongs to a different actor or credential", ErrResearchScopeMismatch, ev.EvidenceID)
 	}
-	if req.TaskID != "" && ev.TaskID != req.TaskID {
-		return ResearchEvidence{}, fmt.Errorf("%w: evidence %q is bound to task %q, not %q", ErrResearchScopeMismatch, ev.EvidenceID, ev.TaskID, req.TaskID)
+	if taskID != "" && ev.TaskID != taskID {
+		return ResearchEvidence{}, fmt.Errorf("%w: evidence %q is bound to task %q, not %q", ErrResearchScopeMismatch, ev.EvidenceID, ev.TaskID, taskID)
 	}
 	if req.ProjectID != "" {
 		if ev.ProjectID != req.ProjectID {
 			return ResearchEvidence{}, fmt.Errorf("%w: evidence %q is bound to project %q, not %q", ErrResearchScopeMismatch, ev.EvidenceID, ev.ProjectID, req.ProjectID)
+		}
+		if strings.TrimSpace(req.CurrentRevision) == "" || ev.BaseRevision == "" || ev.BaseRevision != strings.TrimSpace(req.CurrentRevision) {
+			return ResearchEvidence{}, fmt.Errorf("%w: project revision %q does not match evidence baseRevision %q; re-research or re-register against current revision", ErrResearchRevisionMismatch, req.CurrentRevision, ev.BaseRevision)
 		}
 	} else if req.CreationIntent != "" && ev.CreationIntent != req.CreationIntent {
 		return ResearchEvidence{}, fmt.Errorf("%w: evidence %q creationIntent mismatch", ErrResearchScopeMismatch, ev.EvidenceID)
@@ -285,8 +306,8 @@ func (s *Service) AdmitMutation(_ context.Context, req AdmissionRequest) (Resear
 	if req.AuthoringMode != "" && ev.AuthoringMode != strings.ToLower(strings.TrimSpace(req.AuthoringMode)) {
 		return ResearchEvidence{}, fmt.Errorf("%w: evidence mode %q does not match %q", ErrResearchScopeMismatch, ev.AuthoringMode, req.AuthoringMode)
 	}
-	if req.CurrentRevision != "" && ev.BaseRevision != "" && ev.BaseRevision != req.CurrentRevision {
-		return ResearchEvidence{}, fmt.Errorf("%w: project revision changed from %s to %s; re-research or re-register evidence against current revision", ErrResearchRevisionMismatch, ev.BaseRevision, req.CurrentRevision)
+	if fp := strings.TrimSpace(req.ScopeFingerprint); fp != "" && ev.ScopeFingerprint != "" && ev.ScopeFingerprint != fp {
+		return ResearchEvidence{}, fmt.Errorf("%w: material scope changed (%q != %q); fresh research required", ErrResearchScopeMismatch, ev.ScopeFingerprint, fp)
 	}
 	return ev, nil
 }
@@ -299,11 +320,15 @@ func (s *Service) RebindRevision(actorID, credentialID, taskID, projectID, oldRe
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	effectiveTask := strings.TrimSpace(taskID)
+	if effectiveTask == "" && projectID != "" {
+		effectiveTask = s.activeTaskByActorProj[actorProjKey(actorID, credentialID, projectID)]
+	}
 	for id, ev := range s.evidence {
 		if ev.ActorID != actorID || ev.CredentialID != credentialID {
 			continue
 		}
-		if taskID != "" && ev.TaskID != taskID {
+		if effectiveTask != "" && ev.TaskID != effectiveTask {
 			continue
 		}
 		if projectID != "" && ev.ProjectID != projectID && ev.ProjectID != "" {
@@ -311,6 +336,7 @@ func (s *Service) RebindRevision(actorID, credentialID, taskID, projectID, oldRe
 		}
 		if ev.ProjectID == "" && projectID != "" {
 			ev.ProjectID = projectID
+			s.activeTaskByActorProj[actorProjKey(actorID, credentialID, projectID)] = ev.TaskID
 		}
 		if ev.BaseRevision == "" || ev.BaseRevision == oldRev {
 			ev.BaseRevision = newRev
@@ -319,6 +345,54 @@ func (s *Service) RebindRevision(actorID, credentialID, taskID, projectID, oldRe
 	}
 }
 
+func (s *Service) evictRetrievalsLocked(now time.Time) {
+	for id, rec := range s.retrievals {
+		if now.Sub(rec.Result.RetrievedAt) > s.ttl {
+			delete(s.retrievals, id)
+		}
+	}
+	for len(s.retrievals) >= maxStoredRetrievals {
+		var oldestID string
+		var oldestAt time.Time
+		for id, rec := range s.retrievals {
+			if oldestID == "" || rec.Result.RetrievedAt.Before(oldestAt) {
+				oldestID = id
+				oldestAt = rec.Result.RetrievedAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(s.retrievals, oldestID)
+	}
+}
+
+func (s *Service) evictEvidenceLocked(now time.Time) {
+	for id, ev := range s.evidence {
+		if now.After(ev.ExpiresAt) {
+			delete(s.evidence, id)
+		}
+	}
+	for len(s.evidence) >= maxStoredEvidence {
+		var oldestID string
+		var oldestAt time.Time
+		for id, ev := range s.evidence {
+			if oldestID == "" || ev.RegisteredAt.Before(oldestAt) {
+				oldestID = id
+				oldestAt = ev.RegisteredAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(s.evidence, oldestID)
+	}
+}
+
 func actorTaskKey(actorID, credentialID, taskID string) string {
 	return actorID + "|" + credentialID + "|" + taskID
+}
+
+func actorProjKey(actorID, credentialID, projectID string) string {
+	return actorID + "|" + credentialID + "|" + projectID
 }

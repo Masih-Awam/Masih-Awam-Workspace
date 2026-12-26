@@ -102,6 +102,7 @@ type server struct {
 	verifySvc    *execbroker.VerifyService
 	github       *githubsvc.Service
 	githubGrants *execbroker.GitHubGrantStore
+	governance   *governance.Service
 	mcpHTTP      http.Handler
 }
 
@@ -185,6 +186,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		mediaMgr.SetGrants(grants)
 		verifySvc.SetGrants(grants)
 	}
+	govSvc := opt.Governance
+	if govSvc == nil {
+		govSvc = governance.NewService(nil)
+	}
 	s := &server{
 		svc:          svc,
 		oidcRP:       oidcRP,
@@ -201,12 +206,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		verifySvc:    verifySvc,
 		github:       opt.GitHub,
 		githubGrants: githubGrants,
+		governance:   govSvc,
 	}
 	if opt.Projects != nil {
-		govSvc := opt.Governance
-		if govSvc == nil {
-			govSvc = governance.NewService(nil)
-		}
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
 			Projects:            opt.Projects,
 			Events:              events,
@@ -391,6 +393,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/query/history", s.listQueryHistory)
 	v1.Delete("/projects/:project/query/history", s.sameOriginJSON, s.clearQueryHistory)
 	v1.Get("/governance/policy", s.getGovernancePolicy)
+	v1.Post("/governance/research/fetch", s.sameOriginJSON, s.postGovernanceResearchFetch)
+	v1.Post("/governance/research/evidence", s.sameOriginJSON, s.postGovernanceResearchEvidence)
 	v1.Get("/skills", s.listSkills)
 	v1.Get("/skills/bundle.tar.gz", s.downloadSkillsBundle)
 	v1.Get("/skills/*", s.getSkillFile)

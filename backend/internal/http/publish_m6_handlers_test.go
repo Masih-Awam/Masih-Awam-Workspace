@@ -158,25 +158,26 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 			t.Fatalf("expected MCP source_verify to fail without scoped grant, got %s", mcpBody)
 		}
 
-		// Owner verifies cli starter: diagnostic LCOV (>90%) runs, but High-Code promotion is fail-closed BLOCKED
+		// Owner verifies cli starter: non-workload-writable stdout LCOV (>90%), CycloneDX SBOM, and max_file_lines pass -> publishReady=true!
 		vRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/verify", `{"expectedRevision":1}`, sameOrigin)
 		if vRes.StatusCode != http.StatusOK {
 			t.Fatalf("verify failed: %d body=%s", vRes.StatusCode, readBody(vRes))
 		}
 		var receipt execbroker.SourceVerificationReceipt
 		_ = json.Unmarshal([]byte(readBody(vRes)), &receipt)
-		if receipt.Status != "blocked" || receipt.PublishReady || receipt.PolicyVersion != execbroker.VerifyPolicyVersion || receipt.Provenance != execbroker.ProvenanceTrustedVerified {
-			t.Fatalf("expected blocked receipt under %s, got %+v", execbroker.VerifyPolicyVersion, receipt)
+		if receipt.Status != "passed" || !receipt.PublishReady || receipt.PolicyVersion != execbroker.VerifyPolicyVersion || receipt.Provenance != execbroker.ProvenanceTrustedVerified || receipt.SBOMDigest == "" {
+			t.Fatalf("expected passed publishReady receipt under %s, got %+v", execbroker.VerifyPolicyVersion, receipt)
 		}
 		pubBody, _ := json.Marshal(map[string]string{"receiptId": receipt.ID})
-		if pRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", string(pubBody), sameOrigin); pRes.StatusCode != http.StatusUnprocessableEntity {
-			t.Fatalf("expected 422 when High-Code promotion is fail-closed blocked, got %d body=%s", pRes.StatusCode, readBody(pRes))
+		pRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-m6-cli/ide/publish", string(pubBody), sameOrigin)
+		if pRes.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 on positive High-Code publish, got %d body=%s", pRes.StatusCode, readBody(pRes))
 		}
-		// Seed a prior published generation and outdated-policy ("m6-strict-v1") receipt; direct API MUST reject (422) and preserve current.json
+		var pubArt execbroker.PublishedSourceArtifact
+		_ = json.Unmarshal([]byte(readBody(pRes)), &pubArt)
+		priorGen := pubArt.GenerationID
 		pubDir := filepath.Join(dir, "hc-m6-cli", "published")
-		priorGen := "20260101T000000.000000000Z-prior"
-		_ = os.MkdirAll(filepath.Join(pubDir, "generations", priorGen), 0o750)
-		_ = os.WriteFile(filepath.Join(pubDir, "current.json"), []byte(`{"generationId":"`+priorGen+`","projectId":"hc-m6-cli","revision":1}`), 0o600)
+		// Outdated-policy ("m6-strict-v1") receipt MUST be rejected (422) and preserve current.json
 		oldVerifyDir := filepath.Join(dir, ".execbroker", "verify", "hc-m6-cli")
 		_ = os.MkdirAll(oldVerifyDir, 0o750)
 		_ = os.WriteFile(filepath.Join(oldVerifyDir, "ver-old-policy.json"), []byte(`{"schemaVersion":2,"policyVersion":"m6-strict-v1","id":"ver-old-policy","projectId":"hc-m6-cli","revision":1,"status":"passed","publishReady":true,"provenance":"TRUSTED_VERIFIED"}`), 0o600)

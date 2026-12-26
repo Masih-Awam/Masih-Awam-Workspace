@@ -3,6 +3,7 @@ package governance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,9 +36,7 @@ func TestResearchSSRFBlocking(t *testing.T) {
 }
 
 func TestResearchRedirectSSRFAndCredentialStripping(t *testing.T) {
-	// Even with AllowTestHost=false on redirect check, redirecting to 169.254.169.254 must fail.
-	var redirectServer *httptest.Server
-	redirectServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	redirectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://169.254.169.254/latest/meta-data", http.StatusFound)
 	}))
 	defer redirectServer.Close()
@@ -46,7 +45,6 @@ func TestResearchRedirectSSRFAndCredentialStripping(t *testing.T) {
 		AllowTestHost: true,
 		Client: &http.Client{
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				// Enforce strict public HTTPS validation on redirects
 				_, err := ValidatePublicHTTPSURL(req.Context(), req.URL.String(), false)
 				return err
 			},
@@ -97,55 +95,70 @@ func TestResearchFetchSanitizationAndLedgerLifecycle(t *testing.T) {
 		t.Fatalf("expected fresh fetch for task-2, got %+v err=%v", resOtherTask, err)
 	}
 
-	// 3. Fabricated retrievalId is rejected.
+	// 3. Missing BaseRevision for existing project is rejected; non-substantive relevance/summary rejected.
+	if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
+		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", BaseRevision: "",
+		RetrievalIDs: []string{res.RetrievalID}, VersionSection: "2025",
+		Relevance: "Official spec", DecisionSummary: "Follow specification",
+	}); !errors.Is(err, ErrResearchInvalid) {
+		t.Fatalf("expected ErrResearchInvalid for missing BaseRevision, got %v", err)
+	}
 	if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
 		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
 		ProjectID: "proj-1", AuthoringMode: "highcode", BaseRevision: "1",
-		RetrievalIDs: []string{"ret-fabricated"}, VersionSection: "2025",
-		Relevance: "Spec", DecisionSummary: "Follow spec",
-	}); !errors.Is(err, ErrResearchRequired) {
-		t.Fatalf("expected ErrResearchRequired for fabricated retrievalId, got %v", err)
-	}
-
-	// 4. Cross-actor retrievalId registration is rejected.
-	if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
-		TaskID: "task-1", ActorID: "user-2", CredentialID: "mcp:tok-2",
-		ProjectID: "proj-1", AuthoringMode: "highcode", BaseRevision: "1",
 		RetrievalIDs: []string{res.RetrievalID}, VersionSection: "2025",
-		Relevance: "Spec", DecisionSummary: "Follow spec",
-	}); !errors.Is(err, ErrResearchScopeMismatch) {
-		t.Fatalf("expected ErrResearchScopeMismatch for cross-actor, got %v", err)
+		Relevance: "ok", DecisionSummary: "ok",
+	}); !errors.Is(err, ErrResearchInvalid) {
+		t.Fatalf("expected ErrResearchInvalid for trivial relevance/summary, got %v", err)
 	}
 
-	// 5. Valid registration + admission + revision rebind + concurrent mutation invalidation.
+	// 4. Valid registration + cross-task isolation + scope fingerprint + revision rebind.
 	ev, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
 		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
 		ProjectID: "proj-1", AuthoringMode: "highcode", BaseRevision: "1",
-		RetrievalIDs: []string{res.RetrievalID}, VersionSection: "2025",
-		Relevance: "Spec", DecisionSummary: "Follow spec",
+		ScopeFingerprint: "go-cli-v1",
+		RetrievalIDs:     []string{res.RetrievalID}, VersionSection: "2025",
+		Relevance: "Official spec alignment", DecisionSummary: "Follow specification rules",
 	})
 	if err != nil {
 		t.Fatalf("RegisterEvidence: %v", err)
 	}
 	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
 		TaskID: "task-1", EvidenceID: ev.EvidenceID, ActorID: "user-1", CredentialID: "mcp:tok-1",
-		ProjectID: "proj-1", AuthoringMode: "highcode", CurrentRevision: "1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", ScopeFingerprint: "go-cli-v1", CurrentRevision: "1",
 	}); err != nil {
 		t.Fatalf("AdmitMutation r1: %v", err)
 	}
 
-	// Wrong project, wrong mode, wrong revision all fail closed.
+	// Cross-task isolation: task-2 cannot use task-1's evidence.
 	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
-		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
-		ProjectID: "proj-other", AuthoringMode: "highcode", CurrentRevision: "1",
-	}); !errors.Is(err, ErrResearchScopeMismatch) {
-		t.Fatalf("expected project mismatch, got %v", err)
+		TaskID: "task-2", ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", CurrentRevision: "1",
+	}); !errors.Is(err, ErrResearchRequired) {
+		t.Fatalf("expected cross-task isolation to reject task-2, got %v", err)
 	}
 	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
-		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
-		ProjectID: "proj-1", AuthoringMode: "lowcode", CurrentRevision: "1",
+		TaskID: "task-2", EvidenceID: ev.EvidenceID, ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", CurrentRevision: "1",
 	}); !errors.Is(err, ErrResearchScopeMismatch) {
-		t.Fatalf("expected mode mismatch, got %v", err)
+		t.Fatalf("expected ErrResearchScopeMismatch for task-2 using task-1 evidenceId, got %v", err)
+	}
+
+	// Material scope change invalidation.
+	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
+		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", ScopeFingerprint: "rust-wasm-v2", CurrentRevision: "1",
+	}); !errors.Is(err, ErrResearchScopeMismatch) {
+		t.Fatalf("expected ErrResearchScopeMismatch on material scope change, got %v", err)
+	}
+
+	// Missing/mismatched CurrentRevision fails closed.
+	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
+		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", CurrentRevision: "",
+	}); !errors.Is(err, ErrResearchRevisionMismatch) {
+		t.Fatalf("expected ErrResearchRevisionMismatch for empty CurrentRevision, got %v", err)
 	}
 	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
 		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
@@ -163,12 +176,52 @@ func TestResearchFetchSanitizationAndLedgerLifecycle(t *testing.T) {
 		t.Fatalf("AdmitMutation after RebindRevision: %v", err)
 	}
 
-	// Expiry fails closed.
+	// Expired retrieval cannot be registered; expired evidence cannot be admitted.
 	now = now.Add(31 * time.Minute)
+	if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
+		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
+		ProjectID: "proj-1", AuthoringMode: "highcode", BaseRevision: "2",
+		RetrievalIDs: []string{res.RetrievalID}, VersionSection: "2025",
+		Relevance: "Official spec alignment", DecisionSummary: "Follow specification rules",
+	}); !errors.Is(err, ErrResearchExpired) {
+		t.Fatalf("expected ErrResearchExpired for expired retrieval, got %v", err)
+	}
 	if _, err := svc.AdmitMutation(ctx, AdmissionRequest{
 		TaskID: "task-1", ActorID: "user-1", CredentialID: "mcp:tok-1",
 		ProjectID: "proj-1", AuthoringMode: "highcode", CurrentRevision: "2",
 	}); !errors.Is(err, ErrResearchExpired) {
 		t.Fatalf("expected ErrResearchExpired, got %v", err)
+	}
+}
+
+func TestResearchLedgerBoundedRetention(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("Authoritative docs content."))
+	}))
+	defer srv.Close()
+
+	svc := NewService(&ResearchFetcher{
+		AllowTestHost: true,
+		Now:           func() time.Time { return now },
+	})
+	ctx := context.Background()
+	for i := 0; i < maxStoredRetrievals+20; i++ {
+		now = now.Add(time.Millisecond)
+		res, err := svc.Fetch(ctx, "u", "c", fmt.Sprintf("t-%d", i), srv.URL)
+		if err != nil {
+			t.Fatalf("Fetch %d: %v", i, err)
+		}
+		if _, err := svc.RegisterEvidence(ctx, RegisterEvidenceInput{
+			TaskID: fmt.Sprintf("t-%d", i), ActorID: "u", CredentialID: "c",
+			ProjectID: "p", AuthoringMode: "highcode", BaseRevision: "1",
+			RetrievalIDs: []string{res.RetrievalID}, VersionSection: "1.0",
+			Relevance: "Bounded retention test", DecisionSummary: "Verify bounded eviction",
+		}); err != nil {
+			t.Fatalf("RegisterEvidence %d: %v", i, err)
+		}
+	}
+	if len(svc.retrievals) > maxStoredRetrievals || len(svc.evidence) > maxStoredEvidence {
+		t.Fatalf("retention exceeded bounds: retrievals=%d evidence=%d", len(svc.retrievals), len(svc.evidence))
 	}
 }

@@ -109,7 +109,14 @@ func admitGovernanceMutation(ctx context.Context, deps Dependencies, projectID, 
 		return errors.New("governance_unavailable: research admission is required but governance service is not configured")
 	}
 	actorID, credID, _ := scopeIdentity(ctx)
+	var taskID, evidenceID string
+	if scope, ok := AuthScopeFromContext(ctx); ok {
+		taskID = scope.TaskID
+		evidenceID = scope.EvidenceID
+	}
 	_, err := deps.Governance.AdmitMutation(ctx, governance.AdmissionRequest{
+		TaskID:          taskID,
+		EvidenceID:      evidenceID,
 		ActorID:         actorID,
 		CredentialID:    credID,
 		ProjectID:       projectID,
@@ -128,5 +135,9 @@ func rebindGovernanceRevision(ctx context.Context, deps Dependencies, projectID,
 		return
 	}
 	actorID, credID, _ := scopeIdentity(ctx)
-	deps.Governance.RebindRevision(actorID, credID, "", projectID, oldRev, newRev)
+	var taskID string
+	if scope, ok := AuthScopeFromContext(ctx); ok {
+		taskID = scope.TaskID
+	}
+	deps.Governance.RebindRevision(actorID, credID, taskID, projectID, oldRev, newRev)
 }

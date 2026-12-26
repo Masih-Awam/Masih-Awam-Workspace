@@ -90,9 +90,18 @@ var applicableExtensions = map[string]bool{
 	".toml":   true,
 }
 
+var applicableConfigFiles = map[string]bool{
+	"makefile":             true,
+	"dockerfile":           true,
+	"tsconfig.json":        true,
+	"biome.json":           true,
+	"mawam.workspace.json": true,
+	"package.json":         true,
+}
+
 // IsApplicableSourcePath reports whether relPath is subject to the 800-line hard limit.
-// Generated source files are explicitly included; lockfiles, binary assets, and vendor/build
-// output directories are excluded.
+// Generated source files and source-like configuration are explicitly included; lockfiles,
+// binary assets, and vendor/build output directories are excluded.
 func IsApplicableSourcePath(relPath string) bool {
 	slash := filepath.ToSlash(strings.TrimSpace(relPath))
 	if slash == "" {
@@ -108,7 +117,7 @@ func IsApplicableSourcePath(relPath string) bool {
 	if excludedExactFiles[base] {
 		return false
 	}
-	if base == "makefile" || base == "dockerfile" {
+	if applicableConfigFiles[base] {
 		return true
 	}
 	ext := strings.ToLower(filepath.Ext(base))

@@ -38,6 +38,9 @@ func (s *server) projectGitHubLink(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var req githubsvc.LinkProjectRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
@@ -89,6 +92,9 @@ func (s *server) projectGitHubCreateBranch(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var body struct {
 		Branch         string `json:"branch"`
 		FromBranch     string `json:"fromBranch,omitempty"`
@@ -112,6 +118,9 @@ func (s *server) projectGitHubSwitchBranch(c *fiber.Ctx) error {
 	}
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
 	}
 	var body struct {
 		Branch         string `json:"branch"`
@@ -138,6 +147,9 @@ func (s *server) projectGitHubCommitPush(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var req githubsvc.CommitPushRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
@@ -159,6 +171,9 @@ func (s *server) projectGitHubPull(c *fiber.Ctx) error {
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
 	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
+	}
 	var req githubsvc.PullRequestParams
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
@@ -179,6 +194,9 @@ func (s *server) projectGitHubCreatePR(c *fiber.Ctx) error {
 	}
 	if s.github == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub App integration is not configured.")
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, s.currentProjectOrSourceRevision(c, p)); !admitted {
+		return aErr
 	}
 	var req githubsvc.CreatePRRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const maxPhysicalLines = 800;
 
-const scanRoots = ["backend", "apps", "web", "cli", "scripts"];
+const scanRoots = ["backend", "apps", "web", "cli", "scripts", ".github"];
 const excludedDirs = new Set([
   ".git",
   "node_modules",
@@ -27,6 +27,14 @@ const excludedFiles = new Set([
   "bun.lock",
   "bun.lockb",
 ]);
+const applicableConfigFiles = new Set([
+  "makefile",
+  "dockerfile",
+  "tsconfig.json",
+  "biome.json",
+  "mawam.workspace.json",
+  "package.json",
+]);
 const applicableExts = new Set([
   ".go",
   ".ts",
@@ -37,13 +45,24 @@ const applicableExts = new Set([
   ".cjs",
   ".rs",
   ".py",
+  ".rb",
+  ".java",
+  ".kt",
+  ".cs",
+  ".php",
+  ".vue",
+  ".svelte",
   ".css",
   ".scss",
   ".html",
   ".sql",
   ".sh",
+  ".bash",
+  ".zsh",
+  ".ps1",
   ".yaml",
   ".yml",
+  ".toml",
 ]);
 
 function countPhysicalLines(buf) {
@@ -56,6 +75,13 @@ function countPhysicalLines(buf) {
   return lines;
 }
 
+function isApplicableFile(name) {
+  const lower = name.toLowerCase();
+  if (excludedFiles.has(lower)) return false;
+  if (applicableConfigFiles.has(lower)) return true;
+  return applicableExts.has(path.extname(lower));
+}
+
 function walk(dir, violations) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -64,11 +90,7 @@ function walk(dir, violations) {
       walk(full, violations);
       continue;
     }
-    if (!entry.isFile()) continue;
-    const lower = entry.name.toLowerCase();
-    if (excludedFiles.has(lower)) continue;
-    const ext = path.extname(lower);
-    if (!applicableExts.has(ext) && lower !== "makefile" && lower !== "dockerfile") continue;
+    if (!entry.isFile() || !isApplicableFile(entry.name)) continue;
 
     const lines = countPhysicalLines(readFileSync(full));
     if (lines > maxPhysicalLines) {
@@ -81,6 +103,15 @@ function walk(dir, violations) {
 }
 
 const violations = [];
+for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+  if (entry.isFile() && isApplicableFile(entry.name)) {
+    const full = path.join(rootDir, entry.name);
+    const lines = countPhysicalLines(readFileSync(full));
+    if (lines > maxPhysicalLines) {
+      violations.push({ path: entry.name, lines });
+    }
+  }
+}
 for (const sub of scanRoots) {
   const abs = path.join(rootDir, sub);
   try {

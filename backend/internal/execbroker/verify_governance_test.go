@@ -67,4 +67,39 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 	if err := validateReceiptForPromotion("hc-gov", oldRec); err == nil {
 		t.Fatal("expected stale policy version receipt to be rejected")
 	}
+
+	// Positive stdlib-only Go E2E: >90% coverage, gofmt clean, SBOM valid, max_file_lines passed -> Publish succeeds!
+	if pinsJSON, pErr := BuildHostTrustedPinsJSON("go"); pErr == nil {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+	}
+	caps := DiscoverCapabilities()
+	if caps.StrictReady && caps.Toolchains["go"].Status == StatusSupported {
+		if _, err := src.InitBlank(ctx, "hc-gov-go", "hc-gov-go", "owner"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := src.ApplyChangeset(ctx, "hc-gov-go", sourcefiles.ChangesetRequest{
+			ExpectedRevision: 1,
+			Message:          "add stdlib go pkg with 100% test coverage",
+			Author:           "owner",
+			Source:           "test",
+			Ops: []sourcefiles.ChangeOp{
+				{Op: "upsert", Path: "go.mod", Content: "module example.com/govgo\n\ngo 1.24\n"},
+				{Op: "upsert", Path: "math.go", Content: "package govgo\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n"},
+				{Op: "upsert", Path: "math_test.go", Content: "package govgo\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal(\"bad\")\n\t}\n}\n"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		goRec, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-gov-go", ActorID: "owner", IsOwner: true, ExpectedRevision: 2})
+		if err != nil {
+			t.Fatalf("Verify Go E2E: %v", err)
+		}
+		if goRec.Status != "passed" || !goRec.PublishReady || goRec.SBOMDigest == "" {
+			t.Fatalf("expected positive Go E2E pass, got %+v", goRec)
+		}
+		art, err := vs.Publish(ctx, "hc-gov-go", "owner", goRec.ID)
+		if err != nil || art.Provenance != ProvenanceTrustedVerified {
+			t.Fatalf("expected positive Go Publish, got art=%+v err=%v", art, err)
+		}
+	}
 }
