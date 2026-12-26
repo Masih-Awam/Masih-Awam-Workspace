@@ -10,10 +10,6 @@ vi.mock("react-dom/client", () => ({
   createRoot: vi.fn(() => ({ render: mockRender })),
 }));
 
-vi.mock("agentation", () => ({
-  Agentation: () => <div data-testid="agentation" />,
-}));
-
 vi.mock("@/components/theme-provider", () => ({
   ThemeProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
