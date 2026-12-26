@@ -95,7 +95,7 @@ func resolveInstallationID(ctx context.Context, p Provider, tok string, repoID, 
 		return 0, ErrForbidden
 	}
 	if requestedInstID > 0 {
-		for page := 1; page <= 5; page++ {
+		for page := 1; page <= 10; page++ {
 			repos, total, err := p.ListInstallationRepos(ctx, tok, requestedInstID, page, MaxReposPerPage)
 			if err != nil {
 				return 0, err
@@ -123,7 +123,7 @@ func resolveInstallationID(ctx context.Context, p Provider, tok string, repoID, 
 			return 0, err
 		}
 		for _, inst := range installs {
-			for repoPage := 1; repoPage <= 5; repoPage++ {
+			for repoPage := 1; repoPage <= 10; repoPage++ {
 				repos, repoTotal, rErr := p.ListInstallationRepos(ctx, tok, inst.ID, repoPage, MaxReposPerPage)
 				if rErr != nil {
 					return 0, rErr
@@ -206,11 +206,32 @@ func (s *Service) ListRepositories(ctx context.Context, userID string, installat
 	if err != nil {
 		return nil, 0, err
 	}
-	repos, total, err := s.provider.ListInstallationRepos(ctx, tok, installationID, page, perPage)
-	if err != nil {
-		return nil, 0, err
-	}
 	q := strings.ToLower(strings.TrimSpace(query))
+	var repos []Repository
+	var total int
+	if page <= 0 || q != "" {
+		// Fetch across pages (up to 1,000 repos) so searching/selecting works across large accounts.
+		for p := 1; p <= 10; p++ {
+			batch, batchTotal, err := s.provider.ListInstallationRepos(ctx, tok, installationID, p, MaxReposPerPage)
+			if err != nil {
+				return nil, 0, err
+			}
+			total = batchTotal
+			repos = append(repos, batch...)
+			if len(batch) < MaxReposPerPage || (total > 0 && len(repos) >= total) {
+				break
+			}
+		}
+		if total == 0 {
+			total = len(repos)
+		}
+	} else {
+		var err error
+		repos, total, err = s.provider.ListInstallationRepos(ctx, tok, installationID, page, perPage)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
 	if q == "" {
 		return repos, total, nil
 	}

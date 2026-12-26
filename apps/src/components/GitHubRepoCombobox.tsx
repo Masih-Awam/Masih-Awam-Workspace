@@ -10,6 +10,7 @@ interface GitHubRepoComboboxProps {
   value: string;
   onChange: (fullName: string) => void;
   onSearchChange?: (query: string) => void;
+  loading?: boolean;
   placeholder?: string;
 }
 
@@ -18,6 +19,7 @@ export function GitHubRepoCombobox({
   value,
   onChange,
   onSearchChange,
+  loading = false,
   placeholder = "Select repository...",
 }: GitHubRepoComboboxProps) {
   const [open, setOpen] = useState(false);
@@ -47,11 +49,13 @@ export function GitHubRepoCombobox({
           variant="outline"
           role="combobox"
           aria-expanded={open}
-          disabled={repos.length === 0 && !search}
+          disabled={loading || (repos.length === 0 && !search)}
           className="h-8 w-full justify-between px-2.5 text-xs font-normal"
         >
           <span className="flex min-w-0 items-center gap-2 truncate">
-            {selected ? (
+            {loading ? (
+              <span className="text-muted-foreground">Loading repositories...</span>
+            ) : selected ? (
               <>
                 {selected.private ? (
                   <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />

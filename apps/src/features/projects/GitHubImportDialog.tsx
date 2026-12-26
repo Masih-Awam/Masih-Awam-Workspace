@@ -42,12 +42,12 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const [installationsLoaded, setInstallationsLoaded] = useState(false);
   const [selectedInst, setSelectedInst] = useState("");
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
+  const [reposLoading, setReposLoading] = useState(false);
   const [selectedRepo, setSelectedRepo] = useState("");
   const [branch, setBranch] = useState("");
   const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode">("highcode");
   const [projectName, setProjectName] = useState("");
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,16 +76,21 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
 
   useEffect(() => {
     if (!open || !selectedInst) return;
-    void listGitHubRepositoriesApi(Number(selectedInst), query)
+    setReposLoading(true);
+    void listGitHubRepositoriesApi(Number(selectedInst), "")
       .then((list) => {
         setRepos(list);
-        if (list.length > 0 && !list.some((r) => r.fullName === selectedRepo)) {
-          setSelectedRepo(list[0].fullName);
-          setBranch(list[0].defaultBranch);
+        if (list.length > 0) {
+          setSelectedRepo((prev) => {
+            if (prev && list.some((r) => r.fullName === prev)) return prev;
+            setBranch(list[0].defaultBranch);
+            return list[0].fullName;
+          });
         }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load repositories."));
-  }, [open, selectedInst, query, selectedRepo]);
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load repositories."))
+      .finally(() => setReposLoading(false));
+  }, [open, selectedInst]);
 
   const handleImport = async () => {
     const repo = repos.find((r) => r.fullName === selectedRepo);
@@ -216,7 +221,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
               <GitHubRepoCombobox
                 repos={repos}
                 value={selectedRepo}
-                onSearchChange={setQuery}
+                loading={reposLoading}
                 onChange={(v) => {
                   setSelectedRepo(v);
                   const found = repos.find((r) => r.fullName === v);
