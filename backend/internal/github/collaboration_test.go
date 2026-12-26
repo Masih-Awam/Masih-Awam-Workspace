@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -501,5 +502,141 @@ func TestCollaborationFaultInjectionAndRecovery(t *testing.T) {
 	}
 	if fc, err := srcSvc.ReadFile(ctx, pid, "old.txt", 0); err != nil || fc.Content != "old\n" {
 		t.Fatalf("expected old.txt restored after reconcile, got %+v err=%v", fc, err)
+	}
+}
+
+func TestCollaborationWriteAheadAndAlternateMutationsBlocked(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := store.Open("sqlite", filepath.Join(dir, "wal.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(db) })
+	_ = store.Migrate(db)
+	repo := store.NewRepo(db)
+	projStore, _ := store.NewFileProjectStore(dir)
+	bus := studio.NewEventBus()
+	defer bus.Close()
+	srcSvc := sourcefiles.NewService(dir, bus)
+
+	failGraphQL := false
+	remoteHead := "head-feat"
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/login/oauth/access_token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ghu_wal", "expires_in": 28800, "refresh_token": "ghr_wal"})
+		case r.URL.Path == "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 505, "login": "alice", "name": "Alice"})
+		case r.URL.Path == "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "installations": []map[string]any{{"id": 1, "account": map[string]any{"login": "alice", "type": "User"}}}})
+		case r.URL.Path == "/user/installations/1/repositories" || r.URL.Path == "/repos/alice/app":
+			repoObj := map[string]any{"id": 77, "name": "app", "full_name": "alice/app", "private": true, "default_branch": "main", "owner": map[string]string{"login": "alice", "type": "User"}, "permissions": map[string]bool{"push": true}}
+			if strings.HasPrefix(r.URL.Path, "/user/installations") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "repositories": []any{repoObj}})
+			} else {
+				_ = json.NewEncoder(w).Encode(repoObj)
+			}
+		case r.URL.Path == "/repos/alice/app/git/ref/heads/main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "head-main"}})
+		case r.URL.Path == "/repos/alice/app/git/ref/heads/feat":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": remoteHead}})
+		case r.URL.Path == "/repos/alice/app/git/trees/head-main":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-main", "tree": []map[string]any{{"path": "old.txt", "mode": "100644", "type": "blob", "sha": "b-old", "size": 4}}})
+		case r.URL.Path == "/repos/alice/app/git/trees/head-feat":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-feat", "tree": []map[string]any{{"path": "new.txt", "mode": "100644", "type": "blob", "sha": "b-new", "size": 4}}})
+		case r.URL.Path == "/repos/alice/app/git/trees/head-other":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "t-oth", "tree": []map[string]any{{"path": "other.txt", "mode": "100644", "type": "blob", "sha": "b-new", "size": 4}}})
+		case r.URL.Path == "/repos/alice/app/git/blobs/b-old":
+			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("old\n"))})
+		case r.URL.Path == "/repos/alice/app/git/blobs/b-new":
+			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("new\n"))})
+		case r.URL.Path == "/repos/alice/app/commits/head-feat":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "head-feat", "commit": map[string]any{"message": "feat"}, "parents": []map[string]string{{"sha": "head-main"}}})
+		case r.URL.Path == "/graphql":
+			if failGraphQL {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"createCommitOnBranch": map[string]any{"commit": map[string]any{"oid": "head-main"}}}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghSrv.Close()
+
+	cfg := config.GitHubConfig{ClientID: "Iv1.w", ClientSecret: "w-sec", CallbackURL: "http://localhost/cb"}
+	provider := NewTestClient(cfg, ghSrv.URL, ghSrv.URL, nil)
+	var key [32]byte
+	copy(key[:], []byte("0123456789abcdef0123456789abcdef"))
+	svc := NewService(cfg, provider, repo, projStore, srcSvc, dir, key)
+	if _, err := svc.CompleteOAuth(ctx, "user-1", "code", "ver"); err != nil {
+		t.Fatal(err)
+	}
+	imp, err := svc.ImportRepository(ctx, "user-1", ImportRepoRequest{
+		InstallationID: 1, Owner: "alice", Repo: "app", Branch: "feat", AuthoringMode: "highcode", ProjectName: "WAL",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := imp.Project.ID
+
+	// 1. Ambiguous remote error on RevertCommitSafe persists write-ahead remote_pending journal outside project source dir!
+	failGraphQL = true
+	_, err = svc.RevertCommitSafe(ctx, "user-1", pid, "head-feat", "head-feat", "rev", 1, true, nil)
+	var pe *ProviderError
+	if !errors.As(err, &pe) || pe.Code != "github_revert_recovery_required" {
+		t.Fatalf("expected github_revert_recovery_required, got %v", err)
+	}
+	failGraphQL = false
+	if _, statErr := os.Stat(svc.syncJournalPath(pid)); statErr != nil {
+		t.Fatalf("expected server-owned journal at %s: %v", svc.syncJournalPath(pid), statErr)
+	}
+
+	// 2. ALL alternate GitHub mutation paths MUST fail closed while journal is unresolved!
+	if _, err := svc.Pull(ctx, "user-1", pid, PullRequestParams{ExpectedLocalRev: 1, ExpectedRemoteHead: "head-feat", ExpectedRepoID: 77}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected Pull blocked, got %v", err)
+	}
+	if _, err := svc.StagePaths(ctx, "user-1", pid, StageRequest{Paths: []string{"new.txt"}, ExpectedLocalRev: 1, ExpectedRepoID: 77, ExpectedBranch: "feat"}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected StagePaths blocked, got %v", err)
+	}
+	if _, err := svc.CommitAndPush(ctx, "user-1", pid, CommitPushRequest{Message: "m", ExpectedLocalRev: 1, ExpectedRemoteHead: "head-feat"}); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected CommitAndPush blocked, got %v", err)
+	}
+	if _, err := svc.SwitchBranchPinned(ctx, "user-1", pid, "main", 77, false, false); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected SwitchBranchPinned blocked, got %v", err)
+	}
+	if err := svc.UnlinkProject(ctx, "user-1", pid); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_required" {
+		t.Fatalf("expected UnlinkProject blocked, got %v", err)
+	}
+
+	// 3. Ambiguous remote head with non-matching digest remains blocked on ReconcileSyncJournal!
+	remoteHead = "head-other"
+	if _, err := svc.ReconcileSyncJournal(ctx, "user-1", pid); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_ambiguous" {
+		t.Fatalf("expected github_sync_recovery_ambiguous for mismatched remote snapshot, got %v", err)
+	}
+	remoteHead = "head-feat"
+
+	// 4. Changed local revision / human draft repair during pending recovery MUST NOT be overwritten!
+	if _, err := srcSvc.ApplyChangeset(ctx, pid, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1, Message: "human draft repair", Author: "user-1", Source: "human",
+		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "new.txt", Content: "draft\n"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReconcileSyncJournal(ctx, "user-1", pid); !errors.As(err, &pe) || pe.Code != "github_sync_recovery_local_diverged" {
+		t.Fatalf("expected github_sync_recovery_local_diverged preserving human draft, got %v", err)
+	}
+	if fc, err := srcSvc.ReadFile(ctx, pid, "new.txt", 0); err != nil || fc.Content != "draft\n" {
+		t.Fatalf("human draft edit was overwritten: %+v err=%v", fc, err)
+	}
+
+	// 5. Corrupt journal MUST surface recovery_required in ProjectStatus (never hidden)!
+	if err := os.WriteFile(svc.syncJournalPath(pid), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, sErr := svc.ProjectStatus(ctx, "user-1", pid); sErr != nil || st.SyncState != "recovery_required" {
+		t.Fatalf("expected corrupt journal to surface recovery_required, got %+v err=%v", st, sErr)
 	}
 }

@@ -166,10 +166,16 @@ func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID str
 	origProj := *p
 	prevBranch := binding.Branch
 	prevHead := binding.LastSyncedCommitSHA
+	targetDigest := ComputeTreeDigest(remoteFiles)
+	if isLowCode {
+		targetDigest = ComputeLowCodeCanonicalDigest(remoteFiles)
+	}
 	journal := syncOpJournal{
 		Op: "switch_branch", Phase: "applying_local",
+		RepoID:         binding.RepoID,
 		OriginalBranch: prevBranch, TargetBranch: targetBranch,
-		OriginalHead: prevHead, TargetHead: headSHA, OriginalRev: localRev,
+		OriginalHead: prevHead, TargetHead: headSHA,
+		OriginalRev: localRev, OriginalDigest: localDigest, ExpectedTargetDigest: targetDigest,
 	}
 	if jErr := s.writeSyncJournal(projectID, journal); jErr != nil {
 		return SwitchBranchAndSyncResult{}, jErr
@@ -211,10 +217,14 @@ func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID str
 				Message: journal.Error,
 			}
 		}
-		_ = s.clearSyncJournal(projectID)
+		if cErr := s.clearSyncJournal(projectID); cErr != nil {
+			return SwitchBranchAndSyncResult{}, cErr
+		}
 		return SwitchBranchAndSyncResult{}, saveErr
 	}
-	_ = s.clearSyncJournal(projectID)
+	if cErr := s.clearSyncJournal(projectID); cErr != nil {
+		return SwitchBranchAndSyncResult{}, cErr
+	}
 	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "switch_branch", binding.RepoID, targetBranch, newRev, prevHead, headSHA, "ok", "Switched to "+targetBranch)
 	return SwitchBranchAndSyncResult{
 		ProjectID:     projectID,
@@ -488,6 +498,7 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 
 	isLowCode := domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode
 	var parsedProj *domain.Project
+	expectedTargetDigest := ComputeTreeDigest(parentMap)
 	if isLowCode {
 		var assets map[string][]byte
 		var pErr error
@@ -501,6 +512,7 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 				Code: "github_non_atomic_assets_revert", Message: "Reverting to asset-bearing Low-Code snapshots is blocked until atomic asset revisions are supported.",
 			}
 		}
+		expectedTargetDigest = ComputeLowCodeCanonicalDigest(parentMap)
 	}
 	if authorize != nil {
 		if aErr := authorize(AuthorizedTarget{
@@ -513,17 +525,33 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	if msg == "" {
 		msg = fmt.Sprintf("Revert %q (%s)", detail.Message, targetSHA[:min(7, len(targetSHA))])
 	}
-	res, err := s.provider.CommitOnBranch(ctx, tok, binding.Owner, binding.RepoName, binding.Branch, headSHA, msg, additions, deletions)
-	if err != nil {
-		return CommitResult{}, err
-	}
+	// Persist write-ahead intent journal BEFORE any remote write so ambiguous errors/crashes never replay blindly.
 	journal := syncOpJournal{
-		Op: "revert_commit", Phase: "remote_committed",
+		Op: "revert_commit", Phase: "remote_pending",
+		RepoID:         binding.RepoID,
 		OriginalBranch: binding.Branch, TargetBranch: binding.Branch,
-		OriginalHead: headSHA, RemoteNewSHA: res.CommitSHA, OriginalRev: localRev,
+		OriginalHead: headSHA, OriginalRev: localRev,
+		OriginalDigest: localDigest, ExpectedTargetDigest: expectedTargetDigest,
 	}
 	if jErr := s.writeSyncJournal(projectID, journal); jErr != nil {
 		return CommitResult{}, jErr
+	}
+	res, err := s.provider.CommitOnBranch(ctx, tok, binding.Owner, binding.RepoName, binding.Branch, headSHA, msg, additions, deletions)
+	if err != nil {
+		journal.Error = err.Error()
+		_ = s.writeSyncJournal(projectID, journal)
+		return CommitResult{}, &ProviderError{
+			Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_recovery_required",
+			Message: fmt.Sprintf("Remote revert outcome is ambiguous (%v); run ReconcileSyncJournal before retrying.", err),
+		}
+	}
+	journal.Phase = "remote_committed"
+	journal.RemoteNewSHA = res.CommitSHA
+	if jErr := s.writeSyncJournal(projectID, journal); jErr != nil {
+		return CommitResult{}, &ProviderError{
+			Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_recovery_required",
+			Message: fmt.Sprintf("Remote revert commit %s succeeded, but journal update failed (%v). Run ReconcileSyncJournal.", res.CommitSHA, jErr),
+		}
 	}
 	var newRev int64
 	var newDigest string
@@ -566,7 +594,9 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 			Message: fmt.Sprintf("Remote revert commit %s succeeded and local source updated to r%d, but binding save failed (%v). Call ReconcilePendingRevert.", res.CommitSHA, newRev, saveErr),
 		}
 	}
-	_ = s.clearSyncJournal(projectID)
+	if cErr := s.clearSyncJournal(projectID); cErr != nil {
+		return CommitResult{}, cErr
+	}
 	res.LocalRevision = newRev
 	return res, nil
 }

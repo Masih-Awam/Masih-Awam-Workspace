@@ -256,7 +256,10 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 		out.SyncState = "incoming"
 	}
 	out.Diffs = diffs
-	if j, jErr := s.readSyncJournal(projectID); jErr == nil && j != nil {
+	if j, jErr := s.readSyncJournal(projectID); jErr != nil {
+		out.SyncState = "recovery_required"
+		out.StatusMessage = fmt.Sprintf("Failed to read sync recovery journal: %v", jErr)
+	} else if j != nil {
 		out.SyncState = "recovery_required"
 		out.StatusMessage = fmt.Sprintf("Sync recovery required for %s (%s): %s", j.Op, j.Phase, j.Error)
 	}
@@ -270,6 +273,9 @@ func (s *Service) CommitAndPush(ctx context.Context, userID, projectID string, r
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return CommitPushResult{}, err
+	}
 	if strings.TrimSpace(req.Message) == "" {
 		return CommitPushResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_missing_commit_message", Message: "A commit message is required."}
 	}
@@ -520,6 +526,9 @@ func (s *Service) Pull(ctx context.Context, userID, projectID string, req PullRe
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return PullResult{}, err
+	}
 	if req.DirtyLocal {
 		return PullResult{}, &ProviderError{Sentinel: ErrDirtyLocal, StatusCode: http.StatusConflict, Code: "github_dirty_local", Message: "Save or discard unsaved editor buffers before pulling from GitHub."}
 	}

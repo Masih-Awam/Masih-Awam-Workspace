@@ -681,6 +681,9 @@ func (s *Service) LinkProject(ctx context.Context, userID, projectID string, req
 	unlock := s.lockProject(projectID)
 	defer unlock()
 
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return domain.GitHubProjectBinding{}, err
+	}
 	if err := s.ensureProjectUnlinkedForBinding(ctx, userID, projectID); err != nil {
 		return domain.GitHubProjectBinding{}, err
 	}
@@ -722,6 +725,9 @@ func (s *Service) LinkProject(ctx context.Context, userID, projectID string, req
 func (s *Service) UnlinkProject(ctx context.Context, userID, projectID string) error {
 	unlock := s.lockProject(projectID)
 	defer unlock()
+	if err := s.ensureNoSyncRecoveryRequired(projectID); err != nil {
+		return err
+	}
 	p, err := s.projects.ProjectByID(ctx, projectID)
 	if err != nil {
 		return err
