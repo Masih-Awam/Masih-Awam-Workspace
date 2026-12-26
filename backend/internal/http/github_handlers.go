@@ -247,6 +247,27 @@ func (s *server) githubRepositories(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"repositories": repos, "totalCount": total})
 }
 
+func (s *server) githubRepoBranches(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	user, ok, err := s.requireUser(c)
+	if !ok {
+		return err
+	}
+	if s.github == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "github_unconfigured", "GitHub integration is unavailable.")
+	}
+	owner := strings.TrimSpace(c.Query("owner"))
+	repo := strings.TrimSpace(c.Query("repo"))
+	if owner == "" || repo == "" {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "owner and repo are required.")
+	}
+	branches, err := s.github.ListRepositoryBranches(c.UserContext(), user.ID, owner, repo)
+	if err != nil {
+		return githubProblem(c, err)
+	}
+	return c.JSON(fiber.Map{"branches": branches})
+}
+
 func (s *server) githubCreateRepository(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	user, ok, err := s.requireUser(c)

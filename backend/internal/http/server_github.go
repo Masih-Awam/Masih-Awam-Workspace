@@ -11,6 +11,7 @@ func registerGitHubRoutes(v1 fiber.Router, s *server, projectLimit fiber.Handler
 	v1.Post("/github/disconnect", s.sameOriginJSON, s.githubDisconnect)
 	v1.Get("/github/installations", s.githubInstallations)
 	v1.Get("/github/repositories", s.githubRepositories)
+	v1.Get("/github/repositories/branches", s.githubRepoBranches)
 	v1.Post("/github/repositories", s.sameOriginJSON, projectLimit, s.githubCreateRepository)
 	v1.Post("/github/import", s.sameOriginJSON, projectLimit, s.githubImportRepository)
 

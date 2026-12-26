@@ -244,6 +244,20 @@ func (s *Service) ListRepositories(ctx context.Context, userID string, installat
 	return filtered, len(filtered), nil
 }
 
+// ListRepositoryBranches lists branches for an accessible repository by owner and name.
+func (s *Service) ListRepositoryBranches(ctx context.Context, userID, owner, repo string) ([]Branch, error) {
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+	tok, _, err := s.getValidToken(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(owner) == "" || strings.TrimSpace(repo) == "" {
+		return nil, ErrInvalidInput
+	}
+	return s.provider.ListBranches(ctx, tok, strings.TrimSpace(owner), strings.TrimSpace(repo), 1, MaxReposPerPage)
+}
+
 // CreateRepository creates a personal or organization repository (private by default) and optionally links projectID.
 // If creation succeeds but linking fails, it returns the created repository so the caller can recover without duplicate creation.
 func (s *Service) CreateRepository(ctx context.Context, userID, projectID string, req CreateRepoRequest) (CreateRepoResult, error) {

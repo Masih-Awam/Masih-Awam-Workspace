@@ -96,6 +96,18 @@ export async function listGitHubRepositoriesApi(
   return data.repositories ?? [];
 }
 
+export async function listGitHubRepoBranchesApi(
+  owner: string,
+  repo: string,
+): Promise<GitHubBranch[]> {
+  const params = new URLSearchParams({ owner, repo });
+  const res = await fetch(`/api/v1/github/repositories/branches?${params.toString()}`, {
+    credentials: "same-origin",
+  });
+  const data = await parseJsonOrThrow<{ branches: GitHubBranch[] }>(res);
+  return data.branches ?? [];
+}
+
 export async function createGitHubRepositoryApi(input: {
   projectId?: string;
   owner?: string;

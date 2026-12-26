@@ -3,6 +3,7 @@ import { ExternalLink, GitBranch, RefreshCw } from "lucide-react";
 import {
   importGitHubRepositoryApi,
   listGitHubInstallationsApi,
+  listGitHubRepoBranchesApi,
   listGitHubRepositoriesApi,
 } from "@/adapters/github-api";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import {
   buildGitHubOAuthStartUrl,
+  type GitHubBranch,
   type GitHubInstallation,
   type GitHubRepository,
 } from "@/domain/github";
@@ -44,6 +46,8 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
   const [reposLoading, setReposLoading] = useState(false);
   const [selectedRepo, setSelectedRepo] = useState("");
+  const [branches, setBranches] = useState<GitHubBranch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
   const [branch, setBranch] = useState("");
   const [authoringMode, setAuthoringMode] = useState<"highcode" | "lowcode">("highcode");
   const [projectName, setProjectName] = useState("");
@@ -91,6 +95,37 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load repositories."))
       .finally(() => setReposLoading(false));
   }, [open, selectedInst]);
+
+  useEffect(() => {
+    if (!open || !selectedRepo) {
+      setBranches([]);
+      return;
+    }
+    const repo = repos.find((r) => r.fullName === selectedRepo);
+    if (!repo) return;
+    let active = true;
+    setBranchesLoading(true);
+    void listGitHubRepoBranchesApi(repo.owner, repo.name)
+      .then((list) => {
+        if (!active) return;
+        setBranches(list);
+        setBranch((prev) => {
+          if (prev && list.some((b) => b.name === prev)) return prev;
+          if (list.some((b) => b.name === repo.defaultBranch)) return repo.defaultBranch;
+          return list[0]?.name || repo.defaultBranch;
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setBranches([]);
+      })
+      .finally(() => {
+        if (active) setBranchesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, selectedRepo, repos]);
 
   const handleImport = async () => {
     const repo = repos.find((r) => r.fullName === selectedRepo);
@@ -233,12 +268,27 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-[11px]">Branch</Label>
-                <Input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" className="h-8 text-xs" />
+                <Select
+                  value={branch}
+                  disabled={branchesLoading || branches.length === 0}
+                  onValueChange={setBranch}
+                >
+                  <SelectTrigger className="h-8 w-full text-xs">
+                    <SelectValue placeholder={branchesLoading ? "Loading branches..." : branch || "Select branch"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {branches.map((b) => (
+                      <SelectItem key={b.name} value={b.name}>
+                        {b.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label className="text-[11px]">Authoring Mode</Label>
                 <Select value={authoringMode} onValueChange={(v) => setAuthoringMode(v as "highcode" | "lowcode")}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="highcode">High-Code (Source)</SelectItem>
                     <SelectItem value="lowcode">Low-Code (Bundle)</SelectItem>
