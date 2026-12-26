@@ -76,8 +76,12 @@ export function GitHubConflictResolver({
   }, [filePath, open, projectId]);
 
   useEffect(() => {
-    loadDiff();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) loadDiff();
+    });
     return () => {
+      cancelled = true;
       abortRef.current?.abort();
     };
   }, [loadDiff]);

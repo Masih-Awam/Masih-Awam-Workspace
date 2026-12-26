@@ -435,7 +435,7 @@ func TestHistoryTopologicalSortPartialCoverageAndPinnedRefs(t *testing.T) {
 	for i, c := range hist.Commits {
 		idxOf[c.SHA] = i
 	}
-	if !(idxOf["c_merge"] < idxOf["c_base"] && idxOf["c_feat"] < idxOf["c_base"]) {
+	if idxOf["c_merge"] >= idxOf["c_base"] || idxOf["c_feat"] >= idxOf["c_base"] {
 		t.Fatalf("expected topological order (children before c_base), got %+v", hist.Commits)
 	}
 	if hist.PinnedRefs["main"] != "c_merge" {

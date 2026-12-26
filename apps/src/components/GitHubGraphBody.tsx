@@ -57,28 +57,33 @@ export function GitHubGraphBody({
   const detailGenRef = useRef(0);
   const detailAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    setBranch(currentBranch);
-  }, [currentBranch]);
+  const [prevCurrentBranch, setPrevCurrentBranch] = useState(currentBranch);
+  const [prevScopeKey, setPrevScopeKey] = useState(`${projectId}:${scope}:${branch}`);
 
-  useEffect(() => {
+  if (prevCurrentBranch !== currentBranch) {
+    setPrevCurrentBranch(currentBranch);
+    setBranch(currentBranch);
+  }
+  const scopeKey = `${projectId}:${scope}:${branch}`;
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey);
     setCommits([]);
     setPage(1);
     setHasMore(false);
     setOmittedBranches([]);
     setFailedBranches([]);
     setPinnedRefs(undefined);
-    detailGenRef.current++;
-    detailAbortRef.current?.abort();
     setSelectedSha(null);
     setDetail(null);
     setDetailError(null);
-  }, [projectId, scope, branch]);
+  }
 
-  useEffect(() => () => {
-    detailGenRef.current++;
-    detailAbortRef.current?.abort();
-  }, []);
+  useEffect(() => {
+    const ac = detailAbortRef.current;
+    return () => {
+      ac?.abort();
+    };
+  }, [projectId, scope, branch]);
 
   const loadHistory = useCallback(async (
     targetBranch: string,
@@ -134,9 +139,12 @@ export function GitHubGraphBody({
   }, [projectId]);
 
   useEffect(() => {
-    void loadHistory(branch, scope, 1, false);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadHistory(branch, scope, 1, false);
+    });
     return () => {
-      genRef.current++;
+      cancelled = true;
       abortRef.current?.abort();
     };
   }, [branch, scope, refreshKey, loadHistory]);

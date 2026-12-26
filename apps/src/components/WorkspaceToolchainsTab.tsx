@@ -37,9 +37,12 @@ export function WorkspaceToolchainsTab({ onChanged }: { onChanged?: () => void }
   }, []);
 
   useEffect(() => {
-    void load(false);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load(false);
+    });
     return () => {
-      genRef.current++;
+      cancelled = true;
       abortRef.current?.abort();
     };
   }, [load]);

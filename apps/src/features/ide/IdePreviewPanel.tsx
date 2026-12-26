@@ -38,15 +38,22 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
 
   useEffect(() => {
     const ac = new AbortController();
-    setStatusLoading(true);
-    void getIdePreviewStatusApi(projectId, ac.signal)
-      .then((stRes) => {
-        if (!ac.signal.aborted && stRes.ok) setStatus(stRes.data);
-      })
-      .finally(() => {
-        if (!ac.signal.aborted) setStatusLoading(false);
-      });
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setStatusLoading(true);
+      void getIdePreviewStatusApi(projectId, ac.signal)
+        .then((stRes) => {
+          if (!ac.signal.aborted && stRes.ok) setStatus(stRes.data);
+        })
+        .finally(() => {
+          if (!ac.signal.aborted) setStatusLoading(false);
+        });
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [projectId, revision]);
 
   useEffect(() => {

@@ -39,7 +39,7 @@ func resolveSelectedPaths(rawPaths []string, localFiles, remoteFiles map[string]
 		_, inLocal := localFiles[clean]
 		_, inRemote := remoteFiles[clean]
 		inManaged := slices.Contains(managedPaths, clean)
-		if !inLocal && !(inRemote && inManaged) {
+		if !inLocal && (!inRemote || !inManaged) {
 			return nil, true, &ProviderError{
 				Sentinel:   ErrInvalidInput,
 				StatusCode: http.StatusBadRequest,

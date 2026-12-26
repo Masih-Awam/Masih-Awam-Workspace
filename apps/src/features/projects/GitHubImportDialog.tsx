@@ -121,9 +121,12 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
 
   useEffect(() => {
     if (!open || !connection?.connected) return;
-    void loadInstallations();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadInstallations();
+    });
     return () => {
-      instGenRef.current++;
+      cancelled = true;
       instAbortRef.current?.abort();
     };
   }, [open, connection?.connected, loadInstallations]);
@@ -165,9 +168,12 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
 
   useEffect(() => {
     if (!open || !selectedInst) return;
-    void loadRepos(selectedInst);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadRepos(selectedInst);
+    });
     return () => {
-      repoGenRef.current++;
+      cancelled = true;
       repoAbortRef.current?.abort();
     };
   }, [open, selectedInst, loadRepos]);
@@ -203,17 +209,21 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!open || !selectedInst || !selectedRepo) {
-      setBranches([]);
-      setBranchesError(null);
-      setResolvedBranchKey(null);
-      return;
-    }
-    const repo = repos.find((r) => r.fullName === selectedRepo);
-    if (!repo) return;
-    void loadBranches(selectedInst, repo);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!open || !selectedInst || !selectedRepo) {
+        setBranches([]);
+        setBranchesError(null);
+        setResolvedBranchKey(null);
+        return;
+      }
+      const repo = repos.find((r) => r.fullName === selectedRepo);
+      if (!repo) return;
+      void loadBranches(selectedInst, repo);
+    });
     return () => {
-      branchGenRef.current++;
+      cancelled = true;
       branchAbortRef.current?.abort();
     };
   }, [open, selectedInst, selectedRepo, repos, loadBranches]);
@@ -244,18 +254,22 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!open || !selectedInst || !selectedRepo) {
-      setAuthoringMode(null);
-      setModeError(null);
-      setResolvedModeKey(null);
-      return;
-    }
-    const repo = repos.find((r) => r.fullName === selectedRepo);
-    if (!repo) return;
-    const targetBranch = branch || repo.defaultBranch;
-    void detectMode(selectedInst, repo, targetBranch);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!open || !selectedInst || !selectedRepo) {
+        setAuthoringMode(null);
+        setModeError(null);
+        setResolvedModeKey(null);
+        return;
+      }
+      const repo = repos.find((r) => r.fullName === selectedRepo);
+      if (!repo) return;
+      const targetBranch = branch || repo.defaultBranch;
+      void detectMode(selectedInst, repo, targetBranch);
+    });
     return () => {
-      modeGenRef.current++;
+      cancelled = true;
       modeAbortRef.current?.abort();
     };
   }, [open, selectedInst, selectedRepo, branch, repos, detectMode]);

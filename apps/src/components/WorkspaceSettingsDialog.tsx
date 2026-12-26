@@ -106,7 +106,6 @@ export function WorkspaceSettingsDialog({
     });
     return () => {
       active = false;
-      tokenGenRef.current++;
     };
   }, [open, activeTab, loadToken]);
 

@@ -213,8 +213,14 @@ export function CodegenPublishPanel({
   useEffect(() => {
     if (!supportsCodegen) return;
     const ac = new AbortController();
-    void refreshRuntime(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshRuntime(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [supportsCodegen, refreshRuntime]);
 
   useVisibilityPoll(refreshRuntime, 5000, supportsCodegen);

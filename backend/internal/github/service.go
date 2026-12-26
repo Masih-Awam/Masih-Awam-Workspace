@@ -43,7 +43,7 @@ type atomicProjectStore interface {
 type ConnectionStatusDTO struct {
 	Configured bool         `json:"configured"`
 	Connected  bool         `json:"connected"`
-	Status     string       `json:"status"` // "unconfigured" | "unavailable" | "disconnected" | "connected" | "expired" | "revoked"
+	Status     string       `json:"status"`             // "unconfigured" | "unavailable" | "disconnected" | "connected" | "expired" | "revoked"
 	AuthMode   string       `json:"authMode,omitempty"` // "device" | "oauth" | "broker"
 	AppSlug    string       `json:"appSlug,omitempty"`
 	InstallURL string       `json:"installUrl,omitempty"`
@@ -530,7 +530,7 @@ func (s *Service) ImportRepository(ctx context.Context, userID string, req Impor
 	projectID := "gh-" + uuid.NewString()[:8]
 	now := s.now()
 	var project *domain.Project
-	var localRev int64 = 1
+	var localRev int64
 
 	if mode == domain.AuthoringModeLowCode {
 		parsedProj, assets, err := ParseLowCodeBundle(fileMap, projectID, userID)

@@ -321,7 +321,7 @@ func (s *Service) GetHistory(ctx context.Context, userID, projectID, branch, sco
 				SHA: lc.ID, ShortSHA: short, Message: lc.Message,
 				AuthorName: lc.AuthorName, AuthorLogin: lc.AuthorLogin,
 				Timestamp: lc.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
-				Parents: resolveLocalParents(lc), Refs: refs, Pending: true, LocalID: lc.ID,
+				Parents:   resolveLocalParents(lc), Refs: refs, Pending: true, LocalID: lc.ID,
 			})
 		}
 	}
@@ -531,7 +531,7 @@ func (s *Service) GetCommitDetail(ctx context.Context, userID, projectID, sha st
 			SHA: lc.ID, ShortSHA: lc.ID, Message: lc.Message,
 			AuthorName: lc.AuthorName, AuthorLogin: lc.AuthorLogin,
 			Timestamp: lc.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
-			Parents: parents, Pending: lc.Status != "pushed", Files: detailFiles,
+			Parents:   parents, Pending: lc.Status != "pushed", Files: detailFiles,
 		}, nil
 	}
 

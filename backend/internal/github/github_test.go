@@ -442,8 +442,8 @@ func repoJSON(r *fakeRepoState) map[string]any {
 	return map[string]any{
 		"id": r.id, "name": r.name, "full_name": r.owner + "/" + r.name,
 		"private": r.private, "default_branch": r.defaultBranch,
-		"html_url": "https://github.com/" + r.owner + "/" + r.name,
-		"owner":    map[string]string{"login": r.owner, "type": r.ownerType},
+		"html_url":    "https://github.com/" + r.owner + "/" + r.name,
+		"owner":       map[string]string{"login": r.owner, "type": r.ownerType},
 		"permissions": map[string]bool{"admin": true, "push": true, "pull": true},
 	}
 }

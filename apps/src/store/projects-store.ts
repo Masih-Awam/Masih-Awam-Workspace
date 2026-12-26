@@ -224,8 +224,9 @@ export const useProjectsStore = create<ProjectsState>()(
       remoteDeleted: {},
       load: (force = false) => {
         if (!force && get().status === "ready") return Promise.resolve();
+        if (loading) return loading;
         const gen = ++loadGen;
-        loading ??= (async () => {
+        loading = (async () => {
           set({ status: "loading", error: null });
           const result = await fetchProjects();
           if (gen !== loadGen) return;

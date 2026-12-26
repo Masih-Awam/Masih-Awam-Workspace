@@ -190,11 +190,11 @@ func buildUnifiedDiff(filePath string, oldBytes, newBytes []byte) (patch string,
 	newLines := splitLinesNormalized(newBytes)
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("--- a/%s\n+++ b/%s\n", filePath, filePath))
+	fmt.Fprintf(&b, "--- a/%s\n+++ b/%s\n", filePath, filePath)
 
 	// Bound DP matrix for very large files while still producing an accurate diff on normal files.
 	if len(oldLines)*len(newLines) > 250_000 {
-		b.WriteString(fmt.Sprintf("@@ -1,%d +1,%d @@\n", len(oldLines), len(newLines)))
+		fmt.Fprintf(&b, "@@ -1,%d +1,%d @@\n", len(oldLines), len(newLines))
 		for _, ln := range oldLines {
 			b.WriteString("-" + ln + "\n")
 			deletions++
@@ -238,7 +238,7 @@ func buildUnifiedDiff(filePath string, oldBytes, newBytes []byte) (patch string,
 		}
 	}
 
-	b.WriteString(fmt.Sprintf("@@ -1,%d +1,%d @@\n", m, n))
+	fmt.Fprintf(&b, "@@ -1,%d +1,%d @@\n", m, n)
 	i, j := 0, 0
 	for i < m || j < n {
 		if i < m && j < n && oldLines[i] == newLines[j] {

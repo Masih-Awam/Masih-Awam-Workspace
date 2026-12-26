@@ -87,14 +87,14 @@ type server struct {
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
-	uploadLocks sync.Map
-	events      *studio.EventBus
-	sourceFiles *sourcefiles.Service
-	execBroker  *execbroker.Broker
-	lspManager  *execbroker.LSPManager
-	grants      *execbroker.GrantStore
-	previewMgr  *execbroker.PreviewManager
-	annotations *execbroker.AnnotationStore
+	uploadLocks  sync.Map
+	events       *studio.EventBus
+	sourceFiles  *sourcefiles.Service
+	execBroker   *execbroker.Broker
+	lspManager   *execbroker.LSPManager
+	grants       *execbroker.GrantStore
+	previewMgr   *execbroker.PreviewManager
+	annotations  *execbroker.AnnotationStore
 	mediaMgr     *execbroker.MediaManager
 	verifySvc    *execbroker.VerifyService
 	github       *githubsvc.Service
@@ -183,17 +183,17 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		verifySvc.SetGrants(grants)
 	}
 	s := &server{
-		svc:         svc,
-		oidcRP:      oidcRP,
-		opt:         opt,
-		tpl:         template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:      events,
-		sourceFiles: srcSvc,
-		execBroker:  execBroker,
-		lspManager:  lspManager,
-		grants:      grants,
-		previewMgr:  previewMgr,
-		annotations: annotations,
+		svc:          svc,
+		oidcRP:       oidcRP,
+		opt:          opt,
+		tpl:          template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:       events,
+		sourceFiles:  srcSvc,
+		execBroker:   execBroker,
+		lspManager:   lspManager,
+		grants:       grants,
+		previewMgr:   previewMgr,
+		annotations:  annotations,
 		mediaMgr:     mediaMgr,
 		verifySvc:    verifySvc,
 		github:       opt.GitHub,

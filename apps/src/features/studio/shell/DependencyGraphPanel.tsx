@@ -89,9 +89,12 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
   }, [project.id]);
 
   useEffect(() => {
-    void loadGraph();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadGraph();
+    });
     return () => {
-      genRef.current++;
+      cancelled = true;
       abortRef.current?.abort();
     };
   }, [loadGraph]);

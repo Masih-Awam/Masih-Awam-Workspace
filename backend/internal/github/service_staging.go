@@ -31,15 +31,15 @@ type StagedCommitFile struct {
 
 // LocalCommitSummary is the non-secret summary returned in ProjectStatusDTO.
 type LocalCommitSummary struct {
-	ID              string `json:"id"`
-	Seq             int64  `json:"seq"`
-	ParentLocalID   string `json:"parentLocalId,omitempty"`
-	BaseRemoteSHA   string `json:"baseRemoteSha,omitempty"`
-	Message         string `json:"message"`
-	AuthorName      string `json:"authorName"`
-	AuthorLogin     string `json:"authorLogin"`
-	FileCount       int    `json:"fileCount"`
-	ContentDigest   string `json:"contentDigest"`
+	ID                     string `json:"id"`
+	Seq                    int64  `json:"seq"`
+	ParentLocalID          string `json:"parentLocalId,omitempty"`
+	BaseRemoteSHA          string `json:"baseRemoteSha,omitempty"`
+	Message                string `json:"message"`
+	AuthorName             string `json:"authorName"`
+	AuthorLogin            string `json:"authorLogin"`
+	FileCount              int    `json:"fileCount"`
+	ContentDigest          string `json:"contentDigest"`
 	Status                 string `json:"status"`
 	PushOpID               string `json:"pushOpId,omitempty"`
 	PushCandidateRemoteSHA string `json:"pushCandidateRemoteSha,omitempty"`
@@ -100,15 +100,15 @@ type PushPendingResult struct {
 
 func summarizeLocalCommit(c domain.GitHubLocalCommit) LocalCommitSummary {
 	return LocalCommitSummary{
-		ID:              c.ID,
-		Seq:             c.Seq,
-		ParentLocalID:   c.ParentLocalID,
-		BaseRemoteSHA:   c.BaseRemoteSHA,
-		Message:         c.Message,
-		AuthorName:      c.AuthorName,
-		AuthorLogin:     c.AuthorLogin,
-		FileCount:       c.FileCount,
-		ContentDigest:   c.ContentDigest,
+		ID:                     c.ID,
+		Seq:                    c.Seq,
+		ParentLocalID:          c.ParentLocalID,
+		BaseRemoteSHA:          c.BaseRemoteSHA,
+		Message:                c.Message,
+		AuthorName:             c.AuthorName,
+		AuthorLogin:            c.AuthorLogin,
+		FileCount:              c.FileCount,
+		ContentDigest:          c.ContentDigest,
 		Status:                 c.Status,
 		PushOpID:               c.PushOpID,
 		PushCandidateRemoteSHA: c.PushCandidateRemoteSHA,
@@ -630,7 +630,7 @@ func (s *Service) CommitLocal(ctx context.Context, userID, projectID string, req
 		authorName = conn.GitHubLogin
 	}
 	commit := &domain.GitHubLocalCommit{
-		ID: "local_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16],
+		ID:        "local_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16],
 		ProjectID: projectID, UserID: userID, RepoID: binding.RepoID, Branch: binding.Branch,
 		Seq: seq, ParentLocalID: parentLocalID, BaseRemoteSHA: binding.LastSyncedCommitSHA,
 		Message: msg, AuthorName: authorName, AuthorLogin: authorLogin,

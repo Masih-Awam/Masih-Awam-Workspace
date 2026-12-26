@@ -38,8 +38,14 @@ export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPubl
 
   useEffect(() => {
     const ac = new AbortController();
-    void loadVerifyState(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadVerifyState(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [loadVerifyState, revision]);
 
   const handleVerify = async () => {

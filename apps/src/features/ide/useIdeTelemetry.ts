@@ -35,11 +35,12 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
 
   useEffect(() => {
     if (!activeProjectId || mode !== "highcode") {
-      setTelemetryLoading(false);
       return;
     }
     const ac = new AbortController();
-    setTelemetryLoading(true);
+    void Promise.resolve().then(() => {
+      if (!ac.signal.aborted) setTelemetryLoading(true);
+    });
     void Promise.all([
       getIdeCapabilitiesApi(activeProjectId, ac.signal).then((res) => {
         if (res.ok && !ac.signal.aborted) {
@@ -141,7 +142,10 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
 
   const activeJobId = activeJob && !activeJob.done ? activeJob.job.id : "";
   const activeJobOffsetRef = useRef(0);
-  activeJobOffsetRef.current = activeJob?.nextOffset ?? 0;
+
+  useEffect(() => {
+    activeJobOffsetRef.current = activeJob?.nextOffset ?? 0;
+  });
 
   const pollActiveJob = useCallback(async (signal: AbortSignal) => {
     if (!activeProjectId || !activeJobId) return;

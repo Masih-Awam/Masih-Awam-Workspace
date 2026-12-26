@@ -153,19 +153,23 @@ export function GitHubSourceControlPanel({
   useEffect(() => {
     if (!status?.connection.connected) return;
     const ac = new AbortController();
-    if (status.linked) {
-      void loadBranches(ac.signal);
-      return () => ac.abort();
-    }
-    void loadInstallations(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (status.linked) void loadBranches(ac.signal);
+      else void loadInstallations(ac.signal);
+    });
+    return () => { cancelled = true; ac.abort(); };
   }, [loadBranches, loadInstallations, status?.connection.connected, status?.linked]);
 
   useEffect(() => {
     if (!selectedInst || status?.linked) return;
     const ac = new AbortController();
-    void loadRepos(selectedInst, ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadRepos(selectedInst, ac.signal);
+    });
+    return () => { cancelled = true; ac.abort(); };
   }, [loadRepos, selectedInst, status?.linked]);
 
   const handleConnect = () => {

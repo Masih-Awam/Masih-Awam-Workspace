@@ -10,7 +10,10 @@ export function useVisibilityPoll(
   enabled: boolean,
 ): void {
   const cbRef = useRef(callback);
-  cbRef.current = callback;
+
+  useEffect(() => {
+    cbRef.current = callback;
+  });
 
   useEffect(() => {
     if (!enabled || intervalMs <= 0) return;

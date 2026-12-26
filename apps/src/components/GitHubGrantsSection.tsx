@@ -58,9 +58,13 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
   }, [projectId]);
 
   useEffect(() => {
-    if (expanded) void load();
+    if (!expanded) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load();
+    });
     return () => {
-      genRef.current++;
+      cancelled = true;
     };
   }, [expanded, load]);
 

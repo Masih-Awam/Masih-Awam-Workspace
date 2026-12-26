@@ -35,8 +35,12 @@ export function GitHubDeviceConnectCard({ onConnected, onCancel }: GitHubDeviceC
 
   useEffect(() => {
     mountedRef.current = true;
-    void begin();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void begin();
+    });
     return () => {
+      cancelled = true;
       mountedRef.current = false;
     };
   }, [begin]);

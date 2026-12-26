@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -153,43 +151,6 @@ func resolveInstallationID(ctx context.Context, p Provider, tok string, repoID, 
 		Code:       "github_installation_not_authorized",
 		Message:    "Repository is not accessible under any authorized GitHub App installation.",
 	}
-}
-
-// stageLowCodeAssets writes assets into a staging directory so they can be committed atomically
-// after SaveProjectWithRevision succeeds, or rolled back without leaving dangling files.
-func stageLowCodeAssets(projectsDir, projectID string, assets map[string][]byte) (commit func() error, cleanup func(), err error) {
-	if len(assets) == 0 || strings.TrimSpace(projectsDir) == "" {
-		return func() error { return nil }, func() {}, nil
-	}
-	projDir := filepath.Join(projectsDir, projectID)
-	if err := os.MkdirAll(projDir, 0o750); err != nil {
-		return nil, nil, err
-	}
-	stageDir, err := os.MkdirTemp(projDir, ".tmp-assets-*")
-	if err != nil {
-		return nil, nil, err
-	}
-	cleanup = func() { _ = os.RemoveAll(stageDir) }
-	for name, blob := range assets {
-		if wErr := os.WriteFile(filepath.Join(stageDir, name), blob, 0o600); wErr != nil {
-			cleanup()
-			return nil, nil, wErr
-		}
-	}
-	commit = func() error {
-		targetDir := filepath.Join(projDir, "assets")
-		if err := os.MkdirAll(targetDir, 0o750); err != nil {
-			return err
-		}
-		for name, blob := range assets {
-			if err := os.WriteFile(filepath.Join(targetDir, name), blob, 0o600); err != nil {
-				return err
-			}
-		}
-		cleanup()
-		return nil
-	}
-	return commit, cleanup, nil
 }
 
 // ListInstallations lists GitHub App installations accessible to userID.

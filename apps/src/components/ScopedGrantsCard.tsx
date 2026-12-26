@@ -77,9 +77,14 @@ export function ScopedGrantsCard() {
 
   useEffect(() => {
     if (!projectId) return;
-    void loadGrants(projectId);
+    let cancelled = false;
+    const ac = abortRef.current;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadGrants(projectId);
+    });
     return () => {
-      genRef.current++;
+      cancelled = true;
+      ac?.abort();
       abortRef.current?.abort();
     };
   }, [projectId, loadGrants]);

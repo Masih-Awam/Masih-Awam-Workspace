@@ -41,8 +41,14 @@ export function IdeApiTab({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     const ac = new AbortController();
-    void loadApi(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadApi(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [loadApi]);
 
   const sendPreviewReq = async () => {
@@ -163,8 +169,14 @@ export function IdeSqlTab({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     const ac = new AbortController();
-    void loadSql(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadSql(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [loadSql]);
 
   const handleMigrateClick = async () => {
@@ -260,8 +272,14 @@ export function IdeMediaTab({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     const ac = new AbortController();
-    void loadMedia(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadMedia(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [loadMedia]);
 
   if (loading && !spec && renders.length === 0) {

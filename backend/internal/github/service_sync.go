@@ -24,17 +24,17 @@ type DiffEntry struct {
 
 // ProjectStatusDTO describes the complete source-control status for a Workspace project.
 type ProjectStatusDTO struct {
-	ProjectID         string                        `json:"projectId"`
-	AuthoringMode     string                        `json:"authoringMode"`
-	Connection        ConnectionStatusDTO           `json:"connection"`
-	Linked            bool                          `json:"linked"`
-	Binding           *domain.GitHubProjectBinding  `json:"binding,omitempty"`
-	SyncState         string                        `json:"syncState"` // "unlinked" | "disconnected" | "denied" | "empty_remote" | "in_sync" | "outgoing" | "incoming" | "diverged" | "stale"
-	LocalRevision     int64                         `json:"localRevision"`
-	LocalDigest       string                        `json:"localDigest"`
-	RemoteHeadSHA     string                        `json:"remoteHeadSha,omitempty"`
-	HasLocalChanges   bool                          `json:"hasLocalChanges"`
-	HasRemoteChanges  bool                          `json:"hasRemoteChanges"`
+	ProjectID           string                        `json:"projectId"`
+	AuthoringMode       string                        `json:"authoringMode"`
+	Connection          ConnectionStatusDTO           `json:"connection"`
+	Linked              bool                          `json:"linked"`
+	Binding             *domain.GitHubProjectBinding  `json:"binding,omitempty"`
+	SyncState           string                        `json:"syncState"` // "unlinked" | "disconnected" | "denied" | "empty_remote" | "in_sync" | "outgoing" | "incoming" | "diverged" | "stale"
+	LocalRevision       int64                         `json:"localRevision"`
+	LocalDigest         string                        `json:"localDigest"`
+	RemoteHeadSHA       string                        `json:"remoteHeadSha,omitempty"`
+	HasLocalChanges     bool                          `json:"hasLocalChanges"`
+	HasRemoteChanges    bool                          `json:"hasRemoteChanges"`
 	Diffs               []DiffEntry                   `json:"diffs"`
 	StagedDiffs         []DiffEntry                   `json:"stagedDiffs"`
 	UnstagedDiffs       []DiffEntry                   `json:"unstagedDiffs"`
@@ -44,8 +44,8 @@ type ProjectStatusDTO struct {
 	UnchangedWarnings   []SnapshotWarning             `json:"unchangedWarnings"`
 	Warnings            []SnapshotWarning             `json:"warnings"`
 	Audits              []domain.GitHubOperationAudit `json:"audits,omitempty"`
-	PublishPolicyNote string                        `json:"publishPolicyNote"`
-	StatusMessage     string                        `json:"statusMessage,omitempty"`
+	PublishPolicyNote   string                        `json:"publishPolicyNote"`
+	StatusMessage       string                        `json:"statusMessage,omitempty"`
 }
 
 // CommitPushRequest commits and pushes the current Workspace revision to the linked GitHub branch.

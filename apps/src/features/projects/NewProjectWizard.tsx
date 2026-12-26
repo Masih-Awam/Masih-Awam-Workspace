@@ -112,9 +112,12 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
 
   useEffect(() => {
     if (!open || current !== "Stack" || !needsNodeToolchain || toolchainStatus === "ready") return;
-    void loadToolchains();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadToolchains();
+    });
     return () => {
-      toolchainGenRef.current++;
+      cancelled = true;
       toolchainAbortRef.current?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

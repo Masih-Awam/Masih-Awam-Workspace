@@ -92,8 +92,14 @@ export function VariablesEditor({
   useEffect(() => {
     if (connectedBackends.length === 0) return;
     const ac = new AbortController();
-    void refreshRuntimes(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshRuntimes(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [connectedBackends.length, refreshRuntimes]);
 
   useVisibilityPoll(refreshRuntimes, 5000, connectedBackends.length > 0);

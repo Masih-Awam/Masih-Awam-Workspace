@@ -69,17 +69,24 @@ export function IdeJobsPanel({
   useEffect(() => {
     if (!projectId) return;
     const controller = new AbortController();
-    setTargetsLoading(true);
-    void getIdeMakefileApi(projectId, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted && res.ok) {
-          setMakeTargets(res.data.targets ?? []);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setTargetsLoading(false);
-      });
-    return () => controller.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setTargetsLoading(true);
+      void getIdeMakefileApi(projectId, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted && res.ok) {
+            setMakeTargets(res.data.targets ?? []);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setTargetsLoading(false);
+        });
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [projectId, revision]);
 
   const loadLogs = useCallback(async (signal?: AbortSignal) => {
@@ -97,8 +104,14 @@ export function IdeJobsPanel({
   useEffect(() => {
     if (tab !== "logs" || !projectId) return;
     const ac = new AbortController();
-    void loadLogs(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadLogs(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [tab, projectId, loadLogs]);
 
   useVisibilityPoll(loadLogs, 5000, tab === "logs" && Boolean(projectId));

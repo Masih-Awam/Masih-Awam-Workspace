@@ -70,8 +70,14 @@ export function ProjectsPage() {
   useEffect(() => {
     if (projects.length === 0) return;
     const ac = new AbortController();
-    void refreshRuntimes(ac.signal);
-    return () => ac.abort();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void refreshRuntimes(ac.signal);
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
   }, [projects.length, refreshRuntimes]);
 
   useVisibilityPoll(refreshRuntimes, 10_000, projects.length > 0);
