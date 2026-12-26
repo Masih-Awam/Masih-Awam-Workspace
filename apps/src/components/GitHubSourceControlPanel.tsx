@@ -67,6 +67,7 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
 
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
+  const [installationsLoaded, setInstallationsLoaded] = useState(false);
   const [selectedInst, setSelectedInst] = useState<string>("");
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
   const [selectedRepo, setSelectedRepo] = useState<string>("");
@@ -84,21 +85,28 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
     void refresh();
   }, [refresh]);
 
+  const loadInstallations = useCallback(async () => {
+    try {
+      const list = await listGitHubInstallationsApi();
+      setInstallations(list);
+      setInstallationsLoaded(true);
+      if (list.length > 0 && !selectedInst) {
+        setSelectedInst(String(list[0].id));
+      }
+    } catch {
+      setInstallations([]);
+      setInstallationsLoaded(true);
+    }
+  }, [selectedInst]);
+
   useEffect(() => {
     if (!status?.connection.connected) return;
     if (status.linked) {
       void listProjectGitHubBranchesApi(projectId).then(setBranches).catch(() => setBranches([]));
       return;
     }
-    void listGitHubInstallationsApi()
-      .then((list) => {
-        setInstallations(list);
-        if (list.length > 0 && !selectedInst) {
-          setSelectedInst(String(list[0].id));
-        }
-      })
-      .catch(() => setInstallations([]));
-  }, [projectId, selectedInst, status?.connection.connected, status?.linked]);
+    void loadInstallations();
+  }, [loadInstallations, projectId, status?.connection.connected, status?.linked]);
 
   useEffect(() => {
     if (!selectedInst || status?.linked) return;
@@ -384,6 +392,28 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
           </div>
         )
       ) : !status.linked ? (
+        installationsLoaded && installations.length === 0 ? (
+          <div className="space-y-2.5 rounded-lg border border-border bg-muted/20 p-3">
+            <p className="font-medium text-foreground">No GitHub repositories granted yet</p>
+            <p className="text-muted-foreground">
+              Select which repositories Masih Awam Workspace can access on GitHub, then click Refresh.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {status.connection.installUrl && (
+                <Button type="button" size="xs" asChild>
+                  <a href={status.connection.installUrl} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="size-3.5" />
+                    Grant Repository Access
+                  </a>
+                </Button>
+              )}
+              <Button type="button" size="xs" variant="outline" onClick={() => void loadInstallations()}>
+                <RefreshCw className="size-3.5" />
+                Refresh
+              </Button>
+            </div>
+          </div>
+        ) : (
         <div className="space-y-3 rounded-lg border border-border bg-card p-3">
           <div className="flex items-center gap-2">
             <Button type="button" size="xs" variant={linkMode === "existing" ? "default" : "outline"} onClick={() => setLinkMode("existing")}>
@@ -441,6 +471,7 @@ export function GitHubSourceControlPanel({ projectId, dirtyLocal, onSynced }: Pr
             </div>
           )}
         </div>
+        )
       ) : (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2">

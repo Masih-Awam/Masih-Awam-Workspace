@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { GitBranch, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ExternalLink, GitBranch, RefreshCw } from "lucide-react";
 import {
   importGitHubRepositoryApi,
   listGitHubInstallationsApi,
@@ -38,6 +38,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const loadConnection = useGitHubStore((s) => s.loadConnection);
 
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
+  const [installationsLoaded, setInstallationsLoaded] = useState(false);
   const [selectedInst, setSelectedInst] = useState("");
   const [repos, setRepos] = useState<GitHubRepository[]>([]);
   const [selectedRepo, setSelectedRepo] = useState("");
@@ -54,15 +55,23 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
     void loadConnection();
   }, [open, loadConnection]);
 
+  const loadInstallations = useCallback(async () => {
+    setError(null);
+    try {
+      const list = await listGitHubInstallationsApi();
+      setInstallations(list);
+      setInstallationsLoaded(true);
+      if (list.length > 0 && !selectedInst) setSelectedInst(String(list[0].id));
+    } catch (err) {
+      setInstallationsLoaded(true);
+      setError(err instanceof Error ? err.message : "Failed to load installations.");
+    }
+  }, [selectedInst]);
+
   useEffect(() => {
     if (!open || !connection?.connected) return;
-    void listGitHubInstallationsApi()
-      .then((list) => {
-        setInstallations(list);
-        if (list.length > 0 && !selectedInst) setSelectedInst(String(list[0].id));
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load installations."));
-  }, [open, connection?.connected, selectedInst]);
+    void loadInstallations();
+  }, [open, connection?.connected, loadInstallations]);
 
   useEffect(() => {
     if (!open || !selectedInst) return;
@@ -166,12 +175,33 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
               </Button>
             </div>
           )
+        ) : installationsLoaded && installations.length === 0 ? (
+          <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4 text-xs">
+            <p className="font-medium text-foreground">No GitHub repositories granted yet</p>
+            <p className="leading-relaxed text-muted-foreground">
+              Select which repositories Masih Awam Workspace can access on GitHub, then click Refresh.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {connection.installUrl && (
+                <Button type="button" size="sm" asChild>
+                  <a href={connection.installUrl} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="size-3.5" />
+                    Grant Repository Access
+                  </a>
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="outline" onClick={() => void loadInstallations()}>
+                <RefreshCw className="size-3.5" />
+                Refresh
+              </Button>
+            </div>
+          </div>
         ) : (
           <div className="space-y-3 text-xs">
             <div className="space-y-1">
               <Label className="text-[11px]">Installation / Account</Label>
               <Select value={selectedInst} onValueChange={setSelectedInst}>
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select installation" /></SelectTrigger>
+                <SelectTrigger className="h-8 w-full text-xs"><SelectValue placeholder="Select installation" /></SelectTrigger>
                 <SelectContent>
                   {installations.map((i) => (
                     <SelectItem key={i.id} value={String(i.id)}>{i.account} ({i.accountType})</SelectItem>
@@ -187,12 +217,18 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
 
             <div className="space-y-1">
               <Label className="text-[11px]">Repository</Label>
-              <Select value={selectedRepo} onValueChange={(v) => {
-                setSelectedRepo(v);
-                const found = repos.find((r) => r.fullName === v);
-                if (found) setBranch(found.defaultBranch);
-              }}>
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select repository" /></SelectTrigger>
+              <Select
+                value={selectedRepo}
+                disabled={repos.length === 0}
+                onValueChange={(v) => {
+                  setSelectedRepo(v);
+                  const found = repos.find((r) => r.fullName === v);
+                  if (found) setBranch(found.defaultBranch);
+                }}
+              >
+                <SelectTrigger className="h-8 w-full text-xs">
+                  <SelectValue placeholder={repos.length === 0 ? "No accessible repositories" : "Select repository"} />
+                </SelectTrigger>
                 <SelectContent>
                   {repos.map((r) => (
                     <SelectItem key={r.id} value={r.fullName}>{r.fullName} {r.private ? "(Private)" : "(Public)"}</SelectItem>
