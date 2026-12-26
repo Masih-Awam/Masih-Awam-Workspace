@@ -116,3 +116,98 @@ func TestBuildCycloneDXSBOMResolvedLockfilesAndValidation(t *testing.T) {
 		t.Fatalf("unexpected provenance: %+v err=%v", prov, err)
 	}
 }
+
+func TestSBOMSemverConstraintsAndMultiVersionGraphs(t *testing.T) {
+	// 1. Exact, range, tilde, zero-major, and nested node_modules multi-version resolution.
+	lock := `{
+		"lockfileVersion": 3,
+		"packages": {
+			"": {"name": "multi", "version": "1.0.0"},
+			"node_modules/a": {"version": "1.0.0", "dependencies": {"foo": "^0.2.3"}},
+			"node_modules/a/node_modules/foo": {"version": "0.2.9"},
+			"node_modules/b": {"version": "1.0.0", "dependencies": {"foo": ">=1.0.0 <2.0.0"}},
+			"node_modules/foo": {"version": "1.5.0"}
+		}
+	}`
+	sbom, _, _, err := BuildCycloneDXSBOM("multi-npm", map[string][]byte{
+		"package.json":      []byte(`{"dependencies":{"a":"=1.0.0","b":"~1.0.0"}}`),
+		"package-lock.json": []byte(lock),
+	})
+	if err != nil {
+		t.Fatalf("expected valid multi-version npm SBOM, got %v", err)
+	}
+	if sbom.Schema != "http://cyclonedx.org/schema/bom-1.6.schema.json" {
+		t.Fatalf("expected CycloneDX 1.6 $schema, got %q", sbom.Schema)
+	}
+	edgeA, edgeB := "", ""
+	for _, d := range sbom.Dependencies {
+		if d.Ref == "pkg:npm/a@1.0.0" && len(d.DependsOn) == 1 {
+			edgeA = d.DependsOn[0]
+		}
+		if d.Ref == "pkg:npm/b@1.0.0" && len(d.DependsOn) == 1 {
+			edgeB = d.DependsOn[0]
+		}
+	}
+	if edgeA != "pkg:npm/foo@0.2.9" || edgeB != "pkg:npm/foo@1.5.0" {
+		t.Fatalf("expected exact selected node_modules edges (a->0.2.9, b->1.5.0), got a=%q b=%q", edgeA, edgeB)
+	}
+
+	// Zero-major semver violations (^0.2.3 must reject 0.3.0; ^0.0.3 must reject 0.0.4).
+	for _, tc := range []struct {
+		name, pkg, lock string
+	}{
+		{"zero_major_minor", `{"dependencies":{"z":"^0.2.3"}}`, `{"lockfileVersion":3,"packages":{"node_modules/z":{"version":"0.3.0"}}}`},
+		{"zero_major_patch", `{"dependencies":{"z":"^0.0.3"}}`, `{"lockfileVersion":3,"packages":{"node_modules/z":{"version":"0.0.4"}}}`},
+		{"tilde_minor", `{"dependencies":{"z":"~1.2.3"}}`, `{"lockfileVersion":3,"packages":{"node_modules/z":{"version":"1.3.0"}}}`},
+		{"exact_mismatch", `{"dependencies":{"z":"1.2.3"}}`, `{"lockfileVersion":3,"packages":{"node_modules/z":{"version":"1.2.4"}}}`},
+	} {
+		if _, _, _, err := BuildCycloneDXSBOM(tc.name, map[string][]byte{
+			"package.json":      []byte(tc.pkg),
+			"package-lock.json": []byte(tc.lock),
+		}); !errors.Is(err, ErrLockfileManifestMismatch) {
+			t.Fatalf("%s: expected ErrLockfileManifestMismatch, got %v", tc.name, err)
+		}
+	}
+
+	// 2. Cargo multi-version graph resolution ("name version" vs ambiguous).
+	cargoLock := `
+[[package]]
+name = "app_a"
+version = "1.0.0"
+dependencies = [
+ "rand 0.8.5",
+]
+
+[[package]]
+name = "rand"
+version = "0.8.5"
+
+[[package]]
+name = "rand"
+version = "0.9.0"
+`
+	cSBOM, _, _, err := BuildCycloneDXSBOM("multi-cargo", map[string][]byte{
+		"Cargo.toml": []byte("[dependencies]\napp_a = \"^1.0\"\n"),
+		"Cargo.lock": []byte(cargoLock),
+	})
+	if err != nil {
+		t.Fatalf("expected valid multi-version Cargo SBOM, got %v", err)
+	}
+	foundRand := ""
+	for _, d := range cSBOM.Dependencies {
+		if d.Ref == "pkg:cargo/app_a@1.0.0" && len(d.DependsOn) == 1 {
+			foundRand = d.DependsOn[0]
+		}
+	}
+	if foundRand != "pkg:cargo/rand@0.8.5" {
+		t.Fatalf("expected exact Cargo edge pkg:cargo/rand@0.8.5, got %q", foundRand)
+	}
+
+	ambigCargoLock := strings.Replace(cargoLock, `"rand 0.8.5"`, `"rand"`, 1)
+	if _, _, _, err := BuildCycloneDXSBOM("ambig-cargo", map[string][]byte{
+		"Cargo.toml": []byte("[dependencies]\napp_a = \"^1.0\"\n"),
+		"Cargo.lock": []byte(ambigCargoLock),
+	}); !errors.Is(err, ErrInvalidSBOM) {
+		t.Fatalf("expected ErrInvalidSBOM for ambiguous multi-version Cargo dep, got %v", err)
+	}
+}

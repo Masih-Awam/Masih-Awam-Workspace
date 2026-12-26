@@ -100,7 +100,7 @@ type CommitCheckStatus struct {
 // CollaborationProvider is optionally implemented by providers supporting bounded
 // branch deletion, issue/PR reads & comments/reviews, and read-only check status.
 type CollaborationProvider interface {
-	DeleteBranch(ctx context.Context, accessToken, owner, repo, branch string) error
+	DeleteBranch(ctx context.Context, accessToken, owner, repo, branch, expectedRemoteHead string) error
 	ListIssues(ctx context.Context, accessToken, owner, repo, state string, page, perPage int) ([]IssueSummary, error)
 	GetIssueWithComments(ctx context.Context, accessToken, owner, repo string, number, maxComments int) (IssueDetail, error)
 	CreateIssueComment(ctx context.Context, accessToken, owner, repo string, number int, body string) (IssueComment, error)
@@ -118,10 +118,68 @@ func truncateUntrusted(s string, maxBytes int) string {
 	return s
 }
 
-func (c *Client) DeleteBranch(ctx context.Context, accessToken, owner, repo, branch string) error {
-	refPath := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/git/refs/heads/" + escapeRef(branch)
-	_, _, err := c.doAPIJSON(ctx, http.MethodDelete, refPath, accessToken, nil, nil)
-	return err
+// DeleteBranch atomically deletes a branch via GitHub GraphQL updateRefs with beforeOid concurrency guard.
+// Fails closed if expectedRemoteHead is empty or if GraphQL returns errors (no unsafe REST DELETE fallback).
+func (c *Client) DeleteBranch(ctx context.Context, accessToken, owner, repo, branch, expectedRemoteHead string) error {
+	expected := strings.TrimSpace(expectedRemoteHead)
+	if expected == "" {
+		return &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_required", Message: "expectedRemoteHead is required for atomic branch deletion."}
+	}
+	var idResp struct {
+		Data struct {
+			Repository struct {
+				ID string `json:"id"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	idReq := map[string]any{
+		"query":     `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}`,
+		"variables": map[string]any{"owner": owner, "name": repo},
+	}
+	if _, _, err := c.doAPIJSON(ctx, http.MethodPost, "/graphql", accessToken, idReq, &idResp); err != nil {
+		return err
+	}
+	if len(idResp.Errors) > 0 || strings.TrimSpace(idResp.Data.Repository.ID) == "" {
+		msg := "Failed to resolve repository GraphQL node ID for atomic branch deletion."
+		if len(idResp.Errors) > 0 {
+			msg = idResp.Errors[0].Message
+		}
+		return &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_delete_branch_failed", Message: msg}
+	}
+	var mutResp struct {
+		Data struct {
+			UpdateRefs struct {
+				ClientMutationID string `json:"clientMutationId"`
+			} `json:"updateRefs"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	mutReq := map[string]any{
+		"query": `mutation($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}`,
+		"variables": map[string]any{
+			"input": map[string]any{
+				"repositoryId": idResp.Data.Repository.ID,
+				"refUpdates": []map[string]any{{
+					"prefix":    "refs/heads/",
+					"name":      branch,
+					"beforeOid": expected,
+					"afterOid":  "0000000000000000000000000000000000000000",
+				}},
+			},
+		},
+	}
+	if _, _, err := c.doAPIJSON(ctx, http.MethodPost, "/graphql", accessToken, mutReq, &mutResp); err != nil {
+		return err
+	}
+	if len(mutResp.Errors) > 0 {
+		return &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: mutResp.Errors[0].Message}
+	}
+	return nil
 }
 
 func (c *Client) ListIssues(ctx context.Context, accessToken, owner, repo, state string, page, perPage int) ([]IssueSummary, error) {

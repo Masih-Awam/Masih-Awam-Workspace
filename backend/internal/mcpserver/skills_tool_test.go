@@ -63,14 +63,29 @@ func TestGovernanceResearchEnforcementOverMCP(t *testing.T) {
 	defer docSrv.Close()
 
 	govSvc := governance.NewService(&governance.ResearchFetcher{AllowTestHost: true})
-	session := connectTestSession(t, Dependencies{
-		Projects:          newMemStore(),
+	memProjects := newMemStore()
+	deps := Dependencies{
+		Projects:          memProjects,
 		Events:            studio.NewEventBus(),
 		ProjectsDir:       t.TempDir(),
 		Governance:        govSvc,
 		EnforceGovernance: true,
 		Version:           "test",
-	})
+	}
+	// Session without TaskID in AuthScope (simulates stdio without explicit task scope).
+	noTaskSession := connectTestSession(t, deps)
+	// Session with explicit TaskID in AuthScope (simulates authenticated HTTP/stdio with explicit task scope).
+	sCtx, sCancel := context.WithCancel(WithAuthScope(context.Background(), AuthScope{
+		UserID: "stdio-1", CredentialID: "stdio:1", IsOwnerSession: true, TaskID: "task-gov-1",
+	}))
+	t.Cleanup(sCancel)
+	srvT, cliT := mcp.NewInMemoryTransports()
+	go func() { _ = New(deps).Run(sCtx, srvT) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "scoped-client", Version: "0.1.0"}, nil).Connect(sCtx, cliT, nil)
+	if err != nil {
+		t.Fatalf("scoped client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
 	ctx := context.Background()
 
 	// 1. Read-only governance_policy, skills_list, and skills_get work without prior research.
@@ -126,6 +141,27 @@ func TestGovernanceResearchEnforcementOverMCP(t *testing.T) {
 	}))
 	if err != nil || regRes.IsError {
 		t.Fatalf("research_register_evidence failed: err=%v res=%+v", err, regRes)
+	}
+
+	// Negative: stdio/MCP session WITHOUT explicit TaskID MUST still be blocked even after task-gov-1 registered evidence.
+	if noTaskRes, nErr := noTaskSession.CallTool(ctx, callParams("project_create", map[string]any{
+		"id":      "gov-demo",
+		"name":    "Gov Demo",
+		"kind":    "frontend",
+		"stackId": "react",
+	})); nErr == nil && (noTaskRes == nil || !noTaskRes.IsError) {
+		t.Fatal("expected project_create without explicit TaskID in AuthScope to be blocked")
+	}
+
+	// Negative: scope mismatch (wrong creationIntent/mode) MUST be blocked.
+	if badScopeRes, sErr := session.CallTool(ctx, callParams("project_create", map[string]any{
+		"id":            "other-demo",
+		"name":          "Other Demo",
+		"kind":          "frontend",
+		"stackId":       "react",
+		"authoringMode": "highcode",
+	})); sErr == nil && (badScopeRes == nil || !badScopeRes.IsError) {
+		t.Fatal("expected project_create with mismatched scope to be blocked")
 	}
 
 	createRes, err := session.CallTool(ctx, callParams("project_create", map[string]any{

@@ -104,17 +104,24 @@ type PublishedSourceArtifact struct {
 }
 
 // VerifyService executes trusted source-first verification, issues receipts, and promotes verified artifacts atomically.
+// TrustedAttestationVerifier verifies an out-of-process, host-signed in-toto/SLSA attestation
+// bound to the exact artifact and SBOM digests. When nil, trusted_evidence_boundary fails closed.
+type TrustedAttestationVerifier interface {
+	VerifyAttestation(ctx context.Context, rec *SourceVerificationReceipt) (detail string, err error)
+}
+
 type VerifyService struct {
-	src            *sourcefiles.Service
-	projectsDir    string
-	execRoot       string
-	caches         *CacheCoordinator
-	grants         *GrantStore
-	mu             sync.Mutex
-	activeByProj   map[string]bool
-	activeTotal    int
-	activeCancels  map[string][]context.CancelFunc
-	beforeSwapHook func()
+	src                 *sourcefiles.Service
+	projectsDir         string
+	execRoot            string
+	caches              *CacheCoordinator
+	grants              *GrantStore
+	attestationVerifier TrustedAttestationVerifier
+	mu                  sync.Mutex
+	activeByProj        map[string]bool
+	activeTotal         int
+	activeCancels       map[string][]context.CancelFunc
+	beforeSwapHook      func()
 }
 
 // NewVerifyService constructs a VerifyService rooted at projectsDir and execRoot.

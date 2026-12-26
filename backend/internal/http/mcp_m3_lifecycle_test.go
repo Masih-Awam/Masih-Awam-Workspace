@@ -69,9 +69,14 @@ func TestMCPTwoAgentLifecycleM3(t *testing.T) {
 			"method":  "tools/call",
 			"params":  map[string]any{"name": tool, "arguments": args},
 		})
+		taskHdr := "agent-a-task"
+		if token == tokB.Token {
+			taskHdr = "agent-b-task"
+		}
 		r := e.apiCall(http.MethodPost, "/mcp", string(payload), map[string]string{
-			"Accept":        "application/json, text/event-stream",
-			"Authorization": "Bearer " + token,
+			"Accept":          "application/json, text/event-stream",
+			"Authorization":   "Bearer " + token,
+			"X-Mawam-Task-Id": taskHdr,
 		})
 		raw := readBody(r)
 		var resp map[string]any

@@ -130,15 +130,16 @@ func admitGovernanceMutation(ctx context.Context, deps Dependencies, projectID, 
 		target = strings.TrimSpace(creationIntent)
 	}
 	_, err := deps.Governance.AdmitMutation(ctx, governance.AdmissionRequest{
-		TaskID:           taskID,
-		EvidenceID:       evidenceID,
-		ActorID:          actorID,
-		CredentialID:     credID,
-		ProjectID:        projectID,
-		CreationIntent:   creationIntent,
-		AuthoringMode:    normMode,
-		ScopeFingerprint: normMode + ":" + target,
-		CurrentRevision:  currentRev,
+		TaskID:              taskID,
+		EvidenceID:          evidenceID,
+		RequireExplicitTask: true,
+		ActorID:             actorID,
+		CredentialID:        credID,
+		ProjectID:           projectID,
+		CreationIntent:      creationIntent,
+		AuthoringMode:       normMode,
+		ScopeFingerprint:    normMode + ":" + target,
+		CurrentRevision:     currentRev,
 	})
 	if err != nil {
 		return fmt.Errorf("research_blocked: %w", err)

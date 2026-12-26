@@ -246,7 +246,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.CommitPushResult{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.CommitPushResult{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -300,7 +300,7 @@ func registerGitHubTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.PullResult{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.PullResult{}, err
 		}
 		if deps.GitHubGrants == nil {

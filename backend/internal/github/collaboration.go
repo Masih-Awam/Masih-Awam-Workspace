@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
 // SwitchBranchAndSyncRequest configures safe branch switch + pinned snapshot synchronization.
@@ -42,14 +45,39 @@ type RefreshResult struct {
 	Behind              bool   `json:"behind"`
 }
 
-// SwitchBranchAndSync safely switches to an existing branch and synchronizes its exact pinned snapshot.
-// Refuses dirty working trees, staged changes, pending local commits, and concurrent head/revision changes.
+// SwitchBranchAndSync atomically switches to an existing branch and synchronizes its exact pinned snapshot
+// under a single project lock. Any validation, authorization, or fetch failure leaves branch, baseline,
+// and local source completely unchanged.
 func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID string, req SwitchBranchAndSyncRequest) (SwitchBranchAndSyncResult, error) {
-	status, err := s.ProjectStatus(ctx, userID, projectID)
+	ctx, cancel := s.trackUserContext(ctx, userID)
+	defer cancel()
+	unlock := s.lockProject(projectID)
+	defer unlock()
+
+	p, binding, tok, ghUID, instID, err := s.loadAuthorizedBoundProject(ctx, userID, projectID)
 	if err != nil {
 		return SwitchBranchAndSyncResult{}, err
 	}
-	if status.HasLocalChanges || len(status.StagedDiffs) > 0 || len(status.PendingCommits) > 0 {
+	targetBranch := strings.TrimSpace(req.TargetBranch)
+	if targetBranch == "" {
+		return SwitchBranchAndSyncResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_invalid_branch", Message: "Target branch is required."}
+	}
+	if req.ExpectedRepoID > 0 && binding.RepoID != req.ExpectedRepoID {
+		return SwitchBranchAndSyncResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_repo_mismatch", Message: "Linked repository ID does not match expectedRepoId."}
+	}
+	if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "switching branches"); err != nil {
+		return SwitchBranchAndSyncResult{}, err
+	}
+	localFiles, localRev, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
+	if err != nil {
+		return SwitchBranchAndSyncResult{}, err
+	}
+	if localRev != req.ExpectedLocalRev {
+		return SwitchBranchAndSyncResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_stale_local_revision", Message: "Local project revision changed concurrently."}
+	}
+	hasLocalUnsynced := (binding.LastSyncedDigest == "" && len(localFiles) > 0) ||
+		(binding.LastSyncedDigest != "" && localDigest != binding.LastSyncedDigest)
+	if hasLocalUnsynced {
 		return SwitchBranchAndSyncResult{}, &ProviderError{
 			Sentinel:   ErrConflict,
 			StatusCode: http.StatusConflict,
@@ -58,51 +86,174 @@ func (s *Service) SwitchBranchAndSync(ctx context.Context, userID, projectID str
 		}
 	}
 
-	binding, err := s.SwitchBranchPinned(ctx, userID, projectID, req.TargetBranch, req.ExpectedRepoID, false, false)
-	if err != nil {
-		return SwitchBranchAndSyncResult{}, err
-	}
-
-	tok, _, err := s.getValidToken(ctx, userID)
-	if err != nil {
-		return SwitchBranchAndSyncResult{}, err
-	}
-	_, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
+	// Verify target branch exists and matches pinned remote head before mutating anything.
+	headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, targetBranch)
 	if errors.Is(hErr, ErrEmptyRepo) {
+		if !req.ExpectEmptyRemote {
+			return SwitchBranchAndSyncResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_empty_remote", Message: "Target branch is empty; set expectEmptyRemote=true to switch."}
+		}
 		if req.Authorize != nil {
 			if aErr := req.Authorize(AuthorizedTarget{
-				GitHubUserID: binding.GitHubUserID, InstallationID: binding.InstallationID,
-				RepoID: binding.RepoID, Branch: binding.Branch, LocalRev: status.LocalRevision, IsEmptyRemote: true,
+				GitHubUserID: ghUID, InstallationID: instID, RepoID: binding.RepoID,
+				Branch: targetBranch, LocalRev: localRev, IsEmptyRemote: true,
 			}); aErr != nil {
 				return SwitchBranchAndSyncResult{}, aErr
 			}
 		}
+		now := s.now()
+		binding.Branch = targetBranch
+		binding.LastSyncedCommitSHA = ""
+		binding.LastSyncedDigest = ""
+		binding.LastSyncedLocalRev = localRev
+		binding.UpdatedAt = now
+		if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
+			return SwitchBranchAndSyncResult{}, err
+		}
+		_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "switch_branch", binding.RepoID, targetBranch, localRev, "", "", "ok", "Switched to empty branch "+targetBranch)
 		return SwitchBranchAndSyncResult{
-			ProjectID: projectID, Branch: binding.Branch, LocalRevision: status.LocalRevision, EmptyRemote: true, Synchronized: true,
+			ProjectID: projectID, Branch: targetBranch, LocalRevision: localRev, EmptyRemote: true, Synchronized: true,
 		}, nil
 	}
 	if hErr != nil {
 		return SwitchBranchAndSyncResult{}, hErr
 	}
+	if strings.TrimSpace(req.ExpectedRemoteHead) == "" || headSHA != req.ExpectedRemoteHead {
+		return SwitchBranchAndSyncResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Target branch head SHA does not match expectedRemoteHead."}
+	}
 
-	pullRes, err := s.Pull(ctx, userID, projectID, PullRequestParams{
-		ExpectedLocalRev:   req.ExpectedLocalRev,
-		ExpectedRemoteHead: req.ExpectedRemoteHead,
-		Resolution:         "overwrite_local",
-		ActorID:            req.ActorID,
-		CredentialID:       req.CredentialID,
-		Authorize:          req.Authorize,
-	})
+	snap, err := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
 	if err != nil {
 		return SwitchBranchAndSyncResult{}, err
 	}
+	if vErr := validateCompleteSnapshot(snap); vErr != nil {
+		return SwitchBranchAndSyncResult{}, vErr
+	}
+	remoteFiles := make(map[string][]byte, len(snap.Files))
+	for _, f := range snap.Files {
+		remoteFiles[f.Path] = f.Content
+	}
+
+	isLowCode := domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode
+	var parsedProj *domain.Project
+	if isLowCode {
+		var assets map[string][]byte
+		var pErr error
+		parsedProj, assets, pErr = ParseLowCodeBundle(remoteFiles, projectID, p.OwnerID)
+		if pErr != nil {
+			return SwitchBranchAndSyncResult{}, pErr
+		}
+		if len(assets) > 0 {
+			return SwitchBranchAndSyncResult{}, &ProviderError{
+				Sentinel: ErrUnsupportedEntry, StatusCode: http.StatusUnprocessableEntity,
+				Code: "github_non_atomic_assets_pull", Message: "Switching to asset-bearing Low-Code branches is blocked until atomic asset revisions are supported.",
+			}
+		}
+	}
+
+	// Authorize & consume single-use grant ONLY after all preconditions and remote snapshot validation succeed.
+	if req.Authorize != nil {
+		if aErr := req.Authorize(AuthorizedTarget{
+			GitHubUserID: ghUID, InstallationID: instID, RepoID: binding.RepoID,
+			Branch: targetBranch, LocalRev: localRev, RemoteHead: headSHA,
+		}); aErr != nil {
+			return SwitchBranchAndSyncResult{}, aErr
+		}
+	}
+
+	origProj := *p
+	newRev, newDigest, applyErr := s.applyRemoteFilesToLocal(ctx, p, binding, localFiles, remoteFiles, localRev,
+		fmt.Sprintf("Switch branch to %s (%s)", targetBranch, headSHA[:min(8, len(headSHA))]), actorOrUser(req.ActorID, userID), isLowCode, parsedProj)
+	if applyErr != nil {
+		return SwitchBranchAndSyncResult{}, applyErr
+	}
+
+	prevBranch := binding.Branch
+	prevHead := binding.LastSyncedCommitSHA
+	now := s.now()
+	binding.Branch = targetBranch
+	binding.LastSyncedCommitSHA = headSHA
+	binding.LastSyncedLocalRev = newRev
+	binding.LastSyncedDigest = newDigest
+	binding.LastSyncedAt = &now
+	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(remoteFiles))
+	binding.Status = "in_sync"
+	binding.LastError = ""
+	binding.UpdatedAt = now
+	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
+		// Best-effort rollback of local snapshot if DB binding commit fails.
+		binding.Branch = prevBranch
+		s.rollbackLocalAfterApplyFailure(ctx, &origProj, localRev, newRev, actorOrUser(req.ActorID, userID), isLowCode)
+		return SwitchBranchAndSyncResult{}, err
+	}
+	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "switch_branch", binding.RepoID, targetBranch, newRev, prevHead, headSHA, "ok", "Switched to "+targetBranch)
 	return SwitchBranchAndSyncResult{
 		ProjectID:     projectID,
-		Branch:        binding.Branch,
-		LocalRevision: pullRes.LocalRev,
-		RemoteHeadSHA: pullRes.CommitSHA,
+		Branch:        targetBranch,
+		LocalRevision: newRev,
+		RemoteHeadSHA: headSHA,
 		Synchronized:  true,
 	}, nil
+}
+
+func (s *Service) applyRemoteFilesToLocal(
+	ctx context.Context,
+	p *domain.Project,
+	binding *domain.GitHubProjectBinding,
+	localFiles, remoteFiles map[string][]byte,
+	localRev int64,
+	message, actor string,
+	isLowCode bool,
+	parsedProj *domain.Project,
+) (int64, string, error) {
+	if isLowCode {
+		if as, ok := s.projects.(atomicProjectStore); ok {
+			exp := localRev
+			_, rev, err := as.SaveProjectWithRevision(ctx, *parsedProj, &exp)
+			if err != nil {
+				return 0, "", err
+			}
+			return rev, ComputeLowCodeCanonicalDigest(remoteFiles), nil
+		}
+		if err := s.projects.SaveProject(ctx, parsedProj); err != nil {
+			return 0, "", err
+		}
+		return localRev + 1, ComputeLowCodeCanonicalDigest(remoteFiles), nil
+	}
+	ops := make([]sourcefiles.ChangeOp, 0, len(remoteFiles)+len(localFiles))
+	for pathKey, content := range remoteFiles {
+		ops = append(ops, sourcefiles.ChangeOp{Op: "upsert", Path: pathKey, Content: string(content)})
+	}
+	for pathKey := range localFiles {
+		if _, ok := remoteFiles[pathKey]; !ok && isManagedPath(binding.ManagedPaths, pathKey) {
+			ops = append(ops, sourcefiles.ChangeOp{Op: "delete", Path: pathKey})
+		}
+	}
+	newRev := localRev
+	if len(ops) > 0 {
+		meta, err := s.sourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
+			ExpectedRevision: localRev, Message: message, Author: actor, Source: "github", Ops: ops,
+		})
+		if err != nil {
+			return 0, "", err
+		}
+		newRev = meta.Revision
+	}
+	return newRev, ComputeTreeDigest(remoteFiles), nil
+}
+
+func (s *Service) rollbackLocalAfterApplyFailure(ctx context.Context, origProj *domain.Project, origRev, newRev int64, actor string, isLowCode bool) {
+	if isLowCode {
+		if as, ok := s.projects.(atomicProjectStore); ok {
+			exp := newRev
+			_, _, _ = as.SaveProjectWithRevision(ctx, *origProj, &exp)
+		} else {
+			_ = s.projects.SaveProject(ctx, origProj)
+		}
+		return
+	}
+	if newRev > origRev && s.sourceFiles != nil {
+		_, _ = s.sourceFiles.Revert(ctx, origProj.ID, origRev, newRev, actor, "github", "Rollback failed branch switch")
+	}
 }
 
 // RefreshRemoteReadOnly checks the remote branch head without mutating local source or binding.
@@ -181,6 +332,9 @@ func (s *Service) DeleteBranchSafe(ctx context.Context, userID, projectID, branc
 	if strings.TrimSpace(expectedRemoteHead) == "" || found.CommitSHA != expectedRemoteHead {
 		return &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Target branch head SHA does not match expectedRemoteHead."}
 	}
+	if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "deleting branch"); err != nil {
+		return err
+	}
 	if authorize != nil {
 		if aErr := authorize(AuthorizedTarget{
 			GitHubUserID: ghUID, InstallationID: instID, RepoID: binding.RepoID, Branch: target, RemoteHead: found.CommitSHA,
@@ -188,11 +342,12 @@ func (s *Service) DeleteBranchSafe(ctx context.Context, userID, projectID, branc
 			return aErr
 		}
 	}
-	return collab.DeleteBranch(ctx, tok, binding.Owner, binding.RepoName, target)
+	return collab.DeleteBranch(ctx, tok, binding.Owner, binding.RepoName, target, found.CommitSHA)
 }
 
-// RevertCommitSafe creates a forward revert commit on the bound branch (never rewrites history).
-func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targetSHA, expectedRemoteHead, message string, expectedLocalRev int64, authorize AuthorizeTargetFunc) (CommitResult, error) {
+// RevertCommitSafe creates a forward revert commit for a verified current-head single-parent commit,
+// enforcing clean workspace, portable path, secret hygiene, and deletion guards, and reconciles local/remote state.
+func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targetSHA, expectedRemoteHead, message string, expectedLocalRev int64, confirmDeletions bool, authorize AuthorizeTargetFunc) (CommitResult, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
 	unlock := s.lockProject(projectID)
@@ -205,12 +360,15 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "revert commit"); err != nil {
 		return CommitResult{}, err
 	}
-	_, localRev, _, _, err := s.loadLocalPortableTree(ctx, p, false)
+	localFiles, localRev, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
 	if err != nil {
 		return CommitResult{}, err
 	}
 	if localRev != expectedLocalRev {
 		return CommitResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_local_revision_conflict", Message: "Local revision changed concurrently."}
+	}
+	if (binding.LastSyncedDigest == "" && len(localFiles) > 0) || (binding.LastSyncedDigest != "" && localDigest != binding.LastSyncedDigest) {
+		return CommitResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_dirty_workspace", Message: "Commit, push, or discard unsynced local changes before reverting."}
 	}
 	headSHA, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, binding.Branch)
 	if err != nil {
@@ -218,6 +376,9 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	}
 	if headSHA != expectedRemoteHead {
 		return CommitResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_remote_head_conflict", Message: "Remote branch head changed concurrently."}
+	}
+	if strings.TrimSpace(targetSHA) != headSHA {
+		return CommitResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_not_head", Message: "Only the verified current branch head commit can be safely reverted."}
 	}
 	hp, ok := s.provider.(HistoryProvider)
 	if !ok {
@@ -230,25 +391,61 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	if len(detail.Parents) != 1 {
 		return CommitResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_revert_merge_or_root_unsupported", Message: "Only single-parent commits can be safely reverted."}
 	}
+	headSnap, err := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
+	if err != nil {
+		return CommitResult{}, err
+	}
 	parentSnap, err := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, detail.Parents[0])
 	if err != nil {
 		return CommitResult{}, err
+	}
+	headMap := make(map[string][]byte, len(headSnap.Files))
+	for _, f := range headSnap.Files {
+		headMap[f.Path] = f.Content
 	}
 	parentMap := make(map[string][]byte, len(parentSnap.Files))
 	for _, f := range parentSnap.Files {
 		parentMap[f.Path] = f.Content
 	}
 	var additions []CommitFileChange
+	additionsMap := make(map[string][]byte)
 	var deletions []string
-	for _, cf := range detail.Files {
-		if prev, exists := parentMap[cf.Path]; exists {
-			additions = append(additions, CommitFileChange{Path: cf.Path, Content: prev})
-		} else {
-			deletions = append(deletions, cf.Path)
+	for pPath, pBytes := range parentMap {
+		if clean, reason := ValidateExportPath(pPath); reason != "" || clean == "" {
+			return CommitResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusUnprocessableEntity, Code: "github_non_portable_path", Message: fmt.Sprintf("Parent snapshot path %q violates portable path rules: %s", pPath, reason)}
+		}
+		if curBytes, exists := headMap[pPath]; !exists || string(curBytes) != string(pBytes) {
+			additions = append(additions, CommitFileChange{Path: pPath, Content: pBytes})
+			additionsMap[pPath] = pBytes
+		}
+	}
+	for hPath := range headMap {
+		if _, exists := parentMap[hPath]; !exists {
+			deletions = append(deletions, hPath)
 		}
 	}
 	if len(additions) == 0 && len(deletions) == 0 {
 		return CommitResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_empty_revert", Message: "Target commit has no revertible file changes."}
+	}
+	if len(deletions) > 0 && !confirmDeletions {
+		return CommitResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_confirm_deletions_required", Message: "Confirm file deletions (confirmDeletions=true) before reverting."}
+	}
+	for pPath, content := range additionsMap {
+		for _, w := range ScanContentFindings(pPath, content, "revert") {
+			if w.Severity == "block" {
+				return CommitResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusUnprocessableEntity, Code: "github_blocked_content", Message: w.Reason}
+			}
+		}
+	}
+
+	isLowCode := domain.NormalizeAuthoringMode(p.AuthoringMode) == domain.AuthoringModeLowCode
+	var parsedProj *domain.Project
+	if isLowCode {
+		var pErr error
+		parsedProj, _, pErr = ParseLowCodeBundle(parentMap, projectID, p.OwnerID)
+		if pErr != nil {
+			return CommitResult{}, pErr
+		}
 	}
 	if authorize != nil {
 		if aErr := authorize(AuthorizedTarget{
@@ -261,7 +458,27 @@ func (s *Service) RevertCommitSafe(ctx context.Context, userID, projectID, targe
 	if msg == "" {
 		msg = fmt.Sprintf("Revert %q (%s)", detail.Message, targetSHA[:min(7, len(targetSHA))])
 	}
-	return s.provider.CommitOnBranch(ctx, tok, binding.Owner, binding.RepoName, binding.Branch, headSHA, msg, additions, deletions)
+	res, err := s.provider.CommitOnBranch(ctx, tok, binding.Owner, binding.RepoName, binding.Branch, headSHA, msg, additions, deletions)
+	if err != nil {
+		return CommitResult{}, err
+	}
+	newRev, newDigest, applyErr := s.applyRemoteFilesToLocal(ctx, p, binding, localFiles, parentMap, localRev, msg, userID, isLowCode, parsedProj)
+	if applyErr != nil {
+		return CommitResult{}, applyErr
+	}
+	now := s.now()
+	binding.LastSyncedCommitSHA = res.CommitSHA
+	binding.LastSyncedLocalRev = newRev
+	binding.LastSyncedDigest = newDigest
+	binding.LastSyncedAt = &now
+	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(parentMap))
+	binding.Status = "in_sync"
+	binding.UpdatedAt = now
+	if uErr := s.repo.UpsertGitHubBinding(ctx, binding); uErr != nil {
+		return CommitResult{}, uErr
+	}
+	res.LocalRevision = newRev
+	return res, nil
 }
 
 func (s *Service) requireCollab(ctx context.Context, userID, projectID string) (*domainProjectBindingWrap, CollaborationProvider, string, int64, int64, error) {
@@ -328,7 +545,7 @@ func (s *Service) GetLinkedPullRequest(ctx context.Context, userID, projectID st
 	return collab.GetPullRequest(ctx, tok, b.owner, b.repo, number)
 }
 
-func (s *Service) ReviewLinkedPullRequest(ctx context.Context, userID, projectID string, number int, event, body string, authorize AuthorizeTargetFunc) (PullRequestReviewResult, error) {
+func (s *Service) ReviewLinkedPullRequest(ctx context.Context, userID, projectID string, number int, event, body, expectedHeadSHA string, authorize AuthorizeTargetFunc) (PullRequestReviewResult, error) {
 	b, collab, tok, ghUID, instID, err := s.requireCollab(ctx, userID, projectID)
 	if err != nil {
 		return PullRequestReviewResult{}, err
@@ -337,18 +554,24 @@ func (s *Service) ReviewLinkedPullRequest(ctx context.Context, userID, projectID
 	if normEvent != "COMMENT" && normEvent != "APPROVE" && normEvent != "REQUEST_CHANGES" {
 		return PullRequestReviewResult{}, &ProviderError{Sentinel: ErrInvalidInput, StatusCode: http.StatusBadRequest, Code: "github_invalid_review_event", Message: "event must be COMMENT, APPROVE, or REQUEST_CHANGES."}
 	}
+	pr, prErr := collab.GetPullRequest(ctx, tok, b.owner, b.repo, number)
+	if prErr != nil {
+		return PullRequestReviewResult{}, prErr
+	}
+	if exp := strings.TrimSpace(expectedHeadSHA); exp != "" && pr.HeadSHA != exp {
+		return PullRequestReviewResult{}, &ProviderError{Sentinel: ErrConflict, StatusCode: http.StatusConflict, Code: "github_pr_head_conflict", Message: "Pull request head SHA changed concurrently."}
+	}
 	if normEvent == "APPROVE" {
-		pr, prErr := collab.GetPullRequest(ctx, tok, b.owner, b.repo, number)
-		if prErr != nil {
-			return PullRequestReviewResult{}, prErr
-		}
 		me, meErr := s.provider.GetAuthenticatedUser(ctx, tok)
-		if meErr == nil && strings.EqualFold(me.Login, pr.Author) {
+		if meErr != nil || strings.TrimSpace(me.Login) == "" || strings.TrimSpace(pr.Author) == "" {
+			return PullRequestReviewResult{}, &ProviderError{Sentinel: ErrForbidden, StatusCode: http.StatusForbidden, Code: "github_self_approval_unverifiable", Message: "Cannot verify independent reviewer identity; APPROVE is blocked."}
+		}
+		if strings.EqualFold(me.Login, pr.Author) {
 			return PullRequestReviewResult{}, &ProviderError{Sentinel: ErrForbidden, StatusCode: http.StatusForbidden, Code: "github_self_approval_forbidden", Message: "Self-approval of your own pull request is forbidden."}
 		}
 	}
 	if authorize != nil {
-		if aErr := authorize(AuthorizedTarget{GitHubUserID: ghUID, InstallationID: instID, RepoID: b.repoID, Branch: b.branch}); aErr != nil {
+		if aErr := authorize(AuthorizedTarget{GitHubUserID: ghUID, InstallationID: instID, RepoID: b.repoID, Branch: b.branch, RemoteHead: pr.HeadSHA}); aErr != nil {
 			return PullRequestReviewResult{}, aErr
 		}
 	}

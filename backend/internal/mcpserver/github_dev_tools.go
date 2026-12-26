@@ -113,7 +113,7 @@ func registerGitHubDevTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.SwitchBranchAndSyncResult{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.SwitchBranchAndSyncResult{}, err
 		}
 		if deps.GitHubGrants == nil {
@@ -189,7 +189,7 @@ func registerGitHubDevTools(s *mcp.Server, deps Dependencies) {
 		if len(in.Paths) == 0 {
 			return nil, githubsvc.ProjectStatusDTO{}, fmt.Errorf("explicit paths are required (implicit stage-all is forbidden)")
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.ProjectStatusDTO{}, err
 		}
 		repoID, branch, ghUID, instID, err := authorizeLocalGitHubOp(ctx, deps, scope, in.ProjectID, in.GrantID, "stage", in.ExpectedLocalRev)
@@ -224,7 +224,7 @@ func registerGitHubDevTools(s *mcp.Server, deps Dependencies) {
 		if len(in.Paths) == 0 {
 			return nil, githubsvc.ProjectStatusDTO{}, fmt.Errorf("explicit paths are required")
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.ProjectStatusDTO{}, err
 		}
 		repoID, branch, ghUID, instID, err := authorizeLocalGitHubOp(ctx, deps, scope, in.ProjectID, in.GrantID, "unstage", in.ExpectedLocalRev)
@@ -256,7 +256,7 @@ func registerGitHubDevTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.LocalCommitSummary{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.LocalCommitSummary{}, err
 		}
 		repoID, branch, ghUID, instID, err := authorizeLocalGitHubOp(ctx, deps, scope, in.ProjectID, in.GrantID, "commit_local", in.ExpectedLocalRev)
@@ -289,7 +289,7 @@ func registerGitHubDevTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.PushPendingResult{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, githubsvc.PushPendingResult{}, err
 		}
 		if deps.GitHubGrants == nil {

@@ -210,3 +210,75 @@ func TestExternalClientSkillInstallAndActivationE2E(t *testing.T) {
 		t.Fatalf("skills_get failed: %+v", loaded)
 	}
 }
+
+func TestGovernanceRESTBearerTokenIdentityBinding(t *testing.T) {
+	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Authoritative Go REST documentation."))
+	}))
+	defer docSrv.Close()
+
+	dir := t.TempDir()
+	projStore, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, httpapi.Options{
+		Projects:    projStore,
+		ProjectsDir: dir,
+		Governance:  governance.NewService(&governance.ResearchFetcher{AllowTestHost: true}),
+	})
+	e.signedIn()
+
+	tokResp := e.apiCall(http.MethodPost, "/api/v1/mcp/token", "{}", nil)
+	var tokOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal([]byte(readBody(tokResp)), &tokOut)
+
+	bearerNoTask := map[string]string{"Origin": issuer, "Authorization": "Bearer " + tokOut.Token}
+	hcBody := `{"id":"bearer-hc","name":"Bearer HC","kind":"general","stackId":"go","authoringMode":"highcode","colorId":"green","elements":[]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects", hcBody, bearerNoTask); r.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 on Bearer REST create without task header, got %d: %s", r.StatusCode, readBody(r))
+	}
+
+	bearerTask := map[string]string{
+		"Origin":          issuer,
+		"Authorization":   "Bearer " + tokOut.Token,
+		"X-Mawam-Task-Id": "bearer-task-1",
+	}
+	fetchPayload, _ := json.Marshal(map[string]any{"taskId": "bearer-task-1", "url": docSrv.URL + "/docs"})
+	fResp := e.apiCall(http.MethodPost, "/api/v1/governance/research/fetch", string(fetchPayload), bearerTask)
+	if fResp.StatusCode != http.StatusOK {
+		t.Fatalf("Bearer REST research fetch failed: %d %s", fResp.StatusCode, readBody(fResp))
+	}
+	var fetchOut struct {
+		RetrievalID string `json:"retrievalId"`
+	}
+	_ = json.Unmarshal([]byte(readBody(fResp)), &fetchOut)
+
+	evPayload, _ := json.Marshal(map[string]any{
+		"taskId":          "bearer-task-1",
+		"creationIntent":  "bearer-hc",
+		"authoringMode":   "highcode",
+		"retrievalIds":    []string{fetchOut.RetrievalID},
+		"versionSection":  "Go 1.27",
+		"relevance":       "Official Go module reference",
+		"decisionSummary": "Bearer REST identity binding test",
+	})
+	if eResp := e.apiCall(http.MethodPost, "/api/v1/governance/research/evidence", string(evPayload), bearerTask); eResp.StatusCode != http.StatusCreated {
+		t.Fatalf("Bearer REST research evidence failed: %d %s", eResp.StatusCode, readBody(eResp))
+	}
+
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects", hcBody, bearerTask); r.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 on Bearer REST project create, got %d: %s", r.StatusCode, readBody(r))
+	}
+	cs1 := `{"expectedRevision":1,"message":"step1","ops":[{"op":"upsert","path":"README.md","content":"# step1\n"}]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/bearer-hc/files/changeset", cs1, bearerTask); r.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on Bearer REST changeset 1, got %d: %s", r.StatusCode, readBody(r))
+	}
+	cs2 := `{"expectedRevision":2,"message":"step2","ops":[{"op":"upsert","path":"README.md","content":"# step2\n"}]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/bearer-hc/files/changeset", cs2, bearerTask); r.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on Bearer REST changeset 2 after rebind, got %d: %s", r.StatusCode, readBody(r))
+	}
+}

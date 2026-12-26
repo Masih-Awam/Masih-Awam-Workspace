@@ -280,12 +280,32 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "sql_engine_exec", Name: "Engine SQL Migration Verification", Status: "blocked", Required: true, Detail: "raw SQL migration execution is BLOCKED by AGENTS.md §6"})
 	}
 
+	if s.attestationVerifier != nil {
+		if detail, aErr := s.attestationVerifier.VerifyAttestation(ctx, rec); aErr != nil {
+			rec.Checks = append(rec.Checks, VerificationCheck{
+				ID:       "trusted_evidence_boundary",
+				Name:     "Independent Trusted Verification Provenance",
+				Status:   "failed",
+				Required: true,
+				Detail:   aErr.Error(),
+			})
+		} else {
+			rec.Checks = append(rec.Checks, VerificationCheck{
+				ID:       "trusted_evidence_boundary",
+				Name:     "Independent Trusted Verification Provenance",
+				Status:   "passed",
+				Required: true,
+				Detail:   detail,
+			})
+		}
+		return
+	}
 	rec.Checks = append(rec.Checks, VerificationCheck{
 		ID:       "trusted_evidence_boundary",
 		Name:     "Independent Trusted Verification Provenance",
 		Status:   "blocked",
 		Required: true,
-		Detail:   "High-Code verified promotion remains fail-closed: Go -coverprofile and Node stdout LCOV originate inside the workload process rather than independent out-of-process instrumentation",
+		Detail:   "High-Code verified promotion remains fail-closed: out-of-process TrustedAttestationVerifier is not provisioned (see docs/trusted-verification-provisioning.md)",
 	})
 }
 

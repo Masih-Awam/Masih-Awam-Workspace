@@ -159,6 +159,9 @@ func (s *server) projectGitHubCommitPush(c *fiber.Ctx) error {
 	if err != nil {
 		return githubProblem(c, err)
 	}
+	if res.LocalRev > 0 && res.LocalRev != req.ExpectedLocalRev {
+		s.rebindAgentRESTRevision(c, user, p.ID, strconv.FormatInt(req.ExpectedLocalRev, 10), strconv.FormatInt(res.LocalRev, 10))
+	}
 	return c.JSON(res)
 }
 
@@ -182,6 +185,9 @@ func (s *server) projectGitHubPull(c *fiber.Ctx) error {
 	res, err := s.github.Pull(c.UserContext(), user.ID, p.ID, req)
 	if err != nil {
 		return githubProblem(c, err)
+	}
+	if res.LocalRev > 0 && res.LocalRev != req.ExpectedLocalRev {
+		s.rebindAgentRESTRevision(c, user, p.ID, strconv.FormatInt(req.ExpectedLocalRev, 10), strconv.FormatInt(res.LocalRev, 10))
 	}
 	return c.JSON(res)
 }
@@ -274,13 +280,17 @@ func (s *server) issueGitHubGrant(c *fiber.Ctx) error {
 		if req.Operation == "create_pr" && strings.TrimSpace(req.BaseBranch) == "" {
 			req.BaseBranch = st.Binding.DefaultBranch
 		}
-		if req.Operation == "commit_push" || req.Operation == "pull" {
+		if req.Operation == "commit_push" || req.Operation == "pull" ||
+			req.Operation == "switch_branch" || req.Operation == "stage" || req.Operation == "unstage" ||
+			req.Operation == "commit_local" || req.Operation == "push_pending" || req.Operation == "revert_commit" {
 			if req.ExpectedLocalRev <= 0 {
 				req.ExpectedLocalRev = st.LocalRevision
 			}
+		}
+		if req.Operation == "commit_push" || req.Operation == "pull" || req.Operation == "push_pending" || req.Operation == "revert_commit" {
 			if st.RemoteHeadSHA != "" && req.ExpectedRemoteHead == "" {
 				req.ExpectedRemoteHead = st.RemoteHeadSHA
-			} else if st.RemoteHeadSHA == "" && req.ExpectedRemoteHead == "" && req.Operation == "commit_push" {
+			} else if st.RemoteHeadSHA == "" && req.ExpectedRemoteHead == "" && (req.Operation == "commit_push" || req.Operation == "push_pending") {
 				req.ExpectEmptyRemote = true
 			}
 		}

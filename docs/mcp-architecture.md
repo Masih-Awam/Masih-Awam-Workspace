@@ -263,3 +263,10 @@ sequenceDiagram
   - `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`
   - `source_annotation_update`, `source_annotations_list`, `source_media_render`
   - `source_verify`, `source_publish_status`
+- **GitHub App Permissions & Consent (#58 Amendment I)**:
+  - Required repository permissions: `Contents: Read & Write` (snapshots, commits, branch refs via atomic GraphQL `updateRefs`), `Pull requests: Read & Write` (listing, details, creation, reviews), `Issues: Read & Write` (listing, details, comments), `Checks: Read-only` (`github_check_status`; never dispatches workflows or `Actions: Write`).
+  - Installations must explicitly grant these scopes in the GitHub App installation consent flow; the server never silently expands permissions.
+  - Note: automated tests use an in-process `httptest.Server` GitHub API mock unless a live GitHub App installation is configured.
+- **Governance Trust Boundary (#60)**:
+  - Automated agent callers (authenticated via `mawam_mcp_...` Bearer tokens, MCP HTTP/stdio, or `X-Mawam-*` agent headers) MUST pass explicit `X-Mawam-Task-Id` / `AuthScope.TaskID` and valid research evidence; implicit active-task fallback is disabled.
+  - Browser cookie sessions without agent headers/Bearer tokens remain permitted for human Studio draft repair.

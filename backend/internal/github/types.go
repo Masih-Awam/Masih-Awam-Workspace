@@ -204,8 +204,9 @@ type CommitFileChange struct {
 
 // CommitResult reports the resulting commit SHA and URL from a remote commit.
 type CommitResult struct {
-	CommitSHA string `json:"commitSha"`
-	HTMLURL   string `json:"htmlUrl,omitempty"`
+	CommitSHA     string `json:"commitSha"`
+	HTMLURL       string `json:"htmlUrl,omitempty"`
+	LocalRevision int64  `json:"localRevision,omitempty"`
 }
 
 // AuthorizedTarget describes the resolved, verified target passed to an in-lock authorization callback.

@@ -40,9 +40,10 @@ type githubDeleteBranchInput struct {
 type githubRevertCommitInput struct {
 	ProjectID          string `json:"projectId" jsonschema:"Workspace project ID"`
 	GrantID            string `json:"grantId" jsonschema:"Scoped revert_commit grant ID"`
-	TargetSHA          string `json:"targetSha" jsonschema:"Single-parent commit SHA to forward-revert"`
+	TargetSHA          string `json:"targetSha" jsonschema:"Current-head single-parent commit SHA to forward-revert"`
 	ExpectedLocalRev   int64  `json:"expectedLocalRevision" jsonschema:"Expected local project revision"`
 	ExpectedRemoteHead string `json:"expectedRemoteHead" jsonschema:"Expected remote branch head SHA"`
+	ConfirmDeletions   bool   `json:"confirmDeletions,omitempty" jsonschema:"Explicit confirmation if reverting deletes files"`
 	Message            string `json:"message,omitempty" jsonschema:"Optional revert commit message"`
 }
 
@@ -72,11 +73,12 @@ type githubGetPRInput struct {
 }
 
 type githubReviewPRInput struct {
-	ProjectID string `json:"projectId" jsonschema:"Workspace project ID"`
-	GrantID   string `json:"grantId" jsonschema:"Scoped pr_review grant ID"`
-	Number    int    `json:"number" jsonschema:"Pull request number"`
-	Event     string `json:"event" jsonschema:"Review event: COMMENT, APPROVE, or REQUEST_CHANGES"`
-	Body      string `json:"body" jsonschema:"Review summary body"`
+	ProjectID       string `json:"projectId" jsonschema:"Workspace project ID"`
+	GrantID         string `json:"grantId" jsonschema:"Scoped pr_review grant ID"`
+	Number          int    `json:"number" jsonschema:"Pull request number"`
+	Event           string `json:"event" jsonschema:"Review event: COMMENT, APPROVE, or REQUEST_CHANGES"`
+	Body            string `json:"body" jsonschema:"Review summary body"`
+	ExpectedHeadSHA string `json:"expectedHeadSha,omitempty" jsonschema:"Optional expected PR head SHA for concurrency binding"`
 }
 
 type githubCheckStatusInput struct {
@@ -236,13 +238,14 @@ func registerGitHubCollabTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, githubsvc.CommitResult{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedLocalRev)); err != nil {
+		curRev := currentProjectRevision(ctx, deps, p)
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, curRev); err != nil {
 			return nil, githubsvc.CommitResult{}, err
 		}
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.CommitResult{}, execbroker.ErrGrantDenied
 		}
-		res, err := deps.GitHub.RevertCommitSafe(ctx, scope.UserID, in.ProjectID, in.TargetSHA, in.ExpectedRemoteHead, in.Message, in.ExpectedLocalRev, func(target githubsvc.AuthorizedTarget) error {
+		res, err := deps.GitHub.RevertCommitSafe(ctx, scope.UserID, in.ProjectID, in.TargetSHA, in.ExpectedRemoteHead, in.Message, in.ExpectedLocalRev, in.ConfirmDeletions, func(target githubsvc.AuthorizedTarget) error {
 			_, gErr := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
 				GrantID:            in.GrantID,
 				ActorID:            scope.UserID,
@@ -259,6 +262,9 @@ func registerGitHubCollabTools(s *mcp.Server, deps Dependencies) {
 			})
 			return gErr
 		})
+		if err == nil && res.LocalRevision > 0 && fmt.Sprintf("%d", res.LocalRevision) != curRev {
+			rebindGovernanceRevision(ctx, deps, p.ID, curRev, fmt.Sprintf("%d", res.LocalRevision))
+		}
 		return nil, res, err
 	})
 
@@ -392,18 +398,19 @@ func registerGitHubCollabTools(s *mcp.Server, deps Dependencies) {
 		if deps.GitHubGrants == nil {
 			return nil, githubsvc.PullRequestReviewResult{}, execbroker.ErrGrantDenied
 		}
-		rev, err := deps.GitHub.ReviewLinkedPullRequest(ctx, scope.UserID, in.ProjectID, in.Number, in.Event, in.Body, func(target githubsvc.AuthorizedTarget) error {
+		rev, err := deps.GitHub.ReviewLinkedPullRequest(ctx, scope.UserID, in.ProjectID, in.Number, in.Event, in.Body, in.ExpectedHeadSHA, func(target githubsvc.AuthorizedTarget) error {
 			_, gErr := deps.GitHubGrants.AuthorizeAndConsume(execbroker.AuthorizeGitHubGrantRequest{
-				GrantID:          in.GrantID,
-				ActorID:          scope.UserID,
-				CredentialID:     scope.CredentialID,
-				ProjectID:        in.ProjectID,
-				ConnectionUserID: scope.UserID,
-				GitHubUserID:     target.GitHubUserID,
-				InstallationID:   target.InstallationID,
-				RepoID:           target.RepoID,
-				Branch:           target.Branch,
-				Operation:        "pr_review",
+				GrantID:            in.GrantID,
+				ActorID:            scope.UserID,
+				CredentialID:       scope.CredentialID,
+				ProjectID:          in.ProjectID,
+				ConnectionUserID:   scope.UserID,
+				GitHubUserID:       target.GitHubUserID,
+				InstallationID:     target.InstallationID,
+				RepoID:             target.RepoID,
+				Branch:             target.Branch,
+				Operation:          "pr_review",
+				ExpectedRemoteHead: target.RemoteHead,
 			})
 			return gErr
 		})

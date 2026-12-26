@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/google/uuid"
 )
 
@@ -40,6 +41,7 @@ type CycloneDXComponent struct {
 
 // CycloneDXSBOM is a validated CycloneDX 1.6 JSON Software Bill of Materials.
 type CycloneDXSBOM struct {
+	Schema       string                `json:"$schema,omitempty"`
 	BOMFormat    string                `json:"bomFormat"`
 	SpecVersion  string                `json:"specVersion"`
 	SerialNumber string                `json:"serialNumber"`
@@ -189,6 +191,7 @@ func BuildCycloneDXSBOM(projectName string, files map[string][]byte) (CycloneDXS
 
 	serialID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(projectName+"|"+strings.Join(keys, ",")))
 	sbom := CycloneDXSBOM{
+		Schema:       "http://cyclonedx.org/schema/bom-1.6.schema.json",
 		BOMFormat:    "CycloneDX",
 		SpecVersion:  "1.6",
 		SerialNumber: "urn:uuid:" + serialID.String(),
@@ -221,6 +224,9 @@ func BuildCycloneDXSBOM(projectName string, files map[string][]byte) (CycloneDXS
 
 // ValidateCycloneDXSBOM verifies CycloneDX 1.6 structural invariants and rejects unresolved semver ranges.
 func ValidateCycloneDXSBOM(sbom CycloneDXSBOM) error {
+	if sbom.Schema != "" && sbom.Schema != "http://cyclonedx.org/schema/bom-1.6.schema.json" {
+		return fmt.Errorf("%w: unexpected $schema %q", ErrInvalidSBOM, sbom.Schema)
+	}
 	if sbom.BOMFormat != "CycloneDX" || sbom.SpecVersion != "1.6" {
 		return fmt.Errorf("%w: bomFormat/specVersion must be CycloneDX 1.6", ErrInvalidSBOM)
 	}
@@ -334,8 +340,8 @@ func parseNodeDirectDeps(raw []byte) map[string]string {
 	return direct
 }
 
-func parseCargoDirectDeps(raw []byte) map[string]bool {
-	direct := map[string]bool{}
+func parseCargoDirectDeps(raw []byte) map[string]string {
+	direct := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	inDeps := false
 	for sc.Scan() {
@@ -352,8 +358,25 @@ func parseCargoDirectDeps(raw []byte) map[string]bool {
 			continue
 		}
 		if inDeps {
-			if k, _, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) != "" {
-				direct[strings.TrimSpace(k)] = true
+			if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) != "" {
+				crate := strings.TrimSpace(k)
+				val := strings.TrimSpace(v)
+				constraint := "*"
+				if strings.HasPrefix(val, `"`) || strings.HasPrefix(val, `'`) {
+					constraint = strings.Trim(val, `"'`)
+				} else if idx := strings.Index(val, "version"); idx >= 0 {
+					rest := val[idx+len("version"):]
+					if _, afterEq, okEq := strings.Cut(rest, "="); okEq {
+						afterEq = strings.TrimSpace(afterEq)
+						if q := strings.IndexAny(afterEq, `"'`); q == 0 {
+							quote := afterEq[0:1]
+							if end := strings.Index(afterEq[1:], quote); end >= 0 {
+								constraint = afterEq[1 : 1+end]
+							}
+						}
+					}
+				}
+				direct[crate] = constraint
 			}
 		}
 	}
@@ -419,7 +442,12 @@ func parsePackageLockComponents(raw []byte, direct map[string]string, out map[st
 	if err := json.Unmarshal(raw, &lock); err != nil {
 		return fmt.Errorf("%w: invalid package-lock.json: %v", ErrInvalidSBOM, err)
 	}
+	if lock.LockfileVersion < 1 || lock.LockfileVersion > 3 {
+		return fmt.Errorf("%w: unsupported package-lock.json lockfileVersion %d", ErrInvalidSBOM, lock.LockfileVersion)
+	}
 	count := 0
+	byPathPURL := map[string]string{}
+	byPathVer := map[string]string{}
 	byNamePURL := map[string]string{}
 	byNameVer := map[string]string{}
 	for pkgPath, meta := range lock.Packages {
@@ -434,6 +462,8 @@ func parsePackageLockComponents(raw []byte, direct map[string]string, out map[st
 			continue
 		}
 		purl := "pkg:npm/" + name + "@" + meta.Version
+		byPathPURL[pkgPath] = purl
+		byPathVer[pkgPath] = meta.Version
 		byNamePURL[name] = purl
 		byNameVer[name] = meta.Version
 		var hashes []CycloneDXHash
@@ -454,18 +484,22 @@ func parsePackageLockComponents(raw []byte, direct map[string]string, out map[st
 		if pkgPath == "" || meta.Version == "" || len(meta.Dependencies) == 0 {
 			continue
 		}
-		name := pkgPath
-		if idx := strings.LastIndex(pkgPath, "node_modules/"); idx >= 0 {
-			name = pkgPath[idx+len("node_modules/"):]
+		parentPURL := byPathPURL[pkgPath]
+		if parentPURL == "" {
+			continue
 		}
-		parentPURL := "pkg:npm/" + name + "@" + meta.Version
 		if depEdges[parentPURL] == nil {
 			depEdges[parentPURL] = map[string]bool{}
 		}
-		for depName := range meta.Dependencies {
-			if targetPURL, ok := byNamePURL[depName]; ok {
-				depEdges[parentPURL][targetPURL] = true
+		for depName, depRange := range meta.Dependencies {
+			targetPath := resolveNodeModulePath(pkgPath, depName, byPathPURL)
+			if targetPath == "" {
+				continue
 			}
+			if !semverSatisfies(depRange, byPathVer[targetPath]) {
+				return fmt.Errorf("%w: package-lock %q dependency %q (%s) incompatible with selected %s", ErrLockfileManifestMismatch, pkgPath, depName, depRange, byPathVer[targetPath])
+			}
+			depEdges[parentPURL][byPathPURL[targetPath]] = true
 		}
 	}
 	if count == 0 && len(lock.Dependencies) > 0 {
@@ -475,28 +509,59 @@ func parsePackageLockComponents(raw []byte, direct map[string]string, out map[st
 		return fmt.Errorf("%w: package-lock.json contains no resolved packages", ErrInvalidSBOM)
 	}
 	for depName, declaredRange := range direct {
-		resolvedVer, ok := byNameVer[depName]
+		resolvedVer, ok := byPathVer["node_modules/"+depName]
+		if !ok {
+			resolvedVer, ok = byNameVer[depName]
+		}
 		if !ok {
 			return fmt.Errorf("%w: package.json dependency %q missing from package-lock.json", ErrLockfileManifestMismatch, depName)
 		}
-		if !npmMajorVersionMatches(declaredRange, resolvedVer) {
+		if !semverSatisfies(declaredRange, resolvedVer) {
 			return fmt.Errorf("%w: package.json %q (%s) incompatible with resolved %s", ErrLockfileManifestMismatch, depName, declaredRange, resolvedVer)
 		}
 	}
 	return nil
 }
 
-func npmMajorVersionMatches(declared, resolved string) bool {
-	d := strings.TrimLeft(strings.TrimSpace(declared), "^~=")
-	if d == "" || d == "*" || d == "latest" || strings.HasPrefix(d, "workspace:") || strings.HasPrefix(d, "file:") {
+func resolveNodeModulePath(fromPkgPath, depName string, byPathPURL map[string]string) string {
+	cur := fromPkgPath
+	for {
+		candidate := "node_modules/" + depName
+		if cur != "" {
+			candidate = cur + "/node_modules/" + depName
+		}
+		if _, ok := byPathPURL[candidate]; ok {
+			return candidate
+		}
+		if cur == "" {
+			return ""
+		}
+		if idx := strings.LastIndex(cur, "/node_modules/"); idx >= 0 {
+			cur = cur[:idx]
+		} else {
+			cur = ""
+		}
+	}
+}
+
+func semverSatisfies(declared, resolved string) bool {
+	d := strings.TrimSpace(declared)
+	if d == "" || d == "*" || d == "latest" ||
+		strings.HasPrefix(d, "workspace:") || strings.HasPrefix(d, "file:") ||
+		strings.HasPrefix(d, "link:") || strings.HasPrefix(d, "git+") ||
+		strings.HasPrefix(d, "http://") || strings.HasPrefix(d, "https://") ||
+		strings.HasPrefix(d, "npm:") {
 		return true
 	}
-	dMajor, _, _ := strings.Cut(d, ".")
-	rMajor, _, _ := strings.Cut(strings.TrimSpace(resolved), ".")
-	if dMajor == "" || rMajor == "" {
-		return true
+	c, err := semver.NewConstraint(d)
+	if err != nil {
+		return false
 	}
-	return dMajor == rMajor
+	v, err := semver.NewVersion(strings.TrimSpace(resolved))
+	if err != nil {
+		return false
+	}
+	return c.Check(v)
 }
 
 type lockV1Dep struct {
@@ -533,19 +598,22 @@ func collectLockV1Deps(deps map[string]lockV1Dep, out map[string]CycloneDXCompon
 	return n
 }
 
-func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string]CycloneDXComponent, depEdges map[string]map[string]bool) error {
+func parseCargoLockComponents(raw []byte, direct map[string]string, out map[string]CycloneDXComponent, depEdges map[string]map[string]bool) error {
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	var curName, curVer, curSum string
 	var curDeps []string
-	resolvedByName := map[string]string{}
-	edgesByName := map[string][]string{}
+	byNameAndVer := map[string]map[string]string{}
+	edgesByPURL := map[string][]string{}
 	count := 0
 	inDepsArray := false
 	flush := func() {
 		if curName != "" && curVer != "" {
 			purl := "pkg:cargo/" + curName + "@" + curVer
-			resolvedByName[curName] = purl
-			edgesByName[purl] = append([]string(nil), curDeps...)
+			if byNameAndVer[curName] == nil {
+				byNameAndVer[curName] = map[string]string{}
+			}
+			byNameAndVer[curName][curVer] = purl
+			edgesByPURL[purl] = append([]string(nil), curDeps...)
 			var hashes []CycloneDXHash
 			if curSum != "" {
 				hashes = []CycloneDXHash{{Alg: "SHA-256", Content: curSum}}
@@ -573,9 +641,9 @@ func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string
 				inDepsArray = false
 				continue
 			}
-			depName := strings.Fields(strings.Trim(line, `"', `))[0]
-			if depName != "" {
-				curDeps = append(curDeps, depName)
+			spec := strings.TrimSpace(strings.Trim(line, `"', `))
+			if spec != "" {
+				curDeps = append(curDeps, spec)
 			}
 			continue
 		}
@@ -600,17 +668,46 @@ func parseCargoLockComponents(raw []byte, direct map[string]bool, out map[string
 	if count == 0 {
 		return fmt.Errorf("%w: Cargo.lock contains no resolved packages", ErrInvalidSBOM)
 	}
-	for crate := range direct {
-		if _, ok := resolvedByName[crate]; !ok {
+	for crate, constraint := range direct {
+		vers := byNameAndVer[crate]
+		if len(vers) == 0 {
 			return fmt.Errorf("%w: Cargo.toml dependency %q missing from Cargo.lock", ErrLockfileManifestMismatch, crate)
 		}
+		matched := false
+		for v := range vers {
+			if semverSatisfies(constraint, v) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return fmt.Errorf("%w: Cargo.toml %q (%s) incompatible with Cargo.lock versions", ErrLockfileManifestMismatch, crate, constraint)
+		}
 	}
-	for parentPURL, depNames := range edgesByName {
+	for parentPURL, specs := range edgesByPURL {
 		if depEdges[parentPURL] == nil {
 			depEdges[parentPURL] = map[string]bool{}
 		}
-		for _, depName := range depNames {
-			if targetPURL, ok := resolvedByName[depName]; ok {
+		for _, spec := range specs {
+			fields := strings.Fields(spec)
+			if len(fields) == 0 {
+				continue
+			}
+			depName := fields[0]
+			vers := byNameAndVer[depName]
+			if len(vers) == 0 {
+				continue
+			}
+			if len(fields) >= 2 && !strings.HasPrefix(fields[1], "(") {
+				if targetPURL, ok := vers[fields[1]]; ok {
+					depEdges[parentPURL][targetPURL] = true
+				}
+				continue
+			}
+			if len(vers) > 1 {
+				return fmt.Errorf("%w: ambiguous Cargo.lock dependency %q across %d versions without explicit version", ErrInvalidSBOM, depName, len(vers))
+			}
+			for _, targetPURL := range vers {
 				depEdges[parentPURL][targetPURL] = true
 			}
 		}

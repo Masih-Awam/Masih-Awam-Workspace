@@ -147,7 +147,7 @@ func registerSourceTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, sourcefiles.RevisionMeta{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedRevision)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, sourcefiles.RevisionMeta{}, err
 		}
 		meta, err := deps.SourceFiles.ApplyChangeset(ctx, p.ID, sourcefiles.ChangesetRequest{
@@ -193,7 +193,7 @@ func registerSourceTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, sourcefiles.RevisionMeta{}, err
 		}
-		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, fmt.Sprintf("%d", in.ExpectedRevision)); err != nil {
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, currentProjectRevision(ctx, deps, p)); err != nil {
 			return nil, sourcefiles.RevisionMeta{}, err
 		}
 		meta, err := deps.SourceFiles.Revert(ctx, p.ID, in.TargetRevision, in.ExpectedRevision, "mcp", "mcp", in.Message)

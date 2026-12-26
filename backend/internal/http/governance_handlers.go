@@ -30,7 +30,8 @@ func (s *server) postGovernanceResearchFetch(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid JSON body.")
 	}
-	res, err := s.governance.Fetch(c.UserContext(), user.ID, sessionCredentialID(c, user.ID), body.TaskID, body.URL)
+	actorID, credID, _ := s.resolveGovernanceCaller(c, user)
+	res, err := s.governance.Fetch(c.UserContext(), actorID, credID, body.TaskID, body.URL)
 	if err != nil {
 		if errors.Is(err, governance.ErrResearchSSRFBlocked) {
 			return writeProblem(c, fiber.StatusUnprocessableEntity, "research_ssrf_blocked", err.Error())
@@ -83,10 +84,11 @@ func (s *server) postGovernanceResearchEvidence(c *fiber.Ctx) error {
 		}
 		scopeFP = domain.NormalizeAuthoringMode(body.AuthoringMode) + ":" + target
 	}
+	actorID, credID, _ := s.resolveGovernanceCaller(c, user)
 	ev, err := s.governance.RegisterEvidence(c.UserContext(), governance.RegisterEvidenceInput{
 		TaskID:           body.TaskID,
-		ActorID:          user.ID,
-		CredentialID:     sessionCredentialID(c, user.ID),
+		ActorID:          actorID,
+		CredentialID:     credID,
 		ProjectID:        body.ProjectID,
 		CreationIntent:   body.CreationIntent,
 		AuthoringMode:    body.AuthoringMode,
@@ -103,6 +105,10 @@ func (s *server) postGovernanceResearchEvidence(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(ev)
 }
 
+// resolveGovernanceCaller classifies the caller from server-verified auth state.
+// Trust boundary: browser cookie sessions without agent headers/bearer tokens are treated
+// as human Studio draft-repair callers and bypass research admission; automated agents
+// MUST authenticate with MCP Bearer tokens (`mawam_mcp_...`) or explicit agent headers.
 func (s *server) resolveGovernanceCaller(c *fiber.Ctx, user *domain.User) (actorID, credID string, isAgent bool) {
 	if auth := c.Get("Authorization"); auth != "" {
 		const prefix = "Bearer "
