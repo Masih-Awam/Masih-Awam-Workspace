@@ -534,7 +534,7 @@ func TestOAuthIsolationConcurrentRefreshAndPolicy(t *testing.T) {
 	if _, reason := ValidateExportPath(".github/workflows/ci.yml"); reason == "" {
 		t.Fatal("expected workflow export block")
 	}
-	if warn := ScanContentWarnings("leaked.txt", []byte("token=ghp_1234567890")); warn == "" {
+	if warn := ScanContentWarnings("leaked.txt", []byte("token=ghp_123456789012345678901234567890123456")); warn == "" {
 		t.Fatal("expected secret content warning")
 	}
 }

@@ -1,0 +1,123 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm/clause"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+)
+
+// ListGitHubStagedEntries returns durable staged entries for a user/project/repo/branch ordered by path.
+func (r *Repo) ListGitHubStagedEntries(ctx context.Context, projectID, userID string, repoID int64, branch string) ([]domain.GitHubStagedEntry, error) {
+	var out []domain.GitHubStagedEntry
+	err := r.q(ctx).
+		Where("project_id = ? AND user_id = ? AND repo_id = ? AND branch = ?", projectID, userID, repoID, branch).
+		Order("path ASC").
+		Find(&out).Error
+	return out, err
+}
+
+// UpsertGitHubStagedEntry inserts or updates a durable staged snapshot entry.
+func (r *Repo) UpsertGitHubStagedEntry(ctx context.Context, entry *domain.GitHubStagedEntry) error {
+	return r.q(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "project_id"},
+			{Name: "user_id"},
+			{Name: "repo_id"},
+			{Name: "branch"},
+			{Name: "path"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"change_kind", "content_b64", "content_sha256", "size_bytes", "binary", "source_rev", "updated_at",
+		}),
+	}).Create(entry).Error
+}
+
+// DeleteGitHubStagedEntry removes a single staged entry.
+func (r *Repo) DeleteGitHubStagedEntry(ctx context.Context, projectID, userID string, repoID int64, branch, filePath string) error {
+	return r.q(ctx).
+		Where("project_id = ? AND user_id = ? AND repo_id = ? AND branch = ? AND path = ?", projectID, userID, repoID, branch, filePath).
+		Delete(&domain.GitHubStagedEntry{}).Error
+}
+
+// ClearGitHubStagedEntries clears all staged entries for a user/project/repo/branch.
+func (r *Repo) ClearGitHubStagedEntries(ctx context.Context, projectID, userID string, repoID int64, branch string) error {
+	return r.q(ctx).
+		Where("project_id = ? AND user_id = ? AND repo_id = ? AND branch = ?", projectID, userID, repoID, branch).
+		Delete(&domain.GitHubStagedEntry{}).Error
+}
+
+// ListGitHubLocalCommits lists local commits for a scope ordered by ascending seq.
+func (r *Repo) ListGitHubLocalCommits(ctx context.Context, projectID, userID string, repoID int64, branch, statusFilter string) ([]domain.GitHubLocalCommit, error) {
+	q := r.q(ctx).Where("project_id = ? AND user_id = ? AND repo_id = ? AND branch = ?", projectID, userID, repoID, branch)
+	if statusFilter != "" {
+		q = q.Where("status = ?", statusFilter)
+	}
+	var out []domain.GitHubLocalCommit
+	if err := q.Order("seq ASC").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetGitHubLocalCommit returns a single local commit owned by projectID and userID.
+func (r *Repo) GetGitHubLocalCommit(ctx context.Context, projectID, userID, commitID string) (*domain.GitHubLocalCommit, error) {
+	var out domain.GitHubLocalCommit
+	if err := r.q(ctx).Where("id = ? AND project_id = ? AND user_id = ?", commitID, projectID, userID).First(&out).Error; err != nil {
+		return nil, notFound(err)
+	}
+	return &out, nil
+}
+
+// NextGitHubLocalCommitSeq returns the next monotonic sequence number for a branch's local commit ledger.
+func (r *Repo) NextGitHubLocalCommitSeq(ctx context.Context, projectID, userID string, repoID int64, branch string) (int64, error) {
+	var maxSeq int64
+	err := r.q(ctx).
+		Model(&domain.GitHubLocalCommit{}).
+		Select("COALESCE(MAX(seq), 0)").
+		Where("project_id = ? AND user_id = ? AND repo_id = ? AND branch = ?", projectID, userID, repoID, branch).
+		Scan(&maxSeq).Error
+	if err != nil {
+		return 0, err
+	}
+	return maxSeq + 1, nil
+}
+
+// CreateGitHubLocalCommit persists a new durable local commit record.
+func (r *Repo) CreateGitHubLocalCommit(ctx context.Context, commit *domain.GitHubLocalCommit) error {
+	return r.q(ctx).Create(commit).Error
+}
+
+// MarkGitHubLocalCommitPushed records the resolved GitHub commit SHA and URL after a successful remote push.
+func (r *Repo) MarkGitHubLocalCommitPushed(ctx context.Context, commitID, remoteSHA, remoteURL string, pushedAt time.Time) error {
+	return r.q(ctx).
+		Model(&domain.GitHubLocalCommit{}).
+		Where("id = ?", commitID).
+		Updates(map[string]any{
+			"status":            "pushed",
+			"remote_commit_sha": remoteSHA,
+			"remote_html_url":   remoteURL,
+			"last_error":        "",
+			"pushed_at":         pushedAt,
+		}).Error
+}
+
+// MarkGitHubLocalCommitFailed records the sanitized failure reason on a pending commit without losing it.
+func (r *Repo) MarkGitHubLocalCommitFailed(ctx context.Context, commitID, errMsg string) error {
+	return r.q(ctx).
+		Model(&domain.GitHubLocalCommit{}).
+		Where("id = ?", commitID).
+		Updates(map[string]any{
+			"last_error": errMsg,
+		}).Error
+}
+
+// DeleteGitHubScStateForProject removes all durable staged entries and local commits for projectID.
+func (r *Repo) DeleteGitHubScStateForProject(ctx context.Context, projectID string) error {
+	if err := r.q(ctx).Where("project_id = ?", projectID).Delete(&domain.GitHubStagedEntry{}).Error; err != nil {
+		return err
+	}
+	return r.q(ctx).Where("project_id = ?", projectID).Delete(&domain.GitHubLocalCommit{}).Error
+}

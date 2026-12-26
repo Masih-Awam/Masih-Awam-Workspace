@@ -176,10 +176,15 @@ type SnapshotFile struct {
 	Executable bool   `json:"executable,omitempty"`
 }
 
-// SnapshotWarning reports a non-fatal skipped/flagged entry during snapshot inspection.
+// SnapshotWarning reports a non-fatal skipped/flagged or policy-blocked entry during snapshot inspection.
 type SnapshotWarning struct {
-	Path   string `json:"path"`
-	Reason string `json:"reason"`
+	Path            string `json:"path"`
+	Reason          string `json:"reason"`
+	Category        string `json:"category,omitempty"`        // "blocked_path" | "secret" | "portability"
+	Severity        string `json:"severity,omitempty"`        // "block" | "warn" | "info"
+	Line            int    `json:"line,omitempty"`            // 1-indexed line number where known
+	RedactedSnippet string `json:"redactedSnippet,omitempty"` // redacted match only, never raw secret
+	Scope           string `json:"scope,omitempty"`           // "outgoing" | "unchanged"
 }
 
 // Snapshot represents a complete, bounded repository tree at a pinned commit SHA.

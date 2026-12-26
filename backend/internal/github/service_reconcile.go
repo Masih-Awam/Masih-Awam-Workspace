@@ -527,6 +527,22 @@ func (s *Service) SwitchBranchPinned(ctx context.Context, userID, projectID, bra
 			Message:    "Local project has unsynced changes relative to the last synced baseline. Commit & push or confirm branch switch.",
 		}
 	}
+	if staged, sErr := s.repo.ListGitHubStagedEntries(ctx, projectID, userID, binding.RepoID, binding.Branch); sErr == nil && len(staged) > 0 {
+		return domain.GitHubProjectBinding{}, &ProviderError{
+			Sentinel:   ErrDirtyLocal,
+			StatusCode: http.StatusConflict,
+			Code:       "github_staged_changes_exist",
+			Message:    "Unstage or commit staged changes before switching branches.",
+		}
+	}
+	if pending, pErr := s.repo.ListGitHubLocalCommits(ctx, projectID, userID, binding.RepoID, binding.Branch, "pending"); pErr == nil && len(pending) > 0 {
+		return domain.GitHubProjectBinding{}, &ProviderError{
+			Sentinel:   ErrDirtyLocal,
+			StatusCode: http.StatusConflict,
+			Code:       "github_pending_commits_exist",
+			Message:    "Push pending local commits before switching branches.",
+		}
+	}
 	if _, err := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, branch); err != nil {
 		return domain.GitHubProjectBinding{}, err
 	}

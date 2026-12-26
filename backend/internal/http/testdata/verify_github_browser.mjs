@@ -176,7 +176,7 @@ try {
     throw new Error("Source Control sidebar trigger not found: " + diag);
   }
   await new Promise((r) => setTimeout(r, 250));
-  assertNoForbiddenRequests("hc_ide_initial", ["/files/history", "/ide/jobs", "/mcp-token"]);
+  assertNoForbiddenRequests("hc_ide_initial", ["/files/history", "/ide/jobs", "/mcp-token", "/github/history"]);
   currentPhase = "hc_ide_after_sc";
   await evalJS(`document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]').click()`);
   const sidebarBody = await waitForText("alice/demo-app");
@@ -184,20 +184,38 @@ try {
     throw new Error("OAuth token leaked into browser DOM");
   }
   await waitForText("README.md");
+  // Stage README.md -> persists across sidebar close/reopen -> Local Commit -> Push -> Lazy Graph
+  await evalJS(`document.querySelector('button[aria-label="Stage README.md"]').click()`);
+  await waitForText("Commit (1)");
+  // Close and reopen Source Control sidebar: staged state must persist from backend.
+  await evalJS(`document.querySelector('button[aria-label*="Explorer"], button[title*="Explorer"]').click()`);
+  await new Promise((r) => setTimeout(r, 150));
+  await evalJS(`document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]').click()`);
+  await waitForText("Commit (1)");
+
   await evalJS(`(() => {
-    const stageBtn = document.querySelector('button[aria-label="Stage README.md"]');
-    if (stageBtn) stageBtn.click();
     const ta = document.querySelector('textarea[placeholder="Message"]');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
     setter.call(ta, 'feat: initial commit');
     ta.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await waitForText("Commit & Push (1)");
-  await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Commit & Push')).click()`);
-  // Wait for commit-push + enterProject refresh, then re-open Source Control sidebar to verify updated remote head
-  await new Promise((r) => setTimeout(r, 1200));
-  await evalJS(`document.querySelector('button[aria-label*="Source Control"], button[title*="Source Control"]')?.click()`);
+  await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Commit (1)').click()`);
+  await waitForText("Pending Local Commits");
+  await waitForText("Push (1)");
+
+  // Graph is collapsed by default -> zero /github/history requests until expanded.
+  assertNoForbiddenRequests("hc_ide_after_sc", ["/github/history"]);
+
+  await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Push (1)').click()`);
   await waitForText("r1 · commit_");
+
+  // Expand Source Control Graph -> loads commit history and opens commit details.
+  await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Source Control Graph')).click()`);
+  await waitForText("feat: initial commit");
+  await evalJS(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('feat: initial commit')).click()`);
+  await waitForText("CHANGED FILES (1)");
+  await evalJS(`document.querySelector('[role="dialog"] button[aria-label="Close"], [role="dialog"] button:has(svg.lucide-x)')?.click()`);
+  await new Promise((r) => setTimeout(r, 200));
 
   // 2b. Delayed/error refresh while cached status is present -> preserves cached UI + Retry recovers
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*/api/v1/projects/hc-browser-1/github" }] });

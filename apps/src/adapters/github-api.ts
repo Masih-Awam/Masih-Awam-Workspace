@@ -3,9 +3,12 @@ import type {
   GitHubConnectionStatus,
   GitHubDeviceFlowPoll,
   GitHubDeviceFlowStart,
+  GitHubHistoryResponse,
   GitHubInstallation,
+  GitHubLocalCommitSummary,
   GitHubProjectBinding,
   GitHubProjectStatus,
+  GitHubRemoteCommitDetail,
   GitHubRepository,
   GitHubSnapshotWarning,
 } from "@/domain/github";
@@ -395,4 +398,95 @@ export async function revokeProjectGitHubGrantApi(projectId: string, grantId: st
     },
   );
   await parseJsonOrThrow(res);
+}
+
+export async function stageGitHubPathsApi(
+  projectId: string,
+  input: { paths?: string[]; stageAll?: boolean },
+): Promise<GitHubProjectStatus> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/stage`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow<GitHubProjectStatus>(res);
+}
+
+export async function unstageGitHubPathsApi(
+  projectId: string,
+  input: { paths?: string[]; stageAll?: boolean },
+): Promise<GitHubProjectStatus> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/unstage`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow<GitHubProjectStatus>(res);
+}
+
+export async function commitLocalGitHubApi(
+  projectId: string,
+  input: {
+    message: string;
+    expectedStagedDigest?: string;
+    confirmDeletions?: boolean;
+    confirmSensitive?: boolean;
+  },
+): Promise<GitHubLocalCommitSummary> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/commit`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow<GitHubLocalCommitSummary>(res);
+}
+
+export async function pushPendingGitHubApi(
+  projectId: string,
+  input: {
+    expectedRemoteHead: string;
+    expectEmptyRemote?: boolean;
+    expectedRepoId?: number;
+    expectedBranch?: string;
+    allowNonEmptyRemote?: boolean;
+  },
+): Promise<{ pushedCount: number; commitSha: string; htmlUrl?: string }> {
+  const res = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/github/push`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function getGitHubHistoryApi(
+  projectId: string,
+  opts?: { branch?: string; page?: number; perPage?: number; signal?: AbortSignal },
+): Promise<GitHubHistoryResponse> {
+  const params = new URLSearchParams();
+  if (opts?.branch) params.set("branch", opts.branch);
+  if (opts?.page) params.set("page", String(opts.page));
+  if (opts?.perPage) params.set("per_page", String(opts.perPage));
+  const qs = params.toString();
+  const res = await fetch(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/github/history${qs ? `?${qs}` : ""}`,
+    { credentials: "same-origin", signal: opts?.signal },
+  );
+  return parseJsonOrThrow<GitHubHistoryResponse>(res);
+}
+
+export async function getGitHubCommitDetailApi(
+  projectId: string,
+  sha: string,
+  signal?: AbortSignal,
+): Promise<GitHubRemoteCommitDetail> {
+  const res = await fetch(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/github/commits/${encodeURIComponent(sha)}`,
+    { credentials: "same-origin", signal },
+  );
+  return parseJsonOrThrow<GitHubRemoteCommitDetail>(res);
 }

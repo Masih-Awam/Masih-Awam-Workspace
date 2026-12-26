@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ExternalLink,
+  AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Check, ExternalLink,
   GitBranch, MoreHorizontal, RefreshCw, Shield, Unlink,
 } from "lucide-react";
 import {
-  commitPushGitHubApi,
+  commitLocalGitHubApi,
   createGitHubPullRequestApi,
   createGitHubRepositoryApi,
   createProjectGitHubBranchApi,
@@ -13,23 +13,19 @@ import {
   listGitHubRepositoriesApi,
   listProjectGitHubBranchesApi,
   pullGitHubApi,
+  pushPendingGitHubApi,
+  stageGitHubPathsApi,
   switchProjectGitHubBranchApi,
   unlinkProjectGitHubApi,
+  unstageGitHubPathsApi,
 } from "@/adapters/github-api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
+  Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,6 +44,11 @@ import { GitHubDeviceConnectCard } from "./GitHubDeviceConnectCard";
 import { GitHubFileChangesSection } from "./GitHubFileChangesSection";
 import { GitHubGrantsSection } from "./GitHubGrantsSection";
 import { GitHubLinkRepoCard } from "./GitHubLinkRepoCard";
+import { GitHubPendingCommitsSection } from "./GitHubPendingCommitsSection";
+
+const GitHubGraphSection = lazy(() =>
+  import("./GitHubGraphSection").then((m) => ({ default: m.GitHubGraphSection })),
+);
 
 interface Props {
   projectId: string;
@@ -77,7 +78,6 @@ export function GitHubSourceControlPanel({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
-  const [stagedPaths, setStagedPaths] = useState<string[]>([]);
   const [confirmDeletions, setConfirmDeletions] = useState(false);
   const [confirmSensitive, setConfirmSensitive] = useState(false);
   const [allowNonEmptyRemote, setAllowNonEmptyRemote] = useState(false);
@@ -103,12 +103,6 @@ export function GitHubSourceControlPanel({
   useEffect(() => {
     void loadProjectStatus(projectId);
   }, [loadProjectStatus, projectId]);
-
-  // Keep stagedPaths pruned to currently present diffs.
-  useEffect(() => {
-    const diffSet = new Set((status?.diffs ?? []).map((d) => d.path));
-    setStagedPaths((prev) => prev.filter((p) => diffSet.has(p)));
-  }, [status?.diffs]);
 
   const loadInstallations = useCallback(async (signal?: AbortSignal) => {
     setInstallationsError(null);
@@ -233,56 +227,115 @@ export function GitHubSourceControlPanel({
     }
   };
 
-  const handleCommitPush = async () => {
+  const applyStatusUpdate = useCallback((nextStatus: typeof status) => {
+    if (!nextStatus) return;
+    useGitHubStore.setState((s) => ({
+      projectStatuses: { ...s.projectStatuses, [projectId]: nextStatus },
+      projectErrors: { ...s.projectErrors, [projectId]: null },
+    }));
+  }, [projectId]);
+
+  const handleStage = async (input: { paths?: string[]; stageAll?: boolean }) => {
+    setBusy(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const next = await stageGitHubPathsApi(projectId, input);
+      applyStatusUpdate(next);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to stage changes.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnstage = async (input: { paths?: string[]; stageAll?: boolean }) => {
+    setBusy(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const next = await unstageGitHubPathsApi(projectId, input);
+      applyStatusUpdate(next);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to unstage changes.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCommitLocal = async (stageAllFirst = false) => {
     if (!status?.binding || !commitMessage.trim()) return;
-    const allDiffs = status.diffs ?? [];
-    const effectiveDiffs =
-      stagedPaths.length > 0 ? allDiffs.filter((d) => stagedPaths.includes(d.path)) : allDiffs;
-    const hasDeletions = requiresDestructiveConfirm(effectiveDiffs);
-    const hasSensitive = Boolean(status.warnings && status.warnings.length > 0);
+    setBusy(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      let currentStatus = status;
+      if (stageAllFirst) {
+        currentStatus = await stageGitHubPathsApi(projectId, { stageAll: true });
+        applyStatusUpdate(currentStatus);
+      }
+      const stagedList = currentStatus.stagedDiffs ?? [];
+      if (stagedList.length === 0) {
+        setActionError("Stage at least one file before committing.");
+        return;
+      }
+      const hasDeletions = requiresDestructiveConfirm(stagedList);
+      const outWarn = (currentStatus.outgoingWarnings ?? currentStatus.warnings ?? []);
+      const hasBlock = outWarn.some((w) => w.severity === "block");
+      if (hasBlock) {
+        setActionError("Remove or unstage blocked secrets/paths before committing.");
+        return;
+      }
+      const hasWarn = outWarn.some((w) => w.severity !== "block");
+      if (hasDeletions && !confirmDeletions) {
+        setActionError("Confirm staged file deletions before committing.");
+        return;
+      }
+      if (hasWarn && !confirmSensitive) {
+        setActionError("Review and acknowledge outgoing warnings before committing.");
+        return;
+      }
+      const created = await commitLocalGitHubApi(projectId, {
+        message: commitMessage.trim(),
+        expectedStagedDigest: currentStatus.stagedContentDigest,
+        confirmDeletions,
+        confirmSensitive,
+      });
+      setCommitMessage("");
+      setConfirmDeletions(false);
+      setConfirmSensitive(false);
+      await refresh();
+      setActionNotice(`Committed locally (${created.id}). Ready to push.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Local commit failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePushPending = async () => {
+    if (!status?.binding) return;
     const needsInitialNonEmptyConfirm = !status.binding.lastSyncedCommitSha && Boolean(status.remoteHeadSha);
-    if (hasDeletions && !confirmDeletions) {
-      setActionError("Confirm file deletions before committing and pushing.");
-      return;
-    }
-    if (hasSensitive && !confirmSensitive) {
-      setActionError("Review and confirm sensitive content warnings before committing and pushing.");
-      return;
-    }
     if (needsInitialNonEmptyConfirm && !allowNonEmptyRemote) {
-      setActionError("Confirm exporting over a non-empty remote branch before committing and pushing.");
+      setActionError("Confirm pushing over a non-empty remote branch.");
       return;
     }
     setBusy(true);
     setActionError(null);
     setActionNotice(null);
     try {
-      const res = await commitPushGitHubApi(projectId, {
-        message: commitMessage.trim(),
-        expectedLocalRevision: status.localRevision,
+      const res = await pushPendingGitHubApi(projectId, {
         expectedRemoteHead: status.remoteHeadSha ?? "",
         expectEmptyRemote: !status.remoteHeadSha,
         expectedRepoId: status.binding.repoId,
         expectedBranch: status.binding.branch,
-        confirmDeletions,
-        confirmSensitive,
         allowNonEmptyRemote,
-        paths: stagedPaths.length > 0 ? stagedPaths : undefined,
       });
-      setCommitMessage("");
-      setStagedPaths([]);
-      setConfirmDeletions(false);
-      setConfirmSensitive(false);
       setAllowNonEmptyRemote(false);
       await refresh();
-      onSynced?.();
-      setActionNotice(
-        res.reconciled
-          ? `Reconciled sync state with remote (${res.commitSha.slice(0, 7)}).`
-          : `Committed and pushed (${res.commitSha.slice(0, 7)}).`,
-      );
+      setActionNotice(`Pushed ${res.pushedCount} commit(s) to ${status.binding.branch} (${res.commitSha.slice(0, 7)}).`);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Commit & Push failed.");
+      setActionError(err instanceof Error ? err.message : "Push failed.");
     } finally {
       setBusy(false);
     }
@@ -302,7 +355,6 @@ export function GitHubSourceControlPanel({
         dirtyLocal,
         resolution,
       });
-      setStagedPaths([]);
       await refresh();
       onSynced?.();
       setActionNotice(`Pulled ${res.commitSha.slice(0, 7)} into revision v${res.localRevision}.`);
@@ -318,7 +370,6 @@ export function GitHubSourceControlPanel({
     setActionError(null);
     try {
       await switchProjectGitHubBranchApi(projectId, branch, dirtyLocal, status?.binding?.repoId);
-      setStagedPaths([]);
       await refresh();
       onSynced?.();
       setActionNotice(`Switched to branch ${branch}.`);
@@ -336,7 +387,6 @@ export function GitHubSourceControlPanel({
       const br = await createProjectGitHubBranchApi(projectId, name, status?.binding?.branch, status?.binding?.repoId);
       await listProjectGitHubBranchesApi(projectId).then(setBranches).catch(() => {});
       await switchProjectGitHubBranchApi(projectId, br.name, dirtyLocal, status?.binding?.repoId);
-      setStagedPaths([]);
       await refresh();
       setActionNotice(`Created and switched to branch ${br.name}.`);
       return true;
@@ -374,7 +424,6 @@ export function GitHubSourceControlPanel({
     setActionError(null);
     try {
       await unlinkProjectGitHubApi(projectId);
-      setStagedPaths([]);
       await refresh();
       setActionNotice("Unlinked repository.");
     } catch (err) {
@@ -408,11 +457,13 @@ export function GitHubSourceControlPanel({
   if (!status) return null;
 
   const { connection, linked, binding } = status;
-  const diffs = status.diffs ?? [];
-  const warnings = status.warnings ?? [];
-  const effectiveDiffs =
-    stagedPaths.length > 0 ? diffs.filter((d) => stagedPaths.includes(d.path)) : diffs;
-  const hasDeletions = requiresDestructiveConfirm(effectiveDiffs);
+  const stagedDiffs = status.stagedDiffs ?? [];
+  const unstagedDiffs = status.unstagedDiffs ?? status.diffs ?? [];
+  const pendingCommits = status.pendingCommits ?? [];
+  const outgoingWarnings = status.outgoingWarnings ?? status.warnings ?? [];
+  const unchangedWarnings = status.unchangedWarnings ?? [];
+  const hasBlockedSecret = outgoingWarnings.some((w) => w.severity === "block");
+  const hasDeletions = requiresDestructiveConfirm(stagedDiffs);
   const needsNonEmptyConfirm = Boolean(binding && !binding.lastSyncedCommitSha && status.remoteHeadSha);
   const isSidebar = variant === "sidebar";
 
@@ -623,18 +674,28 @@ export function GitHubSourceControlPanel({
                   type="button"
                   size="xs"
                   className="flex-1"
-                  disabled={busy || !commitMessage.trim() || status.syncState === "denied"}
-                  title={status.publishPolicyNote}
-                  onClick={() => void handleCommitPush()}
+                  disabled={busy || !commitMessage.trim() || stagedDiffs.length === 0 || hasBlockedSecret || status.syncState === "denied"}
+                  title={stagedDiffs.length === 0 ? "Stage changes first" : status.publishPolicyNote}
+                  onClick={() => void handleCommitLocal(false)}
+                >
+                  <Check className="size-3" />
+                  {stagedDiffs.length > 0 ? `Commit (${stagedDiffs.length})` : "Commit"}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={pendingCommits.length > 0 ? "default" : "outline"}
+                  disabled={busy || pendingCommits.length === 0 || status.syncState === "denied"}
+                  onClick={() => void handlePushPending()}
                 >
                   <ArrowUpFromLine className="size-3" />
-                  {stagedPaths.length > 0 ? `Commit & Push (${stagedPaths.length})` : "Commit & Push"}
+                  {pendingCommits.length > 0 ? `Push (${pendingCommits.length})` : "Push"}
                 </Button>
                 <Button
                   type="button"
                   size="xs"
                   variant="outline"
-                  disabled={busy || dirtyLocal || !status.remoteHeadSha}
+                  disabled={busy || dirtyLocal || !status.remoteHeadSha || stagedDiffs.length > 0 || pendingCommits.length > 0}
                   onClick={() => void handlePull()}
                 >
                   <ArrowDownToLine className="size-3" /> Pull
@@ -644,7 +705,7 @@ export function GitHubSourceControlPanel({
                     type="button"
                     size="xs"
                     variant="destructive"
-                    disabled={busy || dirtyLocal}
+                    disabled={busy || dirtyLocal || stagedDiffs.length > 0 || pendingCommits.length > 0}
                     onClick={() => void handlePull("overwrite_local")}
                     title="Overwrite local workspace with remote branch head"
                   >
@@ -652,13 +713,27 @@ export function GitHubSourceControlPanel({
                   </Button>
                 )}
               </div>
+              {stagedDiffs.length === 0 && unstagedDiffs.length > 0 && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="h-6 w-full text-[11px] text-muted-foreground"
+                  disabled={busy || !commitMessage.trim() || hasBlockedSecret || status.syncState === "denied"}
+                  onClick={() => void handleCommitLocal(true)}
+                >
+                  Stage All ({unstagedDiffs.length}) & Commit Locally
+                </Button>
+              )}
             </div>
+
+            <GitHubPendingCommitsSection pendingCommits={pendingCommits} />
 
             {hasDeletions && (
               <div className="flex items-center gap-2 pt-0.5">
                 <Checkbox id="gh-confirm-del" checked={confirmDeletions} onCheckedChange={(v) => setConfirmDeletions(Boolean(v))} />
                 <Label htmlFor="gh-confirm-del" className="text-[11px] text-destructive">
-                  Confirm file deletions
+                  Confirm staged deletions
                 </Label>
               </div>
             )}
@@ -673,29 +748,31 @@ export function GitHubSourceControlPanel({
             )}
 
             <GitHubFileChangesSection
-              diffs={diffs}
-              stagedPaths={stagedPaths}
+              stagedDiffs={stagedDiffs} unstagedDiffs={unstagedDiffs}
               diverged={status.syncState === "diverged"}
-              warnings={warnings}
-              busy={busy}
-              confirmSensitive={confirmSensitive}
+              outgoingWarnings={outgoingWarnings} unchangedWarnings={unchangedWarnings}
+              busy={busy} confirmSensitive={confirmSensitive}
               onConfirmSensitiveChange={setConfirmSensitive}
-              onStageFile={(p) => setStagedPaths((prev) => (prev.includes(p) ? prev : [...prev, p]))}
-              onUnstageFile={(p) => setStagedPaths((prev) => prev.filter((x) => x !== p))}
-              onStageAll={() => setStagedPaths(diffs.map((d) => d.path))}
-              onUnstageAll={() => setStagedPaths([])}
-              onOpenFileDiff={onOpenFileDiff}
-              onResolveConflict={onResolveConflict}
+              onStageFile={(p) => void handleStage({ paths: [p] })}
+              onUnstageFile={(p) => void handleUnstage({ paths: [p] })}
+              onStageAll={() => void handleStage({ stageAll: true })}
+              onUnstageAll={() => void handleUnstage({ stageAll: true })}
+              onOpenFileDiff={onOpenFileDiff} onResolveConflict={onResolveConflict}
               onDiscardFile={onDiscardFile ? (p) => {
-                setBusy(true);
-                setActionError(null);
-                setActionNotice(null);
+                setBusy(true); setActionError(null); setActionNotice(null);
                 void Promise.resolve(onDiscardFile(p))
                   .then(() => setActionNotice(`Discarded local changes on ${p}.`))
                   .catch((err) => setActionError(err instanceof Error ? err.message : "Failed to discard file changes."))
                   .finally(() => setBusy(false));
               } : undefined}
             />
+
+            <Suspense fallback={null}>
+              <GitHubGraphSection
+                projectId={projectId} currentBranch={binding.branch} branches={branches}
+                refreshKey={`${binding.branch}:${status.remoteHeadSha ?? ""}:${pendingCommits.length}`}
+              />
+            </Suspense>
           </div>
         ) : null}
       </div>
@@ -707,11 +784,7 @@ export function GitHubSourceControlPanel({
               <Shield className="size-4 text-primary" /> MCP Agent Write Grants
             </DialogTitle>
           </DialogHeader>
-          <GitHubGrantsSection
-            projectId={projectId}
-            branch={binding?.branch ?? ""}
-            localRevision={status.localRevision}
-          />
+          <GitHubGrantsSection projectId={projectId} branch={binding?.branch ?? ""} localRevision={status.localRevision} />
         </DialogContent>
       </Dialog>
     </div>

@@ -105,6 +105,27 @@ func TestBrowserGitHubFlows(t *testing.T) {
 			committed = true
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": "commit_browser_1", "html_url": "https://github.com/alice/demo-app/commit/commit_browser_1"}})
+		case "/repos/alice/demo-app/commits":
+			if !committed {
+				_ = json.NewEncoder(w).Encode([]any{})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"sha":      "commit_browser_1",
+				"html_url": "https://github.com/alice/demo-app/commit/commit_browser_1",
+				"commit":   map[string]any{"message": "feat: initial commit", "author": map[string]any{"name": "Alice Browser", "date": "2026-12-26T00:00:00Z"}},
+				"author":   map[string]any{"login": "alice"},
+				"parents":  []any{},
+			}})
+		case "/repos/alice/demo-app/commits/commit_browser_1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":      "commit_browser_1",
+				"html_url": "https://github.com/alice/demo-app/commit/commit_browser_1",
+				"commit":   map[string]any{"message": "feat: initial commit", "author": map[string]any{"name": "Alice Browser", "date": "2026-12-26T00:00:00Z"}},
+				"author":   map[string]any{"login": "alice"},
+				"parents":  []any{},
+				"files":    []map[string]any{{"filename": "README.md", "status": "added", "additions": 3, "deletions": 0, "patch": "+# HC Browser"}},
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

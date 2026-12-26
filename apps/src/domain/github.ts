@@ -71,6 +71,75 @@ export interface GitHubDiffEntry {
 export interface GitHubSnapshotWarning {
   path: string;
   reason: string;
+  category?: "blocked_path" | "secret" | "portability";
+  severity?: "block" | "warn" | "info";
+  line?: number;
+  redactedSnippet?: string;
+  scope?: "outgoing" | "unchanged";
+}
+
+export interface GitHubLocalCommitSummary {
+  id: string;
+  seq: number;
+  parentLocalId?: string;
+  baseRemoteSha?: string;
+  message: string;
+  authorName: string;
+  authorLogin: string;
+  fileCount: number;
+  contentDigest: string;
+  status: string;
+  remoteCommitSha?: string;
+  remoteHtmlUrl?: string;
+  lastError?: string;
+  createdAt: string;
+}
+
+export interface GitHubRemoteCommitSummary {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorName: string;
+  authorLogin?: string;
+  avatarUrl?: string;
+  timestamp: string;
+  parents: string[];
+  htmlUrl?: string;
+  refs?: string[];
+  pending?: boolean;
+  localId?: string;
+}
+
+export interface GitHubRemoteCommitFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch?: string;
+}
+
+export interface GitHubRemoteCommitDetail {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorName: string;
+  authorLogin?: string;
+  timestamp: string;
+  parents: string[];
+  htmlUrl?: string;
+  pending?: boolean;
+  files: GitHubRemoteCommitFile[];
+}
+
+export interface GitHubHistoryResponse {
+  branch: string;
+  commits: GitHubRemoteCommitSummary[];
+  page: number;
+  perPage: number;
+  hasMore: boolean;
+  ancestryTruncated?: boolean;
+  remoteUnavailable?: boolean;
+  remoteError?: string;
 }
 
 export interface GitHubProjectBinding {
@@ -113,6 +182,12 @@ export interface GitHubProjectStatus {
   hasLocalChanges: boolean;
   hasRemoteChanges: boolean;
   diffs?: GitHubDiffEntry[];
+  stagedDiffs?: GitHubDiffEntry[];
+  unstagedDiffs?: GitHubDiffEntry[];
+  pendingCommits?: GitHubLocalCommitSummary[];
+  stagedContentDigest?: string;
+  outgoingWarnings?: GitHubSnapshotWarning[];
+  unchangedWarnings?: GitHubSnapshotWarning[];
   warnings?: GitHubSnapshotWarning[];
   publishPolicyNote: string;
   statusMessage?: string;

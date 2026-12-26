@@ -160,6 +160,14 @@ export function ProjectIdePage() {
   useEffect(() => {
     if (!activeProjectId) return;
     let sawError = false;
+    let ghRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleGitHubRefresh = () => {
+      if (!useGitHubStore.getState().projectStatuses[activeProjectId]) return;
+      if (ghRefreshTimer) clearTimeout(ghRefreshTimer);
+      ghRefreshTimer = setTimeout(() => {
+        void useGitHubStore.getState().loadProjectStatus(activeProjectId, true);
+      }, 350);
+    };
     const unsub = subscribeProjectEvents(activeProjectId, {
       onConnected: () => {
         setSseStatus("connected");
@@ -174,12 +182,16 @@ export function ProjectIdePage() {
       },
       onSourceUpdated: (payload) => {
         void handleSourceUpdated(payload.revision, payload.changedPaths);
+        scheduleGitHubRefresh();
       },
       onDeleted: () => {
         navigate("/projects");
       },
     });
-    return () => unsub();
+    return () => {
+      if (ghRefreshTimer) clearTimeout(ghRefreshTimer);
+      unsub();
+    };
   }, [activeProjectId, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
 
   useEffect(() => {

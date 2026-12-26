@@ -1,22 +1,64 @@
 package github
 
 import (
+	"bytes"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
-var secretPrefixes = []string{
-	"ghp_",
-	"gho_",
-	"ghu_",
-	"ghs_",
-	"github_pat_",
-	"AKIA",
-	"-----BEGIN PRIVATE KEY-----",
-	"-----BEGIN RSA PRIVATE KEY-----",
-	"-----BEGIN OPENSSH PRIVATE KEY-----",
+type secretPatternRule struct {
+	name     string
+	category string
+	severity string
+	re       *regexp.Regexp
+}
+
+var secretPatternRules = []secretPatternRule{
+	{
+		name:     "AWS Access Key ID",
+		category: "secret",
+		severity: "block",
+		re:       regexp.MustCompile(`\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b`),
+	},
+	{
+		name:     "GitHub Personal Access Token",
+		category: "secret",
+		severity: "block",
+		re:       regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b`),
+	},
+	{
+		name:     "GitHub Fine-Grained PAT",
+		category: "secret",
+		severity: "block",
+		re:       regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}\b`),
+	},
+	{
+		name:     "Private Key PEM Block",
+		category: "secret",
+		severity: "block",
+		re:       regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----`),
+	},
+	{
+		name:     "Stripe Live Secret Key",
+		category: "secret",
+		severity: "block",
+		re:       regexp.MustCompile(`\bsk_live_[0-9a-zA-Z]{24,}\b`),
+	},
+	{
+		name:     "Slack Token",
+		category: "secret",
+		severity: "block",
+		re:       regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}\b`),
+	},
+	{
+		name:     "Google API Key",
+		category: "secret",
+		severity: "block",
+		re:       regexp.MustCompile(`\bAIza[0-9A-Za-z\-_]{35}\b`),
+	},
 }
 
 // ValidBranchName validates a Git branch name without shell metacharacters or traversal.
@@ -64,26 +106,70 @@ func ValidateExportPath(raw string) (string, string) {
 	return clean, ""
 }
 
-// ScanContentWarnings performs a bounded, best-effort check for high-confidence secret patterns.
-// This is a safety net only and does not claim to be a complete secret scanner.
-func ScanContentWarnings(relPath string, content []byte) string {
+// redactMatch returns a redacted representation of a matched credential without exposing secret characters.
+func redactMatch(match string) string {
+	if strings.HasPrefix(match, "-----BEGIN") {
+		return "-----BEGIN [REDACTED PRIVATE KEY]-----"
+	}
+	if len(match) <= 8 {
+		return "****"
+	}
+	return match[:4] + strings.Repeat("*", len(match)-8) + match[len(match)-4:]
+}
+
+// ScanContentFindings performs bounded, provider-specific pattern validation on content
+// and returns structured, redacted findings (never exposing raw secret values).
+// Note: scans up to 256 KiB per text file; this is a safety net, not a complete secret scanner.
+func ScanContentFindings(relPath string, content []byte, scope string) []SnapshotWarning {
 	if len(content) == 0 || isBinaryBytes(content) {
-		return ""
+		return nil
 	}
 	sample := content
 	if len(sample) > 256*1024 {
 		sample = sample[:256*1024]
 	}
-	s := string(sample)
-	for _, prefix := range secretPrefixes {
-		if strings.Contains(s, prefix) {
-			return "contains potential secret or private key material (" + prefix + "...)"
+	var findings []SnapshotWarning
+	seenRules := make(map[string]struct{})
+	lines := bytes.Split(sample, []byte("\n"))
+	for idx, rawLine := range lines {
+		lineStr := string(rawLine)
+		for _, rule := range secretPatternRules {
+			if _, ok := seenRules[rule.name]; ok {
+				continue
+			}
+			if loc := rule.re.FindStringIndex(lineStr); loc != nil {
+				seenRules[rule.name] = struct{}{}
+				findings = append(findings, SnapshotWarning{
+					Path:            relPath,
+					Reason:          "detected high-confidence " + rule.name,
+					Category:        rule.category,
+					Severity:        rule.severity,
+					Line:            idx + 1,
+					RedactedSnippet: redactMatch(lineStr[loc[0]:loc[1]]),
+					Scope:           scope,
+				})
+			}
 		}
 	}
 	if strings.HasSuffix(strings.ToLower(path.Base(relPath)), ".secret") {
-		return "filename suggests secret material"
+		findings = append(findings, SnapshotWarning{
+			Path:     relPath,
+			Reason:   "filename ends with .secret",
+			Category: "portability",
+			Severity: "warn",
+			Scope:    scope,
+		})
 	}
-	return ""
+	return findings
+}
+
+// ScanContentWarnings returns the primary warning summary for backward compatibility.
+func ScanContentWarnings(relPath string, content []byte) string {
+	findings := ScanContentFindings(relPath, content, "outgoing")
+	if len(findings) == 0 {
+		return ""
+	}
+	return findings[0].Reason
 }
 
 func isBlockedExtension(cleanPath string) bool {

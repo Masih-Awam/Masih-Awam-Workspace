@@ -306,9 +306,7 @@ func BuildHighCodeTree(ctx context.Context, src *sourcefiles.Service, projectID 
 		if err != nil {
 			return nil, 0, "", nil, err
 		}
-		if warn := ScanContentWarnings(clean, raw); warn != "" {
-			warnings = append(warnings, SnapshotWarning{Path: clean, Reason: warn})
-		}
+		warnings = append(warnings, ScanContentFindings(clean, raw, "")...)
 		out[clean] = raw
 	}
 	return out, treeResp.Revision, treeResp.TreeDigest, warnings, nil
