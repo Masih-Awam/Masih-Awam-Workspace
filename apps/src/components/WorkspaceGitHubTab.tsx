@@ -56,20 +56,14 @@ export function WorkspaceGitHubTab() {
               ? "Authorize the GitHub connector once on Masih Awam Nexus to enable GitHub sync across Workspace."
               : "The Masih Awam GitHub connector service is currently unavailable. Local editing, preview, and workspace tools continue to work normally."}
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            {connection?.setupUrl && (
-              <Button type="button" size="sm" asChild>
-                <a href={connection.setupUrl}>
-                  <ExternalLink className="size-3.5" />
-                  Open Nexus Connector
-                </a>
-              </Button>
-            )}
-            <Button type="button" size="xs" variant="outline" disabled={loading} onClick={() => void loadConnection()}>
-              <RefreshCw className="size-3.5" />
-              Retry
+          {connection?.setupUrl && (
+            <Button type="button" size="sm" asChild>
+              <a href={connection.setupUrl}>
+                <ExternalLink className="size-3.5" />
+                Open Nexus Connector
+              </a>
             </Button>
-          </div>
+          )}
         </div>
       ) : connection.connected && connection.user ? (
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">

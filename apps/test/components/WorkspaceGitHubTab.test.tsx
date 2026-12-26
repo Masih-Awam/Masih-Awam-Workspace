@@ -31,7 +31,6 @@ describe("WorkspaceGitHubTab", () => {
     await waitFor(() => {
       expect(screen.getByText("Connect GitHub via Nexus")).toBeTruthy();
       expect(screen.getByRole("link", { name: /Open Nexus Connector/i })).toBeTruthy();
-      expect(screen.getByRole("button", { name: /Retry/i })).toBeTruthy();
     });
   });
 
@@ -48,7 +47,6 @@ describe("WorkspaceGitHubTab", () => {
     render(<WorkspaceGitHubTab />);
     await waitFor(() => {
       expect(screen.getByText("GitHub Connector Unavailable")).toBeTruthy();
-      expect(screen.getByRole("button", { name: /Retry/i })).toBeTruthy();
     });
   });
 
