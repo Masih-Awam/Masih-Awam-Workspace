@@ -55,7 +55,7 @@ flowchart TB
 | **Target Clients** | Local CLI/IDE agents (Claude Code, Cursor, Gemini CLI, Antigravity) | Remote/cloud agents & multi-client Studio sessions |
 | **Wire Format** | Newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (`stderr` for logs) | Single `/mcp` endpoint (`POST` JSON / request-scoped SSE, `GET` SSE notifications) |
 | **Authentication** | Local OS user / workspace permissions | **OAuth 2.1** + **RFC 6750** Bearer + **RFC 8707** Resource Indicators + **RFC 9728** Protected Resource Metadata |
-| **Identity Provider** | Implicit local operator | Local `mawam` OIDC (`/.well-known/openid-configuration`, `/oidc/authorize`, `/oidc/token`, S256 PKCE) |
+| **Identity Provider** | Implicit local operator (pass `--task-id` or `MAWAM_TASK_ID` for mutating governance admission under the local OS-user trust boundary; attaches `TaskID` only, without fabricating a user ID or owner-session scope) | Local `mawam` OIDC (`/.well-known/openid-configuration`, `/oidc/authorize`, `/oidc/token`, S256 PKCE) |
 | **Sandbox Verifier** | None (`project_verify_publish` returns `codegen_only`, never `verified=true`) | Wired to `server.runMCPPublish` (build, lint, tests, coverage, browser checks) |
 | **Cancellation** | `notifications/cancelled` | HTTP response stream close |
 

@@ -80,9 +80,8 @@ func TestHelperStdioMCPProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	userID := os.Getenv("MAWAM_TEST_STDIO_USER_ID")
 	ctx := mcpserver.WithAuthScope(context.Background(), mcpserver.AuthScope{
-		UserID: userID, CredentialID: "stdio:e2e-stdio-task", IsOwnerSession: true, TaskID: "e2e-stdio-task",
+		TaskID: "e2e-stdio-task",
 	})
 	if err := mcpserver.RunStdio(ctx, mcpserver.Dependencies{
 		Projects:          fileProjects,

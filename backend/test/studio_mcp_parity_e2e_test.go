@@ -153,7 +153,7 @@ func startParityEnvWithSandbox(t *testing.T, sandbox httpapi.Sandbox) *parityEnv
 	// Connect real standalone stdio MCP subprocess pointing at the same PROJECTS_DIR.
 	stdioMCPClient := mcp.NewClient(&mcp.Implementation{Name: "studio-parity-stdio", Version: "1.0.0"}, nil)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperStdioMCPProcess$")
-	cmd.Env = append(os.Environ(), "MAWAM_TEST_STDIO_HELPER=1", "MAWAM_TEST_STDIO_PROJECTS_DIR="+projectsDir, "MAWAM_TEST_STDIO_USER_ID="+u.ID)
+	cmd.Env = append(os.Environ(), "MAWAM_TEST_STDIO_HELPER=1", "MAWAM_TEST_STDIO_PROJECTS_DIR="+projectsDir)
 	cmd.Stderr = os.Stderr
 	stdioSession, err := stdioMCPClient.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {

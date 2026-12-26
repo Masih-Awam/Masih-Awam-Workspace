@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
@@ -52,7 +54,22 @@ func runMCP(args []string) error {
 	return runMCPWithContext(ctx, args)
 }
 
+func buildMCPContext(ctx context.Context, taskID string) context.Context {
+	if trimmed := strings.TrimSpace(taskID); trimmed != "" {
+		// Preserve local OS-user trust boundary: attach only the explicit TaskID
+		// without fabricating a synthetic UserID or granting owner-session privileges.
+		return mcpserver.WithAuthScope(ctx, mcpserver.AuthScope{
+			TaskID: trimmed,
+		})
+	}
+	return ctx
+}
+
 func runMCPWithContext(ctx context.Context, args []string) error {
+	return runMCPWithOptions(ctx, args, nil, nil)
+}
+
+func runMCPWithOptions(ctx context.Context, args []string, gov *governance.Service, transport mcp.Transport) error {
 	f, err := parseMCPFlags(args)
 	if err != nil {
 		return err
@@ -67,20 +84,20 @@ func runMCPWithContext(ctx context.Context, args []string) error {
 		return err
 	}
 
-	if taskID := strings.TrimSpace(f.taskID); taskID != "" {
-		ctx = mcpserver.WithAuthScope(ctx, mcpserver.AuthScope{
-			UserID:         "stdio",
-			CredentialID:   "stdio:" + taskID,
-			IsOwnerSession: true,
-			TaskID:         taskID,
-		})
+	ctx = buildMCPContext(ctx, f.taskID)
+	if gov == nil {
+		gov = governance.NewService(nil)
 	}
-	return mcpserver.RunStdio(ctx, mcpserver.Dependencies{
+	deps := mcpserver.Dependencies{
 		Projects:          fileProjects,
 		Events:            studio.NewEventBus(),
 		ProjectsDir:       projectsDir,
-		Governance:        governance.NewService(nil),
+		Governance:        gov,
 		EnforceGovernance: true,
 		Version:           buildinfo.Revision,
-	})
+	}
+	if transport != nil {
+		return mcpserver.New(deps).Run(ctx, transport)
+	}
+	return mcpserver.RunStdio(ctx, deps)
 }
