@@ -35,7 +35,7 @@ import { GitHubRepoCombobox } from "@/components/GitHubRepoCombobox";
 interface Props {
   open: boolean;
   onClose: () => void;
-  onImported: (projectId: string) => void;
+  onImported: (projectId: string, authoringMode: "highcode" | "lowcode") => void;
 }
 
 export function GitHubImportDialog({ open, onClose, onImported }: Props) {
@@ -165,7 +165,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
         authoringMode,
         projectName: projectName.trim() || undefined,
       });
-      onImported(res.project.id);
+      onImported(res.project.id, authoringMode);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Import failed.");
     } finally {

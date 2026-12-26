@@ -345,9 +345,9 @@ export function ProjectsPage() {
           <GitHubImportDialog
             open={githubImportOpen}
             onClose={() => setGithubImportOpen(false)}
-            onImported={(id) => {
+            onImported={(id, mode) => {
               setGithubImportOpen(false);
-              void load().then(() => navigate(`/projects/${id}`));
+              void load(true).then(() => navigate(mode === "highcode" ? `/projects/${id}/code` : `/projects/${id}`));
             }}
           />
         </Suspense>
