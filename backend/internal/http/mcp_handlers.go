@@ -66,7 +66,28 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 	if auth := c.Get("Authorization"); auth != "" {
 		const prefix = "Bearer "
 		if len(auth) > len(prefix) && strings.EqualFold(auth[:len(prefix)], prefix) {
-			if tok, err := s.svc.AuthenticateMCPToken(c.UserContext(), strings.TrimSpace(auth[len(prefix):])); err == nil {
+			rawTok := strings.TrimSpace(auth[len(prefix):])
+			if strings.HasPrefix(rawTok, "mawam_del_") && s.governance != nil {
+				if rec, err := s.governance.AuthenticateLeafToken(rawTok); err == nil {
+					effectiveTask := taskID
+					if effectiveTask == "" {
+						effectiveTask = rec.TaskID
+					}
+					return mcpserver.AuthScope{
+						UserID:          rec.RootActorID,
+						CredentialID:    "del:" + rec.ID,
+						IsOwnerSession:  false,
+						TaskID:          effectiveTask,
+						EvidenceID:      evidenceID,
+						DelegationID:    rec.ID,
+						DelegationDepth: rec.Depth,
+					}, true
+				} else {
+					slog.Warn("mcp.auth.leaf_failed", "reason", err.Error(), "host", c.Hostname())
+					return mcpserver.AuthScope{}, false
+				}
+			}
+			if tok, err := s.svc.AuthenticateMCPToken(c.UserContext(), rawTok); err == nil {
 				return mcpserver.AuthScope{
 					UserID:          tok.UserID,
 					CredentialID:    "mcp:" + tok.ID,

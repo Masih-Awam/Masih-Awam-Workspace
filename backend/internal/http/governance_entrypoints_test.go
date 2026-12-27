@@ -347,4 +347,26 @@ func TestMCPHTTPDelegationHeaderFailClosed(t *testing.T) {
 	if isErr, _ := res4["isError"].(bool); !isErr {
 		t.Fatalf("expected isError=true for nested delegation over HTTP MCP, got %+v", out4)
 	}
+
+	// 4. Leaf using server-issued leafToken WITHOUT any delegation headers is STILL enforced at depth 1 (cannot escalate).
+	leafToken, _ := sc["leafToken"].(string)
+	if leafToken == "" {
+		t.Fatalf("expected leafToken in governance_delegate_start response: %+v", sc)
+	}
+	payload5, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "governance_delegate_start", "arguments": map[string]any{"purpose": "escalate"}},
+	})
+	r5 := e.apiCall(http.MethodPost, "/mcp", string(payload5), map[string]string{
+		"Accept":        "application/json, text/event-stream",
+		"Authorization": "Bearer " + leafToken,
+	})
+	var out5 map[string]any
+	_ = json.Unmarshal([]byte(readBody(r5)), &out5)
+	res5, _ := out5["result"].(map[string]any)
+	if isErr, _ := res5["isError"].(bool); !isErr {
+		t.Fatalf("expected leafToken without headers to fail nested delegation, got %+v", out5)
+	}
 }

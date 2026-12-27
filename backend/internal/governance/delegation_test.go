@@ -96,4 +96,28 @@ func TestSingleDepthDelegationLifecycleAndFailClosed(t *testing.T) {
 	if _, err := svc.ValidateDelegation(rec.ID, "u1", "mcp:c1"); !errors.Is(err, ErrInvalidDelegationLineage) {
 		t.Fatalf("expected completed delegation to fail validation, got %v", err)
 	}
+	if _, err := svc.AuthenticateLeafToken(rec.LeafToken); !errors.Is(err, ErrInvalidDelegationLineage) {
+		t.Fatalf("expected completed leaf token to fail authentication, got %v", err)
+	}
+}
+
+func TestLeafTokenAuthenticationAndBoundaries(t *testing.T) {
+	svc := NewService(nil)
+	ctx := context.Background()
+	rec, err := svc.StartDelegation(ctx, StartDelegationInput{
+		ActorID: "u1", CredentialID: "mcp:c1", TaskID: "t1", Purpose: "leaf work",
+	})
+	if err != nil || rec.LeafToken == "" {
+		t.Fatalf("expected LeafToken on StartDelegation, got %+v err=%v", rec, err)
+	}
+	authRec, err := svc.AuthenticateLeafToken(rec.LeafToken)
+	if err != nil || authRec.ID != rec.ID || authRec.Depth != 1 {
+		t.Fatalf("AuthenticateLeafToken failed: %+v err=%v", authRec, err)
+	}
+	if _, err := svc.AuthenticateLeafToken("invalid"); !errors.Is(err, ErrInvalidDelegationLineage) {
+		t.Fatal("expected invalid leaf token rejection")
+	}
+	if _, err := svc.AuthenticateLeafToken("mawam_del_00000000000000000000000000000000"); !errors.Is(err, ErrInvalidDelegationLineage) {
+		t.Fatal("expected unknown leaf token rejection")
+	}
 }

@@ -100,6 +100,7 @@ type Service struct {
 	activeTaskByActorProj map[string]string // actor|cred|project -> taskID
 	consumedIntents       map[string]bool   // actor|cred|task|intent -> consumed
 	delegations           map[string]DelegationRecord
+	leafTokens            map[string]string // sha256(leafToken) -> delegationID
 }
 
 // NewService constructs a governance Service using fetcher (or a default SSRF-hardened fetcher).

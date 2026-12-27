@@ -195,7 +195,7 @@ func Summary() PolicySummary {
 		EngineeringConstitution:          strings.TrimSpace(EngineeringConstitution),
 		MaxFileLines:                     MaxPhysicalLines,
 		MaxDelegationDepth:               MaxDelegationDepth,
-		DelegationEnforcement:            "workspace_runtime_fail_closed_external_harness_advisory",
+		DelegationEnforcement:            "workspace_leaf_token_fail_closed_external_root_sharing_advisory",
 		DevBranchTemplate:                "dev/<username>",
 		MinCoveragePercent:               90.0,
 		CoverageStrictGreaterThan:        true,

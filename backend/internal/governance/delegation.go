@@ -2,6 +2,9 @@ package governance
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -36,6 +39,7 @@ type DelegationRecord struct {
 	AllowedPaths    []string   `json:"allowedPaths,omitempty"`
 	Status          string     `json:"status"` // "active" | "completed"
 	EnforcementMode string     `json:"enforcementMode"`
+	LeafToken       string     `json:"leafToken,omitempty"`
 	CreatedAt       time.Time  `json:"createdAt"`
 	CompletedAt     *time.Time `json:"completedAt,omitempty"`
 }
@@ -102,6 +106,10 @@ func (s *Service) StartDelegation(_ context.Context, in StartDelegationInput) (D
 		}
 	}
 
+	leafToken, tErr := newLeafDelegationToken()
+	if tErr != nil {
+		return DelegationRecord{}, tErr
+	}
 	rec := DelegationRecord{
 		ID:              "del-" + uuid.NewString()[:12],
 		ParentAgentID:   parentAgent,
@@ -113,11 +121,51 @@ func (s *Service) StartDelegation(_ context.Context, in StartDelegationInput) (D
 		Purpose:         purpose,
 		AllowedPaths:    cleanPaths,
 		Status:          "active",
-		EnforcementMode: "workspace_runtime_fail_closed",
+		EnforcementMode: "workspace_leaf_token_fail_closed_external_root_sharing_advisory",
 		CreatedAt:       now,
 	}
+	if s.leafTokens == nil {
+		s.leafTokens = map[string]string{}
+	}
+	s.leafTokens[hashLeafToken(leafToken)] = rec.ID
 	s.delegations[rec.ID] = rec
+	rec.LeafToken = leafToken // Returned once to the parent launcher; never stored in plaintext.
 	return rec, nil
+}
+
+// AuthenticateLeafToken resolves a server-issued mawam_del_... bearer token into an active depth-1 DelegationRecord.
+func (s *Service) AuthenticateLeafToken(rawToken string) (DelegationRecord, error) {
+	tok := strings.TrimSpace(rawToken)
+	if !strings.HasPrefix(tok, "mawam_del_") || len(tok) < 20 {
+		return DelegationRecord{}, fmt.Errorf("%w: invalid leaf delegation token", ErrInvalidDelegationLineage)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.leafTokens == nil {
+		return DelegationRecord{}, fmt.Errorf("%w: unknown leaf delegation token", ErrInvalidDelegationLineage)
+	}
+	delID, ok := s.leafTokens[hashLeafToken(tok)]
+	if !ok {
+		return DelegationRecord{}, fmt.Errorf("%w: unknown leaf delegation token", ErrInvalidDelegationLineage)
+	}
+	rec, exists := s.delegations[delID]
+	if !exists || rec.Status != "active" {
+		return DelegationRecord{}, fmt.Errorf("%w: leaf delegation %q is not active", ErrInvalidDelegationLineage, delID)
+	}
+	return rec, nil
+}
+
+func newLeafDelegationToken() (string, error) {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return "mawam_del_" + hex.EncodeToString(buf[:]), nil
+}
+
+func hashLeafToken(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
 }
 
 // ValidateDelegation verifies an active delegation ID and binds it to the caller's actor/credential.
