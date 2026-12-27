@@ -265,6 +265,28 @@ func TestSection5ExternalCloudAgentSmokeZeroSandbox(t *testing.T) {
 	if staleExp == nil || !staleExp.IsError {
 		t.Fatalf("expected stale export snapshotDigest rejection, got %+v", staleExp)
 	}
+	// Unpinned cursor without expectedRevision + expectedSnapshotDigest is rejected.
+	unpinnedExp, _ := sess.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "project_export_generated_source",
+		Arguments: map[string]any{"projectId": "lc-dev", "cursor": "package.json"},
+	})
+	if unpinnedExp == nil || !unpinnedExp.IsError {
+		t.Fatalf("expected pinned_cursor_required error, got %+v", unpinnedExp)
+	}
+	// Tight maxBytes smaller than first file fails explicitly with file_exceeds_byte_budget.
+	tinyBudgetExp, _ := sess.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "project_export_generated_source",
+		Arguments: map[string]any{"projectId": "lc-dev", "maxBytes": 5},
+	})
+	if tinyBudgetExp == nil || !tinyBudgetExp.IsError {
+		t.Fatalf("expected file_exceeds_byte_budget error, got %+v", tinyBudgetExp)
+	}
+
+	// Real external smoke on exported Low-Code files: verify node --check on exported JS/MJS if any, or JSON parse package.json, and submit report.
+	pkgRaw, pkgErr := os.ReadFile(filepath.Join(lcExtDir, "package.json"))
+	if pkgErr != nil || len(pkgRaw) == 0 {
+		t.Fatalf("expected exported package.json in %s: err=%v", lcExtDir, pkgErr)
+	}
 
 	// Unlinked Low-Code project development_status is honestly blocked (not ready).
 	lcSt, _ := sess.CallTool(authCtx, &mcp.CallToolParams{Name: "project_development_status", Arguments: map[string]any{"projectId": "lc-dev"}})

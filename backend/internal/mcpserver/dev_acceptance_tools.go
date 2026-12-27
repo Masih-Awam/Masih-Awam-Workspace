@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -38,6 +39,7 @@ type exportedGeneratedFile struct {
 	Size     int64  `json:"size"`
 	Encoding string `json:"encoding"` // "utf-8" | "base64"
 	Content  string `json:"content"`
+	diskPath string
 }
 
 type exportGeneratedSourceOutput struct {
@@ -124,40 +126,62 @@ func generateLowCodeSnapshot(p *domain.Project, projectsDir string) (int64, stri
 		})
 	}
 
-	// Include stored project assets from <projectsDir>/<projectId>/assets/ so digest & export bind assets.
+	// Stream stored project assets from <projectsDir>/<projectId>/assets/ so digest & export bind assets without loading all assets into memory.
 	if strings.TrimSpace(projectsDir) != "" {
 		assetsRoot := filepath.Join(projectsDir, p.ID, "assets")
-		if _, statErr := os.Stat(assetsRoot); statErr == nil {
+		if info, statErr := os.Lstat(assetsRoot); statErr == nil && info.IsDir() {
 			walkErr := filepath.WalkDir(assetsRoot, func(full string, d fs.DirEntry, wErr error) error {
-				if wErr != nil || d.IsDir() {
+				if wErr != nil {
 					return wErr
+				}
+				if d.Type()&os.ModeSymlink != 0 {
+					return fmt.Errorf("invalid_asset_entry: symlink not allowed (%s)", d.Name())
+				}
+				if d.IsDir() {
+					return nil
+				}
+				fInfo, iErr := d.Info()
+				if iErr != nil {
+					return iErr
+				}
+				if !fInfo.Mode().IsRegular() {
+					return fmt.Errorf("invalid_asset_entry: non-regular file (%s)", d.Name())
+				}
+				if fInfo.Size() > sourcefiles.MaxCheckoutBytes {
+					return fmt.Errorf("file_exceeds_byte_budget: asset %s (%d bytes) exceeds max %d", d.Name(), fInfo.Size(), sourcefiles.MaxCheckoutBytes)
 				}
 				rel, rErr := filepath.Rel(assetsRoot, full)
 				if rErr != nil {
 					return rErr
 				}
-				raw, fErr := os.ReadFile(full)
-				if fErr != nil {
-					return fErr
+				cleanRel := filepath.ToSlash(filepath.Clean(rel))
+				if cleanRel == "." || strings.HasPrefix(cleanRel, "../") || filepath.IsAbs(cleanRel) {
+					return fmt.Errorf("invalid_asset_entry: invalid relative path %q", rel)
 				}
-				relSlash := filepath.ToSlash(filepath.Join("public", "assets", rel))
+				relSlash := filepath.ToSlash(filepath.Join("public", "assets", cleanRel))
 				if _, exists := rawMap[relSlash]; exists {
 					return nil
 				}
-				rawMap[relSlash] = raw
-				sum := sha256.Sum256(raw)
-				enc := "base64"
-				content := base64.StdEncoding.EncodeToString(raw)
-				if utf8.Valid(raw) && !strings.ContainsRune(string(raw), '\x00') {
-					enc = "utf-8"
-					content = string(raw)
+				f, oErr := os.Open(full)
+				if oErr != nil {
+					return oErr
 				}
+				h := sha256.New()
+				n, cErr := io.Copy(h, io.LimitReader(f, sourcefiles.MaxCheckoutBytes+1))
+				_ = f.Close()
+				if cErr != nil {
+					return cErr
+				}
+				if n > sourcefiles.MaxCheckoutBytes {
+					return fmt.Errorf("file_exceeds_byte_budget: asset %s exceeds max %d", relSlash, sourcefiles.MaxCheckoutBytes)
+				}
+				rawMap[relSlash] = nil
 				all = append(all, exportedGeneratedFile{
 					Path:     relSlash,
-					SHA256:   hex.EncodeToString(sum[:]),
-					Size:     int64(len(raw)),
-					Encoding: enc,
-					Content:  content,
+					SHA256:   hex.EncodeToString(h.Sum(nil)),
+					Size:     n,
+					Encoding: "base64",
+					diskPath: full,
 				})
 				return nil
 			})
@@ -283,6 +307,11 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, exportGeneratedSourceOutput{}, err
 		}
+		if strings.TrimSpace(in.Cursor) != "" {
+			if in.ExpectedRevision <= 0 || strings.TrimSpace(in.ExpectedSnapshotDigest) == "" {
+				return nil, exportGeneratedSourceOutput{}, errors.New("pinned_cursor_required: expectedRevision and expectedSnapshotDigest are required when cursor is provided")
+			}
+		}
 		if in.ExpectedRevision > 0 && in.ExpectedRevision != rev {
 			return nil, exportGeneratedSourceOutput{}, fmt.Errorf("stale export revision: expected %d, current %d", in.ExpectedRevision, rev)
 		}
@@ -311,6 +340,25 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 		byteCount := 0
 		for i := start; i < len(files) && len(outFiles) < maxFiles; i++ {
 			f := files[i]
+			if f.diskPath != "" {
+				raw, rErr := os.ReadFile(f.diskPath)
+				if rErr != nil {
+					return nil, exportGeneratedSourceOutput{}, rErr
+				}
+				if utf8.Valid(raw) && !strings.ContainsRune(string(raw), '\x00') {
+					f.Encoding = "utf-8"
+					f.Content = string(raw)
+				} else {
+					f.Encoding = "base64"
+					f.Content = base64.StdEncoding.EncodeToString(raw)
+				}
+			}
+			if len(f.Content) > maxBytes {
+				if len(outFiles) == 0 {
+					return nil, exportGeneratedSourceOutput{}, fmt.Errorf("file_exceeds_byte_budget: %s (%d bytes) exceeds maxBytes (%d)", f.Path, len(f.Content), maxBytes)
+				}
+				break
+			}
 			if len(outFiles) > 0 && byteCount+len(f.Content) > maxBytes {
 				break
 			}

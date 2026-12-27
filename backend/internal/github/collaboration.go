@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
@@ -247,17 +251,29 @@ func (s *Service) applyRemoteFilesToLocal(
 	parsedProj *domain.Project,
 ) (int64, string, error) {
 	if isLowCode {
+		_, assets, pErr := ParseLowCodeBundle(remoteFiles, p.ID, p.OwnerID)
+		if pErr != nil {
+			return 0, "", pErr
+		}
+		rollbackAssets, cleanupAssets, aErr := s.stageAndSwapLowCodeAssets(p.ID, assets)
+		if aErr != nil {
+			return 0, "", aErr
+		}
 		if as, ok := s.projects.(atomicProjectStore); ok {
 			exp := localRev
 			_, rev, err := as.SaveProjectWithRevision(ctx, *parsedProj, &exp)
 			if err != nil {
+				_ = rollbackAssets()
 				return 0, "", err
 			}
+			cleanupAssets()
 			return rev, ComputeLowCodeCanonicalDigest(remoteFiles), nil
 		}
 		if err := s.projects.SaveProject(ctx, parsedProj); err != nil {
+			_ = rollbackAssets()
 			return 0, "", err
 		}
+		cleanupAssets()
 		return localRev + 1, ComputeLowCodeCanonicalDigest(remoteFiles), nil
 	}
 	ops := make([]sourcefiles.ChangeOp, 0, len(remoteFiles)+len(localFiles))
@@ -301,6 +317,87 @@ func (s *Service) rollbackLocalAfterApplyFailure(ctx context.Context, origProj *
 		return err
 	}
 	return nil
+}
+
+func (s *Service) stageAndSwapLowCodeAssets(projectID string, assets map[string][]byte) (rollback func() error, cleanup func(), err error) {
+	noop := func() error { return nil }
+	noopClean := func() {}
+	if len(assets) == 0 && strings.TrimSpace(s.projectsDir) == "" {
+		return noop, noopClean, nil
+	}
+	if strings.TrimSpace(s.projectsDir) == "" {
+		return noop, noopClean, &ProviderError{
+			Sentinel: ErrUnsupportedEntry, StatusCode: http.StatusInternalServerError,
+			Code: "github_projects_dir_unconfigured", Message: "projectsDir must be configured to apply Low-Code assets atomically.",
+		}
+	}
+	projRoot := filepath.Join(s.projectsDir, projectID)
+	assetsDir := filepath.Join(projRoot, "assets")
+	if len(assets) == 0 {
+		// No remote assets; if local assetsDir exists, back it up and remove atomically.
+		if _, statErr := os.Stat(assetsDir); os.IsNotExist(statErr) {
+			return noop, noopClean, nil
+		}
+		backupDir := filepath.Join(projRoot, ".assets-backup-"+uuid.NewString()[:8])
+		if rErr := os.Rename(assetsDir, backupDir); rErr != nil {
+			return noop, noopClean, rErr
+		}
+		return func() error { return os.Rename(backupDir, assetsDir) }, func() { _ = os.RemoveAll(backupDir) }, nil
+	}
+	if err := os.MkdirAll(projRoot, 0o750); err != nil {
+		return noop, noopClean, err
+	}
+	stageDir := filepath.Join(projRoot, ".assets-stage-"+uuid.NewString()[:8])
+	if err := os.MkdirAll(stageDir, 0o750); err != nil {
+		return noop, noopClean, err
+	}
+	for rawName, blob := range assets {
+		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rawName)))
+		if clean == "" || clean == "." || strings.HasPrefix(clean, "../") || filepath.IsAbs(clean) {
+			_ = os.RemoveAll(stageDir)
+			return noop, noopClean, &ProviderError{
+				Sentinel: ErrUnsupportedEntry, StatusCode: http.StatusUnprocessableEntity,
+				Code: "github_invalid_asset_path", Message: fmt.Sprintf("Invalid Low-Code asset path %q", rawName),
+			}
+		}
+		dest := filepath.Join(stageDir, filepath.FromSlash(clean))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
+			_ = os.RemoveAll(stageDir)
+			return noop, noopClean, err
+		}
+		if err := os.WriteFile(dest, blob, 0o600); err != nil {
+			_ = os.RemoveAll(stageDir)
+			return noop, noopClean, err
+		}
+	}
+	var backupDir string
+	if _, statErr := os.Stat(assetsDir); statErr == nil {
+		backupDir = filepath.Join(projRoot, ".assets-backup-"+uuid.NewString()[:8])
+		if rErr := os.Rename(assetsDir, backupDir); rErr != nil {
+			_ = os.RemoveAll(stageDir)
+			return noop, noopClean, rErr
+		}
+	}
+	if rErr := os.Rename(stageDir, assetsDir); rErr != nil {
+		_ = os.RemoveAll(stageDir)
+		if backupDir != "" {
+			_ = os.Rename(backupDir, assetsDir)
+		}
+		return noop, noopClean, rErr
+	}
+	rb := func() error {
+		_ = os.RemoveAll(assetsDir)
+		if backupDir != "" {
+			return os.Rename(backupDir, assetsDir)
+		}
+		return nil
+	}
+	cl := func() {
+		if backupDir != "" {
+			_ = os.RemoveAll(backupDir)
+		}
+	}
+	return rb, cl, nil
 }
 
 // RefreshRemoteReadOnly checks the remote branch head without mutating local source or binding.

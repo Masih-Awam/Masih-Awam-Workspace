@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -271,4 +273,54 @@ func TestDevBranchSafetyDifferentBaseDivergenceAndSaveFailure(t *testing.T) {
 		t.Fatal("expected error when binding save fails after branch creation")
 	}
 	svc.testBeforeBindingSave = nil
+}
+
+func TestDevBranchAtomicLowCodeAssetResume(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	svc := newTestService(t, f)
+
+	lcDoc1, _ := json.Marshal(map[string]any{
+		"id": "proj-lc-resume", "name": "proj-lc-resume", "kind": "frontend", "stackId": "react", "authoringMode": "lowcode", "version": 1,
+		"elements": []any{},
+	})
+	lcDoc2, _ := json.Marshal(map[string]any{
+		"id": "proj-lc-resume", "name": "proj-lc-resume", "kind": "frontend", "stackId": "react", "authoringMode": "lowcode", "version": 2,
+		"elements": []any{},
+	})
+	b1, err := BuildLowCodeBundle(&domain.Project{
+		ID: "proj-lc-resume", Name: "proj-lc-resume", Kind: "frontend", StackID: "react", AuthoringMode: domain.AuthoringModeLowCode, Data: string(lcDoc1),
+	}, "", 1, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := BuildLowCodeBundle(&domain.Project{
+		ID: "proj-lc-resume", Name: "proj-lc-resume", Kind: "frontend", StackID: "react", AuthoringMode: domain.AuthoringModeLowCode, Data: string(lcDoc2),
+	}, "", 2, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2["assets/Logo.png"] = []byte{0x89, 'P', 'N', 'G', 1, 2, 3}
+
+	lcResumeRepoID := setupBoundTestProject(t, svc, f, "user-1", "proj-lc-resume", domain.AuthoringModeLowCode, "lc-resume-repo",
+		map[string]string{"main": "sha-lc-1", "dev/alice": "sha-lc-2"},
+		map[string]map[string][]byte{
+			"sha-lc-1": b1,
+			"sha-lc-2": b2,
+		},
+	)
+	if _, err := svc.Pull(ctx, "user-1", "proj-lc-resume", PullRequestParams{
+		ExpectedLocalRev: 1, ExpectedRemoteHead: "sha-lc-1", ExpectedRepoID: lcResumeRepoID, ExpectedBranch: "main", Resolution: "overwrite_local",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// EnsureUserDevBranch switches/resumes dev/alice at sha-lc-2 with assets/Logo.png atomically.
+	res, err := svc.EnsureUserDevBranch(ctx, "user-1", "proj-lc-resume", EnsureDevBranchRequest{})
+	if err != nil || !res.Synced || res.RemoteHeadSHA != "sha-lc-2" {
+		t.Fatalf("expected atomic Low-Code asset resume to succeed, got %+v err=%v", res, err)
+	}
+	gotAsset, rErr := os.ReadFile(filepath.Join(svc.projectsDir, "proj-lc-resume", "assets", "Logo.png"))
+	if rErr != nil || string(gotAsset) != string([]byte{0x89, 'P', 'N', 'G', 1, 2, 3}) {
+		t.Fatalf("expected synced asset Logo.png on disk, got %v err=%v", gotAsset, rErr)
+	}
 }

@@ -156,17 +156,10 @@ func (s *Service) fetchAndValidateTargetSnapshot(ctx context.Context, tok string
 	}
 	var parsedProj *domain.Project
 	if isLowCode {
-		var assets map[string][]byte
 		var pErr error
-		parsedProj, assets, pErr = ParseLowCodeBundle(remoteFiles, projectID, ownerID)
+		parsedProj, _, pErr = ParseLowCodeBundle(remoteFiles, projectID, ownerID)
 		if pErr != nil {
 			return nil, nil, pErr
-		}
-		if len(assets) > 0 {
-			return nil, nil, &ProviderError{
-				Sentinel: ErrUnsupportedEntry, StatusCode: http.StatusUnprocessableEntity,
-				Code: "github_non_atomic_assets_pull", Message: "Switching to asset-bearing Low-Code branches is blocked until atomic asset revisions are supported.",
-			}
 		}
 	}
 	return remoteFiles, parsedProj, nil
@@ -201,7 +194,7 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 	isLowCode := mode == domain.AuthoringModeLowCode
 	assetNote := ""
 	if isLowCode {
-		assetNote = "Low-Code model+asset bundle push to dev/<username> is supported; pulling or switching to asset-bearing Low-Code snapshots remains explicitly blocked (github_non_atomic_assets_pull)."
+		assetNote = "Low-Code model+asset bundle push and atomic asset/model resume on dev/<username> are supported."
 	}
 
 	localFiles, localRev, localDigest, _, err := s.loadLocalPortableTree(ctx, p, false)
