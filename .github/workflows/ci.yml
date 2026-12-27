@@ -1,4 +1,4 @@
-name: CI
+name: CI & Release
 
 on:
   workflow_dispatch:
@@ -11,6 +11,23 @@ permissions:
   contents: read
 
 jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      revision: ${{ steps.resolve.outputs.revision }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      is_main: ${{ steps.resolve.outputs.is_main }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: List existing stable tags
+        run: git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's#.*refs/tags/##' > "$RUNNER_TEMP/release-tags.txt"
+      - name: Resolve target version
+        id: resolve
+        run: node scripts/release/resolve-version.mjs --ref "$GITHUB_REF" --revision "$GITHUB_SHA" --tags-file "$RUNNER_TEMP/release-tags.txt" --github-output "$GITHUB_OUTPUT"
+
   test-frontend:
     name: Frontend Fast Check
     runs-on: ubuntu-latest
@@ -60,7 +77,7 @@ jobs:
 
   test-backend:
     name: Backend Fast Check
-    needs: [test-frontend]
+    needs: [test-frontend, resolve-version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -92,7 +109,7 @@ jobs:
         run: go test -race ./...
       - name: Build unified CLI binary
         working-directory: backend
-        run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
+        run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${{ needs.resolve-version.outputs.version }} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
       - name: Smoke check CLI
         run: ./bin/mawam version && ./bin/mawam doctor --json
 
@@ -249,7 +266,7 @@ jobs:
 
   e2e-connectivity:
     name: E2E App -> Sandbox -> DB Smoke
-    needs: [test-frontend]
+    needs: [test-frontend, resolve-version]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -310,7 +327,7 @@ jobs:
       - name: Build unified mawam binary
         working-directory: backend
         run: |
-          go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o /tmp/e2e/mawam ./cmd/mawam
+          go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${{ needs.resolve-version.outputs.version }} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o /tmp/e2e/mawam ./cmd/mawam
       - name: Run live E2E DB connectivity smoke test
         run: |
           set -euo pipefail
@@ -351,3 +368,66 @@ jobs:
           curl -sf http://127.0.0.1:8787/healthz >/dev/null
 
           DB_DSN=/tmp/e2e/app.db ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" python3 .github/scripts/db-e2e-smoke.py
+
+  build-release:
+    name: Build & Verify AMD64 CLI (${{ matrix.goos }})
+    needs:
+      - resolve-version
+      - test-frontend
+      - test-backend
+      - release-gates
+      - connector-sqlite
+      - connector-postgres
+      - connector-mysql
+      - connector-mariadb
+      - e2e-connectivity
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - goos: linux
+            os: ubuntu-latest
+            asset: mawam_linux_amd64
+          - goos: windows
+            os: windows-latest
+            asset: mawam_windows_amd64.exe
+          - goos: darwin
+            os: macos-15-intel
+            asset: mawam_darwin_amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-app-dist
+          path: apps/dist
+      - run: node scripts/sync-webui.mjs
+      - name: Build native AMD64 binary
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          mkdir -p dist-release
+          go -C backend build -trimpath \
+            -ldflags "-s -w -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${RELEASE_VERSION} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${SOURCE_REVISION}" \
+            -o "../dist-release/${{ matrix.asset }}" ./cmd/mawam
+      - name: Smoke verify native binary
+        run: node scripts/release/smoke.mjs --binary "dist-release/${{ matrix.asset }}" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --goos "${{ matrix.goos }}"
+      - name: Upload native binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.goos }}
+          path: dist-release/${{ matrix.asset }}
+          if-no-files-found: error
+
