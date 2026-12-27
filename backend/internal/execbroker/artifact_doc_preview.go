@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 )
 
@@ -24,6 +26,11 @@ const (
 	maxOOXMLUncompressed    = 32 << 20 // 32 MiB zip-bomb guard
 	maxOOXMLSingleEntrySize = 8 << 20  // 8 MiB per XML part
 	maxPDFPreviewPages      = 20
+	maxArtifactPreviewBytes = 16 << 20 // 16 MiB per PDF preview batch
+	maxDocxBlocks           = 500
+	maxPptxSlides           = 50
+	maxDocTextChars         = 200_000
+	officePreviewWarning    = "Structured text preview only (not faithful Office layout rendering). Download to view original formatting."
 )
 
 var slideFileRe = regexp.MustCompile(`^ppt/slides/slide(\d+)\.xml$`)
@@ -99,7 +106,11 @@ func validateOOXMLArtifact(stagePath, kind string) (validatedArtifactInfo, error
 			Category:   "document",
 			ViewerKind: "document",
 			MediaType:  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-			Metadata:   ArtifactMetadata{DecodeVerified: true, PageCount: 1},
+			Metadata: ArtifactMetadata{
+				DecodeVerified: false,
+				PageCount:      1,
+				Warning:        officePreviewWarning,
+			},
 		}, nil
 	}
 	if !hasPptPres || slideCount == 0 {
@@ -109,7 +120,11 @@ func validateOOXMLArtifact(stagePath, kind string) (validatedArtifactInfo, error
 		Category:   "document",
 		ViewerKind: "document",
 		MediaType:  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-		Metadata:   ArtifactMetadata{DecodeVerified: true, PageCount: slideCount},
+		Metadata: ArtifactMetadata{
+			DecodeVerified: false,
+			PageCount:      slideCount,
+			Warning:        officePreviewWarning,
+		},
 	}, nil
 }
 
@@ -124,15 +139,15 @@ func readZipEntryBounded(f *zip.File) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maxOOXMLSingleEntrySize {
-		return nil, fmt.Errorf("%w: %s entry %q exceeds size limit", ErrArtifactInvalid, "ooxml", f.Name)
+		return nil, fmt.Errorf("%w: ooxml entry %q exceeds size limit", ErrArtifactInvalid, f.Name)
 	}
 	return data, nil
 }
 
-func extractDocxBlocks(stagePath string) ([]DocumentBlock, error) {
+func extractDocxBlocks(stagePath string) ([]DocumentBlock, bool, error) {
 	zr, err := zip.OpenReader(stagePath)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = zr.Close() }()
 
@@ -141,13 +156,13 @@ func extractDocxBlocks(stagePath string) ([]DocumentBlock, error) {
 		if f.Name == "word/document.xml" {
 			docXML, err = readZipEntryBounded(f)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			break
 		}
 	}
 	if len(docXML) == 0 {
-		return nil, fmt.Errorf("%w: missing word/document.xml", ErrArtifactInvalid)
+		return nil, false, fmt.Errorf("%w: missing word/document.xml", ErrArtifactInvalid)
 	}
 
 	dec := xml.NewDecoder(strings.NewReader(string(docXML)))
@@ -157,14 +172,16 @@ func extractDocxBlocks(stagePath string) ([]DocumentBlock, error) {
 	var paraBuf strings.Builder
 	var curRow []string
 	var curRows [][]string
+	totalChars := 0
+	truncated := false
 
-	for {
+	for !truncated {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: malformed word/document.xml: %v", ErrArtifactInvalid, err)
+			return nil, false, fmt.Errorf("%w: malformed word/document.xml: %v", ErrArtifactInvalid, err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -220,6 +237,11 @@ func extractDocxBlocks(stagePath string) ([]DocumentBlock, error) {
 				if !inCell {
 					txt := strings.TrimSpace(paraBuf.String())
 					if txt != "" {
+						if len(blocks) >= maxDocxBlocks || totalChars+len(txt) > maxDocTextChars {
+							truncated = true
+							break
+						}
+						totalChars += len(txt)
 						kind := "paragraph"
 						low := strings.ToLower(curStyle)
 						if strings.Contains(low, "heading") || strings.Contains(low, "title") {
@@ -231,9 +253,14 @@ func extractDocxBlocks(stagePath string) ([]DocumentBlock, error) {
 				}
 			case "tc":
 				if inCell {
-					curRow = append(curRow, strings.TrimSpace(paraBuf.String()))
+					cellTxt := strings.TrimSpace(paraBuf.String())
+					totalChars += len(cellTxt)
+					curRow = append(curRow, cellTxt)
 					paraBuf.Reset()
 					inCell = false
+					if totalChars > maxDocTextChars {
+						truncated = true
+					}
 				}
 			case "tr":
 				if inRow && len(curRow) > 0 {
@@ -242,19 +269,23 @@ func extractDocxBlocks(stagePath string) ([]DocumentBlock, error) {
 				inRow = false
 			case "tbl":
 				if inTable && len(curRows) > 0 {
+					if len(blocks) >= maxDocxBlocks {
+						truncated = true
+						break
+					}
 					blocks = append(blocks, DocumentBlock{Type: "table", Rows: curRows})
 				}
 				inTable = false
 			}
 		}
 	}
-	return blocks, nil
+	return blocks, truncated, nil
 }
 
-func extractPptxSlides(stagePath string) ([]DocumentSlide, error) {
+func extractPptxSlides(stagePath string) ([]DocumentSlide, bool, error) {
 	zr, err := zip.OpenReader(stagePath)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = zr.Close() }()
 
@@ -272,11 +303,22 @@ func extractPptxSlides(stagePath string) ([]DocumentSlide, error) {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].num < entries[j].num })
 
+	truncated := false
+	if len(entries) > maxPptxSlides {
+		entries = entries[:maxPptxSlides]
+		truncated = true
+	}
+
 	var slides []DocumentSlide
+	totalChars := 0
 	for _, entry := range entries {
+		if totalChars >= maxDocTextChars {
+			truncated = true
+			break
+		}
 		raw, rErr := readZipEntryBounded(entry.file)
 		if rErr != nil {
-			return nil, rErr
+			return nil, false, rErr
 		}
 		dec := xml.NewDecoder(strings.NewReader(string(raw)))
 		var shapes [][]string
@@ -290,7 +332,7 @@ func extractPptxSlides(stagePath string) ([]DocumentSlide, error) {
 				break
 			}
 			if err != nil {
-				return nil, fmt.Errorf("%w: malformed slide xml: %v", ErrArtifactInvalid, err)
+				return nil, false, fmt.Errorf("%w: malformed slide xml: %v", ErrArtifactInvalid, err)
 			}
 			switch t := tok.(type) {
 			case xml.StartElement:
@@ -319,6 +361,7 @@ func extractPptxSlides(stagePath string) ([]DocumentSlide, error) {
 				case "p":
 					if inPara {
 						if txt := strings.TrimSpace(paraBuf.String()); txt != "" {
+							totalChars += len(txt)
 							curShape = append(curShape, txt)
 						}
 						paraBuf.Reset()
@@ -349,7 +392,7 @@ func extractPptxSlides(stagePath string) ([]DocumentSlide, error) {
 			Bullets: bullets,
 		})
 	}
-	return slides, nil
+	return slides, truncated, nil
 }
 
 func (r *ArtifactRegistry) previewDir(projectID, artifactID string) string {
@@ -357,7 +400,69 @@ func (r *ArtifactRegistry) previewDir(projectID, artifactID string) string {
 	return filepath.Join(projDir, "previews", artifactID)
 }
 
+func dirSizeBytes(dir string) int64 {
+	var total int64
+	_ = filepath.Walk(dir, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+func (r *ArtifactRegistry) enforceProjectPreviewQuota(projectID, keepArtifactID string, maxPreviewQuota int64) {
+	if maxPreviewQuota <= 0 {
+		return
+	}
+	projDir, _, _, _ := r.projectDirs(projectID)
+	previewsRoot := filepath.Join(projDir, "previews")
+	entries, err := os.ReadDir(previewsRoot)
+	if err != nil {
+		return
+	}
+	type prevEntry struct {
+		path    string
+		modTime time.Time
+		size    int64
+	}
+	var list []prevEntry
+	var total int64
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".tmp-") {
+			continue
+		}
+		p := filepath.Join(previewsRoot, e.Name())
+		sz := dirSizeBytes(p)
+		total += sz
+		if e.Name() == keepArtifactID {
+			continue
+		}
+		info, _ := e.Info()
+		mt := time.Time{}
+		if info != nil {
+			mt = info.ModTime()
+		}
+		list = append(list, prevEntry{path: p, modTime: mt, size: sz})
+	}
+	if total <= maxPreviewQuota {
+		return
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].modTime.Before(list[j].modTime) })
+	for _, item := range list {
+		if total <= maxPreviewQuota {
+			break
+		}
+		_ = os.RemoveAll(item.path)
+		total -= item.size
+	}
+}
+
 func (r *ArtifactRegistry) renderPDFPages(ctx context.Context, projectID string, rec ArtifactRecord, blobPath string) ([]string, string, error) {
+	mu := r.previewLock(projectID, rec.ID)
+	mu.Lock()
+	defer mu.Unlock()
+
 	outDir := r.previewDir(projectID, rec.ID)
 	if entries, err := os.ReadDir(outDir); err == nil {
 		var existing []string
@@ -376,13 +481,13 @@ func (r *ArtifactRegistry) renderPDFPages(ctx context.Context, projectID string,
 		}
 	}
 
-	pdftoppmBin, err := exec.LookPath("pdftoppm")
-	if err != nil {
-		return nil, "pdftoppm is unavailable on this host; download the PDF to view locally.", nil
-	}
 	caps := DiscoverCapabilities()
 	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
 		return nil, "Isolated PDF renderer unavailable (" + reason + "); download the PDF to view locally.", nil
+	}
+	pdfProbe, admErr := VerifyTrustedAdmission(caps, "pdftoppm", false)
+	if admErr != nil {
+		return nil, "Trusted pdftoppm renderer is not provisioned (" + admErr.Error() + "); download the PDF to view locally.", nil
 	}
 
 	tmpDir, err := os.MkdirTemp("", "mawam-pdf-preview-*")
@@ -402,7 +507,7 @@ func (r *ArtifactRegistry) renderPDFPages(ctx context.Context, projectID string,
 
 	pCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(pCtx, pdftoppmBin, "-png", "-r", "144", "-f", "1", "-l", strconv.Itoa(maxPDFPreviewPages), "input.pdf", "out/page")
+	cmd := exec.CommandContext(pCtx, pdfProbe.BinaryPath, "-png", "-r", "144", "-f", "1", "-l", strconv.Itoa(maxPDFPreviewPages), "input.pdf", "out/page")
 	cmd.Dir = tmpDir
 	limits := sandboxd.DefaultRuntimeLimits()
 	cleanup, sbErr := sandboxd.PrepareIsolatedWorkload("pdf-prev-"+rec.ID, tmpDir, cmd, sandboxd.SandboxOptions{
@@ -434,18 +539,46 @@ func (r *ArtifactRegistry) renderPDFPages(ctx context.Context, projectID string,
 	if len(pngNames) == 0 {
 		return nil, "PDF produced zero renderable pages; download to view locally.", nil
 	}
+	if len(pngNames) > maxPDFPreviewPages {
+		pngNames = pngNames[:maxPDFPreviewPages]
+	}
 
-	if err := os.MkdirAll(outDir, 0o750); err != nil {
+	projDir, _, _, _ := r.projectDirs(projectID)
+	previewsRoot := filepath.Join(projDir, "previews")
+	if err := os.MkdirAll(previewsRoot, 0o750); err != nil {
 		return nil, "", err
 	}
+	stageOutDir := filepath.Join(previewsRoot, ".tmp-"+rec.ID+"-"+uuid.NewString()[:8])
+	if err := os.MkdirAll(stageOutDir, 0o750); err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = os.RemoveAll(stageOutDir) }()
+
+	var batchBytes int64
 	urls := make([]string, 0, len(pngNames))
 	for i, name := range pngNames {
-		dst := filepath.Join(outDir, fmt.Sprintf("page-%03d.png", i+1))
-		if _, _, cpErr := stageAndHashFile(filepath.Join(tmpOut, name), dst, r.policy.MaxArtifactBytes); cpErr != nil {
+		srcPNG := filepath.Join(tmpOut, name)
+		if _, vErr := validateRasterImage(srcPNG, "png"); vErr != nil {
+			return nil, "Rendered PDF page failed PNG validation; download to view locally.", nil
+		}
+		dst := filepath.Join(stageOutDir, fmt.Sprintf("page-%03d.png", i+1))
+		_, sz, cpErr := stageAndHashFile(srcPNG, dst, r.policy.MaxArtifactBytes)
+		if cpErr != nil {
 			return nil, "", cpErr
+		}
+		batchBytes += sz
+		if batchBytes > maxArtifactPreviewBytes {
+			return nil, "PDF preview exceeds per-artifact 16 MiB cache budget; download to view locally.", nil
 		}
 		urls = append(urls, fmt.Sprintf("/api/v1/projects/%s/ide/artifacts/%s/preview/page/%d", projectID, rec.ID, i+1))
 	}
+
+	_ = os.RemoveAll(outDir)
+	if err := os.Rename(stageOutDir, outDir); err != nil {
+		return nil, "", err
+	}
+	r.enforceProjectPreviewQuota(projectID, rec.ID, r.policy.MaxProjectQuotaBytes/2)
+
 	warn := ""
 	if rec.Metadata.PageCount > maxPDFPreviewPages {
 		warn = fmt.Sprintf("Showing first %d of %d pages.", maxPDFPreviewPages, rec.Metadata.PageCount)
@@ -488,9 +621,13 @@ func (r *ArtifactRegistry) BuildDocumentPreview(ctx context.Context, projectID, 
 			Warning:    warn,
 		}, nil
 	case ext == ".docx" || strings.Contains(rec.MediaType, "wordprocessingml"):
-		blocks, dErr := extractDocxBlocks(blobPath)
+		blocks, truncated, dErr := extractDocxBlocks(blobPath)
 		if dErr != nil {
 			return DocumentPreview{}, dErr
+		}
+		warn := officePreviewWarning
+		if truncated {
+			warn += " Output truncated to bounded preview limits."
 		}
 		return DocumentPreview{
 			ArtifactID: rec.ID,
@@ -498,11 +635,16 @@ func (r *ArtifactRegistry) BuildDocumentPreview(ctx context.Context, projectID, 
 			Filename:   rec.Filename,
 			PageCount:  1,
 			Blocks:     blocks,
+			Warning:    warn,
 		}, nil
 	case ext == ".pptx" || strings.Contains(rec.MediaType, "presentationml"):
-		slides, sErr := extractPptxSlides(blobPath)
+		slides, truncated, sErr := extractPptxSlides(blobPath)
 		if sErr != nil {
 			return DocumentPreview{}, sErr
+		}
+		warn := officePreviewWarning
+		if truncated {
+			warn += fmt.Sprintf(" Output truncated at %d slides / bounded text limit.", maxPptxSlides)
 		}
 		return DocumentPreview{
 			ArtifactID: rec.ID,
@@ -510,6 +652,7 @@ func (r *ArtifactRegistry) BuildDocumentPreview(ctx context.Context, projectID, 
 			Filename:   rec.Filename,
 			PageCount:  len(slides),
 			Slides:     slides,
+			Warning:    warn,
 		}, nil
 	default:
 		return DocumentPreview{}, fmt.Errorf("%w: artifact %q does not support document preview", ErrArtifactInvalid, rec.Filename)

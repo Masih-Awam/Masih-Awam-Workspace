@@ -69,6 +69,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [cleaningStale, setCleaningStale] = useState(false);
   const [subView, setSubView] = useState<"artifacts" | "timeline">("artifacts");
+  const [timelineDirty, setTimelineDirty] = useState(false);
 
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -228,28 +229,34 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     if (staleArtifacts.length === 0) return;
     setCleaningStale(true);
     setErrMsg("");
+    let hadErr = false;
     for (const art of staleArtifacts) {
       const res = await deleteIdeArtifactApi(projectId, art.id);
       if (!res.ok) {
         setErrMsg(res.message);
+        hadErr = true;
         break;
       }
     }
     setCleaningStale(false);
-    await loadArtifacts(true);
+    await loadArtifacts(true, hadErr);
   };
   const videos = artifacts.filter((a) => !a.quarantined && a.viewerKind === "video");
   const hasTimeline = Boolean(data?.timelinePath) || videos.length > 0;
   const selected: IdeArtifactRecord | null =
     artifacts.find((a) => a.id === selectedId) ?? artifacts[0] ?? null;
-  const subtitleTracks = artifacts.filter((a) => {
-    if (a.quarantined || a.viewerKind !== "subtitle" || !a.mediaType.includes("text/vtt")) {
-      return false;
+  const subtitleTracks = (() => {
+    if (!selected) return [];
+    const vtts = artifacts.filter(
+      (a) => !a.quarantined && a.viewerKind === "subtitle" && a.mediaType.includes("text/vtt"),
+    );
+    if (selected.jobId) {
+      const sameJob = vtts.filter((a) => a.jobId === selected.jobId);
+      if (sameJob.length > 0) return sameJob;
+      return vtts.filter((a) => !a.jobId && a.revision === selected.revision);
     }
-    if (!selected) return false;
-    if (selected.jobId && a.jobId) return a.jobId === selected.jobId;
-    return a.revision === selected.revision;
-  });
+    return vtts.filter((a) => a.revision === selected.revision);
+  })();
   const staleSelected = selected ? isStaleArtifact(selected, data?.latestRevision) : false;
 
   return (
@@ -262,7 +269,15 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
                 type="button"
                 size="xs"
                 variant={subView === "artifacts" ? "secondary" : "ghost"}
-                onClick={() => setSubView("artifacts")}
+                onClick={() => {
+                  if (subView === "timeline" && timelineDirty && typeof window !== "undefined") {
+                    if (!window.confirm("You have unsaved subtitle edits. Leave without saving?")) {
+                      return;
+                    }
+                  }
+                  setTimelineDirty(false);
+                  setSubView("artifacts");
+                }}
               >
                 Artifacts
               </Button>
@@ -347,6 +362,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
             projectId={projectId}
             videos={videos}
             latestRevision={data?.latestRevision ?? 0}
+            onDirtyChange={setTimelineDirty}
           />
         </Suspense>
       ) : artifacts.length === 0 ? (

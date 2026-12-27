@@ -714,18 +714,20 @@ func DiscoverCapabilities() CapabilityReport {
 	ffprobeProbe := probeWithPins("ffprobe", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	makeProbe := probeWithPins("make", "make", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
 	pythonProbe := probeWithPins("python3", "python", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
+	pdftoppmProbe := probeWithPins("pdftoppm", "document", "toolchain", nil, "", pins, pinsActive, pinErr, "-v")
 
 	toolchains := map[string]ToolProbe{
-		"go":      goProbe,
-		"rustc":   rustcProbe,
-		"cargo":   cargoProbe,
-		"node":    nodeProbe,
-		"npm":     npmProbe,
-		"tsc":     tscProbe,
-		"make":    makeProbe,
-		"ffmpeg":  ffmpegProbe,
-		"ffprobe": ffprobeProbe,
-		"python3": pythonProbe,
+		"go":       goProbe,
+		"rustc":    rustcProbe,
+		"cargo":    cargoProbe,
+		"node":     nodeProbe,
+		"npm":      npmProbe,
+		"tsc":      tscProbe,
+		"make":     makeProbe,
+		"ffmpeg":   ffmpegProbe,
+		"ffprobe":  ffprobeProbe,
+		"python3":  pythonProbe,
+		"pdftoppm": pdftoppmProbe,
 	}
 	lsps := map[string]ToolProbe{
 		"gopls":                      goplsProbe,

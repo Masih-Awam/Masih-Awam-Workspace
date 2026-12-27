@@ -173,7 +173,7 @@ func TestBrowserArtifactsPlayback(t *testing.T) {
 	if os.Getenv("MAWAM_BROWSER_VERIFY") != "1" {
 		t.Skip("set MAWAM_BROWSER_VERIFY=1 to run headless Chrome artifact playback verification")
 	}
-	if pinsJSON, pErr := execbroker.BuildHostTrustedPinsJSON("make", "python3", "ffmpeg", "ffprobe", "node"); pErr == nil {
+	if pinsJSON, pErr := execbroker.BuildHostTrustedPinsJSON("make", "python3", "ffmpeg", "ffprobe", "node", "pdftoppm"); pErr == nil {
 		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
 	}
 	scriptPath := os.Getenv("MAWAM_BROWSER_SCRIPT")

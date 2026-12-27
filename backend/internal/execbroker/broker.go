@@ -603,7 +603,7 @@ func (b *Broker) waitJob(
 	entry.record.FinishedAt = &finished
 	entry.record.DurationMs = finished.Sub(entry.record.StartedAt).Milliseconds()
 	switch {
-	case waitErr == nil && len(collectedIDs) > 0:
+	case waitErr == nil && collectErr == nil && len(collectedIDs) > 0:
 		entry.record.Status = "succeeded"
 		entry.record.ExitCode = 0
 		entry.record.ArtifactIDs = collectedIDs
@@ -621,6 +621,9 @@ func (b *Broker) waitJob(
 	case waitErr == nil && collectErr != nil:
 		entry.record.Status = "failed"
 		entry.record.ExitCode = 0
+		if len(collectedIDs) > 0 {
+			entry.record.ArtifactIDs = collectedIDs
+		}
 		entry.record.Error = sanitizeWorkDirText(collectErr.Error(), entry.workDir)
 	default:
 		entry.record.Status = "failed"

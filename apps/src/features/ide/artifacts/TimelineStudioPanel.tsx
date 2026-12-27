@@ -61,10 +61,12 @@ export function TimelineStudioPanel({
   projectId,
   videos,
   latestRevision,
+  onDirtyChange,
 }: {
   projectId: string;
   videos: readonly IdeArtifactRecord[];
   latestRevision: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -85,6 +87,8 @@ export function TimelineStudioPanel({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liveTrackRef = useRef<TextTrack | null>(null);
+  const liveTrackVideoRef = useRef<HTMLVideoElement | null>(null);
+  const preDragSnapshotRef = useRef<IdeMediaTimeline | null>(null);
 
   const loadTimeline = useCallback(
     async (signal?: AbortSignal) => {
@@ -137,6 +141,10 @@ export function TimelineStudioPanel({
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl || typeof videoEl.addTextTrack !== "function") return;
+    if (liveTrackVideoRef.current !== videoEl) {
+      liveTrackRef.current = null;
+      liveTrackVideoRef.current = videoEl;
+    }
     let track = liveTrackRef.current;
     if (!track) {
       track = videoEl.addTextTrack("subtitles", "Live Subtitle Preview", draft.language || "en") ?? null;
@@ -160,6 +168,20 @@ export function TimelineStudioPanel({
   }, [draft.cues, draft.language, selectedVideo?.id]);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(savedSnapshot), [draft, savedSnapshot]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!dirty || typeof window === "undefined") return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
   const validationErrors = useMemo(() => validateSubtitleCues(draft.cues), [draft.cues]);
 
   const activeCue = useMemo(
@@ -227,6 +249,12 @@ export function TimelineStudioPanel({
     commitDraft(next);
   };
 
+  const handleDragStart = () => {
+    if (!preDragSnapshotRef.current) {
+      preDragSnapshotRef.current = cloneTimeline(draft);
+    }
+  };
+
   const handlePreviewTiming = (cueId: string, startSec: number, endSec: number) => {
     setDraft((prev) => ({
       ...prev,
@@ -235,8 +263,21 @@ export function TimelineStudioPanel({
   };
 
   const handleCommitTiming = () => {
-    setUndoStack((prev) => [...prev.slice(-29), cloneTimeline(draft)]);
-    setRedoStack([]);
+    const before = preDragSnapshotRef.current;
+    preDragSnapshotRef.current = null;
+    if (before && JSON.stringify(before) !== JSON.stringify(draft)) {
+      setUndoStack((prev) => [...prev.slice(-29), before]);
+      setRedoStack([]);
+      setStatusMsg("");
+    }
+  };
+
+  const handleCancelTiming = () => {
+    const before = preDragSnapshotRef.current;
+    preDragSnapshotRef.current = null;
+    if (before) {
+      setDraft(before);
+    }
   };
 
   const handleAddCue = () => {
@@ -592,8 +633,10 @@ export function TimelineStudioPanel({
         activeCueId={activeCue?.id ?? null}
         onSelectCue={(c) => setSelectedCueId(c.id)}
         onSeek={seekTo}
+        onDragStart={handleDragStart}
         onPreviewTiming={handlePreviewTiming}
         onCommitTiming={handleCommitTiming}
+        onCancelTiming={handleCancelTiming}
       />
     </div>
   );

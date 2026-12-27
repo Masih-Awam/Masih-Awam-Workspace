@@ -271,11 +271,17 @@ func (s *server) deleteIDEArtifact(c *fiber.Ctx) error {
 	if s.artifacts == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "artifacts_unavailable", "Artifact registry is not configured.")
 	}
+	_, _, isAgent := s.resolveGovernanceCaller(c, user)
 	curRev := ""
-	if s.sourceFiles != nil {
-		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
-			curRev = strconv.FormatInt(tree.Revision, 10)
+	if isAgent {
+		if s.sourceFiles == nil {
+			return writeProblem(c, fiber.StatusServiceUnavailable, "source_not_configured", "Canonical source storage is not configured.")
 		}
+		tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID)
+		if tErr != nil {
+			return sourceFilesError(c, tErr)
+		}
+		curRev = strconv.FormatInt(tree.Revision, 10)
 	}
 	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
 		return aErr

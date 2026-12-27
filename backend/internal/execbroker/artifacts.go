@@ -34,6 +34,7 @@ type ArtifactRegistry struct {
 	policy              ArtifactPolicy
 	mu                  sync.Mutex
 	byProjMu            map[string]*sync.Mutex
+	previewMu           map[string]*sync.Mutex
 	beforeSaveIndexHook func(projectID string) error
 	afterRenameSyncHook func(dir string) error
 }
@@ -44,10 +45,11 @@ func NewArtifactRegistry(src *sourcefiles.Service, workRoot string, policy Artif
 	rootDir := filepath.Join(workRoot, "artifacts")
 	_ = os.MkdirAll(rootDir, 0o750)
 	reg := &ArtifactRegistry{
-		src:      src,
-		rootDir:  rootDir,
-		policy:   policy,
-		byProjMu: make(map[string]*sync.Mutex),
+		src:       src,
+		rootDir:   rootDir,
+		policy:    policy,
+		byProjMu:  make(map[string]*sync.Mutex),
+		previewMu: make(map[string]*sync.Mutex),
 	}
 	reg.reconcileAllProjects()
 	return reg
@@ -65,6 +67,21 @@ func (r *ArtifactRegistry) projectLock(projectID string) *sync.Mutex {
 	if m == nil {
 		m = &sync.Mutex{}
 		r.byProjMu[projectID] = m
+	}
+	return m
+}
+
+func (r *ArtifactRegistry) previewLock(projectID, artifactID string) *sync.Mutex {
+	key := projectID + "\x00" + artifactID
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.previewMu == nil {
+		r.previewMu = make(map[string]*sync.Mutex)
+	}
+	m := r.previewMu[key]
+	if m == nil {
+		m = &sync.Mutex{}
+		r.previewMu[key] = m
 	}
 	return m
 }
@@ -102,7 +119,7 @@ func (r *ArtifactRegistry) reconcileAllProjects() {
 			continue
 		}
 		projectID := e.Name()
-		_, blobsDir, stageDir, indexPath := r.projectDirs(projectID)
+		projDir, blobsDir, stageDir, indexPath := r.projectDirs(projectID)
 		_ = os.RemoveAll(stageDir)
 		_ = os.Remove(indexPath + ".tmp")
 
@@ -111,18 +128,27 @@ func (r *ArtifactRegistry) reconcileAllProjects() {
 			continue
 		}
 		referenced := make(map[string]bool, len(idx.Artifacts))
+		referencedIDs := make(map[string]bool, len(idx.Artifacts))
 		for _, a := range idx.Artifacts {
 			if !a.Quarantined && a.ID != "" {
 				referenced[a.ID+".bin"] = true
+				referencedIDs[a.ID] = true
 			}
 		}
 		blobEntries, bErr := os.ReadDir(blobsDir)
-		if bErr != nil {
-			continue
+		if bErr == nil {
+			for _, be := range blobEntries {
+				if !be.IsDir() && strings.HasSuffix(be.Name(), ".bin") && !referenced[be.Name()] {
+					_ = os.Remove(filepath.Join(blobsDir, be.Name()))
+				}
+			}
 		}
-		for _, be := range blobEntries {
-			if !be.IsDir() && strings.HasSuffix(be.Name(), ".bin") && !referenced[be.Name()] {
-				_ = os.Remove(filepath.Join(blobsDir, be.Name()))
+		previewsRoot := filepath.Join(projDir, "previews")
+		if prevEntries, pErr := os.ReadDir(previewsRoot); pErr == nil {
+			for _, pe := range prevEntries {
+				if strings.HasPrefix(pe.Name(), ".tmp-") || !referencedIDs[pe.Name()] {
+					_ = os.RemoveAll(filepath.Join(previewsRoot, pe.Name()))
+				}
 			}
 		}
 	}
@@ -351,9 +377,13 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 		}
 	}
 	committed, saveErr := r.saveIndexLocked(job.ProjectID, idx)
-	if saveErr != nil && !committed {
-		cleanupNewBlobs()
-		return nil, saveErr
+	if saveErr != nil {
+		if !committed {
+			cleanupNewBlobs()
+			return nil, saveErr
+		}
+		// Post-rename sync failure leaves persistence uncertain; preserve both new and old blobs until reconciliation.
+		return newRecords, saveErr
 	}
 	for _, vid := range evictedIDs {
 		_ = os.Remove(filepath.Join(blobsDir, vid+".bin"))
@@ -362,7 +392,7 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 	if len(evictedIDs) > 0 {
 		_ = syncArtifactDir(blobsDir)
 	}
-	return newRecords, saveErr
+	return newRecords, nil
 }
 
 func (r *ArtifactRegistry) planQuotaEvictionLocked(blobsDir string, idx *projectArtifactIndex, keepTail int) []string {

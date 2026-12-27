@@ -27,8 +27,10 @@ export function SubtitleTrackBar({
   activeCueId,
   onSelectCue,
   onSeek,
+  onDragStart,
   onPreviewTiming,
   onCommitTiming,
+  onCancelTiming,
 }: {
   cues: readonly IdeTimelineCue[];
   durationSec: number;
@@ -37,8 +39,10 @@ export function SubtitleTrackBar({
   activeCueId: string | null;
   onSelectCue: (cue: IdeTimelineCue) => void;
   onSeek: (sec: number) => void;
+  onDragStart?: () => void;
   onPreviewTiming: (cueId: string, startSec: number, endSec: number) => void;
   onCommitTiming: () => void;
+  onCancelTiming?: () => void;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -63,6 +67,7 @@ export function SubtitleTrackBar({
     const cue = cues[index];
     if (!cue) return;
     onSelectCue(cue);
+    onDragStart?.();
     const prevEnd = index > 0 ? cues[index - 1].endSec : 0;
     const nextStart = index + 1 < cues.length ? cues[index + 1].startSec : totalSec;
     dragRef.current = {
@@ -104,6 +109,13 @@ export function SubtitleTrackBar({
     dragRef.current = null;
     setDraggingId(null);
     onCommitTiming();
+  };
+
+  const handlePointerCancel = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDraggingId(null);
+    onCancelTiming?.();
   };
 
   const ticks = [0, 0.25, 0.5, 0.75, 1];
@@ -159,7 +171,7 @@ export function SubtitleTrackBar({
                 onPointerDown={(e) => beginDrag(e, idx, "move")}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
-                onPointerCancel={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
                 className={`group absolute bottom-1 top-1 flex items-center overflow-hidden rounded border px-2 text-[11px] transition-colors ${
                   isSelected
                     ? "z-10 border-primary bg-primary/25 text-foreground"

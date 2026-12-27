@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   mergeCues,
@@ -58,6 +58,7 @@ describe("manual subtitle domain helpers", () => {
 
 describe("TimelineStudioPanel", () => {
   beforeEach(() => {
+    cleanup();
     vi.clearAllMocks();
     mockGetTimeline.mockResolvedValue({
       ok: true,
@@ -145,5 +146,92 @@ describe("TimelineStudioPanel", () => {
     // Discard reverts back to saved snapshot.
     fireEvent.click(screen.getByRole("button", { name: /Discard/i }));
     expect((screen.getByLabelText("Subtitle text for c1") as HTMLTextAreaElement).value).toBe("Halo pertama");
+  });
+
+  it("restores pre-drag timing on Undo, reverts on pointerCancel, and rebinds addTextTrack when switching videos", async () => {
+    const addTextTrackCalls: string[] = [];
+    const origAddTextTrack = HTMLMediaElement.prototype.addTextTrack;
+    HTMLMediaElement.prototype.addTextTrack = function (_kind: TextTrackKind, label?: string) {
+      addTextTrackCalls.push(this.getAttribute("aria-label") || label || "unknown");
+      return {
+        mode: "showing",
+        cues: [],
+        addCue() {},
+        removeCue() {},
+      } as unknown as TextTrack;
+    };
+
+    try {
+      const makeVideo = (id: string, filename: string, rev: number) => ({
+        id,
+        projectId: "demo-media",
+        revision: rev,
+        treeDigest: "sha256:abc",
+        jobId: `job-${id}`,
+        stale: false,
+        taskId: "make:render",
+        declaredPath: `dist/${filename}`,
+        label: filename,
+        filename,
+        category: "video" as const,
+        viewerKind: "video" as const,
+        mediaType: "video/mp4",
+        sizeBytes: 1024,
+        sha256: id,
+        status: "ready" as const,
+        provenance: "WORKSPACE_SANDBOX_DEV",
+        trustedForPublish: false,
+        quarantined: false,
+        metadata: { durationSec: 4 },
+        actor: "owner",
+        createdAt: "2026-12-27T00:00:00Z",
+        contentUrl: `/api/v1/projects/demo-media/ide/artifacts/${id}/content`,
+      });
+
+      render(
+        <TimelineStudioPanel
+          projectId="demo-media"
+          latestRevision={4}
+          videos={[makeVideo("v1", "first.mp4", 4), makeVideo("v2", "second.mp4", 4)]}
+        />,
+      );
+
+      await screen.findByLabelText("Subtitle text for c1");
+      await waitFor(() => expect(addTextTrackCalls).toContain("Subtitle preview video first.mp4"));
+
+      const slider = screen.getByRole("slider", { name: "Subtitle track timeline" });
+      vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        right: 400,
+        width: 400,
+        top: 0,
+        bottom: 56,
+        height: 56,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      const trimEnd = screen.getByLabelText("Trim end of c1");
+      fireEvent.pointerDown(trimEnd, { clientX: 200 });
+      fireEvent.pointerMove(trimEnd, { clientX: 150 });
+      fireEvent.pointerUp(trimEnd);
+
+      expect((screen.getByLabelText("End time for c1") as HTMLInputElement).value).toBe("1.5");
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect((screen.getByLabelText("End time for c1") as HTMLInputElement).value).toBe("2");
+
+      // pointerCancel restores pre-drag state without pushing to Undo stack.
+      fireEvent.pointerDown(trimEnd, { clientX: 200 });
+      fireEvent.pointerMove(trimEnd, { clientX: 120 });
+      fireEvent.pointerCancel(trimEnd);
+      expect((screen.getByLabelText("End time for c1") as HTMLInputElement).value).toBe("2");
+
+      // Switching video rebinds addTextTrack to the new video element.
+      fireEvent.change(screen.getByLabelText("Preview video"), { target: { value: "v2" } });
+      await waitFor(() => expect(addTextTrackCalls).toContain("Subtitle preview video second.mp4"));
+    } finally {
+      HTMLMediaElement.prototype.addTextTrack = origAddTextTrack;
+    }
   });
 });

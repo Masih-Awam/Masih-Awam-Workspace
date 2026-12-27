@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -562,7 +563,7 @@ func TestArtifactCrashSafetyCancellationAndQuarantineCap(t *testing.T) {
 }
 
 func TestArtifactRegistryPostRenameSyncFailurePreservesBlobs(t *testing.T) {
-	src, _, reg, _ := setupArtifactTestBroker(t)
+	src, _, reg, execRoot := setupArtifactTestBroker(t)
 	ctx := context.Background()
 	projID := "post-rename-sync"
 	rev, err := src.ApplyChangeset(ctx, projID, sourcefiles.ChangesetRequest{
@@ -576,25 +577,49 @@ func TestArtifactRegistryPostRenameSyncFailurePreservesBlobs(t *testing.T) {
 		t.Fatalf("ApplyChangeset: %v", err)
 	}
 
+	// Seed an initial artifact at committed.bin before testing replacement.
+	wd1 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(wd1, "committed.bin"), []byte("initial-payload"), 0o600)
+	prevRecs, pErr := reg.CollectFromJob(ctx, JobRecord{
+		ID: "job-init", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:build", Actor: "owner",
+	}, wd1, DeclaredArtifactTarget{Name: "build", Outputs: []DeclaredArtifactOutput{{Path: "committed.bin"}}})
+	if pErr != nil || len(prevRecs) != 1 {
+		t.Fatalf("seed CollectFromJob: %v", pErr)
+	}
+
 	reg.afterRenameSyncHook = func(string) error {
 		return errors.New("simulated post-rename dir sync failure")
 	}
 
-	wd := t.TempDir()
-	_ = os.WriteFile(filepath.Join(wd, "committed.bin"), []byte("committed-payload"), 0o600)
+	wd2 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(wd2, "committed.bin"), []byte("committed-payload-v2"), 0o600)
 	recs, cErr := reg.CollectFromJob(ctx, JobRecord{
 		ID: "job-sync-fail", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:build", Actor: "owner",
-	}, wd, DeclaredArtifactTarget{Name: "build", Outputs: []DeclaredArtifactOutput{{Path: "committed.bin"}}})
+	}, wd2, DeclaredArtifactTarget{Name: "build", Outputs: []DeclaredArtifactOutput{{Path: "committed.bin"}}})
 	if cErr == nil || len(recs) != 1 {
 		t.Fatalf("expected committed record alongside dir sync error, recs=%d err=%v", len(recs), cErr)
 	}
 	reg.afterRenameSyncHook = nil
 
-	items, _, lErr := reg.List(ctx, projID)
+	// Both old superseded blob and new committed blob must remain on disk until reconciliation.
+	_, blobsDir, _, _ := reg.projectDirs(projID)
+	if _, sErr := os.Stat(filepath.Join(blobsDir, prevRecs[0].ID+".bin")); sErr != nil {
+		t.Fatalf("expected superseded blob preserved on uncertain commit: %v", sErr)
+	}
+	if _, sErr := os.Stat(filepath.Join(blobsDir, recs[0].ID+".bin")); sErr != nil {
+		t.Fatalf("expected new blob preserved on uncertain commit: %v", sErr)
+	}
+
+	// Restart reconciliation cleans unreferenced old blob while keeping new committed blob readable.
+	restarted := NewArtifactRegistry(src, execRoot, DefaultArtifactPolicy())
+	if _, sErr := os.Stat(filepath.Join(blobsDir, prevRecs[0].ID+".bin")); !os.IsNotExist(sErr) {
+		t.Fatalf("expected reconciliation to remove unreferenced superseded blob, err=%v", sErr)
+	}
+	items, _, lErr := restarted.List(ctx, projID)
 	if lErr != nil || len(items) != 1 || items[0].ID != recs[0].ID {
 		t.Fatalf("expected committed artifact to remain in index, got %+v err=%v", items, lErr)
 	}
-	f, rec, oErr := reg.OpenContent(ctx, projID, recs[0].ID)
+	f, rec, oErr := restarted.OpenContent(ctx, projID, recs[0].ID)
 	if oErr != nil {
 		t.Fatalf("expected committed blob to remain readable: %v", oErr)
 	}
@@ -670,8 +695,56 @@ func TestArtifactDocxPptxAndPDFPreview(t *testing.T) {
 	if err != nil || docxPrev.Kind != "docx" || len(docxPrev.Blocks) != 2 || docxPrev.Blocks[0].Type != "heading" {
 		t.Fatalf("unexpected docx preview: %+v err=%v", docxPrev, err)
 	}
+	if recs[0].Metadata.DecodeVerified || recs[1].Metadata.DecodeVerified {
+		t.Fatalf("expected DecodeVerified=false for OOXML structured extraction, got %+v %+v", recs[0].Metadata, recs[1].Metadata)
+	}
+	if !strings.Contains(docxPrev.Warning, "Structured text preview only") {
+		t.Fatalf("expected structured text warning on docx, got %q", docxPrev.Warning)
+	}
 	pptxPrev, err := reg.BuildDocumentPreview(ctx, projID, recs[1].ID)
 	if err != nil || pptxPrev.Kind != "pptx" || len(pptxPrev.Slides) != 1 || pptxPrev.Slides[0].Title != "Judul Slide Pertama" {
 		t.Fatalf("unexpected pptx preview: %+v err=%v", pptxPrev, err)
+	}
+	if !strings.Contains(pptxPrev.Warning, "Structured text preview only") {
+		t.Fatalf("expected structured text warning on pptx, got %q", pptxPrev.Warning)
+	}
+
+	// Valid PDF without trusted pdftoppm pin returns explicit fallback warning.
+	pdfBytes := []byte("%PDF-1.4\n1 0 obj<</Type /Catalog /Pages 2 0 R>>endobj\n2 0 obj<</Type /Pages /Count 1 /Kids [3 0 R]>>endobj\n3 0 obj<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 100]>>endobj\nxref\n0 4\n0000000000 65535 f \ntrailer<</Size 4 /Root 1 0 R>>\nstartxref\n140\n%%EOF\n")
+	_ = os.WriteFile(filepath.Join(wd, "sample.pdf"), pdfBytes, 0o600)
+	pdfRecs, pErr := reg.CollectFromJob(ctx, JobRecord{
+		ID: "job-pdf", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:assets", Actor: "owner",
+	}, wd, DeclaredArtifactTarget{Name: "assets", Outputs: []DeclaredArtifactOutput{{Path: "sample.pdf", Label: "Sample PDF"}}})
+	if pErr != nil || len(pdfRecs) != 1 {
+		t.Fatalf("CollectFromJob pdf: %v", pErr)
+	}
+	t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", "")
+	fbPrev, fbErr := reg.BuildDocumentPreview(ctx, projID, pdfRecs[0].ID)
+	if fbErr != nil || len(fbPrev.Pages) != 0 || fbPrev.Warning == "" {
+		t.Fatalf("expected fallback warning when pdftoppm is untrusted, got %+v err=%v", fbPrev, fbErr)
+	}
+
+	// With trusted pdftoppm pin (when installed), concurrent BuildDocumentPreview coalesces and restart cleans orphan preview dirs.
+	if pinsJSON, pinErr := BuildHostTrustedPinsJSON("pdftoppm"); pinErr == nil && strings.Contains(pinsJSON, "pdftoppm") {
+		t.Setenv("MAWAM_TRUSTED_TOOLCHAINS_JSON", pinsJSON)
+		var wg sync.WaitGroup
+		for i := 0; i < 3; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				prev, cErr := reg.BuildDocumentPreview(ctx, projID, pdfRecs[0].ID)
+				if cErr != nil || len(prev.Pages) == 0 {
+					t.Errorf("concurrent PDF preview failed: %+v err=%v", prev, cErr)
+				}
+			}()
+		}
+		wg.Wait()
+		orphanPrevDir := reg.previewDir(projID, "art-orphan-prev")
+		_ = os.MkdirAll(orphanPrevDir, 0o750)
+		_ = os.WriteFile(filepath.Join(orphanPrevDir, "page-001.png"), []byte("stale"), 0o600)
+		_ = NewArtifactRegistry(src, filepath.Dir(reg.rootDir), DefaultArtifactPolicy())
+		if _, sErr := os.Stat(orphanPrevDir); !os.IsNotExist(sErr) {
+			t.Fatalf("expected restart reconciliation to remove orphan preview dir, err=%v", sErr)
+		}
 	}
 }
