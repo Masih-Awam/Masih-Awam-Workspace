@@ -263,7 +263,7 @@ sequenceDiagram
   - `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`
   - `source_annotation_update`, `source_annotations_list`, `source_media_render`
   - `source_artifacts_list`, `source_artifact_get`, `source_artifact_delete` (available on Streamable HTTP `/mcp` when `ArtifactRegistry`/`SourceFiles` are wired; unavailable on local stdio `mawam mcp` which does not wire the execution broker or artifact registry, and `source_artifact_delete` enforces live governance research admission)
-  - `source_timeline_get`, `source_timeline_update`, `source_timeline_retime` (available on Streamable HTTP `/mcp` for `media.timeline.json` inspection, OCC updates, and audio-driven scene retiming; unavailable on local stdio `mawam mcp`)
+  - `source_timeline_get`, `source_timeline_update` (available on Streamable HTTP `/mcp` for manual `media.timeline.json` / `timelinePath` subtitle cue inspection and OCC updates; unavailable on local stdio `mawam mcp`)
   - `source_verify`, `source_publish_status`
 - **GitHub App Permissions & Consent (#58 Amendment I)**:
   - Required repository permissions: `Contents: Read & Write` (snapshots, commits, branch refs via atomic GraphQL `updateRefs`), `Pull requests: Read & Write` (listing, details, creation, reviews), `Issues: Read & Write` (listing, details, comments), `Checks: Read-only` (`github_check_status`; never dispatches workflows or `Actions: Write`).

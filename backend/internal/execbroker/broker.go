@@ -153,7 +153,6 @@ type Broker struct {
 	caches           *CacheCoordinator
 	grants           *GrantStore
 	artifacts        *ArtifactRegistry
-	mediaInputs      *MediaInputStore
 	activeQuotaBytes int64
 
 	mu           sync.Mutex
@@ -188,13 +187,6 @@ func (b *Broker) SetGrants(gs *GrantStore) {
 func (b *Broker) SetArtifacts(reg *ArtifactRegistry) {
 	b.mu.Lock()
 	b.artifacts = reg
-	b.mu.Unlock()
-}
-
-// SetMediaInputs attaches a MediaInputStore for staging creator voice-overs into Makefile jobs.
-func (b *Broker) SetMediaInputs(m *MediaInputStore) {
-	b.mu.Lock()
-	b.mediaInputs = m
 	b.mu.Unlock()
 }
 
@@ -364,7 +356,6 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		return JobRecord{}, fmt.Errorf("%w: checkout revision %d differs from admitted revision %d", ErrPolicyDenied, rev, req.ExpectedRevision)
 	}
 	var declaredOutputs *DeclaredArtifactTarget
-	var timelineEnv []string
 	if isMakeTask {
 		_, targets, mErr := readMakefileTargetsFromDir(workDir)
 		if mErr != nil {
@@ -384,15 +375,6 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		if dErr != nil {
 			failCleanup()
 			return JobRecord{}, dErr
-		}
-		b.mu.Lock()
-		mi := b.mediaInputs
-		b.mu.Unlock()
-		var tErr error
-		timelineEnv, tErr = stageTimelineInputsForJob(mi, projectID, workDir)
-		if tErr != nil {
-			failCleanup()
-			return JobRecord{}, tErr
 		}
 	} else {
 		for _, reqFile := range profile.RequiredFiles {
@@ -467,7 +449,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		cmd.Dir = workDir
 		extraReadPaths = makeROPaths
 		readOnlyWorkDir = false
-		cmd.Env = append([]string{
+		cmd.Env = []string{
 			"PATH=" + makePathEnv,
 			"HOME=/sandbox-rw/home",
 			"TMPDIR=/sandbox-rw/tmp",
@@ -476,7 +458,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 			"CARGO_HOME=/sandbox-rw/cargo",
 			"npm_config_cache=/sandbox-rw/npm",
 			"LANG=C.UTF-8",
-		}, timelineEnv...)
+		}
 	} else {
 		cmd = exec.CommandContext(jobCtx, toolProbe.BinaryPath, profile.Args...)
 		cmd.Dir = workDir
@@ -603,13 +585,14 @@ func (b *Broker) waitJob(
 			collectCtx, collectCancel := context.WithTimeout(jobCtx, 30*time.Second)
 			collected, cErr := reg.CollectFromJob(collectCtx, recSnapshot, entry.workDir, *entry.declaredOutputs)
 			collectCancel()
-			if cErr != nil {
-				collectErr = cErr
-			} else {
+			if len(collected) > 0 {
 				collectedIDs = make([]string, 0, len(collected))
 				for _, a := range collected {
 					collectedIDs = append(collectedIDs, a.ID)
 				}
+			}
+			if cErr != nil {
+				collectErr = cErr
 			}
 		}
 	}
@@ -620,7 +603,7 @@ func (b *Broker) waitJob(
 	entry.record.FinishedAt = &finished
 	entry.record.DurationMs = finished.Sub(entry.record.StartedAt).Milliseconds()
 	switch {
-	case waitErr == nil && collectErr == nil && len(collectedIDs) > 0:
+	case waitErr == nil && len(collectedIDs) > 0:
 		entry.record.Status = "succeeded"
 		entry.record.ExitCode = 0
 		entry.record.ArtifactIDs = collectedIDs

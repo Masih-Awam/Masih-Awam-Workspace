@@ -1,116 +1,149 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   mergeCues,
   parseSubtitlesText,
   serializeSRT,
   serializeWebVTT,
   splitCue,
-} from "@/domain/timeline";
-import { TimelineStudioPanel } from "@/features/ide/artifacts/TimelineStudioPanel";
-import * as timelineApi from "@/adapters/ide-timeline-api";
+  validateSubtitleCues,
+  type IdeTimelineCue,
+} from "../src/domain/timeline";
+import { TimelineStudioPanel } from "../src/features/ide/artifacts/TimelineStudioPanel";
 
-vi.mock("@/adapters/ide-timeline-api");
+const mockGetTimeline = vi.fn();
+const mockSaveTimeline = vi.fn();
 
-describe("Phase 2 Subtitle & Timeline Domain + UI", () => {
-  afterEach(() => cleanup());
-  beforeEach(() => vi.clearAllMocks());
+vi.mock("../src/adapters/ide-timeline-api", () => ({
+  getIdeTimelineApi: (...args: unknown[]) => mockGetTimeline(...args),
+  saveIdeTimelineApi: (...args: unknown[]) => mockSaveTimeline(...args),
+}));
 
-  it("round-trips SRT and WebVTT with Indonesian UTF-8 and safe escaping", () => {
-    const cues = [
-      { id: "c1", sceneId: "s1", startSec: 0, endSec: 2.5, text: "Halo dunia <aman> & Indonesia" },
-      { id: "c2", sceneId: "s1", startSec: 2.5, endSec: 5.0, text: "Narasi kedua." },
+describe("manual subtitle domain helpers", () => {
+  it("supports Indonesian UTF-8 WebVTT/SRT round-trip, split/merge, and overlap/script validation", () => {
+    const cues: IdeTimelineCue[] = [
+      { id: "c1", startSec: 0, endSec: 2, text: "Halo dari Studio — uji aksara & simbol" },
+      { id: "c2", startSec: 2, endSec: 4.5, text: "Baris kedua untuk penyuntingan manual" },
     ];
     const vtt = serializeWebVTT(cues, "id");
     expect(vtt).toContain("WEBVTT");
-    expect(vtt).toContain("&lt;aman&gt; &amp; Indonesia");
+    expect(vtt).toContain("Language: id");
+    expect(vtt).toContain("Halo dari Studio — uji aksara &amp; simbol");
 
     const srt = serializeSRT(cues);
-    const parsed = parseSubtitlesText(srt, "s1");
-    expect(parsed).toHaveLength(2);
-    expect(parsed[0].text).toBe("Halo dunia <aman> & Indonesia");
+    expect(srt).toContain("00:00:00,000 --> 00:00:02,000");
 
-    const [a, b] = splitCue(cues[0], "c1b");
-    expect(a.endSec).toBe(1.25);
-    expect(b.startSec).toBe(1.25);
-    const merged = mergeCues(a, b);
+    const parsed = parseSubtitlesText(srt);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[1].text).toBe("Baris kedua untuk penyuntingan manual");
+
+    const [left, right] = splitCue(cues[0], "c1-b", 0.9);
+    expect(left.endSec).toBe(0.9);
+    expect(right.startSec).toBe(0.9);
+    const merged = mergeCues(left, right);
     expect(merged.startSec).toBe(0);
-    expect(merged.endSec).toBe(2.5);
+    expect(merged.endSec).toBe(2);
+
+    expect(
+      validateSubtitleCues([
+        { id: "a", startSec: 0, endSec: 2, text: "Satu" },
+        { id: "b", startSec: 1.5, endSec: 3, text: "Tumpang tindih" },
+      ])[0],
+    ).toContain("overlaps");
+
+    expect(() => parseSubtitlesText("1\n00:00:00,000 --> 00:00:01,000\n<script>alert(1)</script>")).toThrow();
+  });
+});
+
+describe("TimelineStudioPanel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetTimeline.mockResolvedValue({
+      ok: true,
+      data: {
+        projectId: "demo-media",
+        revision: 4,
+        treeDigest: "sha256:abc",
+        timelinePath: "media.timeline.json",
+        timeline: {
+          schemaVersion: 1,
+          title: "Narasi Demo",
+          language: "id",
+          cues: [
+            { id: "c1", startSec: 0, endSec: 2, text: "Halo pertama" },
+            { id: "c2", startSec: 2, endSec: 4, text: "Kalimat kedua" },
+          ],
+        },
+      },
+    });
   });
 
-  it("loads timeline, supports undo/redo, audio-driven retiming, and save", async () => {
-    const initialTimeline = {
-      schemaVersion: 1,
-      title: "Demo Timeline",
-      language: "id",
-      fps: 24,
-      width: 320,
-      height: 180,
-      timingAuthority: "narration_audio" as const,
-      scenes: [{ id: "s1", title: "Scene 1", startSec: 0, endSec: 2, locked: false }],
-      cues: [{ id: "c1", sceneId: "s1", startSec: 0, endSec: 2, text: "Teks awal" }],
-    };
-
-    vi.mocked(timelineApi.getIdeTimelineApi).mockResolvedValue({
-      ok: true,
-      data: {
-        projectId: "p1",
-        revision: 4,
-        treeDigest: "abc",
-        timelinePath: "media.timeline.json",
-        timeline: initialTimeline,
-        inputs: [],
-        capabilities: {
-          recording: { supported: true, status: "supported", engine: "browser_mediarecorder" },
-          manualTiming: { supported: true, status: "supported", engine: "studio_timeline" },
-          forcedAlignment: { supported: false, status: "unavailable", reason: "No whisper installed" },
-          tts: { supported: false, status: "unavailable", reason: "No piper installed" },
-          maxInputBytes: 64 * 1024 * 1024,
-          maxDurationSec: 300,
-        },
-      },
-    });
-    vi.mocked(timelineApi.retimeIdeTimelineApi).mockResolvedValue({
-      ok: true,
-      data: {
-        projectId: "p1",
-        revision: 4,
-        applied: false,
-        timeline: {
-          ...initialTimeline,
-          scenes: [{ id: "s1", title: "Scene 1", startSec: 0, endSec: 4, locked: false }],
-        },
-        conflicts: [],
-      },
-    });
-    vi.mocked(timelineApi.saveIdeTimelineApi).mockResolvedValue({
-      ok: true,
-      data: { projectId: "p1", revision: 5, timeline: initialTimeline },
+  it("supports manual edit, undo/redo, discard, and preserves unsaved draft on OCC 409 conflict", async () => {
+    mockSaveTimeline.mockResolvedValue({
+      ok: false,
+      status: 409,
+      message: "revision conflict",
     });
 
-    const onRender = vi.fn();
-    render(<TimelineStudioPanel projectId="p1" onTriggerRender={onRender} rendering={false} />);
+    render(
+      <TimelineStudioPanel
+        projectId="demo-media"
+        latestRevision={4}
+        videos={[
+          {
+            id: "art-v1",
+            projectId: "demo-media",
+            revision: 4,
+            treeDigest: "sha256:abc",
+            jobId: "job-1",
+            stale: false,
+            taskId: "make:render",
+            declaredPath: "dist/motion.mp4",
+            label: "Motion MP4",
+            filename: "motion.mp4",
+            category: "video",
+            viewerKind: "video",
+            mediaType: "video/mp4",
+            sizeBytes: 1024,
+            sha256: "deadbeef",
+            status: "ready",
+            provenance: "WORKSPACE_SANDBOX_DEV",
+            trustedForPublish: false,
+            quarantined: false,
+            metadata: { durationSec: 4 },
+            actor: "owner",
+            createdAt: "2026-12-27T00:00:00Z",
+            contentUrl: "/api/v1/projects/demo-media/ide/artifacts/art-v1/content",
+          },
+        ]}
+      />,
+    );
 
-    await waitFor(() => expect(screen.getByText("Demo Timeline")).toBeInTheDocument());
-    expect(screen.getByText(/No whisper installed/i)).toBeInTheDocument();
-    expect(screen.getByText(/No piper installed/i)).toBeInTheDocument();
+    const cueInput = await screen.findByLabelText("Subtitle text for c1");
+    fireEvent.change(cueInput, { target: { value: "Teks subtitel revisi manual" } });
+    expect((screen.getByLabelText("Subtitle text for c1") as HTMLTextAreaElement).value).toBe(
+      "Teks subtitel revisi manual",
+    );
 
-    const cueInput = screen.getByLabelText("Cue 1 text") as HTMLInputElement;
-    fireEvent.change(cueInput, { target: { value: "Teks baru Bahasa Indonesia" } });
-    expect(cueInput.value).toBe("Teks baru Bahasa Indonesia");
+    // Undo and Redo restore states cleanly.
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect((screen.getByLabelText("Subtitle text for c1") as HTMLTextAreaElement).value).toBe("Halo pertama");
+    fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+    expect((screen.getByLabelText("Subtitle text for c1") as HTMLTextAreaElement).value).toBe(
+      "Teks subtitel revisi manual",
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Undo timeline edit" }));
-    expect((screen.getByLabelText("Cue 1 text") as HTMLInputElement).value).toBe("Teks awal");
+    // OCC 409 preserves unsaved draft and shows Reload Latest button.
+    fireEvent.click(screen.getByRole("button", { name: /Save Subtitles/i }));
+    await waitFor(() => expect(screen.getByText(/Revision conflict \(409\)/i)).toBeTruthy());
+    expect((screen.getByLabelText("Subtitle text for c1") as HTMLTextAreaElement).value).toBe(
+      "Teks subtitel revisi manual",
+    );
+    expect(screen.getByRole("button", { name: /Reload Latest/i })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Redo timeline edit" }));
-    expect((screen.getByLabelText("Cue 1 text") as HTMLInputElement).value).toBe("Teks baru Bahasa Indonesia");
-
-    fireEvent.click(screen.getByRole("button", { name: /Apply Audio-Driven Retiming/i }));
-    await waitFor(() => expect(timelineApi.retimeIdeTimelineApi).toHaveBeenCalled());
-
-    fireEvent.click(screen.getByRole("button", { name: /Save Timeline/i }));
-    await waitFor(() => expect(timelineApi.saveIdeTimelineApi).toHaveBeenCalled());
+    // Discard reverts back to saved snapshot.
+    fireEvent.click(screen.getByRole("button", { name: /Discard/i }));
+    expect((screen.getByLabelText("Subtitle text for c1") as HTMLTextAreaElement).value).toBe("Halo pertama");
   });
 });

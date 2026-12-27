@@ -51,21 +51,12 @@ func isProjectDocumentPath(p string) bool {
 	return ok && rest != "" && !strings.Contains(rest, "/")
 }
 
-func isProjectMediaInputPath(p string) bool {
-	rest, ok := strings.CutPrefix(p, "/api/v1/projects/")
-	if !ok {
-		return false
-	}
-	parts := strings.Split(rest, "/")
-	return len(parts) == 3 && parts[0] != "" && parts[1] == "ide" && parts[2] == "media-inputs"
-}
-
 // maxUnreadBody is the largest body that is read just to be refused (see limitBody).
 const maxUnreadBody = 1 << 20
 
 func limitBody(limit int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) || isProjectMediaInputPath(c.Path()) {
+		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) {
 			return c.Next()
 		}
 		// A body announced as large is refused before it is read: reading it to measure it would hold all of it in memory,

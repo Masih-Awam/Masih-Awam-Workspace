@@ -20,8 +20,6 @@ try {
     "--no-sandbox",
     "--disable-gpu",
     "--autoplay-policy=no-user-gesture-required",
-    "--use-fake-device-for-media-stream",
-    "--use-fake-ui-for-media-stream",
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${TMP_ROOT}`,
     "--window-size=1280,900",
@@ -402,97 +400,37 @@ try {
   const binCheck = await evalJS(`({ ok: document.body.innerText.includes('never executed automatically') })`);
   if (!binCheck.ok) throw new Error("Binary fallback check failed");
 
-  // Phase 2: Seed media.timeline.json + timeline-driven Makefile, then exercise Subtitles & Timeline tab!
+  // Phase 2: Manual Subtitle Editor (Premiere Pro-inspired) E2E verification.
+  const beforeTimelineCalls = networkRequests.filter((u) => u.includes("/ide/timeline"));
+  if (beforeTimelineCalls.length > 0) {
+    throw new Error("Expected /ide/timeline not fetched before opening Subtitles & Timeline tab: " + JSON.stringify(beforeTimelineCalls));
+  }
+
   const p2Seed = await evalJS(`(async () => {
     const tRes = await fetch('/api/v1/projects/motion-verify/ide/timeline');
     const tData = await tRes.json();
     const curRev = tData.revision;
-    const manifest = JSON.stringify({
-      schemaVersion: 1,
-      workloadKind: 'media',
-      language: 'python',
-      timelinePath: 'media.timeline.json',
-      artifacts: {
-        targets: {
-          render: {
-            title: 'Render Motion + Audio',
-            outputs: [
-              { path: 'dist/motion.mp4', label: 'Motion Graphics MP4' },
-              { path: 'dist/captions.vtt', label: 'Indonesian WebVTT' }
-            ]
-          }
-        }
-      }
-    }, null, 2);
     const tl = JSON.stringify({
       schemaVersion: 1,
       title: 'Narasi Browser Test',
       language: 'id',
-      fps: 12,
-      width: 320,
-      height: 180,
-      timingAuthority: 'narration_audio',
-      scenes: [
-        { id: 's1', title: 'Pembuka', startSec: 0, endSec: 2.0 },
-        { id: 's2', title: 'Penutup', startSec: 2.0, endSec: 4.0 }
-      ],
       cues: [
-        { id: 'c1', sceneId: 's1', startSec: 0, endSec: 2.0, text: 'Halo dari Studio' },
-        { id: 'c2', sceneId: 's2', startSec: 2.0, endSec: 4.0, text: 'Animasi mengikuti suara' }
+        { id: 'c1', startSec: 0, endSec: 1.0, text: 'Halo dari Studio' },
+        { id: 'c2', startSec: 1.0, endSec: 2.0, text: 'Subtitel manual siap' }
       ]
     }, null, 2);
-    const mk = [
-      '.PHONY: render',
-      'render:',
-      '\\tmkdir -p dist',
-      '\\tpython3 render_timeline.py',
-      '\\tffmpeg -y -framerate 12 -i /sandbox-rw/tmp/p2_frame_%03d.ppm -i "$(MAWAM_VOICEOVER_PATH)" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest -movflags +faststart dist/motion.mp4'
-    ].join('\\n');
-    const py = [
-      'import json, os',
-      'tl = json.load(open(os.environ["MAWAM_TIMELINE_PATH"], "r", encoding="utf-8"))',
-      'fps, w, h = int(tl.get("fps", 12)), int(tl.get("width", 320)), int(tl.get("height", 180))',
-      'total = max(s["endSec"] for s in tl["scenes"])',
-      'os.makedirs("/sandbox-rw/tmp", exist_ok=True)',
-      'hdr = f"P6\\\\n{w} {h}\\\\n255\\\\n".encode("ascii")',
-      'for f in range(int(round(total * fps))):',
-      '    t = f / fps',
-      '    sc = next((s for s in tl["scenes"] if s["startSec"] <= t < s["endSec"]), tl["scenes"][-1])',
-      '    rgb = (245, 158, 11) if sc["id"] == "s1" else (56, 189, 248)',
-      '    with open(f"/sandbox-rw/tmp/p2_frame_{f:03d}.ppm", "wb") as fp:',
-      '        fp.write(hdr); fp.write(bytes(rgb) * (w * h))',
-      'def fmt(sec):',
-      '    ms = int(round(sec * 1000))',
-      '    return f"{ms//3600000:02d}:{(ms//60000)%60:02d}:{(ms//1000)%60:02d}.{ms%1000:03d}"',
-      'with open("dist/captions.vtt", "w", encoding="utf-8") as vf:',
-      '    vf.write("WEBVTT\\\\nLanguage: id\\\\n\\\\n")',
-      '    for i, c in enumerate(tl["cues"], 1):',
-      '        st, en, tx = c["startSec"], c["endSec"], c["text"]',
-      '        vf.write(f"{i}\\\\n{fmt(st)} --> {fmt(en)}\\\\n{tx}\\\\n\\\\n")'
-    ].join('\\n');
     const cs = await fetch('/api/v1/projects/motion-verify/files/changeset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         expectedRevision: curRev,
-        message: 'add phase 2 timeline',
-        ops: [
-          { op: 'upsert', path: 'mawam.workspace.json', content: manifest },
-          { op: 'upsert', path: 'media.timeline.json', content: tl },
-          { op: 'upsert', path: 'Makefile', content: mk },
-          { op: 'upsert', path: 'render_timeline.py', content: py }
-        ]
+        message: 'seed manual media.timeline.json',
+        ops: [{ op: 'upsert', path: 'media.timeline.json', content: tl }]
       })
     });
     return { ok: cs.ok, status: cs.status };
   })()`);
   if (!p2Seed.ok) throw new Error("Phase 2 seed failed: " + JSON.stringify(p2Seed));
-
-  await evalJS(`(() => {
-    const refBtn = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Refresh artifacts');
-    if (refBtn) refBtn.click();
-  })()`);
-  await new Promise((r) => setTimeout(r, 1000));
 
   await evalJS(`(() => {
     const btn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Subtitles & Timeline'));
@@ -507,85 +445,162 @@ try {
   }
   if (!tlLoaded) throw new Error("TimelineStudioPanel did not load");
 
-  // Test browser MediaRecorder start/stop with fake test device.
-  await evalJS(`(() => {
-    const recBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Record Voice'));
-    if (!recBtn) throw new Error('Record Voice button not found');
-    recBtn.click();
-  })()`);
-  await new Promise((r) => setTimeout(r, 1200));
-  await evalJS(`(() => {
-    const stopBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Stop Recording'));
-    if (!stopBtn) throw new Error('Stop Recording button not found');
-    stopBtn.click();
-  })()`);
-  await new Promise((r) => setTimeout(r, 700));
-  const micAudition = await evalJS(`document.body.innerText.includes('Audition Recording')`);
-  if (!micAudition) throw new Error("MediaRecorder did not produce Audition Recording");
-  await evalJS(`(() => {
-    const discBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Discard'));
-    if (discBtn) discBtn.click();
-  })()`);
+  // Exercise manual Indonesian UTF-8 edit, Split, Undo, Redo, Merge Next, and live caption preview (no video rerender).
+  const p2EditCheck = await evalJS(`(async () => {
+    const setVal = (el, val) => {
+      const proto = Object.getPrototypeOf(el);
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      desc.set.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const ta1 = document.querySelector('textarea[aria-label="Subtitle text for c1"]');
+    if (!ta1) throw new Error('Cue c1 textarea not found');
+    setVal(ta1, 'Halo Nusantara — subtitel manual');
+    const out1 = document.querySelector('input[aria-label="End time for c1"]');
+    setVal(out1, '0.9');
 
-  // Upload a real 4.0s WAV voiceover via /ide/media-inputs, then retime, save, and regenerate!
-  const wavUpload = await evalJS(`(async () => {
-    const sr = 16000, dur = 4.0, n = sr * dur, dataLen = n * 2;
-    const buf = new ArrayBuffer(44 + dataLen);
-    const dv = new DataView(buf);
-    const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
-    writeStr(0, 'RIFF'); dv.setUint32(4, 36 + dataLen, true); writeStr(8, 'WAVEfmt ');
-    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-    dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
-    writeStr(36, 'data'); dv.setUint32(40, dataLen, true);
-    const fd = new FormData();
-    fd.append('file', new Blob([buf], { type: 'audio/wav' }), 'dub-id-4s.wav');
-    const up = await fetch('/api/v1/projects/motion-verify/ide/media-inputs', { method: 'POST', body: fd });
-    const asset = await up.json();
-    if (!up.ok) return { ok: false, status: up.status, asset };
-    const tlRes = await fetch('/api/v1/projects/motion-verify/ide/timeline');
-    const tlData = await tlRes.json();
-    const tl = tlData.timeline;
-    tl.voiceover = { inputAssetId: asset.id, sha256: asset.sha256, filename: asset.filename, durationSec: asset.durationSec };
-    const retRes = await fetch('/api/v1/projects/motion-verify/ide/timeline/retime', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ timeline: tl, apply: true, expectedRevision: tlData.revision })
-    });
-    return { ok: retRes.ok, durationSec: asset.durationSec };
-  })()`);
-  if (!wavUpload.ok) throw new Error("Phase 2 WAV upload+retime failed: " + JSON.stringify(wavUpload));
+    const clickBtn = (txt) => {
+      const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes(txt));
+      if (!b || b.disabled) throw new Error('Button unavailable: ' + txt);
+      b.click();
+    };
 
-  // Switch back to Artifacts & regenerate video from the 4.0s voiceover!
-  await evalJS(`(() => {
-    const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Artifacts');
-    if (btn) btn.click();
-  })()`);
-  await new Promise((r) => setTimeout(r, 700));
-  await evalJS(`(() => {
-    const btn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Render Motion + Audio'));
-    if (!btn) throw new Error('Render Motion + Audio button not found for Phase 2');
-    btn.click();
-  })()`);
+    clickBtn('Split');
+    await new Promise(r => setTimeout(r, 50));
+    const afterSplitCount = document.querySelectorAll('textarea[aria-label^="Subtitle text for "]').length;
 
-  let p2Ready = false;
-  for (let i = 0; i < 60; i++) {
-    p2Ready = await evalJS(`document.body.innerText.includes('Indonesian WebVTT')`);
-    if (p2Ready) break;
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  if (!p2Ready) throw new Error("Phase 2 regenerate did not produce Indonesian WebVTT");
+    clickBtn('Undo');
+    await new Promise(r => setTimeout(r, 50));
+    const afterUndoCount = document.querySelectorAll('textarea[aria-label^="Subtitle text for "]').length;
 
-  await selectOption("Motion Graphics MP4");
-  const p2VideoCheck = await evalJS(`(async () => {
+    clickBtn('Redo');
+    await new Promise(r => setTimeout(r, 50));
+    const afterRedoCount = document.querySelectorAll('textarea[aria-label^="Subtitle text for "]').length;
+
+    // Select first cue and Merge Next back to 2 cues.
+    document.querySelector('textarea[aria-label="Subtitle text for c1"]')?.closest('div')?.click();
+    await new Promise(r => setTimeout(r, 50));
+    clickBtn('Merge Next');
+    await new Promise(r => setTimeout(r, 50));
+    const afterMergeCount = document.querySelectorAll('textarea[aria-label^="Subtitle text for "]').length;
+
+    // Restore clean c1 text after merge and test SRT import + Undo.
+    setVal(document.querySelector('textarea[aria-label="Subtitle text for c1"]'), 'Halo Nusantara — subtitel manual');
+    const fileInput = document.querySelector('input[aria-label="Import SRT or WebVTT file"]');
+    const dt = new DataTransfer();
+    dt.items.add(new File(['1\\n00:00:00,000 --> 00:00:01,500\\nImpor SRT Uji\\n'], 'test.srt', { type: 'application/x-subrip' }));
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 150));
+    const importedText = document.querySelector('textarea[aria-label^="Subtitle text for "]')?.value;
+    clickBtn('Undo');
+    await new Promise(r => setTimeout(r, 80));
+
+    // Seek to cue c1 and check live subtitle preview without video rerender.
+    document.querySelector('textarea[aria-label="Subtitle text for c1"]')?.closest('div')?.click();
+    await new Promise(r => setTimeout(r, 80));
+    const overlayText = document.querySelector('[data-testid="live-subtitle-overlay"]')?.textContent || '';
     const v = document.querySelector('video');
-    if (!v) return { ok: false };
-    if (v.readyState < 1) {
-      await new Promise((res) => { v.addEventListener('loadedmetadata', res, { once: true }); setTimeout(res, 5000); });
-    }
-    const tracks = [...v.querySelectorAll('track')].map(t => t.getAttribute('label'));
-    return { ok: v.duration >= 3.8 && tracks.includes('Indonesian WebVTT'), duration: v.duration, tracks };
+    const trackCues = v && v.textTracks && v.textTracks[0] && v.textTracks[0].cues ? v.textTracks[0].cues.length : 0;
+
+    clickBtn('Export VTT');
+    clickBtn('Export SRT');
+    clickBtn('Save Subtitles');
+
+    return {
+      afterSplitCount,
+      afterUndoCount,
+      afterRedoCount,
+      afterMergeCount,
+      importedText,
+      overlayText,
+      trackCues,
+    };
   })()`);
-  if (!p2VideoCheck.ok) throw new Error("Phase 2 regenerated MP4 check failed: " + JSON.stringify(p2VideoCheck));
+  if (p2EditCheck.afterSplitCount !== 3 || p2EditCheck.afterUndoCount !== 2 || p2EditCheck.afterRedoCount !== 3 || p2EditCheck.afterMergeCount !== 2) {
+    throw new Error("Split/Undo/Redo/Merge check failed: " + JSON.stringify(p2EditCheck));
+  }
+  if (p2EditCheck.importedText !== "Impor SRT Uji") {
+    throw new Error("SRT import check failed: " + JSON.stringify(p2EditCheck));
+  }
+  if (!p2EditCheck.overlayText.includes("Halo Nusantara") || p2EditCheck.trackCues < 2) {
+    throw new Error("Live subtitle preview check failed: " + JSON.stringify(p2EditCheck));
+  }
+
+  let savedOk = false;
+  for (let i = 0; i < 30; i++) {
+    savedOk = await evalJS(`document.body.innerText.includes('Saved media.timeline.json at rev')`);
+    if (savedOk) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  if (!savedOk) throw new Error("Save Subtitles confirmation did not appear");
+
+  // Reload page and verify persisted subtitles survive reload.
+  await cdp("Page.reload");
+  await new Promise((r) => setTimeout(r, 1000));
+  let reloadedMedia = false;
+  for (let i = 0; i < 30; i++) {
+    reloadedMedia = await evalJS(`(() => {
+      const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'MEDIA');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    if (reloadedMedia) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (!reloadedMedia) throw new Error("MEDIA tab not found after reload");
+  await new Promise((r) => setTimeout(r, 800));
+  let clickedSubAfterReload = false;
+  for (let i = 0; i < 20; i++) {
+    clickedSubAfterReload = await evalJS(`(() => {
+      const btn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Subtitles & Timeline'));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    if (clickedSubAfterReload) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (!clickedSubAfterReload) throw new Error("Subtitles & Timeline tab not found after reload");
+  let persistedOk = false;
+  for (let i = 0; i < 30; i++) {
+    persistedOk = await evalJS(`(document.querySelector('textarea[aria-label="Subtitle text for c1"]')?.value || '').includes('Halo Nusantara')`);
+    if (persistedOk) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!persistedOk) throw new Error("Edited Indonesian subtitle did not persist after reload");
+
+  // Trigger OCC 409 conflict and verify unsaved draft is preserved!
+  const occCheck = await evalJS(`(async () => {
+    const tRes = await fetch('/api/v1/projects/motion-verify/ide/timeline');
+    const tData = await tRes.json();
+    const bumped = { ...tData.timeline, title: 'Out of Band Update' };
+    await fetch('/api/v1/projects/motion-verify/ide/timeline', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedRevision: tData.revision, timeline: bumped })
+    });
+    const ta = document.querySelector('textarea[aria-label="Subtitle text for c1"]');
+    const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(ta), 'value');
+    desc.set.call(ta, 'Draft Konflik 409');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new Event('change', { bubbles: true }));
+    const saveBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Save Subtitles'));
+    saveBtn.click();
+    for (let i = 0; i < 20; i++) {
+      if (document.body.innerText.includes('Revision conflict (409)')) break;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return {
+      hasConflictAlert: document.body.innerText.includes('Revision conflict (409)'),
+      preservedDraft: document.querySelector('textarea[aria-label="Subtitle text for c1"]')?.value || '',
+    };
+  })()`);
+  if (!occCheck.hasConflictAlert || occCheck.preservedDraft !== "Draft Konflik 409") {
+    throw new Error("OCC 409 conflict preservation check failed: " + JSON.stringify(occCheck));
+  }
 
   const layoutCheck = await evalJS(`({
     scrollWidth: document.documentElement.scrollWidth,
@@ -603,6 +618,7 @@ try {
   console.log(JSON.stringify({
     beforeRequestCount: beforeReqs.length,
     beforeArtifactCalls,
+    beforeTimelineCalls,
     beforeChunksCount: beforeChunks.length,
     afterMediaTabNewChunks: afterChunks,
     videoCheck,
@@ -612,8 +628,9 @@ try {
     glbCheck,
     pdfCheck,
     binCheck,
-    micAudition,
-    p2VideoCheck,
+    p2EditCheck,
+    persistedOk,
+    occCheck,
     range206Count,
     layoutCheck,
     consoleErrors,

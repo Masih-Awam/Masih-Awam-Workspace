@@ -100,7 +100,6 @@ type server struct {
 	annotations  *execbroker.AnnotationStore
 	mediaMgr     *execbroker.MediaManager
 	artifacts    *execbroker.ArtifactRegistry
-	mediaInputs  *execbroker.MediaInputStore
 	verifySvc    *execbroker.VerifyService
 	github       *githubsvc.Service
 	githubGrants *execbroker.GitHubGrantStore
@@ -159,7 +158,6 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	var annotations *execbroker.AnnotationStore
 	var mediaMgr *execbroker.MediaManager
 	var artifactReg *execbroker.ArtifactRegistry
-	var mediaInputs *execbroker.MediaInputStore
 	var verifySvc *execbroker.VerifyService
 	var githubGrants *execbroker.GitHubGrantStore
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
@@ -171,9 +169,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		annotations = execbroker.NewAnnotationStore(execRoot)
 		mediaMgr = execbroker.NewMediaManager(srcSvc, execRoot, execBroker.CacheCoordinator())
 		artifactReg = execbroker.NewArtifactRegistry(srcSvc, execRoot, execbroker.DefaultArtifactPolicy())
-		mediaInputs = execbroker.NewMediaInputStore(execRoot, execbroker.DefaultArtifactPolicy())
 		execBroker.SetArtifacts(artifactReg)
-		execBroker.SetMediaInputs(mediaInputs)
 		verifySvc = execbroker.NewVerifyService(srcSvc, opt.ProjectsDir, execRoot, execBroker.CacheCoordinator())
 		githubGrants = execbroker.NewGitHubGrantStore(execRoot)
 		if opt.GitHub != nil {
@@ -212,7 +208,6 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		annotations:  annotations,
 		mediaMgr:     mediaMgr,
 		artifacts:    artifactReg,
-		mediaInputs:  mediaInputs,
 		verifySvc:    verifySvc,
 		github:       opt.GitHub,
 		githubGrants: githubGrants,
@@ -231,7 +226,6 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			Annotations:         annotations,
 			MediaManager:        mediaMgr,
 			ArtifactRegistry:    artifactReg,
-			MediaInputs:         mediaInputs,
 			VerifyService:       verifySvc,
 			GitHub:              opt.GitHub,
 			GitHubGrants:        githubGrants,
@@ -391,13 +385,6 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Delete("/projects/:project/ide/artifacts/:artifactId", s.sameOriginJSON, projectLimit, s.deleteIDEArtifact)
 	v1.Get("/projects/:project/ide/timeline", s.getIDETimeline)
 	v1.Put("/projects/:project/ide/timeline", s.sameOriginJSON, projectLimit, s.putIDETimeline)
-	v1.Post("/projects/:project/ide/timeline/retime", s.sameOriginJSON, projectLimit, s.retimeIDETimeline)
-	v1.Post("/projects/:project/ide/timeline/align", s.sameOriginJSON, projectLimit, s.alignIDETimeline)
-	v1.Post("/projects/:project/ide/timeline/tts", s.sameOriginJSON, projectLimit, s.ttsIDETimeline)
-	v1.Post("/projects/:project/ide/media-inputs", s.sameOriginMultipart, projectLimit, s.uploadIDEMediaInput)
-	v1.Get("/projects/:project/ide/media-inputs/:inputId/content", s.getIDEMediaInputContent)
-	v1.Head("/projects/:project/ide/media-inputs/:inputId/content", s.getIDEMediaInputContent)
-	v1.Delete("/projects/:project/ide/media-inputs/:inputId", s.sameOriginJSON, projectLimit, s.deleteIDEMediaInput)
 	v1.Post("/projects/:project/ide/verify", s.sameOriginJSON, projectLimit, s.verifyIDESource)
 	v1.Get("/projects/:project/ide/verify/receipts", s.listIDEVerifyReceipts)
 	v1.Post("/projects/:project/ide/publish", s.sameOriginJSON, projectLimit, s.publishIDESource)
@@ -629,10 +616,8 @@ func securityHeaders(secure bool, frameAncestors string) fiber.Handler {
 			c.Set("Cache-Control", "no-store")
 			c.Set("Pragma", "no-cache")
 		} else if customSpaCSP != "" {
-			c.Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
 			c.Set("Content-Security-Policy", customSpaCSP)
 		} else {
-			c.Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
 			c.Set("X-Frame-Options", "DENY")
 			c.Set("Content-Security-Policy", spaCSP)
 		}

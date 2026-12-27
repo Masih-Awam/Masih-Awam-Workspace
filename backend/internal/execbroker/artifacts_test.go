@@ -559,3 +559,46 @@ func TestArtifactCrashSafetyCancellationAndQuarantineCap(t *testing.T) {
 		t.Fatalf("expected %d quarantined entries, got %d", maxQuarantinedPerProject, qCount)
 	}
 }
+
+func TestArtifactRegistryPostRenameSyncFailurePreservesBlobs(t *testing.T) {
+	src, _, reg, _ := setupArtifactTestBroker(t)
+	ctx := context.Background()
+	projID := "post-rename-sync"
+	rev, err := src.ApplyChangeset(ctx, projID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 0,
+		Message:          "init",
+		Author:           "owner@example.com",
+		Source:           "test",
+		Ops:              []sourcefiles.ChangeOp{{Op: "upsert", Path: "README.md", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("ApplyChangeset: %v", err)
+	}
+
+	reg.afterRenameSyncHook = func(string) error {
+		return errors.New("simulated post-rename dir sync failure")
+	}
+
+	wd := t.TempDir()
+	_ = os.WriteFile(filepath.Join(wd, "committed.bin"), []byte("committed-payload"), 0o600)
+	recs, cErr := reg.CollectFromJob(ctx, JobRecord{
+		ID: "job-sync-fail", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:build", Actor: "owner",
+	}, wd, DeclaredArtifactTarget{Name: "build", Outputs: []DeclaredArtifactOutput{{Path: "committed.bin"}}})
+	if cErr == nil || len(recs) != 1 {
+		t.Fatalf("expected committed record alongside dir sync error, recs=%d err=%v", len(recs), cErr)
+	}
+	reg.afterRenameSyncHook = nil
+
+	items, _, lErr := reg.List(ctx, projID)
+	if lErr != nil || len(items) != 1 || items[0].ID != recs[0].ID {
+		t.Fatalf("expected committed artifact to remain in index, got %+v err=%v", items, lErr)
+	}
+	f, rec, oErr := reg.OpenContent(ctx, projID, recs[0].ID)
+	if oErr != nil {
+		t.Fatalf("expected committed blob to remain readable: %v", oErr)
+	}
+	_ = f.Close()
+	if rec.SHA256 == "" {
+		t.Fatal("expected SHA256 on committed artifact")
+	}
+}

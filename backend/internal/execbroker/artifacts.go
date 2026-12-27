@@ -35,6 +35,7 @@ type ArtifactRegistry struct {
 	mu                  sync.Mutex
 	byProjMu            map[string]*sync.Mutex
 	beforeSaveIndexHook func(projectID string) error
+	afterRenameSyncHook func(dir string) error
 }
 
 // NewArtifactRegistry creates a durable artifact registry rooted at <workRoot>/artifacts
@@ -146,42 +147,46 @@ func (r *ArtifactRegistry) loadIndexLocked(projectID string) (projectArtifactInd
 	return idx, nil
 }
 
-func (r *ArtifactRegistry) saveIndexLocked(projectID string, idx projectArtifactIndex) error {
+func (r *ArtifactRegistry) saveIndexLocked(projectID string, idx projectArtifactIndex) (bool, error) {
 	projDir, _, _, indexPath := r.projectDirs(projectID)
 	if err := os.MkdirAll(projDir, 0o750); err != nil {
-		return err
+		return false, err
 	}
 	raw, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmpPath := indexPath + ".tmp"
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := f.Write(raw); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
 	if err := os.Rename(tmpPath, indexPath); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
-	if err := syncArtifactDir(projDir); err != nil {
-		return err
+	syncFn := syncArtifactDir
+	if r.afterRenameSyncHook != nil {
+		syncFn = r.afterRenameSyncHook
 	}
-	return nil
+	if err := syncFn(projDir); err != nil {
+		return true, fmt.Errorf("artifact index committed but dir sync failed: %w", err)
+	}
+	return true, nil
 }
 
 type stagedCandidate struct {
@@ -333,9 +338,10 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 			return nil, hErr
 		}
 	}
-	if err := r.saveIndexLocked(job.ProjectID, idx); err != nil {
+	committed, saveErr := r.saveIndexLocked(job.ProjectID, idx)
+	if saveErr != nil && !committed {
 		cleanupNewBlobs()
-		return nil, err
+		return nil, saveErr
 	}
 	for _, vid := range evictedIDs {
 		_ = os.Remove(filepath.Join(blobsDir, vid+".bin"))
@@ -343,7 +349,7 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 	if len(evictedIDs) > 0 {
 		_ = syncArtifactDir(blobsDir)
 	}
-	return newRecords, nil
+	return newRecords, saveErr
 }
 
 func (r *ArtifactRegistry) planQuotaEvictionLocked(blobsDir string, idx *projectArtifactIndex, keepTail int) []string {
@@ -503,7 +509,7 @@ func (r *ArtifactRegistry) Delete(_ context.Context, projectID, artifactID strin
 		return ErrArtifactNotFound
 	}
 	idx.Artifacts = next
-	if err := r.saveIndexLocked(projectID, idx); err != nil {
+	if _, err := r.saveIndexLocked(projectID, idx); err != nil {
 		return err
 	}
 	_ = os.Remove(filepath.Join(blobsDir, artifactID+".bin"))
@@ -541,7 +547,7 @@ func (r *ArtifactRegistry) QuarantineExternal(projectID string, revision int64, 
 		return ArtifactRecord{}, err
 	}
 	idx.Artifacts = pruneQuarantined(append(idx.Artifacts, rec), maxQuarantinedPerProject)
-	if err := r.saveIndexLocked(projectID, idx); err != nil {
+	if _, err := r.saveIndexLocked(projectID, idx); err != nil {
 		return ArtifactRecord{}, err
 	}
 	return rec, nil

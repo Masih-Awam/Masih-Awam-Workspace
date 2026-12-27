@@ -253,10 +253,18 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
 
   const artifacts = data?.artifacts ?? [];
   const targets = data?.targets ?? [];
-  const hasTimeline = Boolean(data?.timelinePath);
-  const subtitleTracks = artifacts.filter((a) => a.viewerKind === "subtitle" && a.mediaType.includes("text/vtt"));
+  const videos = artifacts.filter((a) => !a.quarantined && a.viewerKind === "video");
+  const hasTimeline = Boolean(data?.timelinePath) || videos.length > 0;
   const selected: IdeArtifactRecord | null =
     artifacts.find((a) => a.id === selectedId) ?? artifacts[0] ?? null;
+  const subtitleTracks = artifacts.filter((a) => {
+    if (a.quarantined || a.viewerKind !== "subtitle" || !a.mediaType.includes("text/vtt")) {
+      return false;
+    }
+    if (!selected) return false;
+    if (selected.jobId && a.jobId) return a.jobId === selected.jobId;
+    return a.revision === selected.revision;
+  });
   const staleSelected = selected ? isStaleArtifact(selected, data?.latestRevision) : false;
 
   return (
@@ -339,15 +347,11 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
       )}
 
       {subView === "timeline" && hasTimeline ? (
-        <Suspense fallback={<PanelListSkeleton rows={5} label="Loading subtitle and timeline workspace..." />}>
+        <Suspense fallback={<PanelListSkeleton rows={5} label="Loading manual subtitle editor..." />}>
           <TimelineStudioPanel
             projectId={projectId}
-            rendering={startingTarget !== null || activeJob?.status === "running"}
-            onTriggerRender={() => {
-              const targetName = targets[0]?.name ?? "render";
-              setSubView("artifacts");
-              void handleRunTarget(targetName);
-            }}
+            videos={videos}
+            latestRevision={data?.latestRevision ?? 0}
           />
         </Suspense>
       ) : artifacts.length === 0 ? (

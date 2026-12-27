@@ -112,7 +112,6 @@ type Dependencies struct {
 	Annotations         *execbroker.AnnotationStore
 	MediaManager        *execbroker.MediaManager
 	ArtifactRegistry    *execbroker.ArtifactRegistry
-	MediaInputs         *execbroker.MediaInputStore
 	VerifyService       *execbroker.VerifyService
 	GitHub              *githubsvc.Service
 	GitHubGrants        *execbroker.GitHubGrantStore
