@@ -223,4 +223,28 @@ func TestLeafDelegationScopeNarrowingExpiryAndRevocation(t *testing.T) {
 	if _, err := svc.AuthenticateLeafToken(rec1.LeafToken); !errors.Is(err, ErrInvalidDelegationLineage) {
 		t.Fatalf("expected revoked leaf token rejection, got %v", err)
 	}
+
+	// 5. RevokeDelegationsByActor and bounded eviction.
+	recA, err := svc.StartDelegation(ctx, StartDelegationInput{
+		ActorID: "actor-revoke", CredentialID: "mcp:ca", TaskID: "ta", Purpose: "work",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := svc.RevokeDelegationsByActor("actor-revoke"); n != 1 {
+		t.Fatalf("expected 1 revoked delegation for actor-revoke, got %d", n)
+	}
+	if _, err := svc.AuthenticateLeafToken(recA.LeafToken); !errors.Is(err, ErrInvalidDelegationLineage) {
+		t.Fatalf("expected actor-revoked leaf token rejection, got %v", err)
+	}
+	for i := 0; i < maxStoredDelegation+5; i++ {
+		if _, err := svc.StartDelegation(ctx, StartDelegationInput{
+			ActorID: "evict-u", CredentialID: "mcp:ev", TaskID: "tev", Purpose: "evict",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(svc.delegations) > maxStoredDelegation {
+		t.Fatalf("expected delegations bounded to %d, got %d", maxStoredDelegation, len(svc.delegations))
+	}
 }

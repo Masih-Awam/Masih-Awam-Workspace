@@ -271,3 +271,22 @@ func TestResearchLedgerBoundedRetention(t *testing.T) {
 		t.Fatalf("retention exceeded bounds: retrievals=%d evidence=%d", len(svc.retrievals), len(svc.evidence))
 	}
 }
+
+func TestValidatePublicHTTPSURLAndEdgeCases(t *testing.T) {
+	for _, bad := range []string{
+		"",
+		"http://example.com/docs",
+		"https://127.0.0.1/docs",
+		"https://10.0.0.1/docs",
+		"https://169.254.169.254/latest/meta-data",
+		"https://localhost/docs",
+		"https://user:pass@example.com/docs",
+	} {
+		if _, err := ValidatePublicHTTPSURL(context.Background(), bad, false); err == nil {
+			t.Fatalf("expected ValidatePublicHTTPSURL to reject %q", bad)
+		}
+	}
+	if u, err := ValidatePublicHTTPSURL(context.Background(), "https://8.8.8.8/docs", false); err != nil || u.Host != "8.8.8.8" {
+		t.Fatalf("expected public IP https URL to pass, got u=%v err=%v", u, err)
+	}
+}
