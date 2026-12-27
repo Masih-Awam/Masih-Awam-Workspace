@@ -57,7 +57,7 @@ func newMockIssueAPIServer(t *testing.T) *mockIssueAPIServer {
 			"total_count": 1,
 			"repositories": []map[string]any{{
 				"id": 42, "name": "demo", "full_name": "alice/demo", "default_branch": "main",
-				"owner": map[string]any{"login": "alice", "type": "User"},
+				"owner":       map[string]any{"login": "alice", "type": "User"},
 				"permissions": map[string]any{"push": true, "admin": false},
 			}},
 		})
@@ -66,7 +66,7 @@ func newMockIssueAPIServer(t *testing.T) *mockIssueAPIServer {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": 42, "name": "demo", "full_name": "alice/demo", "default_branch": "main",
-			"owner": map[string]any{"login": "alice", "type": "User"},
+			"owner":       map[string]any{"login": "alice", "type": "User"},
 			"permissions": map[string]any{"push": true, "admin": false},
 		})
 	})
@@ -153,7 +153,9 @@ func (m *mockIssueAPIServer) handleIssuesSub(w http.ResponseWriter, r *http.Requ
 	rest := strings.TrimPrefix(r.URL.Path, "/repos/alice/demo/issues/")
 	if strings.HasPrefix(rest, "comments/") && r.Method == http.MethodPatch {
 		cid, _ := strconv.ParseInt(strings.TrimPrefix(rest, "comments/"), 10, 64)
-		var body struct{ Body string `json:"body"` }
+		var body struct {
+			Body string `json:"body"`
+		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		for _, it := range m.issues {
 			for i := range it.comments {
@@ -184,12 +186,14 @@ func (m *mockIssueAPIServer) handleIssuesSub(w http.ResponseWriter, r *http.Requ
 
 	if len(parts) == 2 && parts[1] == "comments" {
 		if r.Method == http.MethodPost {
-			var body struct{ Body string `json:"body"` }
+			var body struct {
+				Body string `json:"body"`
+			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			m.nextComment++
 			cm := IssueComment{
 				ID: m.nextComment, Author: "alice", Body: body.Body,
-				HTMLURL: fmt.Sprintf("https://github.com/alice/demo/issues/%d#issuecomment-%d", num, m.nextComment),
+				HTMLURL:   fmt.Sprintf("https://github.com/alice/demo/issues/%d#issuecomment-%d", num, m.nextComment),
 				CreatedAt: "2026-12-27T00:00:00Z",
 			}
 			it.comments = append(it.comments, cm)

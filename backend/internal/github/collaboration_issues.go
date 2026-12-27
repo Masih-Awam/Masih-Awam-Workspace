@@ -8,10 +8,10 @@ import (
 )
 
 const (
-	maxIssueTitleLen   = 256
-	maxIssueBodyLen    = 65536
-	maxIssueTagsCount  = 20
-	maxCommentBodyLen  = 65536
+	maxIssueTitleLen  = 256
+	maxIssueBodyLen   = 65536
+	maxIssueTagsCount = 20
+	maxCommentBodyLen = 65536
 )
 
 func (s *Service) requireIssueLifecycle(ctx context.Context, userID, projectID string) (*domainProjectBindingWrap, IssueLifecycleProvider, string, int64, int64, error) {

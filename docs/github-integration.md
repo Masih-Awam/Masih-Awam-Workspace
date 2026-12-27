@@ -27,7 +27,7 @@ flowchart TD
 End users and routine Workspace deployment operators do **not** create GitHub Apps, copy client IDs/secrets, generate PATs, or configure SSH keys.
 
 - **Default Broker Mode**: When `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` are not set, Workspace automatically discovers the centralized product OAuth broker from `GITHUB_CONNECTOR_BROKER_URL`, `NEXUS_URL`, or `OIDC_ISSUER` (stripping `/oidc`).
-- **One-Time Product Bootstrap**: The official `Masih-Awam` GitHub App is registered once by an authorized organization owner (using GitHub's App Manifest Registration Flow with minimal `Metadata: read`, `Contents: write`, `Pull requests: write` permissions) and sealed in Nexus's protected server vault.
+- **One-Time Product Bootstrap**: The official `Masih-Awam` GitHub App is registered once by an authorized organization owner (using GitHub's App Manifest Registration Flow). Currently Nexus requests `Metadata: read`, `Contents: write`, and `Pull requests: write`; live GitHub issue writes (`github_create_issue`, `github_update_issue`, `github_close_issue`, `github_reopen_issue`, `github_comment_issue`, `github_edit_issue_comment`) require an upstream Nexus manifest addition of `Issues: write`.
 - **Independent Core Workspace**: When the centralized connector is unreachable or disabled, Workspace honestly reports `unavailable` while local editing, preview, and local MCP remain fully functional.
 - **Optional Direct Override**: Dedicated isolated deployments may still supply `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` (or `GITHUB_APP_CLIENT_SECRET_FILE`), `GITHUB_APP_SLUG`, and `GITHUB_APP_CALLBACK_URL`.
 
@@ -64,8 +64,9 @@ Arbitrary source repositories without a valid `mawam-workspace.json`, `model.yam
 
 ## Scoped MCP Operations
 
-- **Read tools** (`github_status`, `github_list_repositories`, `github_list_branches`): project-scoped via `AuthorizeProject`.
-- **Write tools** (`github_link_repository`, `github_create_branch`, `github_commit_push`, `github_pull`, `github_create_pull_request`): require a single-use `GitHubGrant` bound to `actorId`, `credentialId`, `projectId`, `connectionUserId`, `repoId`, `branch`, `operation`, `expectedLocalRevision`, and `expectedRemoteHead`.
+- **Read tools** (`github_status`, `github_list_repositories`, `github_list_branches`, `github_list_issues`, `github_get_issue` with bounded `commentsOrder: "latest"`/`"oldest"` pagination, `github_list_pull_requests`, `github_get_pull_request`, `github_check_status`, `github_history`, `github_commit_detail`, `github_file_diff`, `github_commit_file_diff`, `github_refresh`): project-scoped via `AuthorizeProject`; issue/PR payloads are always tagged `untrustedData: true`.
+- **Write tools** (`github_link_repository`, `github_ensure_dev_branch`, `github_create_branch`, `github_switch_branch`, `github_stage`, `github_unstage`, `github_commit`, `github_push`, `github_commit_push`, `github_pull`, `github_create_pull_request`, `github_review_pull_request`, `github_create_issue`, `github_update_issue`, `github_close_issue`, `github_reopen_issue`, `github_comment_issue`, `github_edit_issue_comment`, `github_delete_branch`, `github_revert_commit`): require a single-use `GitHubGrant` bound to `actorId`, `credentialId`, `projectId`, `connectionUserId`, `repoId`, `branch`, `operation`, and (as applicable) `baseBranch`, `expectedLocalRevision`, `expectedRemoteHead`, or `issueNumber`.
+- **Per-User Dev Branch (`dev/<username>`)**: `github_ensure_dev_branch` derives `<username>` strictly from the authenticated linked GitHub login (never `dev:<username>` or display names), reuses existing `dev/<username>` or creates it from the authorized base, and reports Low-Code asset-bearing pull limitations (`github_non_atomic_assets_pull`) truthfully.
 
 ## Recovery & Blocked Live Verification
 

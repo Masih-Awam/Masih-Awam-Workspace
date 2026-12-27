@@ -37,17 +37,28 @@ type QuarantinedArtifactRef struct {
 
 // AgentReportInput submits an untrusted, revision-bound execution report from an external agent session.
 type AgentReportInput struct {
-	Revision    int64                    `json:"revision"`
-	TreeDigest  string                   `json:"treeDigest,omitempty"`
-	SessionID   string                   `json:"sessionId,omitempty"`
-	Environment string                   `json:"environment,omitempty"`
-	TaskName    string                   `json:"taskName"`
-	Command     string                   `json:"command,omitempty"`
-	Status      string                   `json:"status"` // "passed" | "failed" | "skipped" | "blocked"
-	ExitCode    int                      `json:"exitCode"`
-	Summary     string                   `json:"summary"`
-	LogExcerpt  string                   `json:"logExcerpt,omitempty"`
-	Artifacts   []QuarantinedArtifactRef `json:"artifacts,omitempty"`
+	Revision          int64                    `json:"revision"`
+	TreeDigest        string                   `json:"treeDigest,omitempty"`
+	SessionID         string                   `json:"sessionId,omitempty"`
+	Environment       string                   `json:"environment,omitempty"`
+	ExecutionLocation string                   `json:"executionLocation,omitempty"`
+	ToolchainVersions map[string]string        `json:"toolchainVersions,omitempty"`
+	GitSHA            string                   `json:"gitSha,omitempty"`
+	CheckKind         string                   `json:"checkKind,omitempty"`
+	TaskName          string                   `json:"taskName"`
+	Command           string                   `json:"command,omitempty"`
+	Status            string                   `json:"status"` // "passed" | "failed" | "skipped" | "blocked"
+	ExitCode          int                      `json:"exitCode"`
+	TestsTotal        int                      `json:"testsTotal,omitempty"`
+	TestsPassed       int                      `json:"testsPassed,omitempty"`
+	TestsFailed       int                      `json:"testsFailed,omitempty"`
+	TestsSkipped      int                      `json:"testsSkipped,omitempty"`
+	WarningsCount     int                      `json:"warningsCount,omitempty"`
+	ErrorsCount       int                      `json:"errorsCount,omitempty"`
+	CoverageMetrics   []ReportCoverageMetric   `json:"coverageMetrics,omitempty"`
+	Summary           string                   `json:"summary"`
+	LogExcerpt        string                   `json:"logExcerpt,omitempty"`
+	Artifacts         []QuarantinedArtifactRef `json:"artifacts,omitempty"`
 }
 
 // AgentReport is a persisted untrusted report explicitly stamped Provenance=AGENT_REPORTED.
@@ -61,10 +72,22 @@ type AgentReport struct {
 	SessionID         string                   `json:"sessionId,omitempty"`
 	Author            string                   `json:"author,omitempty"`
 	Environment       string                   `json:"environment,omitempty"`
+	ExecutionLocation string                   `json:"executionLocation,omitempty"`
+	ToolchainVersions map[string]string        `json:"toolchainVersions,omitempty"`
+	GitSHA            string                   `json:"gitSha,omitempty"`
+	CheckKind         string                   `json:"checkKind,omitempty"`
 	TaskName          string                   `json:"taskName"`
 	Command           string                   `json:"command,omitempty"`
 	Status            string                   `json:"status"`
 	ExitCode          int                      `json:"exitCode"`
+	TestsTotal        int                      `json:"testsTotal,omitempty"`
+	TestsPassed       int                      `json:"testsPassed,omitempty"`
+	TestsFailed       int                      `json:"testsFailed,omitempty"`
+	TestsSkipped      int                      `json:"testsSkipped,omitempty"`
+	WarningsCount     int                      `json:"warningsCount,omitempty"`
+	ErrorsCount       int                      `json:"errorsCount,omitempty"`
+	CoverageMetrics   []ReportCoverageMetric   `json:"coverageMetrics,omitempty"`
+	ReportDigest      string                   `json:"reportDigest,omitempty"`
 	Summary           string                   `json:"summary"`
 	LogExcerpt        string                   `json:"logExcerpt,omitempty"`
 	Artifacts         []QuarantinedArtifactRef `json:"artifacts,omitempty"`
@@ -99,7 +122,14 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 		len(sessionID) > 128 {
 		return AgentReport{}, ErrInvalidReport
 	}
-	if status == "passed" && in.ExitCode != 0 {
+	if status == "passed" && (in.ExitCode != 0 || in.TestsFailed > 0 || in.WarningsCount > 0 || in.ErrorsCount > 0) {
+		return AgentReport{}, ErrInvalidReport
+	}
+	if in.TestsTotal < 0 || in.TestsPassed < 0 || in.TestsFailed < 0 || in.TestsSkipped < 0 || in.WarningsCount < 0 || in.ErrorsCount < 0 {
+		return AgentReport{}, ErrInvalidReport
+	}
+	cleanCov, ok := ValidateReportCoverageMetrics(in.CoverageMetrics)
+	if !ok {
 		return AgentReport{}, ErrInvalidReport
 	}
 	srcRoot, err := s.sourceRoot(projectID)
@@ -165,15 +195,27 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 			SessionID:         strings.TrimSpace(in.SessionID),
 			Author:            author,
 			Environment:       strings.TrimSpace(in.Environment),
+			ExecutionLocation: strings.TrimSpace(in.ExecutionLocation),
+			ToolchainVersions: in.ToolchainVersions,
+			GitSHA:            strings.TrimSpace(in.GitSHA),
+			CheckKind:         strings.TrimSpace(in.CheckKind),
 			TaskName:          taskName,
 			Command:           strings.TrimSpace(in.Command),
 			Status:            status,
 			ExitCode:          in.ExitCode,
+			TestsTotal:        in.TestsTotal,
+			TestsPassed:       in.TestsPassed,
+			TestsFailed:       in.TestsFailed,
+			TestsSkipped:      in.TestsSkipped,
+			WarningsCount:     in.WarningsCount,
+			ErrorsCount:       in.ErrorsCount,
+			CoverageMetrics:   cleanCov,
 			Summary:           summary,
 			LogExcerpt:        logExcerpt,
 			Artifacts:         artifacts,
 			SubmittedAt:       now,
 		}
+		rep.ReportDigest = ComputeReportDigest(rep)
 		raw, mErr := json.MarshalIndent(rep, "", "  ")
 		if mErr != nil {
 			return mErr

@@ -196,7 +196,7 @@ type deleteProjectInput struct {
 	Confirm   bool   `json:"confirm" jsonschema:"Must be true to permanently delete the project"`
 }
 
-const publishGateReminder = "MANDATORY BEFORE FINISHING: Run project_validate (0 errors, 0 warnings), project_verify_publish (publishReady=true, verified=true, coveragePercent>90, 0 vulnerabilities), and ui_preview_screenshot(fullPage=true) on desktop & mobile after your final edit."
+const publishGateReminder = "DEVELOPMENT HANDOFF: Run project_validate (0 errors, 0 warnings), run checks (>90% coverage, 0 warnings/errors) in agent-owned compute (using project_export_generated_source for Low-Code or source_checkout for High-Code), and submit revision-bound evidence via project_report_submit + project_development_status. Explicit TRUSTED_VERIFIED publication (project_verify_publish / source_verify) is a separate user-requested operation."
 
 type mutationOutput struct {
 	ProjectID       string              `json:"projectId"`

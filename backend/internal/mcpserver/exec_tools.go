@@ -61,8 +61,8 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_job_start",
-		Title:       "Start Scoped Sandbox Job",
-		Description: "Run an allowlisted, non-shell task profile inside the project's strict OS sandbox when authorized by a scoped grant or reusable dev_session.",
+		Title:       "Start Scoped Sandbox Job (Explicit Opt-In)",
+		Description: "Explicit opt-in: run an allowlisted, non-shell task profile inside the project's strict OS sandbox when explicitly requested by the user/owner. Routine development checks run in agent-owned compute without Workspace sandbox.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceJobStartInput) (*mcp.CallToolResult, execbroker.JobRecord, error) {
 		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
 		if err != nil {

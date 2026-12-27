@@ -129,8 +129,8 @@ func templateOps(projectName, tpl string) []ChangeOp {
 		return []ChangeOp{
 			{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"cli","workloadKind":"cli","language":"javascript","dependenciesInstalled":true,"cli":{"tool":"node","args":["index.mjs","--version"]}}` + "\n"},
 			{Op: "upsert", Path: "package.json", Content: `{"name":"cli-tool","type":"module","version":"0.1.0"}` + "\n"},
-			{Op: "upsert", Path: "index.mjs", Content: "export function formatVersion(args) { return JSON.stringify({ ok: true, tool: 'cli-tool', args }); }\nif (import.meta.url === `file://${process.argv[1]}`) { console.log(formatVersion(process.argv.slice(2))); }\n"},
-			{Op: "upsert", Path: "cli.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { formatVersion } from './index.mjs';\ntest('cli outputs expected json', () => { const parsed = JSON.parse(formatVersion(['--version'])); assert.equal(parsed.ok, true); assert.deepEqual(parsed.args, ['--version']); });\n"},
+			{Op: "upsert", Path: "index.mjs", Content: "export function formatVersion(args) { return JSON.stringify({ ok: true, tool: 'cli-tool', args }); }\nexport function runMain(isMain, args, log) { if (isMain) { log(formatVersion(args)); } }\nrunMain(import.meta.url === `file://${process.argv[1]}`, process.argv.slice(2), console.log);\n"},
+			{Op: "upsert", Path: "cli.test.mjs", Content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { formatVersion, runMain } from './index.mjs';\ntest('cli outputs expected json', () => { const parsed = JSON.parse(formatVersion(['--version'])); assert.equal(parsed.ok, true); assert.deepEqual(parsed.args, ['--version']); let out = ''; runMain(true, ['--version'], (v) => { out = v; }); assert.ok(out.includes('cli-tool')); runMain(false, [], () => { throw new Error('unexpected'); }); });\n"},
 		}
 	case "library":
 		return []ChangeOp{
