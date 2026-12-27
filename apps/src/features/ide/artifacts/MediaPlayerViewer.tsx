@@ -123,7 +123,7 @@ export function MediaPlayerViewer({
           controls
           playsInline
           aria-label={`Video player for ${artifact.filename}`}
-          className="max-h-80 w-full rounded border border-border bg-black"
+          className="max-h-[65vh] w-full rounded border border-border bg-black"
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}

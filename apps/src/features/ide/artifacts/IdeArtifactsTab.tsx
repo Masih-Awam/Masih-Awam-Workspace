@@ -253,7 +253,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   const staleSelected = selected ? isStaleArtifact(selected, data?.latestRevision) : false;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-xs">
+    <div className="flex h-full min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {hasTimeline && (
@@ -356,8 +356,8 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
             : "No declared artifact targets found in mawam.workspace.json."}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[260px_1fr]">
-          <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1" role="listbox" aria-label="Collected artifacts">
+        <div className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[220px_1fr]">
+          <div className="min-h-0 space-y-1 overflow-y-auto pr-1" role="listbox" aria-label="Collected artifacts">
             {artifacts.map((art) => {
               const isSelected = selected?.id === art.id;
               const stale = isStaleArtifact(art, data?.latestRevision);
@@ -392,37 +392,31 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
           </div>
 
           {selected && (
-            <div className="space-y-3 rounded border border-border p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-2.5">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <h3 className="text-sm font-semibold">{selected.label || selected.filename}</h3>
-                    <Badge variant="outline">{selected.provenance}</Badge>
-                    {staleSelected && (
-                      <Badge variant="secondary" className="gap-1 text-amber-700 dark:text-amber-300">
-                        <AlertTriangle className="size-3" /> Stale (rev {selected.revision} vs {data?.latestRevision})
-                      </Badge>
-                    )}
-                    {selected.quarantined && <Badge variant="destructive">UNTRUSTED_QUARANTINED</Badge>}
-                  </div>
-                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-muted-foreground">
-                    <span>{selected.declaredPath}</span>
-                    <span>{selected.mediaType}</span>
-                    <span>{formatBytes(selected.sizeBytes)}</span>
-                    {selected.metadata.videoCodec && <span>video: {selected.metadata.videoCodec}</span>}
-                    {selected.metadata.audioCodec && <span>audio: {selected.metadata.audioCodec}</span>}
-                    {selected.metadata.width && selected.metadata.height ? (
-                      <span>{selected.metadata.width}×{selected.metadata.height}</span>
-                    ) : null}
-                    {selected.metadata.durationSec ? <span>{formatDurationSec(selected.metadata.durationSec)}</span> : null}
-                    {selected.metadata.bitRate ? <span>{formatBitRate(selected.metadata.bitRate)}</span> : null}
-                    <span>sha256: {selected.sha256.slice(0, 12)}…</span>
-                  </div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border">
+              <div
+                title={`${selected.provenance} · ${selected.mediaType} · sha256:${selected.sha256}`}
+                className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/15 px-2.5 py-1.5"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <h3 className="truncate text-xs font-semibold">{selected.label || selected.filename}</h3>
+                  <span className="truncate font-mono text-[11px] text-muted-foreground">
+                    {selected.declaredPath} · {formatBytes(selected.sizeBytes)}
+                    {selected.metadata.width && selected.metadata.height ? ` · ${selected.metadata.width}×${selected.metadata.height}` : ""}
+                    {selected.metadata.durationSec ? ` · ${formatDurationSec(selected.metadata.durationSec)}` : ""}
+                    {selected.metadata.bitRate ? ` · ${formatBitRate(selected.metadata.bitRate)}` : ""}
+                  </span>
+                  <Badge variant="outline" className="text-[10px]">{selected.provenance}</Badge>
+                  {staleSelected && (
+                    <Badge variant="secondary" className="gap-1 text-[10px] text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="size-3" /> Stale (rev {selected.revision} vs {data?.latestRevision})
+                    </Badge>
+                  )}
+                  {selected.quarantined && <Badge variant="destructive" className="text-[10px]">UNTRUSTED_QUARANTINED</Badge>}
                 </div>
 
                 <Button
                   type="button"
-                  size="xs"
+                  size="icon-xs"
                   variant="ghost"
                   aria-label={`Delete ${selected.filename}`}
                   disabled={deletingId === selected.id}
@@ -432,25 +426,27 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
                 </Button>
               </div>
 
-              {selected.quarantined ? (
-                <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-3 text-destructive">
-                  {selected.error || "External artifact is quarantined and cannot be played."}
-                </div>
-              ) : (
-                <Suspense fallback={<CodeEditorSkeleton label="Loading artifact viewer..." />}>
-                  {(selected.viewerKind === "video" || selected.viewerKind === "audio") && (
-                    <MediaPlayerViewer artifact={selected} subtitleTracks={subtitleTracks} />
-                  )}
-                  {(selected.viewerKind === "image" || selected.viewerKind === "svg") && (
-                    <ImageSvgViewer artifact={selected} />
-                  )}
-                  {(selected.viewerKind === "pdf" || selected.viewerKind === "document") && (
-                    <DocumentViewer artifact={selected} />
-                  )}
-                  {selected.viewerKind === "model3d" && <GlbViewer artifact={selected} />}
-                  {selected.viewerKind === "download" && <BinaryFallbackViewer artifact={selected} />}
-                </Suspense>
-              )}
+              <div className="flex min-h-0 flex-1 flex-col overflow-auto p-2.5">
+                {selected.quarantined ? (
+                  <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-3 text-destructive">
+                    {selected.error || "External artifact is quarantined and cannot be played."}
+                  </div>
+                ) : (
+                  <Suspense fallback={<CodeEditorSkeleton label="Loading artifact viewer..." />}>
+                    {(selected.viewerKind === "video" || selected.viewerKind === "audio") && (
+                      <MediaPlayerViewer artifact={selected} subtitleTracks={subtitleTracks} />
+                    )}
+                    {(selected.viewerKind === "image" || selected.viewerKind === "svg") && (
+                      <ImageSvgViewer artifact={selected} />
+                    )}
+                    {(selected.viewerKind === "pdf" || selected.viewerKind === "document") && (
+                      <DocumentViewer artifact={selected} />
+                    )}
+                    {selected.viewerKind === "model3d" && <GlbViewer artifact={selected} />}
+                    {selected.viewerKind === "download" && <BinaryFallbackViewer artifact={selected} />}
+                  </Suspense>
+                )}
+              </div>
             </div>
           )}
         </div>
