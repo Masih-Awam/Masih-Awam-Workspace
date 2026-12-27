@@ -406,4 +406,37 @@ func TestIssueLifecycleRoundTripPaginationAndErrors(t *testing.T) {
 	if aErr != nil || len(audits) < 5 {
 		t.Fatalf("expected >=5 persisted audit entries, got len=%d err=%v", len(audits), aErr)
 	}
+
+	// 7. Additional edge cases: Body/Assignees/empty-labels update, empty payload, invalid numbers, blank comment, 403/404/422.
+	m.mu.Lock()
+	m.forceStatus = 0
+	m.mu.Unlock()
+	newBody := "Updated body"
+	updated2, err := svc.UpdateLinkedIssue(ctx, "user-1", "proj-iss", 101, UpdateIssueRequest{
+		Body: &newBody, HasLabels: true, Labels: []string{}, HasAssignee: true, Assignees: []string{"alice"},
+	}, "user-1", "mcp:c1", nil)
+	if err != nil || updated2.Body != newBody {
+		t.Fatalf("UpdateLinkedIssue body/assignees failed: %+v err=%v", updated2, err)
+	}
+	if _, err := svc.UpdateLinkedIssue(ctx, "user-1", "proj-iss", 101, UpdateIssueRequest{}, "user-1", "mcp:c1", nil); err == nil {
+		t.Fatal("expected validation error for empty UpdateIssueRequest")
+	}
+	if _, err := svc.GetLinkedIssuePaged(ctx, "user-1", "proj-iss", 0, GetIssueCommentsOptions{}); err == nil {
+		t.Fatal("expected error for invalid issue number 0")
+	}
+	if _, err := svc.EditLinkedIssueComment(ctx, "user-1", "proj-iss", 101, cm.ID, "   ", "user-1", "mcp:c1", nil); err == nil {
+		t.Fatal("expected error for blank comment body")
+	}
+	if _, err := svc.EditLinkedIssueComment(ctx, "user-1", "proj-iss", 101, 0, "ok", "user-1", "mcp:c1", nil); err == nil {
+		t.Fatal("expected error for invalid comment id 0")
+	}
+
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity} {
+		m.mu.Lock()
+		m.forceStatus = status
+		m.mu.Unlock()
+		if _, err := svc.GetLinkedIssuePaged(ctx, "user-1", "proj-iss", 101, GetIssueCommentsOptions{Order: "oldest", Page: 1, PerPage: 5}); err == nil {
+			t.Fatalf("expected error for HTTP status %d", status)
+		}
+	}
 }

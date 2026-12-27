@@ -121,3 +121,49 @@ func TestLeafTokenAuthenticationAndBoundaries(t *testing.T) {
 		t.Fatal("expected unknown leaf token rejection")
 	}
 }
+
+func TestPolicySummaryAndDelegationEdgeCases(t *testing.T) {
+	sum := Summary()
+	if sum.PolicyVersion != PolicyVersion || sum.MaxFileLines != 800 || sum.MaxDelegationDepth != 1 || sum.MinCoveragePercent != 90 || !sum.CoverageStrictGreaterThan {
+		t.Fatalf("unexpected Summary(): %+v", sum)
+	}
+	if len(sum.Standards) < 5 {
+		t.Fatalf("expected ApplicableStandards entries, got %+v", sum.Standards)
+	}
+
+	svc := NewService(nil)
+	ctx := context.Background()
+	if got := svc.ListDelegations("", ""); len(got) != 0 {
+		t.Fatalf("expected empty ListDelegations, got %+v", got)
+	}
+	rec, err := svc.StartDelegation(ctx, StartDelegationInput{
+		ActorID: "u1", CredentialID: "mcp:c1", TaskID: "t1", Purpose: "subtask",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartDelegation(ctx, StartDelegationInput{ActorID: "", TaskID: "t1", Purpose: "x"}); err == nil {
+		t.Fatal("expected error for blank ActorID")
+	}
+	if _, err := svc.CompleteDelegation("del-missing", "u1", "mcp:c1"); !errors.Is(err, ErrInvalidDelegationLineage) {
+		t.Fatalf("expected ErrInvalidDelegationLineage for missing id, got %v", err)
+	}
+	if _, err := svc.CompleteDelegation(rec.ID, "u2", "mcp:c1"); !errors.Is(err, ErrDelegationScopeViolation) {
+		t.Fatalf("expected ErrDelegationScopeViolation for actor mismatch, got %v", err)
+	}
+	done1, err := svc.CompleteDelegation(rec.ID, "u1", "mcp:c1")
+	if err != nil || done1.Status != "completed" {
+		t.Fatalf("CompleteDelegation failed: %+v err=%v", done1, err)
+	}
+	// Idempotent second completion returns completed record without error.
+	done2, err := svc.CompleteDelegation(rec.ID, "u1", "mcp:c1")
+	if err != nil || done2.Status != "completed" {
+		t.Fatalf("idempotent CompleteDelegation failed: %+v err=%v", done2, err)
+	}
+	if got := svc.ListDelegations("u1", "t-other"); len(got) != 0 {
+		t.Fatalf("expected 0 delegations for t-other, got %+v", got)
+	}
+	if got := svc.ListDelegations("u-other", ""); len(got) != 0 {
+		t.Fatalf("expected 0 delegations for u-other, got %+v", got)
+	}
+}

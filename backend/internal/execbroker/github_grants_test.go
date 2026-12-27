@@ -3,6 +3,7 @@ package execbroker
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestGitHubGrantStoreLifecycleAndEnforcement(t *testing.T) {
@@ -140,5 +141,64 @@ func TestGitHubGrantIssueTargetAndDevBranchBinding(t *testing.T) {
 		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", BaseBranch: "release", Operation: "ensure_dev_branch",
 	}); !errors.Is(err, ErrGrantDenied) {
 		t.Fatalf("expected baseBranch mismatch denial, got %v", err)
+	}
+}
+
+func TestGitHubGrantStoreListRevokeAndReload(t *testing.T) {
+	workRoot := t.TempDir()
+	gs := NewGitHubGrantStore(workRoot)
+	g1, err := gs.Issue(IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_create",
+	}, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list := gs.ListByProject("proj-1"); len(list) != 1 || list[0].ID != g1.ID {
+		t.Fatalf("unexpected ListByProject: %+v", list)
+	}
+	if list := gs.ListByProject("proj-other"); len(list) != 0 {
+		t.Fatalf("expected empty ListByProject for proj-other, got %+v", list)
+	}
+
+	// Reload from disk preserves grants.
+	gsReload := NewGitHubGrantStore(workRoot)
+	if list := gsReload.ListByProject("proj-1"); len(list) != 1 || list[0].ID != g1.ID {
+		t.Fatalf("expected reloaded grant from disk, got %+v", list)
+	}
+
+	// Revoke prevents consumption and handles missing/wrong-project errors.
+	if err := gsReload.Revoke("proj-other", g1.ID, "user-1", "cleanup"); !errors.Is(err, ErrGrantDenied) {
+		t.Fatalf("expected ErrGrantDenied on wrong project revoke, got %v", err)
+	}
+	if err := gsReload.Revoke("proj-1", g1.ID, "user-1", "cleanup"); err != nil {
+		t.Fatalf("Revoke failed: %v", err)
+	}
+	if _, err := gsReload.AuthorizeAndConsume(AuthorizeGitHubGrantRequest{
+		GrantID: g1.ID, ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_create",
+	}); err == nil {
+		t.Fatal("expected revoked grant to fail consume")
+	}
+
+	// Expired grant cannot be consumed.
+	gExp, err := gsReload.Issue(IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_create",
+		TTLSeconds: 1,
+	}, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gsReload.mu.Lock()
+	gExpMut := gsReload.grants[gExp.ID]
+	gExpMut.ExpiresAt = gExpMut.IssuedAt.Add(-time.Second)
+	gsReload.grants[gExp.ID] = gExpMut
+	gsReload.mu.Unlock()
+	if _, err := gsReload.AuthorizeAndConsume(AuthorizeGitHubGrantRequest{
+		GrantID: gExp.ID, ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_create",
+	}); err == nil {
+		t.Fatal("expected expired grant to fail consume")
 	}
 }

@@ -2,6 +2,8 @@ package sourcefiles
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -111,5 +113,26 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 	stUnknown := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rUnitUnknown}, 1, "d", gm, linkage)
 	if stUnknown.DevelopmentAcceptance != "failed" {
 		t.Fatalf("expected failed on unknown scope, got %+v", stUnknown)
+	}
+
+	// 6. PersistReportToDir and ReadReportsFromDir round-trip + missing/corrupt dir handling.
+	repDir := t.TempDir()
+	if err := PersistReportToDir(repDir, rFmt); err != nil {
+		t.Fatalf("PersistReportToDir failed: %v", err)
+	}
+	// Write a corrupt JSON file alongside valid report; ReadReportsFromDir fails closed on corrupt JSON, and ignores non-json files.
+	corruptPath := filepath.Join(repDir, "corrupt.json")
+	_ = os.WriteFile(corruptPath, []byte("{bad"), 0o600)
+	if _, err := ReadReportsFromDir(repDir, 0, 10); err == nil {
+		t.Fatal("expected ReadReportsFromDir to fail on corrupt JSON")
+	}
+	_ = os.Remove(corruptPath)
+	_ = os.WriteFile(filepath.Join(repDir, "note.txt"), []byte("ignore"), 0o600)
+	loaded, err := ReadReportsFromDir(repDir, 0, 10)
+	if err != nil || len(loaded) != 1 || loaded[0].ID != rFmt.ID {
+		t.Fatalf("ReadReportsFromDir failed: %+v err=%v", loaded, err)
+	}
+	if empty, err := ReadReportsFromDir(filepath.Join(repDir, "nonexistent"), 0, 10); err != nil || len(empty) != 0 {
+		t.Fatalf("expected empty slice for nonexistent dir, got %+v err=%v", empty, err)
 	}
 }

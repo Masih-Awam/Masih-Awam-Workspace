@@ -54,28 +54,28 @@ type exportGeneratedSourceOutput struct {
 }
 
 type projectReportSubmitInput struct {
-	ProjectID         string                             `json:"projectId" jsonschema:"Workspace project identifier (High-Code or Low-Code)"`
-	Revision          int64                              `json:"revision" jsonschema:"Exact canonical revision this report was executed against"`
-	TreeDigest        string                             `json:"treeDigest" jsonschema:"Exact treeDigest (High-Code) or snapshotDigest (Low-Code) for the revision"`
-	SessionID         string                             `json:"sessionId,omitempty" jsonschema:"External agent session identifier"`
-	Environment       string                             `json:"environment,omitempty" jsonschema:"Actual external execution environment (OS/arch/toolchain)"`
-	ExecutionLocation string                             `json:"executionLocation,omitempty" jsonschema:"Where checks ran (e.g. external_cloud_agent, local_agent)"`
-	ToolchainVersions map[string]string                  `json:"toolchainVersions,omitempty" jsonschema:"Measured toolchain versions (e.g. {\"go\":\"1.27\",\"node\":\"22\"})"`
-	GitSHA            string                             `json:"gitSha,omitempty" jsonschema:"Full 40-hex pushed Git commit SHA bound to this report"`
-	CheckKind         string                             `json:"checkKind,omitempty" jsonschema:"Check category (format, vet, lint, typecheck, unit_tests, integration, build, security_audit)"`
-	TaskName          string                             `json:"taskName" jsonschema:"Task name (e.g. unit-tests, lint, typecheck, build)"`
-	Command           string                             `json:"command,omitempty" jsonschema:"Exact command executed"`
-	Status            string                             `json:"status" jsonschema:"passed, failed, skipped, or blocked"`
-	ExitCode          int                                `json:"exitCode,omitempty" jsonschema:"Process exit code"`
-	TestsTotal        int                                `json:"testsTotal,omitempty" jsonschema:"Total tests executed"`
-	TestsPassed       int                                `json:"testsPassed,omitempty" jsonschema:"Tests passed"`
-	TestsFailed       int                                `json:"testsFailed,omitempty" jsonschema:"Tests failed"`
-	TestsSkipped      int                                `json:"testsSkipped,omitempty" jsonschema:"Tests skipped"`
-	WarningsCount     int                                `json:"warningsCount,omitempty" jsonschema:"Linter/compiler/audit warning count"`
-	ErrorsCount       int                                `json:"errorsCount,omitempty" jsonschema:"Error count"`
-	CoverageMetrics   []sourcefiles.ReportCoverageMetric `json:"coverageMetrics,omitempty" jsonschema:"Measured coverage per scope and metric (>90% required)"`
-	Summary           string                             `json:"summary" jsonschema:"Concise outcome summary"`
-	LogExcerpt        string                             `json:"logExcerpt,omitempty" jsonschema:"Bounded log excerpt (max 16 KiB)"`
+	ProjectID         string                               `json:"projectId" jsonschema:"Workspace project identifier (High-Code or Low-Code)"`
+	Revision          int64                                `json:"revision" jsonschema:"Exact canonical revision this report was executed against"`
+	TreeDigest        string                               `json:"treeDigest" jsonschema:"Exact treeDigest (High-Code) or snapshotDigest (Low-Code) for the revision"`
+	SessionID         string                               `json:"sessionId,omitempty" jsonschema:"External agent session identifier"`
+	Environment       string                               `json:"environment,omitempty" jsonschema:"Actual external execution environment (OS/arch/toolchain)"`
+	ExecutionLocation string                               `json:"executionLocation,omitempty" jsonschema:"Where checks ran (e.g. external_cloud_agent, local_agent)"`
+	ToolchainVersions map[string]string                    `json:"toolchainVersions,omitempty" jsonschema:"Measured toolchain versions (e.g. {\"go\":\"1.27\",\"node\":\"22\"})"`
+	GitSHA            string                               `json:"gitSha,omitempty" jsonschema:"Full 40-hex pushed Git commit SHA bound to this report"`
+	CheckKind         string                               `json:"checkKind,omitempty" jsonschema:"Check category (format, vet, lint, typecheck, unit_tests, integration, build, security_audit)"`
+	TaskName          string                               `json:"taskName" jsonschema:"Task name (e.g. unit-tests, lint, typecheck, build)"`
+	Command           string                               `json:"command,omitempty" jsonschema:"Exact command executed"`
+	Status            string                               `json:"status" jsonschema:"passed, failed, skipped, or blocked"`
+	ExitCode          int                                  `json:"exitCode,omitempty" jsonschema:"Process exit code"`
+	TestsTotal        int                                  `json:"testsTotal,omitempty" jsonschema:"Total tests executed"`
+	TestsPassed       int                                  `json:"testsPassed,omitempty" jsonschema:"Tests passed"`
+	TestsFailed       int                                  `json:"testsFailed,omitempty" jsonschema:"Tests failed"`
+	TestsSkipped      int                                  `json:"testsSkipped,omitempty" jsonschema:"Tests skipped"`
+	WarningsCount     int                                  `json:"warningsCount,omitempty" jsonschema:"Linter/compiler/audit warning count"`
+	ErrorsCount       int                                  `json:"errorsCount,omitempty" jsonschema:"Error count"`
+	CoverageMetrics   []sourcefiles.ReportCoverageMetric   `json:"coverageMetrics,omitempty" jsonschema:"Measured coverage per scope and metric (>90% required)"`
+	Summary           string                               `json:"summary" jsonschema:"Concise outcome summary"`
+	LogExcerpt        string                               `json:"logExcerpt,omitempty" jsonschema:"Bounded log excerpt (max 16 KiB)"`
 	Artifacts         []sourcefiles.QuarantinedArtifactRef `json:"artifacts,omitempty" jsonschema:"Optional untrusted artifact metadata references (always quarantined)"`
 }
 

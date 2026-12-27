@@ -28,6 +28,7 @@ func TestMCPGitHubIssueLifecycleAndDevBranchTools(t *testing.T) {
 	var mu sync.Mutex
 	branches := map[string]string{"main": "sha-main-1"}
 	issues := map[int]map[string]any{}
+	var comments []map[string]any
 	nextIssue := 10
 
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,12 +73,43 @@ func TestMCPGitHubIssueLifecycleAndDevBranchTools(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/alice/demo/issues/11":
 			_ = json.NewEncoder(w).Encode(issues[11])
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/alice/demo/issues/11/comments":
-			_ = json.NewEncoder(w).Encode([]any{})
+			_ = json.NewEncoder(w).Encode(comments)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/alice/demo/issues/11/comments":
+			var b struct{ Body string }
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			cm := map[string]any{"id": 1001, "body": b.Body, "user": map[string]any{"login": "alice"}, "created_at": "2026-12-27T00:00:00Z"}
+			comments = append(comments, cm)
+			issues[11]["comments"] = len(comments)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(cm)
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/alice/demo/issues/comments/1001":
+			var b struct{ Body string }
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1001, "body": b.Body, "user": map[string]any{"login": "alice"}, "created_at": "2026-12-27T00:00:00Z"})
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/alice/demo/issues/11":
 			var b map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&b)
 			for k, v := range b {
-				issues[11][k] = v
+				switch k {
+				case "labels":
+					if arr, ok := v.([]any); ok {
+						out := make([]map[string]any, 0, len(arr))
+						for _, item := range arr {
+							out = append(out, map[string]any{"name": fmt.Sprint(item)})
+						}
+						issues[11][k] = out
+					}
+				case "assignees":
+					if arr, ok := v.([]any); ok {
+						out := make([]map[string]any, 0, len(arr))
+						for _, item := range arr {
+							out = append(out, map[string]any{"login": fmt.Sprint(item)})
+						}
+						issues[11][k] = out
+					}
+				default:
+					issues[11][k] = v
+				}
 			}
 			_ = json.NewEncoder(w).Encode(issues[11])
 		default:
@@ -207,5 +239,51 @@ func TestMCPGitHubIssueLifecycleAndDevBranchTools(t *testing.T) {
 	})
 	if err != nil || roRes.IsError || roRes.StructuredContent.(map[string]any)["state"] != "open" {
 		t.Fatalf("github_reopen_issue failed: err=%v res=%+v", err, roRes)
+	}
+
+	// 3. github_update_issue, github_comment_issue, github_edit_issue_comment, and github_get_issue.
+	upRes, err := sess.CallTool(authCtx, &mcp.CallToolParams{
+		Name: "github_update_issue",
+		Arguments: map[string]any{
+			"projectId": "p-iss", "grantId": issueGrant("issue_update", "dev/alice", "", 11),
+			"number": 11, "title": "MCP Issue Updated", "body": "New body", "labels": []string{"bug"}, "assignees": []string{"alice"},
+		},
+	})
+	if err != nil || upRes.IsError || upRes.StructuredContent.(map[string]any)["title"] != "MCP Issue Updated" {
+		t.Fatalf("github_update_issue failed: err=%v res=%+v", err, upRes)
+	}
+
+	cmRes, err := sess.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "github_comment_issue",
+		Arguments: map[string]any{"projectId": "p-iss", "grantId": issueGrant("issue_comment", "dev/alice", "", 11), "number": 11, "body": "hello"},
+	})
+	if err != nil || cmRes.IsError {
+		t.Fatalf("github_comment_issue failed: err=%v res=%+v", err, cmRes)
+	}
+	commentID := cmRes.StructuredContent.(map[string]any)["id"]
+
+	edRes, err := sess.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "github_edit_issue_comment",
+		Arguments: map[string]any{"projectId": "p-iss", "grantId": issueGrant("issue_comment_edit", "dev/alice", "", 11), "number": 11, "commentId": commentID, "body": "edited"},
+	})
+	if err != nil || edRes.IsError || edRes.StructuredContent.(map[string]any)["body"] != "edited" {
+		t.Fatalf("github_edit_issue_comment failed: err=%v res=%+v", err, edRes)
+	}
+
+	getRes, err := sess.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "github_get_issue",
+		Arguments: map[string]any{"projectId": "p-iss", "number": 11, "commentsOrder": "latest", "perPage": 10},
+	})
+	if err != nil || getRes.IsError {
+		t.Fatalf("github_get_issue failed: err=%v res=%+v", err, getRes)
+	}
+
+	// Missing grantId on issue_update fails closed.
+	noGrantRes, _ := sess.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "github_update_issue",
+		Arguments: map[string]any{"projectId": "p-iss", "grantId": "", "number": 11, "title": "Nope"},
+	})
+	if noGrantRes == nil || !noGrantRes.IsError {
+		t.Fatalf("expected missing grantId rejection, got %+v", noGrantRes)
 	}
 }

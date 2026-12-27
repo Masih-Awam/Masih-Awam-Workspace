@@ -187,4 +187,30 @@ func TestPerPackageGoAndPerFileNodeCoverageStrict90(t *testing.T) {
 	if err := validateReceiptForPromotion("p1", rec); err == nil {
 		t.Fatal("expected validateReceiptForPromotion to reject failing CoverageScopes entry")
 	}
+
+	// 4. Malformed Go lines and Node LCOV edge cases (weak line, weak func, missing SF).
+	badGoScopes, _ := parseGoCoverageByPackage([]byte("mode: atomic\n\nbadline\na.go:1.1 2\na.go:1.1,2.2 bad 1\na.go:1.1,2.2 0 1\n"))
+	if len(badGoScopes) != 0 {
+		t.Fatalf("expected malformed go coverage lines to be ignored, got %+v", badGoScopes)
+	}
+
+	lcovWeakFunc := []byte(
+		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
+			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:2\nFNH:1\nBRF:0\nBRH:0\nend_of_record\n")
+	_, _, _, weakFn, okFn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakFunc)
+	if !okFn || len(weakFn) != 1 || !strings.Contains(weakFn[0], "func 50.00%") {
+		t.Fatalf("expected weak func in b.js, got weak=%v ok=%v", weakFn, okFn)
+	}
+
+	lcovWeakLine := []byte(
+		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
+			"SF:b.js\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nFNF:1\nFNH:1\nBRF:0\nBRH:0\nend_of_record\n")
+	_, _, _, weakLn, okLn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakLine)
+	if !okLn || len(weakLn) != 1 || !strings.Contains(weakLn[0], "line 50.00%") {
+		t.Fatalf("expected weak line in b.js, got weak=%v ok=%v", weakLn, okLn)
+	}
+
+	if _, _, _, _, okEmpty := computeDetailedNodeLCOV(workDir, []string{"a.js"}, []byte("SF:a.js\nDA:1,1\nLF:1\nLH:5\nend_of_record\n")); okEmpty {
+		t.Fatal("expected invalid LCOV (LH > LF) to return ok=false")
+	}
 }
