@@ -12,8 +12,8 @@ func openapiPathsCore() map[string]any {
 			"summary": "Liveness probe",
 			"responses": oaMap{
 				"200": oaMap{
-					"description": "Service is up. Also sets `X-Source-Revision`.",
-					"headers":     oaMap{"X-Source-Revision": oaMap{"description": "Build commit revision.", "schema": oaMap{"type": "string"}}},
+					"description": "Service is up. Also sets `X-Source-Version` and `X-Source-Revision`.",
+					"headers":     oaMap{"X-Source-Version": oaMap{"description": "Release version or dev.", "schema": oaMap{"type": "string"}}, "X-Source-Revision": oaMap{"description": "Build commit revision.", "schema": oaMap{"type": "string"}}},
 					"content":     oaMap{"text/plain": oaMap{"schema": oaMap{"type": "string", "example": "ok"}}},
 				},
 			},

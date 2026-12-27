@@ -51,7 +51,7 @@ func main() {
 		exitFunc(healthcheckCmd(args))
 		return
 	case "version", "-v", "--version":
-		fmt.Printf("mawam %s\n", buildinfo.Revision)
+		fmt.Printf("mawam %s\n", buildinfo.Identity())
 		return
 	case "help", "-h", "--help":
 		printHelp()
@@ -70,7 +70,7 @@ func main() {
 }
 
 func printHelp() {
-	fmt.Print(`Masih Awam Workspace CLI (` + buildinfo.Revision + `)
+	fmt.Print(`Masih Awam Workspace CLI (` + buildinfo.Identity() + `)
 
 Usage:
   mawam <command> [options]

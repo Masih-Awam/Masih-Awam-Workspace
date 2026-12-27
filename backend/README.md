@@ -81,6 +81,8 @@ Or run `go -C backend run ./cmd/mawam serve` during backend development.
 
 ## Checks
 
+Run only when the owner explicitly requests final verification (focused tests/typecheck only during development; no numeric coverage gate). Never dispatch or rerun CI unless the owner explicitly asks for that run.
+
 ```bash
 gofmt -l .
 go vet ./...

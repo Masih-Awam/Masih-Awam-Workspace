@@ -1,16 +1,48 @@
-name: CI
+name: CI & Release
 
 on:
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      revision: ${{ steps.resolve.outputs.revision }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      is_main: ${{ steps.resolve.outputs.is_main }}
+      rerun: ${{ steps.resolve.outputs.rerun }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: List existing stable tags
+        run: git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's#.*refs/tags/##' > "$RUNNER_TEMP/release-tags.txt"
+      - name: List existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/release-list.json"
+      - name: Resolve target version
+        id: resolve
+        run: |
+          node scripts/release/resolve-version.mjs \
+            --ref "$GITHUB_REF" \
+            --revision "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --tags-file "$RUNNER_TEMP/release-tags.txt" \
+            --releases-file "$RUNNER_TEMP/release-list.json" \
+            --github-output "$GITHUB_OUTPUT"
+
   test-frontend:
     name: Frontend Fast Check
     runs-on: ubuntu-latest
@@ -50,11 +82,18 @@ jobs:
       - run: node scripts/sync-webui.mjs
       - run: node scripts/check-max-lines.mjs
       - run: diff -rq skills/ backend/internal/webui/skills/
-      - run: node --test cli/test/cli.test.mjs
+      - run: node --test cli/test/*.test.mjs
+      - name: Upload built SPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-app-dist
+          path: apps/dist
+          if-no-files-found: error
+          overwrite: true
 
   test-backend:
     name: Backend Fast Check
-    needs: [test-frontend]
+    needs: [test-frontend, resolve-version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -65,11 +104,10 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Install & build apps SPA
-        working-directory: apps
-        run: |
-          npm install --workspaces=false --no-audit --no-fund
-          npm run build
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-app-dist
+          path: apps/dist
       - run: node scripts/sync-webui.mjs
       - name: Check formatting
         working-directory: backend
@@ -87,7 +125,7 @@ jobs:
         run: go test -race ./...
       - name: Build unified CLI binary
         working-directory: backend
-        run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
+        run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${{ needs.resolve-version.outputs.version }} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
       - name: Smoke check CLI
         run: ./bin/mawam version && ./bin/mawam doctor --json
 
@@ -115,10 +153,356 @@ jobs:
       - name: Audit web dependencies
         working-directory: web
         run: npm ci --workspaces=false --ignore-scripts && npm audit --workspaces=false
-      - name: Build embedded Studio SPA for Go tests
-        working-directory: apps
-        run: npm run build
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-app-dist
+          path: apps/dist
       - run: node scripts/sync-webui.mjs
       - name: Run govulncheck
         working-directory: backend
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  connector-sqlite:
+    name: Connector SQLite
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: go test -v -race ./internal/connector/sqlite/...
+
+  connector-postgres:
+    name: Connector PostgreSQL 17
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shared
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd="pg_isready -U postgres -d shared"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - env:
+          TEST_POSTGRES_HOST: 127.0.0.1
+          TEST_POSTGRES_PORT: "5432"
+          TEST_POSTGRES_USER: postgres
+          TEST_POSTGRES_PASSWORD: postgres
+          TEST_POSTGRES_DB: shared
+        run: go test -v -race ./internal/connector/postgres/...
+
+  connector-mysql:
+    name: Connector MySQL 8.4
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: shared
+          MYSQL_USER: mysql
+          MYSQL_PASSWORD: mysql
+        ports:
+          - "3307:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -umysql -pmysql"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - env:
+          TEST_MYSQL_HOST: 127.0.0.1
+          TEST_MYSQL_PORT: "3307"
+          TEST_MYSQL_USER: mysql
+          TEST_MYSQL_PASSWORD: mysql
+          TEST_MYSQL_DB: shared
+        run: go test -v -race ./internal/connector/mysql/... -run 'TestBuildSyncPlan|TestLiveMySQL'
+
+  connector-mariadb:
+    name: Connector MariaDB 11
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: mariadb
+          MARIADB_DATABASE: shared
+          MARIADB_USER: mariadb
+          MARIADB_PASSWORD: mariadb
+        ports:
+          - "3308:3306"
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - env:
+          TEST_MARIADB_HOST: 127.0.0.1
+          TEST_MARIADB_PORT: "3308"
+          TEST_MARIADB_USER: mariadb
+          TEST_MARIADB_PASSWORD: mariadb
+          TEST_MARIADB_DB: shared
+        run: go test -v -race ./internal/connector/mysql/... -run 'TestBuildSyncPlan|TestLiveMariaDB'
+
+  e2e-connectivity:
+    name: E2E App -> Sandbox -> DB Smoke
+    needs: [test-frontend, resolve-version]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shared
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd="pg_isready -U postgres -d shared"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: shared
+          MYSQL_USER: mysql
+          MYSQL_PASSWORD: mysql
+        ports:
+          - "3307:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -umysql -pmysql"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: mariadb
+          MARIADB_DATABASE: shared
+          MARIADB_USER: mariadb
+          MARIADB_PASSWORD: mariadb
+        ports:
+          - "3308:3306"
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-app-dist
+          path: apps/dist
+      - run: node scripts/sync-webui.mjs
+      - name: Build unified mawam binary
+        working-directory: backend
+        run: |
+          go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${{ needs.resolve-version.outputs.version }} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o /tmp/e2e/mawam ./cmd/mawam
+      - name: Run live E2E DB connectivity smoke test
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/e2e/state /tmp/e2e/projects /tmp/e2e/web /tmp/e2e/home
+          SERVER_PID=""
+          cleanup() {
+            rc=$?
+            if [ $rc -ne 0 ]; then
+              echo "=== MAWAM LOG ==="
+              cat /tmp/e2e/mawam.log || true
+            fi
+            [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          E2E_ADMIN_PASSWORD="$(openssl rand -base64 24)"
+
+          MAWAM_HOME=/tmp/e2e/home \
+          PORT=8787 \
+          BIND_HOST=127.0.0.1 \
+          ISSUER=http://127.0.0.1:8787 \
+          DB_DRIVER=sqlite \
+          DB_DSN=/tmp/e2e/app.db \
+          WEB_DIR=/tmp/e2e/web \
+          SANDBOX_STATE_DIR=/tmp/e2e/state \
+          PROJECT_DB_DIR=/tmp/e2e/projects \
+          PROJECT_DB_HOSTS=127.0.0.1 \
+          ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" \
+            /tmp/e2e/mawam serve > /tmp/e2e/mawam.log 2>&1 &
+          SERVER_PID=$!
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8787/healthz >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8787/healthz >/dev/null
+
+          DB_DSN=/tmp/e2e/app.db ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" python3 .github/scripts/db-e2e-smoke.py
+
+  build-release:
+    name: Build & Verify AMD64 CLI (${{ matrix.goos }})
+    needs:
+      - resolve-version
+      - test-frontend
+      - test-backend
+      - release-gates
+      - connector-sqlite
+      - connector-postgres
+      - connector-mysql
+      - connector-mariadb
+      - e2e-connectivity
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - goos: linux
+            os: ubuntu-latest
+            asset: mawam_linux_amd64
+          - goos: windows
+            os: windows-latest
+            asset: mawam_windows_amd64.exe
+          - goos: darwin
+            os: macos-15-intel
+            asset: mawam_darwin_amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-app-dist
+          path: apps/dist
+      - run: node scripts/sync-webui.mjs
+      - name: Build native AMD64 binary
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          mkdir -p dist-release
+          go -C backend build -trimpath \
+            -ldflags "-s -w -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${RELEASE_VERSION} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${SOURCE_REVISION}" \
+            -o "../dist-release/${{ matrix.asset }}" ./cmd/mawam
+      - name: Smoke verify native binary
+        run: node scripts/release/smoke.mjs --binary "dist-release/${{ matrix.asset }}" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --goos "${{ matrix.goos }}"
+      - name: Upload native binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.goos }}
+          path: dist-release/${{ matrix.asset }}
+          if-no-files-found: error
+          overwrite: true
+
+  publish-release:
+    name: Publish AMD64 CLI Release
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - resolve-version
+      - build-release
+      - test-frontend
+      - test-backend
+      - release-gates
+      - connector-sqlite
+      - connector-postgres
+      - connector-mysql
+      - connector-mariadb
+      - e2e-connectivity
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mawam-release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Download verified Linux release asset
+        uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: release-assets
+          digest-mismatch: error
+      - name: Download verified Windows release asset
+        uses: actions/download-artifact@v8
+        with:
+          name: release-windows
+          path: release-assets
+          digest-mismatch: error
+      - name: Download verified macOS release asset
+        uses: actions/download-artifact@v8
+        with:
+          name: release-darwin
+          path: release-assets
+          digest-mismatch: error
+      - name: Publish patch release with verified assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/release/publish.mjs \
+            --version "${{ needs.resolve-version.outputs.version }}" \
+            --revision "${{ needs.resolve-version.outputs.revision }}" \
+            --assets-dir "release-assets" \
+            --run-id "${{ github.run_id }}" \
+            --ref "${{ github.ref }}" \
+            --repository "${{ github.repository }}" \
+            --remote origin

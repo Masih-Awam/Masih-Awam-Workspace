@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/protocol"
 )
@@ -118,9 +119,16 @@ func TestBuiltinConnectorInfoSubcommand(t *testing.T) {
 func TestBuildDoctorReport(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MAWAM_HOME", home)
+	prevVersion, prevRevision := buildinfo.Version, buildinfo.Revision
+	t.Cleanup(func() { buildinfo.Version, buildinfo.Revision = prevVersion, prevRevision })
+	buildinfo.Version = "0.1.1"
+	buildinfo.Revision = "c3424ad22c07c4be76284cfedc29015b65c4e5cc"
 	r := buildDoctorReport()
 	if r.OS == "" || r.Arch == "" {
 		t.Fatalf("expected non-empty OS/Arch in report: %+v", r)
+	}
+	if r.Version != "0.1.1" || r.Revision != buildinfo.Revision {
+		t.Fatalf("expected injected version/revision in report: %+v", r)
 	}
 	if r.Sandbox.ActiveDriver == "" {
 		t.Fatalf("expected active sandbox driver in report: %+v", r.Sandbox)

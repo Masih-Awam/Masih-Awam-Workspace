@@ -13,7 +13,29 @@ flowchart LR
 
 ## Installation
 
-### Option 1 — Go Install
+### Option 1 — Prebuilt Native CLI Release (AMD64)
+
+Releases publish exactly three raw executables and a real SHA-256 manifest: `mawam_linux_amd64`, `mawam_windows_amd64.exe`, and `mawam_darwin_amd64` plus `checksums.txt`.
+
+```bash
+# Latest stable release
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
+sha256sum -c checksums.txt
+chmod +x mawam_linux_amd64
+./mawam_linux_amd64 doctor
+./mawam_linux_amd64 start --open
+
+# Exact version (example v0.1.0)
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_linux_amd64
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/checksums.txt
+```
+
+- **Windows:** run `mawam_windows_amd64.exe` (`chmod` is not used; verify with `Get-FileHash -Algorithm SHA256`). The CLI runs natively, but Windows is **not** a native Workspace project sandbox — native sandbox Node.js provisioning and OS-level isolation require Linux or macOS (WSL2 recommended).
+- **macOS:** release target is Intel macOS (`mawam_darwin_amd64`, verified on an Intel x64 runner); see [docs/ci-and-releases.md](ci-and-releases.md) for CI/release details, failure/retry behavior, and limits.
+- **No ARM64 release claims:** ARM64 builds/emulation, signing/notarization, and npm registry publication are out of scope.
+
+### Option 2 — Go Install
 
 ```bash
 go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest
@@ -21,17 +43,15 @@ mawam doctor
 mawam start --open
 ```
 
-### Option 2 — npm Wrapper (Installs Native Go Binary)
+### Option 3 — npm Wrapper (Staged Package with Trusted Bundled Checksums)
 
-```bash
-npm install -g @masih-awam/workspace
-mawam doctor
-mawam start --open
-```
+The wrapper resolves native binaries only for Linux, macOS, and Windows **AMD64 (x64)** and derives `CLI_VERSION` from `cli/package.json`. npm registry publication is **not** automated and requires separate owner authorization.
 
 - **Release Checksum Trust Boundary**: `@masih-awam/workspace` verifies downloaded release binaries against its bundled `release-checksums.json` manifest shipped inside the npm package. Because the expected SHA-256 digests are pinned in the published package rather than fetched from the same remote download origin, a compromised or tampered download mirror cannot substitute a matching checksum file.
+- Repository `cli/release-checksums.json` ships empty (`{}`) — no placeholder or ARM64 digests. A package distributed outside this repository must be staged with the release version and **actual** SHA-256 digests for the three AMD64 assets and installed/verified before distribution; placeholder digests are always rejected.
+- If no trusted manifest entry exists for the version, the installer safely fails unless it can build from source with Go or `MAWAM_BIN` points to a usable binary.
 
-### Option 3 — Build From Source
+### Option 4 — Build From Source
 
 ```bash
 npm ci --workspace=masih-awam-workspace-app
@@ -55,8 +75,9 @@ npm run build
 
 ## Platform Support & OS Sandboxing Drivers
 
-- **CLI (`mawam`)**: supported on **Linux, macOS, and Windows**.
-- **Native sandbox Node.js provisioning & OS isolation**: supported on **Linux and macOS**.
+- **Prebuilt CLI (`mawam`) releases**: Linux, macOS (Intel `darwin/amd64`), and Windows on **AMD64 (x64)** only. No ARM64 release assets are built or claimed.
+- **Native sandbox Node.js provisioning & OS isolation**: supported on **Linux and macOS**. Windows CLI is not a native Windows project sandbox; use WSL2 for sandbox workloads.
+- `mawam version` prints the injected release version and exact source commit (`mawam <version> (commit <sha>)`); development builds report `dev`.
 
 | Platform | Driver (`SANDBOX_DRIVER`) | Capabilities (`FS` / `PID` / `Net` / `RLimit`) | Mechanisms |
 | --- | --- | --- | --- |

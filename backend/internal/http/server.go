@@ -281,6 +281,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 
 	app.Get("/healthz", func(c *fiber.Ctx) error {
 		c.Set("X-Source-Revision", buildinfo.Revision)
+		c.Set("X-Source-Version", buildinfo.DisplayVersion())
 		return c.SendString("ok")
 	})
 	app.Get("/openapi.json", s.openapiSpec)

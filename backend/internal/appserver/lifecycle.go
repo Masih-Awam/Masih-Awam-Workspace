@@ -43,7 +43,7 @@ func SetupLogger() {
 			}
 			return a
 		},
-	})).With("service.name", buildinfo.Service, "service.version", buildinfo.Revision))
+	})).With("service.name", buildinfo.Service, "service.version", buildinfo.DisplayVersion(), "service.revision", buildinfo.Revision))
 }
 
 // Run opens and migrates the database, bootstraps admin/clients/projects, starts the HTTP server

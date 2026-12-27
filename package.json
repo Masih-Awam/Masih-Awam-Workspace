@@ -12,7 +12,7 @@
     "dev": "node scripts/serve-go.mjs",
     "build": "npm run build --workspace=masih-awam-workspace-app && node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam",
     "lint": "npm run lint --workspace=masih-awam-workspace-app",
-    "test": "npm test --workspace=masih-awam-workspace-app && node --test cli/test/cli.test.mjs",
+    "test": "npm test --workspace=masih-awam-workspace-app && node --test cli/test/*.test.mjs",
     "start": "node scripts/serve-go.mjs"
   },
   "devDependencies": {

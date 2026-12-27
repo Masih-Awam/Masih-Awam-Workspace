@@ -62,7 +62,7 @@ body:
       value: |
         - [ ] Observable fix verified
         - [ ] Regression tests added/updated in application-root `test/`
-        - [ ] All pre-push quality gates pass (`apps/`, `backend/`, 800-line limit)
+        - [ ] Focused tests/typecheck pass; full local gates (`apps/`, `backend/`, 800-line limit) and manual CI only when explicitly requested by owner (no mandatory pre-merge CI; owner-authorized main CI gates release publication)
     validations:
       required: true
 
@@ -82,5 +82,5 @@ body:
       options:
         - label: "I verified this is the public Masih-Awam-Workspace repository and confirmed no secrets, credentials, or exploitable security details are included."
           required: true
-        - label: "I will follow CONTRIBUTING.md and AGENTS.md (dedicated branch from main, all quality gates, mandatory CONTRIBUTOR handoff & independent REVIEWER issue comments, PR review — no direct push to main)."
+        - label: "I will follow CONTRIBUTING.md and AGENTS.md (correct branch per policy, focused development verification, no mandatory pre-merge CI, full gates/CI only on explicit owner request, mandatory CONTRIBUTOR handoff & independent REVIEWER issue comments, PR review — no direct push to main)."
           required: true
