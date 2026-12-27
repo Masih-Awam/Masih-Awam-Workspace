@@ -137,6 +137,8 @@ export function ProjectIdePage() {
     jobs,
     activeJob,
     startingJob,
+    taskError,
+    clearTaskError,
     startTask,
     selectJob,
     cancelJob,
@@ -772,6 +774,8 @@ export function ProjectIdePage() {
             projectId={project.id} revision={revision}
             jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
             startingJob={startingJob}
+            taskError={taskError}
+            onClearTaskError={clearTaskError}
             onStartTask={(taskId) => void startTask(taskId)}
             onSelectJob={(jobId) => void selectJob(jobId)}
             onCancelJob={(jobId) => void cancelJob(jobId)}

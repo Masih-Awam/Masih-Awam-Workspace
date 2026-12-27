@@ -28,6 +28,7 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
   const [jobsByProject, setJobsByProject] = useState<Record<string, IdeJobRecord[]>>({});
   const [activeJobByProject, setActiveJobByProject] = useState<Record<string, IdeJobDetail | null>>({});
   const [startingJobByProject, setStartingJobByProject] = useState<Record<string, boolean>>({});
+  const [taskErrorByProject, setTaskErrorByProject] = useState<Record<string, string>>({});
   const [telemetryLoading, setTelemetryLoading] = useState(false);
 
   const jobOpSeqByProjectRef = useRef<Record<string, number>>({});
@@ -80,6 +81,12 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
   const jobs = activeProjectId ? (jobsByProject[activeProjectId] ?? EMPTY_JOBS) : EMPTY_JOBS;
   const activeJob = activeProjectId ? (activeJobByProject[activeProjectId] ?? null) : null;
   const startingJob = activeProjectId ? (startingJobByProject[activeProjectId] ?? false) : false;
+  const taskError = activeProjectId ? (taskErrorByProject[activeProjectId] ?? "") : "";
+
+  const clearTaskError = useCallback(() => {
+    if (!activeProjectId) return;
+    setTaskErrorByProject((prev) => ({ ...prev, [activeProjectId]: "" }));
+  }, [activeProjectId]);
 
   const startTask = useCallback(async (taskId: string) => {
     const targetProjectId = activeProjectId;
@@ -87,10 +94,14 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
     const seq = (jobOpSeqByProjectRef.current[targetProjectId] ?? 0) + 1;
     jobOpSeqByProjectRef.current[targetProjectId] = seq;
     selectJobAbortByProjectRef.current[targetProjectId]?.abort();
+    setTaskErrorByProject((prev) => ({ ...prev, [targetProjectId]: "" }));
     setStartingJobByProject((prev) => ({ ...prev, [targetProjectId]: true }));
     try {
       const res = await startIdeJobApi(targetProjectId, taskId);
-      if (!res.ok) return;
+      if (!res.ok) {
+        setTaskErrorByProject((prev) => ({ ...prev, [targetProjectId]: res.message || "Failed to start task." }));
+        return;
+      }
       setJobsByProject((prev) => {
         const list = prev[targetProjectId] ?? EMPTY_JOBS;
         return { ...prev, [targetProjectId]: [res.data, ...list.filter((j) => j.id !== res.data.id)] };
@@ -113,6 +124,7 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
     selectJobAbortByProjectRef.current[targetProjectId]?.abort();
     const ac = new AbortController();
     selectJobAbortByProjectRef.current[targetProjectId] = ac;
+    setTaskErrorByProject((prev) => ({ ...prev, [targetProjectId]: "" }));
     const res = await getIdeJobApi(targetProjectId, jobId, 0, ac.signal);
     if (!res.ok || ac.signal.aborted || jobOpSeqByProjectRef.current[targetProjectId] !== seq) return;
     setActiveJobByProject((prev) => ({ ...prev, [targetProjectId]: res.data }));
@@ -185,6 +197,8 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
     jobs,
     activeJob,
     startingJob,
+    taskError,
+    clearTaskError,
     startTask,
     selectJob,
     cancelJob,
