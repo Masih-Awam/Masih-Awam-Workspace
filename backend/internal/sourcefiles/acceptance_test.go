@@ -19,7 +19,7 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 		"pkg/b/b.go":      []byte("package b\n"),
 	}
 	gm := BuildAcceptanceManifest("highcode", goFiles, 0)
-	if gm.BlockedReason != "" || len(gm.RequiredCheckKinds) != 5 || len(gm.RequiredCoverageScopes) != 2 {
+	if gm.BlockedReason != "" || len(gm.RequiredCheckKinds) != 6 || len(gm.RequiredCoverageScopes) != 2 {
 		t.Fatalf("unexpected Go manifest: %+v", gm)
 	}
 
@@ -82,7 +82,8 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 	rVet := makePass("vet", "go vet ./...", nil)
 	rLint := makePass("lint", "golangci-lint run", nil)
 	rBuild := makePass("build", "go build ./...", nil)
-	stMissing := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild}, 1, "d", gm, linkage)
+	rSec := makePass("security_audit", "govulncheck ./...", nil)
+	stMissing := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rSec}, 1, "d", gm, linkage)
 	if stMissing.DevelopmentAcceptance != "blocked" {
 		t.Fatalf("expected blocked for missing unit_tests, got %+v", stMissing)
 	}
@@ -93,13 +94,13 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 		{Scope: "pkg/a", Metric: "statement", Percent: 95.0},
 		{Scope: "pkg/b", Metric: "statement", Percent: 92.0},
 	})
-	stReady := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rUnitFail, rFmt, rVet, rLint, rBuild, rUnitPass}, 1, "d", gm, linkage)
+	stReady := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rUnitFail, rFmt, rVet, rLint, rBuild, rSec, rUnitPass}, 1, "d", gm, linkage)
 	if stReady.DevelopmentAcceptance != "ready_for_leader_review" || stReady.SupersededReportCount != 1 {
 		t.Fatalf("expected ready_for_leader_review with 1 superseded report, got %+v", stReady)
 	}
 
 	// Unlinked / nil linkage -> blocked.
-	stUnlinked := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rUnitPass}, 1, "d", gm, &TrustedGitLinkage{Linked: false, BlockReason: "not linked"})
+	stUnlinked := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rSec, rUnitPass}, 1, "d", gm, &TrustedGitLinkage{Linked: false, BlockReason: "not linked"})
 	if stUnlinked.DevelopmentAcceptance != "blocked" || !strings.Contains(strings.Join(stUnlinked.Reasons, ";"), "not linked") {
 		t.Fatalf("expected blocked when unlinked, got %+v", stUnlinked)
 	}
@@ -110,7 +111,7 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 		{Scope: "pkg/b", Metric: "statement", Percent: 92.0},
 		{Scope: "pkg/fake", Metric: "statement", Percent: 100.0},
 	})
-	stUnknown := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rUnitUnknown}, 1, "d", gm, linkage)
+	stUnknown := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rSec, rUnitUnknown}, 1, "d", gm, linkage)
 	if stUnknown.DevelopmentAcceptance != "failed" {
 		t.Fatalf("expected failed on unknown scope, got %+v", stUnknown)
 	}
@@ -134,5 +135,89 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 	}
 	if empty, err := ReadReportsFromDir(filepath.Join(repDir, "nonexistent"), 0, 10); err != nil || len(empty) != 0 {
 		t.Fatalf("expected empty slice for nonexistent dir, got %+v err=%v", empty, err)
+	}
+}
+
+func TestStackManifestCompletenessAndNegativeCases(t *testing.T) {
+	linkage := &TrustedGitLinkage{Linked: true, Branch: "dev/alice", RemoteHeadSHA: testFullSHA, InSync: true}
+	passRep := func(stack, kind string, cov []ReportCoverageMetric, sha string) AgentReport {
+		rep, err := ValidateAndBuildReport("p1", "u1", 1, "d", AgentReportInput{
+			Revision: 1, TreeDigest: "d", Stack: stack, CheckKind: kind, TaskName: stack + "-" + kind,
+			Command: "run " + kind, ExecutionLocation: "external_cloud_agent",
+			ToolchainVersions: map[string]string{"tool": "1.0"}, GitSHA: sha,
+			Status: "passed", TestsTotal: 2, TestsPassed: 2, CoverageMetrics: cov, Summary: "ok",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+
+	// 1. Rust requires format, lint, unit_tests, build, security_audit + line & function coverage on src/lib.rs.
+	rsManifest := BuildAcceptanceManifest("highcode", map[string][]byte{"src/lib.rs": []byte("pub fn f(){}"), "tests/it.rs": []byte("")}, 0)
+	if len(rsManifest.RequiredCoverageScopes) != 1 || rsManifest.RequiredCoverageScopes[0].Scope != "src/lib.rs" || len(rsManifest.RequiredCheckKinds) != 5 {
+		t.Fatalf("unexpected Rust manifest: %+v", rsManifest)
+	}
+	rsNoCov := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{
+		passRep("rust", "format", nil, testFullSHA),
+		passRep("rust", "lint", nil, testFullSHA),
+		passRep("rust", "unit_tests", nil, testFullSHA),
+		passRep("rust", "build", nil, testFullSHA),
+		passRep("rust", "security_audit", nil, testFullSHA),
+	}, 1, "d", rsManifest, linkage)
+	if rsNoCov.DevelopmentAcceptance != "blocked" {
+		t.Fatalf("expected Rust without coverage to be blocked, got %+v", rsNoCov)
+	}
+
+	// 2. Python requires format, lint, unit_tests, security_audit + line & branch coverage, and marks build not_applicable.
+	pyManifest := BuildAcceptanceManifest("highcode", map[string][]byte{"app/main.py": []byte("def f(): return 1"), "tests/test_main.py": []byte("")}, 0)
+	if len(pyManifest.RequiredCoverageScopes) != 1 || pyManifest.RequiredCoverageScopes[0].Scope != "app/main.py" || len(pyManifest.NotApplicableChecks) != 1 {
+		t.Fatalf("unexpected Python manifest: %+v", pyManifest)
+	}
+
+	// 3. TS/JS excludes .d.ts and config files under auditable ExclusionPolicy, and requires format + security_audit.
+	tsManifest := BuildAcceptanceManifest("highcode", map[string][]byte{
+		"src/index.ts":     []byte("export const x = 1;"),
+		"src/env.d.ts":     []byte("declare const x: number;"),
+		"vite.config.ts":   []byte("export default {};"),
+		"src/index.test.ts": []byte("test('x', () => {});"),
+	}, 0)
+	if len(tsManifest.RequiredCoverageScopes) != 1 || tsManifest.RequiredCoverageScopes[0].Scope != "src/index.ts" || tsManifest.ExclusionPolicy == "" {
+		t.Fatalf("unexpected TS manifest exclusions: %+v", tsManifest)
+	}
+
+	// 4. Low-Code requires semantic_target, semantic_node, AND semantic_branch on model scope.
+	lcManifest := BuildAcceptanceManifest("lowcode", map[string][]byte{"src/App.tsx": []byte("export function App(){}")}, 2)
+	if len(lcManifest.RequiredCoverageScopes) != 2 || len(lcManifest.RequiredCoverageScopes[1].Metrics) != 3 {
+		t.Fatalf("expected Low-Code model scope with 3 semantic metrics, got %+v", lcManifest)
+	}
+
+	// 5. Polyglot Go+TS: Go build cannot satisfy TS build!
+	polyManifest := BuildAcceptanceManifest("highcode", map[string][]byte{"main.go": []byte("package main"), "web/app.ts": []byte("export const a=1")}, 0)
+	polyRes := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{
+		passRep("go", "format", nil, testFullSHA),
+		passRep("go", "vet", nil, testFullSHA),
+		passRep("go", "lint", nil, testFullSHA),
+		passRep("go", "unit_tests", []ReportCoverageMetric{{Scope: ".", Metric: "statement", Percent: 95}}, testFullSHA),
+		passRep("go", "build", nil, testFullSHA),
+		passRep("go", "security_audit", nil, testFullSHA),
+	}, 1, "d", polyManifest, linkage)
+	if polyRes.DevelopmentAcceptance != "blocked" || !strings.Contains(strings.Join(polyRes.Reasons, ";"), "typescript") {
+		t.Fatalf("expected polyglot missing typescript checks to be blocked, got %+v", polyRes)
+	}
+
+	// 6. Disallowed metric for scope (e.g., line on Go package) and mismatched SHA on non-required integration report both fail.
+	goManifest := BuildAcceptanceManifest("highcode", map[string][]byte{"main.go": []byte("package main")}, 0)
+	badMetric := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{
+		passRep("go", "format", nil, testFullSHA),
+		passRep("go", "vet", nil, testFullSHA),
+		passRep("go", "lint", nil, testFullSHA),
+		passRep("go", "unit_tests", []ReportCoverageMetric{{Scope: ".", Metric: "statement", Percent: 95}, {Scope: ".", Metric: "line", Percent: 95}}, testFullSHA),
+		passRep("go", "build", nil, testFullSHA),
+		passRep("go", "security_audit", nil, testFullSHA),
+		passRep("go", "integration", nil, "ffffffffffffffffffffffffffffffffffffffff"),
+	}, 1, "d", goManifest, linkage)
+	if badMetric.DevelopmentAcceptance != "failed" {
+		t.Fatalf("expected failed on disallowed metric + mismatched integration gitSha, got %+v", badMetric)
 	}
 }

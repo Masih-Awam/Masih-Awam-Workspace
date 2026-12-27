@@ -95,8 +95,13 @@ func EvaluateDevelopmentAcceptance(
 		CurrentReports:             []AgentReport{},
 	}
 
-	// Group current-revision reports by CheckKind; latest submission per CheckKind supersedes older ones on same revision.
-	latestByKind := map[string]AgentReport{}
+	// Group current-revision reports by (effectiveStack, CheckKind); latest submission per key supersedes older ones on same revision.
+	singleLang := ""
+	if len(manifest.Languages) == 1 {
+		singleLang = manifest.Languages[0]
+	}
+	type stackKindKey struct{ stack, kind string }
+	latestByKey := map[stackKindKey]AgentReport{}
 	var untypedCurrent []AgentReport
 	for _, r := range reports {
 		if r.Revision != currentRevision || r.TreeDigest != currentDigest {
@@ -108,19 +113,24 @@ func EvaluateDevelopmentAcceptance(
 			untypedCurrent = append(untypedCurrent, r)
 			continue
 		}
-		prev, exists := latestByKind[kind]
+		st := strings.ToLower(strings.TrimSpace(r.Stack))
+		if st == "" && singleLang != "" {
+			st = singleLang
+		}
+		key := stackKindKey{stack: st, kind: kind}
+		prev, exists := latestByKey[key]
 		if !exists || r.SubmittedAt.After(prev.SubmittedAt) || (r.SubmittedAt.Equal(prev.SubmittedAt) && r.ID > prev.ID) {
 			if exists {
 				out.SupersededReportCount++
 			}
-			latestByKind[kind] = r
+			latestByKey[key] = r
 		} else {
 			out.SupersededReportCount++
 		}
 	}
 
-	activeReports := make([]AgentReport, 0, len(latestByKind)+len(untypedCurrent))
-	for _, r := range latestByKind {
+	activeReports := make([]AgentReport, 0, len(latestByKey)+len(untypedCurrent))
+	for _, r := range latestByKey {
 		activeReports = append(activeReports, r)
 	}
 	activeReports = append(activeReports, untypedCurrent...)
@@ -129,6 +139,11 @@ func EvaluateDevelopmentAcceptance(
 	if manifest.BlockedReason != "" {
 		out.DevelopmentAcceptance = "blocked"
 		out.Reasons = []string{manifest.BlockedReason}
+		return out
+	}
+	if len(manifest.RequiredCoverageScopes) == 0 {
+		out.DevelopmentAcceptance = "blocked"
+		out.Reasons = []string{"manifest requires at least one verifiable coverage scope"}
 		return out
 	}
 
@@ -169,8 +184,13 @@ func EvaluateDevelopmentAcceptance(
 			failReasons = append(failReasons, fmt.Sprintf("report %s (%s) missing required command, executionLocation, or toolchainVersions", r.TaskName, r.ID))
 		}
 		for _, cm := range r.CoverageMetrics {
-			if _, ok := allowedScopes[cm.Scope]; !ok && len(allowedScopes) > 0 {
+			allowedMetrics, ok := allowedScopes[cm.Scope]
+			if !ok {
 				failReasons = append(failReasons, fmt.Sprintf("unknown coverage scope %q not present in canonical manifest", cm.Scope))
+				continue
+			}
+			if !allowedMetrics[cm.Metric] {
+				failReasons = append(failReasons, fmt.Sprintf("disallowed coverage metric %q for scope %q", cm.Metric, cm.Scope))
 				continue
 			}
 			if _, ok := reportedCov[cm.Scope]; !ok {
@@ -187,15 +207,24 @@ func EvaluateDevelopmentAcceptance(
 		}
 	}
 
-	// Verify all required check categories from manifest have active passing reports.
-	for _, reqKind := range manifest.RequiredCheckKinds {
-		r, ok := latestByKind[reqKind]
-		if !ok {
-			blockReasons = append(blockReasons, fmt.Sprintf("missing required checkKind %q", reqKind))
-			continue
+	// Verify all required check categories per stack from manifest have active reports.
+	if len(manifest.RequiredStackChecks) > 0 {
+		for _, reqStack := range manifest.RequiredStackChecks {
+			for _, reqKind := range reqStack.CheckKinds {
+				if _, ok := latestByKey[stackKindKey{stack: reqStack.Stack, kind: reqKind}]; !ok {
+					if len(manifest.Languages) > 1 {
+						blockReasons = append(blockReasons, fmt.Sprintf("missing required checkKind %q for stack %q", reqKind, reqStack.Stack))
+					} else {
+						blockReasons = append(blockReasons, fmt.Sprintf("missing required checkKind %q", reqKind))
+					}
+				}
+			}
 		}
-		if r.Status != "passed" {
-			continue // already captured in failReasons / blockReasons
+	} else {
+		for _, reqKind := range manifest.RequiredCheckKinds {
+			if _, ok := latestByKey[stackKindKey{stack: singleLang, kind: reqKind}]; !ok {
+				blockReasons = append(blockReasons, fmt.Sprintf("missing required checkKind %q", reqKind))
+			}
 		}
 	}
 
@@ -213,7 +242,7 @@ func EvaluateDevelopmentAcceptance(
 		}
 	}
 
-	// Verify trusted GitHub linkage and full 40-hex SHA binding on every active required report.
+	// Verify trusted GitHub linkage and full 40-hex SHA binding on EVERY active report contributing to acceptance.
 	if linkage == nil || !linkage.Linked || !linkage.InSync || !IsValidFullGitSHA(linkage.RemoteHeadSHA) {
 		reason := "trusted GitHub linkage and in-sync 40-hex remoteHeadSha are required"
 		if linkage != nil && strings.TrimSpace(linkage.BlockReason) != "" {
@@ -221,11 +250,9 @@ func EvaluateDevelopmentAcceptance(
 		}
 		blockReasons = append(blockReasons, reason)
 	} else {
-		for _, reqKind := range manifest.RequiredCheckKinds {
-			if r, ok := latestByKind[reqKind]; ok {
-				if !IsValidFullGitSHA(r.GitSHA) || r.GitSHA != linkage.RemoteHeadSHA {
-					failReasons = append(failReasons, fmt.Sprintf("report %s gitSha %q does not match linked remoteHeadSha %q", reqKind, r.GitSHA, linkage.RemoteHeadSHA))
-				}
+		for _, r := range activeReports {
+			if !IsValidFullGitSHA(r.GitSHA) || r.GitSHA != linkage.RemoteHeadSHA {
+				failReasons = append(failReasons, fmt.Sprintf("report %s (%s) gitSha %q does not match linked remoteHeadSha %q", r.TaskName, r.CheckKind, r.GitSHA, linkage.RemoteHeadSHA))
 			}
 		}
 	}

@@ -198,6 +198,7 @@ func TestSection5ExternalCloudAgentSmokeZeroSandbox(t *testing.T) {
 	submitHC("vet", "go vet ./...", "passed", nil)
 	submitHC("lint", "golangci-lint run", "passed", nil)
 	submitHC("build", "go build ./...", "passed", nil)
+	submitHC("security_audit", "govulncheck ./...", "passed", nil)
 	// First submit failed unit_tests, then supersede with passing unit_tests (>90% coverage).
 	submitHC("unit_tests", "go test -cover ./...", "failed", nil)
 	submitHC("unit_tests", "go test -cover ./...", "passed", []map[string]any{{"scope": ".", "metric": "statement", "percent": 100.0}})

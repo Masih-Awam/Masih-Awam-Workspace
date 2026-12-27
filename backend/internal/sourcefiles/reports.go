@@ -44,6 +44,7 @@ type AgentReportInput struct {
 	ExecutionLocation string                   `json:"executionLocation,omitempty"`
 	ToolchainVersions map[string]string        `json:"toolchainVersions,omitempty"`
 	GitSHA            string                   `json:"gitSha,omitempty"`
+	Stack             string                   `json:"stack,omitempty"`
 	CheckKind         string                   `json:"checkKind,omitempty"`
 	TaskName          string                   `json:"taskName"`
 	Command           string                   `json:"command,omitempty"`
@@ -75,6 +76,7 @@ type AgentReport struct {
 	ExecutionLocation string                   `json:"executionLocation,omitempty"`
 	ToolchainVersions map[string]string        `json:"toolchainVersions,omitempty"`
 	GitSHA            string                   `json:"gitSha,omitempty"`
+	Stack             string                   `json:"stack,omitempty"`
 	CheckKind         string                   `json:"checkKind,omitempty"`
 	TaskName          string                   `json:"taskName"`
 	Command           string                   `json:"command,omitempty"`
@@ -191,6 +193,7 @@ func ValidateAndBuildReport(projectID, author string, revision int64, treeDigest
 		ExecutionLocation: execLocation,
 		ToolchainVersions: in.ToolchainVersions,
 		GitSHA:            gitSHA,
+		Stack:             strings.ToLower(strings.TrimSpace(in.Stack)),
 		CheckKind:         checkKind,
 		TaskName:          taskName,
 		Command:           command,

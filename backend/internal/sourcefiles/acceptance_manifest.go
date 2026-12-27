@@ -58,13 +58,21 @@ type NotApplicableCheck struct {
 	Reason    string `json:"reason"`
 }
 
+// StackCheckRequirement records the required checkKinds for a specific discovered language stack.
+type StackCheckRequirement struct {
+	Stack      string   `json:"stack"`
+	CheckKinds []string `json:"checkKinds"`
+}
+
 // AcceptanceManifest defines the deterministic required checks and coverage scopes for a project revision.
 type AcceptanceManifest struct {
 	AuthoringMode          string                  `json:"authoringMode"`
 	Languages              []string                `json:"languages"`
 	RequiredCheckKinds     []string                `json:"requiredCheckKinds"`
+	RequiredStackChecks    []StackCheckRequirement `json:"requiredStackChecks,omitempty"`
 	NotApplicableChecks    []NotApplicableCheck    `json:"notApplicableChecks,omitempty"`
 	RequiredCoverageScopes []RequiredCoverageScope `json:"requiredCoverageScopes"`
+	ExclusionPolicy        string                  `json:"exclusionPolicy"`
 	BlockedReason          string                  `json:"blockedReason,omitempty"`
 }
 
@@ -73,18 +81,27 @@ type TrustedGitLinkage struct {
 	Linked        bool   `json:"linked"`
 	Branch        string `json:"branch,omitempty"`
 	RemoteHeadSHA string `json:"remoteHeadSha,omitempty"`
+	LocalRevision int64  `json:"localRevision,omitempty"`
 	InSync        bool   `json:"inSync"`
 	BlockReason   string `json:"blockReason,omitempty"`
 }
 
+const defaultExclusionPolicy = "excludes tests (*_test.go, *.test.*, *.spec.*, test_*.py, *_test.py, tests/**, test/**, __tests__/**), declarations (*.d.ts), and build/lint configs (vite/vitest/eslint/postcss/tailwind/next.config.*)"
+
 // BuildAcceptanceManifest derives stack-aware required checks and coverage scopes from canonical files.
 func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, semanticTargets int) AcceptanceManifest {
-	m := AcceptanceManifest{AuthoringMode: authoringMode}
+	m := AcceptanceManifest{
+		AuthoringMode:   authoringMode,
+		ExclusionPolicy: defaultExclusionPolicy,
+	}
 
 	goPkgs := map[string]bool{}
 	var tsFiles []string
 	var jsFiles []string
+	var rsFiles []string
+	var pyFiles []string
 	hasRust := false
+	hasPython := false
 	hasTS := false
 	hasJS := false
 	hasGo := false
@@ -108,27 +125,42 @@ func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, sema
 			}
 		case ".ts", ".tsx":
 			hasTS = true
-			if !isJSTestPath(low) {
+			if !isExcludedJSOrTSPath(low) {
 				tsFiles = append(tsFiles, slash)
 			}
 		case ".js", ".mjs", ".cjs":
 			hasJS = true
-			if !isJSTestPath(low) {
+			if !isExcludedJSOrTSPath(low) {
 				jsFiles = append(jsFiles, slash)
 			}
 		case ".rs":
 			hasRust = true
+			if !isExcludedTestDir(low) && !strings.HasSuffix(low, "_test.rs") {
+				rsFiles = append(rsFiles, slash)
+			}
+		case ".py":
+			hasPython = true
+			base := path.Base(low)
+			if !isExcludedTestDir(low) && !strings.HasPrefix(base, "test_") && !strings.HasSuffix(base, "_test.py") {
+				pyFiles = append(pyFiles, slash)
+			}
 		}
 	}
 
 	reqChecks := map[string]bool{}
 	var langs []string
-
-	if hasGo {
-		langs = append(langs, "go")
-		for _, k := range []string{"format", "vet", "lint", "unit_tests", "build"} {
+	addStackChecks := func(stack string, kinds []string) {
+		langs = append(langs, stack)
+		sorted := append([]string(nil), kinds...)
+		sort.Strings(sorted)
+		m.RequiredStackChecks = append(m.RequiredStackChecks, StackCheckRequirement{Stack: stack, CheckKinds: sorted})
+		for _, k := range kinds {
 			reqChecks[k] = true
 		}
+	}
+
+	if hasGo {
+		addStackChecks("go", []string{"format", "vet", "lint", "unit_tests", "build", "security_audit"})
 		pkgs := make([]string, 0, len(goPkgs))
 		for p := range goPkgs {
 			pkgs = append(pkgs, p)
@@ -142,25 +174,26 @@ func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, sema
 		}
 	}
 
-	if hasTS || hasJS {
-		if hasTS {
-			langs = append(langs, "typescript")
-			for _, k := range []string{"lint", "typecheck", "unit_tests", "build", "security_audit"} {
-				reqChecks[k] = true
-			}
-		} else {
-			langs = append(langs, "javascript")
-			for _, k := range []string{"lint", "unit_tests", "build"} {
-				reqChecks[k] = true
-			}
+	if hasTS {
+		addStackChecks("typescript", []string{"format", "lint", "typecheck", "unit_tests", "build", "security_audit"})
+		sort.Strings(tsFiles)
+		for _, f := range tsFiles {
+			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
+				Scope:   f,
+				Metrics: []string{"line", "branch", "function"},
+			})
+		}
+	}
+	if hasJS {
+		addStackChecks("javascript", []string{"format", "lint", "unit_tests", "build", "security_audit"})
+		if !hasTS {
 			m.NotApplicableChecks = append(m.NotApplicableChecks, NotApplicableCheck{
 				CheckKind: "typecheck",
 				Reason:    "no TypeScript source files",
 			})
 		}
-		allJS := append(tsFiles, jsFiles...)
-		sort.Strings(allJS)
-		for _, f := range allJS {
+		sort.Strings(jsFiles)
+		for _, f := range jsFiles {
 			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
 				Scope:   f,
 				Metrics: []string{"line", "branch", "function"},
@@ -169,21 +202,46 @@ func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, sema
 	}
 
 	if hasRust {
-		langs = append(langs, "rust")
-		for _, k := range []string{"format", "lint", "unit_tests", "build"} {
-			reqChecks[k] = true
+		addStackChecks("rust", []string{"format", "lint", "unit_tests", "build", "security_audit"})
+		sort.Strings(rsFiles)
+		for _, f := range rsFiles {
+			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
+				Scope:   f,
+				Metrics: []string{"line", "function"},
+			})
+		}
+	}
+
+	if hasPython {
+		addStackChecks("python", []string{"format", "lint", "unit_tests", "security_audit"})
+		if !hasGo && !hasTS && !hasJS && !hasRust {
+			m.NotApplicableChecks = append(m.NotApplicableChecks, NotApplicableCheck{
+				CheckKind: "build",
+				Reason:    "interpreted Python project without compiled build artifact",
+			})
+		}
+		sort.Strings(pyFiles)
+		for _, f := range pyFiles {
+			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
+				Scope:   f,
+				Metrics: []string{"line", "branch"},
+			})
 		}
 	}
 
 	if semanticTargets > 0 {
 		m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
 			Scope:   "model",
-			Metrics: []string{"semantic_target"},
+			Metrics: []string{"semantic_target", "semantic_node", "semantic_branch"},
 		})
 	}
 
 	if len(langs) == 0 && semanticTargets == 0 {
 		m.BlockedReason = "no verifiable source files or semantic targets discovered in canonical snapshot"
+		return m
+	}
+	if len(m.RequiredCoverageScopes) == 0 {
+		m.BlockedReason = "no non-test source or model coverage scopes discovered in canonical snapshot"
 		return m
 	}
 
@@ -195,14 +253,36 @@ func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, sema
 	return m
 }
 
-func isJSTestPath(low string) bool {
-	return strings.HasSuffix(low, ".test.ts") ||
+func isExcludedTestDir(low string) bool {
+	return strings.Contains(low, "/test/") ||
+		strings.HasPrefix(low, "test/") ||
+		strings.Contains(low, "/tests/") ||
+		strings.HasPrefix(low, "tests/") ||
+		strings.Contains(low, "/__tests__/") ||
+		strings.HasPrefix(low, "__tests__/")
+}
+
+func isExcludedJSOrTSPath(low string) bool {
+	if isExcludedTestDir(low) || strings.HasSuffix(low, ".d.ts") {
+		return true
+	}
+	if strings.HasSuffix(low, ".test.ts") ||
 		strings.HasSuffix(low, ".test.tsx") ||
 		strings.HasSuffix(low, ".spec.ts") ||
 		strings.HasSuffix(low, ".spec.tsx") ||
 		strings.HasSuffix(low, ".test.js") ||
 		strings.HasSuffix(low, ".test.mjs") ||
 		strings.HasSuffix(low, ".test.cjs") ||
-		strings.Contains(low, "/test/") ||
-		strings.HasPrefix(low, "test/")
+		strings.HasSuffix(low, ".spec.js") ||
+		strings.HasSuffix(low, ".spec.mjs") ||
+		strings.HasSuffix(low, ".spec.cjs") {
+		return true
+	}
+	base := path.Base(low)
+	for _, prefix := range []string{"vite.config.", "vitest.config.", "eslint.config.", "postcss.config.", "tailwind.config.", "next.config."} {
+		if strings.HasPrefix(base, prefix) {
+			return true
+		}
+	}
+	return false
 }

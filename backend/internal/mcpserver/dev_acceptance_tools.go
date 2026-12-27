@@ -62,6 +62,7 @@ type projectReportSubmitInput struct {
 	ExecutionLocation string                               `json:"executionLocation,omitempty" jsonschema:"Where checks ran (e.g. external_cloud_agent, local_agent)"`
 	ToolchainVersions map[string]string                    `json:"toolchainVersions,omitempty" jsonschema:"Measured toolchain versions (e.g. {\"go\":\"1.27\",\"node\":\"22\"})"`
 	GitSHA            string                               `json:"gitSha,omitempty" jsonschema:"Full 40-hex pushed Git commit SHA bound to this report"`
+	Stack             string                               `json:"stack,omitempty" jsonschema:"Language stack (go, typescript, javascript, rust, python) for polyglot disambiguation"`
 	CheckKind         string                               `json:"checkKind,omitempty" jsonschema:"Check category (format, vet, lint, typecheck, unit_tests, integration, build, security_audit)"`
 	TaskName          string                               `json:"taskName" jsonschema:"Task name (e.g. unit-tests, lint, typecheck, build)"`
 	Command           string                               `json:"command,omitempty" jsonschema:"Exact command executed"`
@@ -184,7 +185,7 @@ func lowCodeReportsDir(projectsDir, projectID string) string {
 	return filepath.Join(projectsDir, projectID, ".reports")
 }
 
-func resolveTrustedGitLinkage(ctx context.Context, deps Dependencies, projectID string) *sourcefiles.TrustedGitLinkage {
+func resolveTrustedGitLinkage(ctx context.Context, deps Dependencies, projectID string, expectedRev int64) *sourcefiles.TrustedGitLinkage {
 	if deps.GitHub == nil {
 		return &sourcefiles.TrustedGitLinkage{
 			Linked:      false,
@@ -222,11 +223,15 @@ func resolveTrustedGitLinkage(ctx context.Context, deps Dependencies, projectID 
 	reason := ""
 	if !inSync {
 		reason = fmt.Sprintf("GitHub branch %q is %s (must be in_sync with 40-hex remoteHeadSha)", st.Binding.Branch, st.SyncState)
+	} else if expectedRev > 0 && st.LocalRevision > 0 && st.LocalRevision != expectedRev {
+		inSync = false
+		reason = fmt.Sprintf("local canonical revision (%d) drifted from GitHub sync revision (%d)", expectedRev, st.LocalRevision)
 	}
 	return &sourcefiles.TrustedGitLinkage{
 		Linked:        true,
 		Branch:        st.Binding.Branch,
 		RemoteHeadSHA: st.RemoteHeadSHA,
+		LocalRevision: st.LocalRevision,
 		InSync:        inSync,
 		BlockReason:   reason,
 	}
@@ -349,6 +354,7 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 			ExecutionLocation: in.ExecutionLocation,
 			ToolchainVersions: in.ToolchainVersions,
 			GitSHA:            in.GitSHA,
+			Stack:             in.Stack,
 			CheckKind:         in.CheckKind,
 			TaskName:          in.TaskName,
 			Command:           in.Command,
@@ -406,8 +412,6 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 			return nil, sourcefiles.DevelopmentAcceptanceStatus{}, actionableErr(err)
 		}
 		mode := domain.NormalizeAuthoringMode(p.AuthoringMode)
-		linkage := resolveTrustedGitLinkage(ctx, deps, p.ID)
-
 		if mode == domain.AuthoringModeHighCode {
 			if deps.SourceFiles == nil {
 				return nil, sourcefiles.DevelopmentAcceptanceStatus{}, fmt.Errorf("source service not configured")
@@ -420,6 +424,7 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 			if rErr != nil {
 				return nil, sourcefiles.DevelopmentAcceptanceStatus{}, sourceToolErr(rErr)
 			}
+			linkage := resolveTrustedGitLinkage(ctx, deps, p.ID, rev)
 			manifest := sourcefiles.BuildAcceptanceManifest(mode, files, 0)
 			return nil, sourcefiles.EvaluateDevelopmentAcceptance(p.ID, mode, reports, rev, digest, manifest, linkage), nil
 		}
@@ -434,6 +439,7 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 		if rErr != nil {
 			return nil, sourcefiles.DevelopmentAcceptanceStatus{}, rErr
 		}
+		linkage := resolveTrustedGitLinkage(ctx, deps, p.ID, rev)
 		manifest := sourcefiles.BuildAcceptanceManifest(mode, rawMap, semanticTargets)
 		return nil, sourcefiles.EvaluateDevelopmentAcceptance(p.ID, mode, reports, rev, digest, manifest, linkage), nil
 	})

@@ -242,7 +242,7 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 		}
 		_, _, files, _ := checkoutAllHighCodeFiles(ctx, deps.SourceFiles, p.ID)
 		manifest := sourcefiles.BuildAcceptanceManifest(p.AuthoringMode, files, 0)
-		devStatus := sourcefiles.EvaluateDevelopmentAcceptance(p.ID, p.AuthoringMode, reports, tree.Revision, tree.TreeDigest, manifest, resolveTrustedGitLinkage(ctx, deps, p.ID))
+		devStatus := sourcefiles.EvaluateDevelopmentAcceptance(p.ID, p.AuthoringMode, reports, tree.Revision, tree.TreeDigest, manifest, resolveTrustedGitLinkage(ctx, deps, p.ID, tree.Revision))
 		return nil, sourceResumeOutput{
 			Project:               summarizeProject(*p),
 			Revision:              tree.Revision,
