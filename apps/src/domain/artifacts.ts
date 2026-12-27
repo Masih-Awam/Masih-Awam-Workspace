@@ -1,7 +1,39 @@
 import type { IdeJobRecord } from "./ide";
 
 export type IdeArtifactCategory = "video" | "audio" | "image" | "model3d" | "document" | "binary";
-export type IdeArtifactViewerKind = "video" | "audio" | "image" | "svg" | "model3d" | "pdf" | "subtitle" | "download";
+export type IdeArtifactViewerKind =
+  | "video"
+  | "audio"
+  | "image"
+  | "svg"
+  | "model3d"
+  | "pdf"
+  | "document"
+  | "subtitle"
+  | "download";
+
+export interface IdeDocumentBlock {
+  type: "heading" | "paragraph" | "table";
+  text?: string;
+  rows?: string[][];
+}
+
+export interface IdeDocumentSlide {
+  index: number;
+  title: string;
+  bullets: string[];
+}
+
+export interface IdeDocumentPreview {
+  artifactId: string;
+  kind: "pdf" | "docx" | "pptx";
+  filename: string;
+  pageCount: number;
+  pages?: string[];
+  blocks?: IdeDocumentBlock[];
+  slides?: IdeDocumentSlide[];
+  warning?: string;
+}
 
 export interface IdeArtifactMetadata {
   videoCodec?: string;
@@ -112,6 +144,8 @@ export function viewerKindLabel(kind: IdeArtifactViewerKind): string {
       return "3D Model";
     case "pdf":
       return "PDF Document";
+    case "document":
+      return "Document";
     case "subtitle":
       return "Subtitles";
     default:

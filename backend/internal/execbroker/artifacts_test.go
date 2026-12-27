@@ -1,6 +1,7 @@
 package execbroker
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -383,7 +384,7 @@ fs.writeFileSync("out/data.bin", Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02
 	for _, it := range items {
 		seenKind[it.ViewerKind] = true
 	}
-	for _, want := range []string{"svg", "image", "model3d", "download"} {
+	for _, want := range []string{"svg", "image", "model3d", "pdf", "download"} {
 		if !seenKind[want] {
 			t.Fatalf("missing viewerKind %q in %+v", want, items)
 		}
@@ -600,5 +601,77 @@ func TestArtifactRegistryPostRenameSyncFailurePreservesBlobs(t *testing.T) {
 	_ = f.Close()
 	if rec.SHA256 == "" {
 		t.Fatal("expected SHA256 on committed artifact")
+	}
+}
+
+func TestArtifactDocxPptxAndPDFPreview(t *testing.T) {
+	src, _, reg, _ := setupArtifactTestBroker(t)
+	ctx := context.Background()
+	projID := "doc-preview"
+	rev, err := src.ApplyChangeset(ctx, projID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 0,
+		Message:          "init",
+		Author:           "owner@example.com",
+		Source:           "test",
+		Ops:              []sourcefiles.ChangeOp{{Op: "upsert", Path: "README.md", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("ApplyChangeset: %v", err)
+	}
+
+	writeZip := func(p string, files map[string]string) {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for name, body := range files {
+			w, _ := zw.Create(name)
+			_, _ = w.Write([]byte(body))
+		}
+		_ = zw.Close()
+		_ = os.WriteFile(p, buf.Bytes(), 0o600)
+	}
+
+	wd := t.TempDir()
+	writeZip(filepath.Join(wd, "brief.docx"), map[string]string{
+		"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+		"word/document.xml": `<?xml version="1.0" encoding="UTF-8"?>` +
+			`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+			`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Ringkasan Proyek</w:t></w:r></w:p>` +
+			`<w:p><w:r><w:t>Isi dokumen aman tanpa script.</w:t></w:r></w:p>` +
+			`</w:body></w:document>`,
+	})
+	writeZip(filepath.Join(wd, "deck.pptx"), map[string]string{
+		"[Content_Types].xml":  `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+		"ppt/presentation.xml": `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>`,
+		"ppt/slides/slide1.xml": `<?xml version="1.0" encoding="UTF-8"?>` +
+			`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+			`<p:cSld><p:spTree>` +
+			`<p:sp><p:txBody><a:p><a:r><a:t>Judul Slide Pertama</a:t></a:r></a:p></p:txBody></p:sp>` +
+			`<p:sp><p:txBody><a:p><a:r><a:t>Poin utama presentasi</a:t></a:r></a:p></p:txBody></p:sp>` +
+			`</p:spTree></p:cSld></p:sld>`,
+	})
+
+	recs, cErr := reg.CollectFromJob(ctx, JobRecord{
+		ID: "job-docs", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:assets", Actor: "owner",
+	}, wd, DeclaredArtifactTarget{
+		Name: "assets",
+		Outputs: []DeclaredArtifactOutput{
+			{Path: "brief.docx", Label: "Project Brief DOCX"},
+			{Path: "deck.pptx", Label: "Deck PPTX"},
+		},
+	})
+	if cErr != nil || len(recs) != 2 {
+		t.Fatalf("CollectFromJob docs failed: recs=%d err=%v", len(recs), cErr)
+	}
+	if recs[0].ViewerKind != "document" || recs[1].ViewerKind != "document" {
+		t.Fatalf("expected document viewerKind, got %+v", recs)
+	}
+
+	docxPrev, err := reg.BuildDocumentPreview(ctx, projID, recs[0].ID)
+	if err != nil || docxPrev.Kind != "docx" || len(docxPrev.Blocks) != 2 || docxPrev.Blocks[0].Type != "heading" {
+		t.Fatalf("unexpected docx preview: %+v err=%v", docxPrev, err)
+	}
+	pptxPrev, err := reg.BuildDocumentPreview(ctx, projID, recs[1].ID)
+	if err != nil || pptxPrev.Kind != "pptx" || len(pptxPrev.Slides) != 1 || pptxPrev.Slides[0].Title != "Judul Slide Pertama" {
+		t.Fatalf("unexpected pptx preview: %+v err=%v", pptxPrev, err)
 	}
 }

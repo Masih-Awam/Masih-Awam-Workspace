@@ -26,8 +26,8 @@ const MediaPlayerViewer = lazy(() =>
 const ImageSvgViewer = lazy(() =>
   import("./ImageSvgViewer").then((m) => ({ default: m.ImageSvgViewer })),
 );
-const PdfViewer = lazy(() =>
-  import("./PdfViewer").then((m) => ({ default: m.PdfViewer })),
+const DocumentViewer = lazy(() =>
+  import("./DocumentViewer").then((m) => ({ default: m.DocumentViewer })),
 );
 const GlbViewer = lazy(() =>
   import("./GlbViewer").then((m) => ({ default: m.GlbViewer })),
@@ -51,6 +51,7 @@ function viewerIcon(kind: IdeArtifactViewerKind) {
     case "model3d":
       return <Box className="size-3.5 shrink-0" />;
     case "pdf":
+    case "document":
       return <FileText className="size-3.5 shrink-0" />;
     default:
       return <Download className="size-3.5 shrink-0" />;
@@ -443,7 +444,9 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
                   {(selected.viewerKind === "image" || selected.viewerKind === "svg") && (
                     <ImageSvgViewer artifact={selected} />
                   )}
-                  {selected.viewerKind === "pdf" && <PdfViewer artifact={selected} />}
+                  {(selected.viewerKind === "pdf" || selected.viewerKind === "document") && (
+                    <DocumentViewer artifact={selected} />
+                  )}
                   {selected.viewerKind === "model3d" && <GlbViewer artifact={selected} />}
                   {selected.viewerKind === "download" && <BinaryFallbackViewer artifact={selected} />}
                 </Suspense>

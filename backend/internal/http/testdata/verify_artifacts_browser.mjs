@@ -383,18 +383,25 @@ try {
 
   await selectOption("Summary PDF");
   const pdfCheck = await evalJS(`(async () => {
+    let img = null;
+    for (let i = 0; i < 30; i++) {
+      img = document.querySelector('img[alt*="report.pdf page 1"]');
+      if (img && img.complete && img.naturalWidth > 0) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
     const dlLink = [...document.querySelectorAll('a')].find(a => a.textContent.includes('Download'));
     const href = dlLink?.getAttribute('href') || '';
     const r = href ? await fetch(href) : null;
     const cd = r?.headers.get('content-disposition') || '';
     const txt = r ? await r.text() : '';
     return {
-      ok: Boolean(document.body.innerText.includes('never executed automatically') && r?.status === 200 && cd.includes('attachment') && txt.includes('%PDF-1.4')),
+      ok: Boolean(img && img.complete && img.naturalWidth > 0 && r?.status === 200 && cd.includes('attachment') && txt.includes('%PDF-1.4')),
+      width: img?.naturalWidth || 0,
       status: r?.status,
       contentDisposition: cd
     };
   })()`);
-  if (!pdfCheck.ok) throw new Error("PDF download-only check failed: " + JSON.stringify(pdfCheck));
+  if (!pdfCheck.ok) throw new Error("PDF preview/download check failed: " + JSON.stringify(pdfCheck));
 
   await selectOption("Raw Binary");
   const binCheck = await evalJS(`({ ok: document.body.innerText.includes('never executed automatically') })`);

@@ -130,6 +130,8 @@ func validateStagedArtifact(ctx context.Context, stagePath, filename string, siz
 		return validateGLTFArtifact(stagePath)
 	case "pdf":
 		return validatePDFArtifact(stagePath, size)
+	case "docx", "pptx":
+		return validateOOXMLArtifact(stagePath, kind)
 	case "vtt", "srt":
 		return validateSubtitleArtifact(stagePath, kind)
 	default:
@@ -161,7 +163,7 @@ func readHeaderBytes(path string, n int) ([]byte, error) {
 func isKnownPreviewExtension(ext string) bool {
 	switch ext {
 	case ".mp4", ".m4v", ".webm", ".mp3", ".wav", ".ogg", ".oga",
-		".png", ".jpg", ".jpeg", ".webp", ".svg", ".glb", ".gltf", ".pdf", ".vtt", ".srt":
+		".png", ".jpg", ".jpeg", ".webp", ".svg", ".glb", ".gltf", ".pdf", ".docx", ".pptx", ".vtt", ".srt":
 		return true
 	}
 	return false
@@ -189,6 +191,10 @@ func detectArtifactFormat(head []byte, ext string) string {
 		return "glb"
 	case len(head) >= 5 && string(head[0:5]) == "%PDF-":
 		return "pdf"
+	case len(head) >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 0x03 && head[3] == 0x04 && ext == ".docx":
+		return "docx"
+	case len(head) >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 0x03 && head[3] == 0x04 && ext == ".pptx":
+		return "pptx"
 	}
 	trimmed := strings.TrimSpace(string(head))
 	if ext == ".svg" && (strings.HasPrefix(trimmed, "<svg") || strings.HasPrefix(trimmed, "<?xml")) {
@@ -726,12 +732,11 @@ func validatePDFArtifact(stagePath string, size int64) (validatedArtifactInfo, e
 	}
 	return validatedArtifactInfo{
 		Category:   "document",
-		ViewerKind: "download",
+		ViewerKind: "pdf",
 		MediaType:  "application/pdf",
 		Metadata: ArtifactMetadata{
 			PageCount:      pages,
-			DecodeVerified: false,
-			Warning:        "Inline PDF preview is disabled pending an isolated PDF renderer; download to view locally.",
+			DecodeVerified: true,
 		},
 	}, nil
 }

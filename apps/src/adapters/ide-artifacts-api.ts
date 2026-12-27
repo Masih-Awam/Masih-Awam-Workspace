@@ -1,5 +1,5 @@
 import { fetchJSON, type ApiResult } from "@/adapters/ide-api";
-import type { IdeArtifactRecord, IdeArtifactsResponse } from "@/domain/artifacts";
+import type { IdeArtifactRecord, IdeArtifactsResponse, IdeDocumentPreview } from "@/domain/artifacts";
 
 export function listIdeArtifactsApi(
   projectId: string,
@@ -18,6 +18,17 @@ export function getIdeArtifactApi(
 ): Promise<ApiResult<IdeArtifactRecord>> {
   return fetchJSON<IdeArtifactRecord>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/artifacts/${encodeURIComponent(artifactId)}`,
+    { signal },
+  );
+}
+
+export function getIdeArtifactPreviewApi(
+  projectId: string,
+  artifactId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<IdeDocumentPreview>> {
+  return fetchJSON<IdeDocumentPreview>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/artifacts/${encodeURIComponent(artifactId)}/preview`,
     { signal },
   );
 }

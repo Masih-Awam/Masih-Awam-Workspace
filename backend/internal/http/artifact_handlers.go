@@ -220,6 +220,49 @@ func (s *server) getIDEArtifactContent(c *fiber.Ctx) error {
 	return c.SendStream(&limitedFileReader{file: f, rem: size}, int(size))
 }
 
+func (s *server) getIDEArtifactPreview(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.artifacts == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "artifacts_unavailable", "Artifact registry is not configured.")
+	}
+	preview, err := s.artifacts.BuildDocumentPreview(c.UserContext(), p.ID, c.Params("artifactId"))
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	return c.JSON(preview)
+}
+
+func (s *server) getIDEArtifactPreviewPage(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.artifacts == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "artifacts_unavailable", "Artifact registry is not configured.")
+	}
+	pageNum, convErr := strconv.Atoi(c.Params("page"))
+	if convErr != nil || pageNum < 1 {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid preview page number.")
+	}
+	f, err := s.artifacts.OpenPreviewPage(c.UserContext(), p.ID, c.Params("artifactId"), pageNum)
+	if err != nil {
+		return previewBrokerError(c, err)
+	}
+	info, sErr := f.Stat()
+	if sErr != nil {
+		_ = f.Close()
+		return writeProblem(c, fiber.StatusInternalServerError, "artifact_read_error", "Failed to inspect preview page.")
+	}
+	c.Set("Content-Type", "image/png")
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set("Cache-Control", "private, max-age=300")
+	c.Set("Content-Length", fmt.Sprintf("%d", info.Size()))
+	return c.SendStream(&limitedFileReader{file: f, rem: info.Size()}, int(info.Size()))
+}
+
 func (s *server) deleteIDEArtifact(c *fiber.Ctx) error {
 	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {

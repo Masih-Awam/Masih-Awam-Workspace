@@ -357,6 +357,7 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 	}
 	for _, vid := range evictedIDs {
 		_ = os.Remove(filepath.Join(blobsDir, vid+".bin"))
+		_ = os.RemoveAll(r.previewDir(job.ProjectID, vid))
 	}
 	if len(evictedIDs) > 0 {
 		_ = syncArtifactDir(blobsDir)
@@ -525,6 +526,7 @@ func (r *ArtifactRegistry) Delete(_ context.Context, projectID, artifactID strin
 		return err
 	}
 	_ = os.Remove(filepath.Join(blobsDir, artifactID+".bin"))
+	_ = os.RemoveAll(r.previewDir(projectID, artifactID))
 	_ = syncArtifactDir(blobsDir)
 	return nil
 }

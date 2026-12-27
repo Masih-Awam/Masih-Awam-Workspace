@@ -380,6 +380,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/ide/media/artifact/:renderId", s.getIDEMediaArtifact)
 	v1.Get("/projects/:project/ide/artifacts", s.listIDEArtifacts)
 	v1.Get("/projects/:project/ide/artifacts/:artifactId", s.getIDEArtifact)
+	v1.Get("/projects/:project/ide/artifacts/:artifactId/preview", s.getIDEArtifactPreview)
+	v1.Get("/projects/:project/ide/artifacts/:artifactId/preview/page/:page", s.getIDEArtifactPreviewPage)
 	v1.Get("/projects/:project/ide/artifacts/:artifactId/content", s.getIDEArtifactContent)
 	v1.Head("/projects/:project/ide/artifacts/:artifactId/content", s.getIDEArtifactContent)
 	v1.Delete("/projects/:project/ide/artifacts/:artifactId", s.sameOriginJSON, projectLimit, s.deleteIDEArtifact)
