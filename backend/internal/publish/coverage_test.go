@@ -144,4 +144,14 @@ func TestEvaluateCoverageThresholdBoundary90Percent(t *testing.T) {
 	if stepZero.OK || checkZero.Status != CheckFailed {
 		t.Fatalf("expected zero-test suite on executable target to fail, got step=%+v check=%+v", stepZero, checkZero)
 	}
+
+	// Failed executed case must FAIL even with CaseAssertions present.
+	resFail := toolchain.VerifyResult{
+		Cases:    append(append([]toolchain.TestCaseOutcome(nil), cases[:8]...), toolchain.TestCaseOutcome{SuiteID: "su-i", CaseID: "c-i", Status: "failed"}),
+		Coverage: res.Coverage,
+	}
+	_, _, _, stepFail, checkFail := EvaluateCoverage(proj, resFail)
+	if stepFail.OK || checkFail.Status != CheckFailed {
+		t.Fatalf("expected failed executed case to fail EvaluateCoverage, got step=%+v check=%+v", stepFail, checkFail)
+	}
 }

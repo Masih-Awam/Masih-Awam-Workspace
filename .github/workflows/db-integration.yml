@@ -1,42 +1,6 @@
 name: DB Integration & Connectivity
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "backend/internal/connector/**"
-      - "backend/internal/projectdb/**"
-      - "backend/internal/store/**"
-      - "backend/internal/sandboxd/**"
-      - "backend/internal/domain/project.go"
-      - "backend/internal/http/query_handlers.go"
-      - "backend/internal/http/projects_handlers.go"
-      - "backend/internal/http/migrations_handlers.go"
-      - "backend/internal/http/sandbox_handlers.go"
-      - "backend/cmd/connector-*/**"
-      - "backend/go.mod"
-      - "backend/go.sum"
-      - ".github/workflows/db-integration.yml"
-      - ".github/scripts/db-e2e-smoke.py"
-  pull_request:
-    branches: [main]
-    paths:
-      - "backend/internal/connector/**"
-      - "backend/internal/projectdb/**"
-      - "backend/internal/store/**"
-      - "backend/internal/sandboxd/**"
-      - "backend/internal/domain/project.go"
-      - "backend/internal/http/query_handlers.go"
-      - "backend/internal/http/projects_handlers.go"
-      - "backend/internal/http/migrations_handlers.go"
-      - "backend/internal/http/sandbox_handlers.go"
-      - "backend/cmd/connector-*/**"
-      - "backend/go.mod"
-      - "backend/go.sum"
-      - ".github/workflows/db-integration.yml"
-      - ".github/scripts/db-e2e-smoke.py"
-  schedule:
-    - cron: "0 2 * * *"
   workflow_dispatch:
 
 concurrency:

@@ -76,6 +76,7 @@ type projectReportSubmitInput struct {
 	TestsSkipped      int                                  `json:"testsSkipped,omitempty" jsonschema:"Tests skipped"`
 	WarningsCount     int                                  `json:"warningsCount,omitempty" jsonschema:"Linter/compiler/audit warning count"`
 	ErrorsCount       int                                  `json:"errorsCount,omitempty" jsonschema:"Error count"`
+	CriticalTests     []string                             `json:"criticalTests,omitempty" jsonschema:"Concise list of critical behaviors or test identifiers verified (required for passing unit_tests)"`
 	CoverageMetrics   []sourcefiles.ReportCoverageMetric   `json:"coverageMetrics,omitempty" jsonschema:"Optional diagnostic coverage metrics (not required)"`
 	Summary           string                               `json:"summary" jsonschema:"Concise outcome summary"`
 	LogExcerpt        string                               `json:"logExcerpt,omitempty" jsonschema:"Bounded log excerpt (max 16 KiB)"`
@@ -414,6 +415,7 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 			TestsSkipped:      in.TestsSkipped,
 			WarningsCount:     in.WarningsCount,
 			ErrorsCount:       in.ErrorsCount,
+			CriticalTests:     in.CriticalTests,
 			CoverageMetrics:   in.CoverageMetrics,
 			Summary:           in.Summary,
 			LogExcerpt:        in.LogExcerpt,

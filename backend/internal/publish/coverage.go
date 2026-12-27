@@ -205,6 +205,15 @@ func EvaluateCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*ExactCove
 	for _, suite := range proj.TestSuites {
 		totalCases += len(suite.Cases)
 	}
+	passedCases, failedCases := 0, 0
+	for _, c := range res.Cases {
+		switch c.Status {
+		case "passed":
+			passedCases++
+		case "failed":
+			failedCases++
+		}
+	}
 	weakAssertions := false
 	if totalCases > 0 {
 		if res.Coverage == nil || len(res.Coverage.CaseAssertions) == 0 {
@@ -227,10 +236,10 @@ func EvaluateCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*ExactCove
 		}
 	}
 
-	if totalCases == 0 || weakAssertions {
-		reason := fmt.Sprintf("critical unit tests with meaningful assertions are required (targets %d/%d, nodes %d/%d, branches %d/%d, meaningful assertions %d/%d cases)",
-			ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal, assertions, totalCases)
-		if weakAssertions && totalCases > 0 {
+	if totalCases == 0 || failedCases > 0 || passedCases == 0 || weakAssertions {
+		reason := fmt.Sprintf("critical unit tests with meaningful assertions are required (passed %d, failed %d, targets %d/%d, nodes %d/%d, branches %d/%d, meaningful assertions %d/%d cases)",
+			passedCases, failedCases, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal, assertions, totalCases)
+		if weakAssertions && totalCases > 0 && failedCases == 0 && passedCases > 0 {
 			reason = fmt.Sprintf("assertion-free or succeeded-only tests detected: meaningful assertions %d < %d test cases (targets %d/%d, nodes %d/%d, branches %d/%d)",
 				assertions, totalCases, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal)
 		}

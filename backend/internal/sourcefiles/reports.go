@@ -56,6 +56,7 @@ type AgentReportInput struct {
 	TestsSkipped      int                      `json:"testsSkipped,omitempty"`
 	WarningsCount     int                      `json:"warningsCount,omitempty"`
 	ErrorsCount       int                      `json:"errorsCount,omitempty"`
+	CriticalTests     []string                 `json:"criticalTests,omitempty"`
 	CoverageMetrics   []ReportCoverageMetric   `json:"coverageMetrics,omitempty"`
 	Summary           string                   `json:"summary"`
 	LogExcerpt        string                   `json:"logExcerpt,omitempty"`
@@ -88,6 +89,7 @@ type AgentReport struct {
 	TestsSkipped      int                      `json:"testsSkipped,omitempty"`
 	WarningsCount     int                      `json:"warningsCount,omitempty"`
 	ErrorsCount       int                      `json:"errorsCount,omitempty"`
+	CriticalTests     []string                 `json:"criticalTests,omitempty"`
 	CoverageMetrics   []ReportCoverageMetric   `json:"coverageMetrics,omitempty"`
 	ReportDigest      string                   `json:"reportDigest,omitempty"`
 	Summary           string                   `json:"summary"`
@@ -154,6 +156,17 @@ func ValidateAndBuildReport(projectID, author string, revision int64, treeDigest
 	if !ok {
 		return AgentReport{}, ErrInvalidReport
 	}
+	if len(in.CriticalTests) > 64 {
+		return AgentReport{}, ErrInvalidReport
+	}
+	var cleanCritical []string
+	for _, ct := range in.CriticalTests {
+		trimmed := strings.TrimSpace(ct)
+		if trimmed == "" || len(trimmed) > 256 {
+			return AgentReport{}, ErrInvalidReport
+		}
+		cleanCritical = append(cleanCritical, trimmed)
+	}
 
 	logExcerpt := in.LogExcerpt
 	if len(logExcerpt) > MaxReportLogBytes {
@@ -205,6 +218,7 @@ func ValidateAndBuildReport(projectID, author string, revision int64, treeDigest
 		TestsSkipped:      in.TestsSkipped,
 		WarningsCount:     in.WarningsCount,
 		ErrorsCount:       in.ErrorsCount,
+		CriticalTests:     cleanCritical,
 		CoverageMetrics:   cleanCov,
 		Summary:           summary,
 		LogExcerpt:        logExcerpt,

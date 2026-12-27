@@ -242,7 +242,7 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		evaluateTypeScriptGate(ctx, rec, caps, dt, workDir, strictOK)
 	}
 	if dt.Languages["rust"] {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "rust_coverage", Name: "Rust Build, Clippy & Coverage", Status: "blocked", Required: true, Detail: "cargo-llvm-cov/tarpaulin not provisioned in sandbox"})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "rust_tests", Name: "Rust Build, Clippy & Critical Unit Tests", Status: "blocked", Required: true, Detail: "sandboxed Rust cargo/clippy/test toolchain not provisioned"})
 	}
 
 	if dt.Languages["go"] {
@@ -348,11 +348,11 @@ func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt,
 	} else {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "passed", Required: true, Detail: "tsc --noEmit passed"})
 	}
-	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "TypeScript Tests & Coverage (>90%)", Status: "blocked", Required: true, Detail: "TypeScript instrumented test & coverage runner (>90%) not provisioned in sandbox"})
+	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "TypeScript Critical Unit Tests", Status: "blocked", Required: true, Detail: "sandboxed TypeScript test runner not provisioned"})
 }
 
 func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
-	rec.CoverageApplicable = true
+	rec.CoverageApplicable = false
 	extMods, missingSum := inspectGoModules(workDir, dt)
 	if missingSum != "" {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "Go Dependency Lockfile Integrity", Status: "failed", Required: true, Detail: "missing go.sum for " + missingSum})
@@ -369,7 +369,7 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		rec.Checks = append(rec.Checks,
 			VerificationCheck{ID: "build", Name: "Go Build", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"},
 			VerificationCheck{ID: "lint_static", Name: "Go Vet", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"},
-			VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"},
+			VerificationCheck{ID: "tests_coverage", Name: "Go Critical Unit Tests", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"},
 		)
 		return
 	}
@@ -378,7 +378,7 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		rec.Checks = append(rec.Checks,
 			VerificationCheck{ID: "build", Name: "Go Build", Status: "blocked", Required: true, Detail: err.Error()},
 			VerificationCheck{ID: "lint_static", Name: "Go Vet", Status: "blocked", Required: true, Detail: err.Error()},
-			VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "blocked", Required: true, Detail: err.Error()},
+			VerificationCheck{ID: "tests_coverage", Name: "Go Critical Unit Tests", Status: "blocked", Required: true, Detail: err.Error()},
 		)
 		return
 	}
@@ -423,7 +423,7 @@ afterGoLint:
 }
 
 func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
-	rec.CoverageApplicable = true
+	rec.CoverageApplicable = false
 	extDeps, missingLock := inspectNodeManifests(workDir, dt)
 	if missingLock != "" {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "dependency_integrity", Name: "Node.js Lockfile Integrity", Status: "failed", Required: true, Detail: "missing lockfile for " + missingLock})
@@ -439,7 +439,7 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 	if !strictOK {
 		rec.Checks = append(rec.Checks,
 			VerificationCheck{ID: "build", Name: "Node.js Syntax Check", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"},
-			VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"},
+			VerificationCheck{ID: "tests_coverage", Name: "Node.js Critical Unit Tests", Status: "blocked", Required: true, Detail: "strict sandbox unavailable"},
 		)
 		return
 	}
@@ -447,7 +447,7 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 	if err != nil {
 		rec.Checks = append(rec.Checks,
 			VerificationCheck{ID: "build", Name: "Node.js Syntax Check", Status: "blocked", Required: true, Detail: err.Error()},
-			VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "blocked", Required: true, Detail: err.Error()},
+			VerificationCheck{ID: "tests_coverage", Name: "Node.js Critical Unit Tests", Status: "blocked", Required: true, Detail: err.Error()},
 		)
 		return
 	}
@@ -455,7 +455,7 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 	for _, rel := range dt.JSFiles {
 		if cOut, _, cErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"--check", rel}, ""); cErr != nil {
 			rec.Checks = append(rec.Checks, VerificationCheck{ID: "build", Name: "Node.js Syntax Check", Status: "failed", Required: true, Detail: fmt.Sprintf("%s: %s", rel, sanitizeWorkDirText(cOut, workDir))})
-			rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "skipped due to syntax error"})
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Critical Unit Tests", Status: "failed", Required: true, Detail: "skipped due to syntax error"})
 			return
 		}
 	}

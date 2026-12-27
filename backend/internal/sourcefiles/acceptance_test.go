@@ -54,12 +54,16 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 	// 5. EvaluateDevelopmentAcceptance: rerun supersession, missing check, missing scope, unlinked blocked, unknown scope.
 	linkage := &TrustedGitLinkage{Linked: true, Branch: "dev/alice", RemoteHeadSHA: testFullSHA, InSync: true}
 	makePass := func(kind, cmd string, cov []ReportCoverageMetric) AgentReport {
-		rep, err := ValidateAndBuildReport("p1", "u1", 1, "d", AgentReportInput{
+		in := AgentReportInput{
 			Revision: 1, TreeDigest: "d", CheckKind: kind, TaskName: kind, Command: cmd,
 			ExecutionLocation: "external_cloud_agent", ToolchainVersions: map[string]string{"go": "1.27"},
 			GitSHA: testFullSHA, Status: "passed", TestsTotal: 3, TestsPassed: 3,
 			CoverageMetrics: cov, Summary: kind + " ok",
-		})
+		}
+		if kind == "unit_tests" {
+			in.CriticalTests = []string{"critical/pkg-a-happy-and-error"}
+		}
+		rep, err := ValidateAndBuildReport("p1", "u1", 1, "d", in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,12 +145,16 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 func TestStackManifestCompletenessAndNegativeCases(t *testing.T) {
 	linkage := &TrustedGitLinkage{Linked: true, Branch: "dev/alice", RemoteHeadSHA: testFullSHA, InSync: true}
 	passRep := func(stack, kind string, cov []ReportCoverageMetric, sha string) AgentReport {
-		rep, err := ValidateAndBuildReport("p1", "u1", 1, "d", AgentReportInput{
+		in := AgentReportInput{
 			Revision: 1, TreeDigest: "d", Stack: stack, CheckKind: kind, TaskName: stack + "-" + kind,
 			Command: "run " + kind, ExecutionLocation: "external_cloud_agent",
 			ToolchainVersions: map[string]string{"tool": "1.0"}, GitSHA: sha,
 			Status: "passed", TestsTotal: 2, TestsPassed: 2, CoverageMetrics: cov, Summary: "ok",
-		})
+		}
+		if kind == "unit_tests" {
+			in.CriticalTests = []string{stack + "/critical-behavior"}
+		}
+		rep, err := ValidateAndBuildReport("p1", "u1", 1, "d", in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,5 +238,44 @@ func TestStackManifestCompletenessAndNegativeCases(t *testing.T) {
 	}, 1, "d", goManifest, linkage)
 	if badSHA.DevelopmentAcceptance != "failed" {
 		t.Fatalf("expected failed on mismatched integration gitSha, got %+v", badSHA)
+	}
+
+	// 7. Missing criticalTests evidence on passing unit_tests -> blocked; genuine failing unit_tests -> failed.
+	noCriticalUnit, err := ValidateAndBuildReport("p1", "u1", 1, "d", AgentReportInput{
+		Revision: 1, TreeDigest: "d", Stack: "go", CheckKind: "unit_tests", TaskName: "go-unit_tests",
+		Command: "go test ./...", ExecutionLocation: "external_cloud_agent",
+		ToolchainVersions: map[string]string{"go": "1.27"}, GitSHA: testFullSHA,
+		Status: "passed", TestsTotal: 2, TestsPassed: 2, Summary: "ok",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stNoCrit := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{
+		passRep("go", "format", nil, testFullSHA),
+		passRep("go", "vet", nil, testFullSHA),
+		passRep("go", "lint", nil, testFullSHA),
+		noCriticalUnit,
+		passRep("go", "build", nil, testFullSHA),
+		passRep("go", "security_audit", nil, testFullSHA),
+	}, 1, "d", goManifest, linkage)
+	if stNoCrit.DevelopmentAcceptance != "blocked" {
+		t.Fatalf("expected blocked when unit_tests omits criticalTests, got %+v", stNoCrit)
+	}
+	failingUnit, _ := ValidateAndBuildReport("p1", "u1", 1, "d", AgentReportInput{
+		Revision: 1, TreeDigest: "d", Stack: "go", CheckKind: "unit_tests", TaskName: "go-unit_tests",
+		Command: "go test ./...", ExecutionLocation: "external_cloud_agent",
+		ToolchainVersions: map[string]string{"go": "1.27"}, GitSHA: testFullSHA,
+		Status: "failed", ExitCode: 1, TestsTotal: 2, TestsPassed: 1, TestsFailed: 1, Summary: "failed",
+	})
+	stFail := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{
+		passRep("go", "format", nil, testFullSHA),
+		passRep("go", "vet", nil, testFullSHA),
+		passRep("go", "lint", nil, testFullSHA),
+		failingUnit,
+		passRep("go", "build", nil, testFullSHA),
+		passRep("go", "security_audit", nil, testFullSHA),
+	}, 1, "d", goManifest, linkage)
+	if stFail.DevelopmentAcceptance != "failed" {
+		t.Fatalf("expected failed on genuine failing unit_tests, got %+v", stFail)
 	}
 }

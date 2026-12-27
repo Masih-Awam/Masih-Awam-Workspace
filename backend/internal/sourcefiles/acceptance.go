@@ -182,8 +182,13 @@ func EvaluateDevelopmentAcceptance(
 			blockReasons = append(blockReasons, fmt.Sprintf("report %s (%s): status=%s skipped=%d",
 				r.TaskName, r.ID, r.Status, r.TestsSkipped))
 		}
-		if r.CheckKind == "unit_tests" && r.Status == "passed" && (r.TestsTotal <= 0 || r.TestsPassed <= 0) {
-			failReasons = append(failReasons, fmt.Sprintf("unit_tests report %s must record nonzero passing tests", r.ID))
+		if r.CheckKind == "unit_tests" && r.Status == "passed" {
+			if r.TestsTotal <= 0 || r.TestsPassed <= 0 {
+				failReasons = append(failReasons, fmt.Sprintf("unit_tests report %s must record nonzero passing tests", r.ID))
+			}
+			if len(r.CriticalTests) == 0 {
+				blockReasons = append(blockReasons, fmt.Sprintf("unit_tests report %s must list criticalTests behaviors/identifiers verified", r.ID))
+			}
 		}
 		if r.Status == "passed" && (strings.TrimSpace(r.Command) == "" || strings.TrimSpace(r.ExecutionLocation) == "" || len(r.ToolchainVersions) == 0) {
 			failReasons = append(failReasons, fmt.Sprintf("report %s (%s) missing required command, executionLocation, or toolchainVersions", r.TaskName, r.ID))

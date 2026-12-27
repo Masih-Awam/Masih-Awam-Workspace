@@ -181,6 +181,7 @@ func TestSection5ExternalCloudAgentSmokeZeroSandbox(t *testing.T) {
 		if kind == "unit_tests" {
 			args["testsTotal"] = 1
 			args["testsPassed"] = 1
+			args["criticalTests"] = []string{"go/add-unit-test"}
 			args["coverageMetrics"] = cov
 		}
 		if status == "failed" {
