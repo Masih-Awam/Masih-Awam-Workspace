@@ -19,7 +19,7 @@ test("exactly one workflow entry point exists and only workflow_dispatch trigger
   assert.equal(/db-integration\.yml/.test(text), false);
 });
 
-test("workflow preserves required checks, explicit release gating, and least-privilege permissions", () => {
+test("workflow preserves validation jobs, explicit release gating, and least-privilege permissions", () => {
   const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
   assert.match(text, /^permissions:\n  contents: read$/m);
   assert.match(text, /^  test-frontend:\n    name: Frontend Fast Check$/m);
@@ -35,35 +35,12 @@ test("workflow preserves required checks, explicit release gating, and least-pri
     "connector-mariadb",
     "e2e-connectivity",
     "build-release",
-    "report-status",
     "publish-release",
   ]) {
     assert.match(text, new RegExp(`^  ${job}:$`, "m"), `missing job ${job}`);
   }
-  const statusIndex = text.indexOf("\n  report-status:\n");
-  assert.ok(statusIndex > 0);
-  const statusJob = text.slice(statusIndex, text.indexOf("\n  publish-release:\n"));
-  assert.match(statusJob, /^    if: always\(\)$/m);
-  assert.match(statusJob, /^    permissions:\n      contents: read\n      statuses: write$/m);
-  assert.match(statusJob, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
-  assert.match(statusJob, /NEEDS_JSON: \$\{\{ toJson\(needs\) \}\}/);
-  assert.match(statusJob, /scripts\/release\/report-status\.mjs/);
-  assert.match(statusJob, /--sha "\$\{\{ github\.sha \}\}"/);
-  for (const needed of [
-    "resolve-version",
-    "test-frontend",
-    "test-backend",
-    "release-gates",
-    "connector-sqlite",
-    "connector-postgres",
-    "connector-mysql",
-    "connector-mariadb",
-    "e2e-connectivity",
-    "build-release",
-  ]) {
-    assert.match(statusJob, new RegExp(`^      - ${needed}$`, "m"), `report-status must aggregate ${needed}`);
-  }
-  assert.equal((text.match(/^      statuses: write$/gm) ?? []).length, 1, "only report-status may request statuses: write");
+  assert.equal(/\breport-status\b/.test(text), false, "manual workflow must not report required commit statuses");
+  assert.equal((text.match(/^      statuses: write$/gm) ?? []).length, 0, "workflow must not request statuses: write");
   const publishIndex = text.indexOf("\n  publish-release:\n");
   const publishJob = text.slice(publishIndex);
   assert.match(publishJob, /^    if: github\.ref == 'refs\/heads\/main'$/m);

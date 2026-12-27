@@ -448,41 +448,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  report-status:
-    name: Report Required Commit Status
-    if: always()
-    needs:
-      - resolve-version
-      - test-frontend
-      - test-backend
-      - release-gates
-      - connector-sqlite
-      - connector-postgres
-      - connector-mysql
-      - connector-mariadb
-      - e2e-connectivity
-      - build-release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      statuses: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      - name: Report fail-closed required commit statuses
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEEDS_JSON: ${{ toJson(needs) }}
-        run: |
-          node scripts/release/report-status.mjs \
-            --sha "${{ github.sha }}" \
-            --repository "${{ github.repository }}" \
-            --run-id "${{ github.run_id }}" \
-            --run-attempt "${{ github.run_attempt }}" \
-            --ref "${{ github.ref }}"
-
   publish-release:
     name: Publish AMD64 CLI Release
     if: github.ref == 'refs/heads/main'
