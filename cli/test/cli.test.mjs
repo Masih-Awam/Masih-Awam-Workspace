@@ -24,9 +24,7 @@ import {
   ensureNativeBinary,
   isInstallEntrypoint,
   isUsableBinary,
-  loadBundledChecksums,
   managedBinDir,
-  normalizeTrustedSha256,
   parseChecksumForAsset,
   platformCompatibilityMessage,
   releaseAssetName,
@@ -78,8 +76,11 @@ test("binaryName, releaseAssetName, and vendorBinPath handle supported and unsup
   assert.equal(binaryName("linux"), "mawam");
   assert.equal(binaryName(), process.platform === "win32" ? "mawam.exe" : "mawam");
   assert.equal(releaseAssetName("linux", "x64"), "mawam_linux_amd64");
-  assert.equal(releaseAssetName("darwin", "arm64"), "mawam_darwin_arm64");
+  assert.equal(releaseAssetName("darwin", "x64"), "mawam_darwin_amd64");
   assert.equal(releaseAssetName("win32", "x64"), "mawam_windows_amd64.exe");
+  assert.equal(releaseAssetName("darwin", "arm64"), null);
+  assert.equal(releaseAssetName("linux", "arm64"), null);
+  assert.equal(releaseAssetName("win32", "arm64"), null);
   assert.equal(releaseAssetName("freebsd", "x64"), null);
   assert.equal(releaseAssetName("linux", "ia32"), null);
   assert.ok(releaseAssetName() !== undefined);
@@ -229,7 +230,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
     assert.equal(existsSync(destUntrustedRemote), false);
     assert.deepEqual(readdirSync(mismatchDir), []);
 
-    // Placeholder all-zero digest in bundled release-checksums.json is rejected
+    // Shipped manifest has no placeholder digests, so missing entries are rejected
     const destPlaceholder = path.join(mismatchDir, "mawam-placeholder");
     assert.equal(
       await downloadRelease(destPlaceholder, "0.1.0", {
@@ -488,12 +489,15 @@ test("runInstall surfaces missing binary failure, recovery instructions, and MAW
   }
 });
 
-test("platformCompatibilityMessage returns guidance for Windows and unsupported targets", () => {
+test("platformCompatibilityMessage returns AMD64-only guidance for Windows and unsupported targets", () => {
   assert.equal(platformCompatibilityMessage("linux", "x64"), null);
-  assert.equal(platformCompatibilityMessage("darwin", "arm64"), null);
+  assert.equal(platformCompatibilityMessage("darwin", "x64"), null);
 
   const winMsg = platformCompatibilityMessage("win32", "x64");
   assert.ok(winMsg && winMsg.includes("Windows") && winMsg.includes("Linux or macOS"));
+
+  const armMsg = platformCompatibilityMessage("darwin", "arm64");
+  assert.ok(armMsg && armMsg.includes("darwin/arm64") && armMsg.includes("AMD64") && armMsg.includes("ARM64"));
 
   const unsupMsg = platformCompatibilityMessage("freebsd", "x64");
   assert.ok(unsupMsg && unsupMsg.includes("freebsd/x64") && unsupMsg.includes("Linux or macOS"));
@@ -658,28 +662,6 @@ test("symlinked executable resolves native binary from unrelated empty cwd", () 
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-});
-
-test("normalizeTrustedSha256 and loadBundledChecksums validate manifest metadata", () => {
-  assert.equal(normalizeTrustedSha256(null), null);
-  assert.equal(normalizeTrustedSha256("not-hex"), null);
-  assert.equal(normalizeTrustedSha256("0".repeat(64)), null);
-  assert.equal(normalizeTrustedSha256(` ${"A".repeat(64)} `), "a".repeat(64));
-
-  const manifest = loadBundledChecksums();
-  assert.ok(manifest && typeof manifest === "object");
-  assert.ok(manifest[CLI_VERSION]);
-  for (const asset of [
-    "mawam_linux_amd64",
-    "mawam_linux_arm64",
-    "mawam_darwin_amd64",
-    "mawam_darwin_arm64",
-    "mawam_windows_amd64.exe",
-    "mawam_windows_arm64.exe",
-  ]) {
-    assert.match(manifest[CLI_VERSION][asset], /^[a-f0-9]{64}$/);
-  }
-  assert.equal(loadBundledChecksums(path.join(os.tmpdir(), "mawam-missing-manifest-dir")), null);
 });
 
 test("isUsableBinary and resolveMawamBinary reject directories and non-executable files and surface recovery guidance", () => {

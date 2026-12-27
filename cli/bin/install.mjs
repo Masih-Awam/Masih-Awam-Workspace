@@ -22,13 +22,24 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const CLI_VERSION = "0.1.0";
 const REPO_SLUG = "Masih-Awam/Masih-Awam-Workspace";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const MAWAM_ENTRYPOINT = path.join(__dirname, "mawam.mjs");
 export const PACKAGE_ROOT = path.resolve(__dirname, "..");
 export const REPO_ROOT = path.resolve(PACKAGE_ROOT, "..");
+
+function readPackageVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8"));
+    if (typeof pkg.version === "string" && pkg.version.trim()) return pkg.version.trim();
+  } catch {
+    // Fall through to a non-release version; downloadRelease still requires a real trusted digest.
+  }
+  return "0.0.0";
+}
+
+export const CLI_VERSION = readPackageVersion();
 
 export function binaryName(platform = process.platform) {
   return platform === "win32" ? "mawam.exe" : "mawam";
@@ -40,7 +51,7 @@ export function vendorBinPath(platform = process.platform, arch = process.arch, 
 
 export function releaseAssetName(platform = process.platform, arch = process.arch) {
   const osMap = { linux: "linux", darwin: "darwin", win32: "windows" };
-  const archMap = { x64: "amd64", arm64: "arm64" };
+  const archMap = { x64: "amd64" };
   const mappedOS = osMap[platform];
   const mappedArch = archMap[arch];
   if (!mappedOS || !mappedArch) return null;
@@ -50,15 +61,15 @@ export function releaseAssetName(platform = process.platform, arch = process.arc
 export function platformCompatibilityMessage(platform = process.platform, arch = process.arch) {
   if (!releaseAssetName(platform, arch)) {
     return (
-      `Unsupported platform/architecture: ${platform}/${arch}. ` +
-      "Prebuilt CLI binaries support Linux, macOS (darwin), and Windows (win32) on x64 and arm64; " +
-      "native sandbox Node.js provisioning requires Linux or macOS."
+      `Unsupported platform/architecture for prebuilt releases: ${platform}/${arch}. ` +
+      "Release binaries are published for Linux, macOS (darwin), and Windows (win32) on AMD64 (x64) only; " +
+      "ARM64 and other architectures are not released. Native sandbox Node.js provisioning requires Linux or macOS."
     );
   }
   if (platform === "win32") {
     return (
-      "Note: The mawam CLI binary supports Windows, but native sandbox Node.js provisioning " +
-      "requires Linux or macOS (WSL2 recommended on Windows)."
+      "Note: The Windows AMD64 CLI runs natively, but native sandbox Node.js provisioning and OS-level " +
+      "sandboxing require Linux or macOS (WSL2 recommended on Windows)."
     );
   }
   return null;
