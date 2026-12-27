@@ -123,3 +123,68 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestPerPackageGoAndPerFileNodeCoverageStrict90(t *testing.T) {
+	// 1. Go per-package coverage catches 90.00% weak package even when aggregate >90%.
+	goCov := []byte("mode: atomic\n" +
+		"example.com/app/strong/a.go:1.1,10.2 100 1\n" +
+		"example.com/app/weak/b.go:1.1,9.2 9 1\n" +
+		"example.com/app/weak/b.go:10.1,11.2 1 0\n")
+	scopes, weak := parseGoCoverageByPackage(goCov)
+	if len(scopes) != 2 || len(weak) != 1 || !strings.Contains(weak[0], "example.com/app/weak (90.00%)") {
+		t.Fatalf("expected weak package at exact 90.00%% to fail, got scopes=%+v weak=%v", scopes, weak)
+	}
+
+	// Both packages >90% passes.
+	goCovPass := []byte("mode: atomic\n" +
+		"example.com/app/strong/a.go:1.1,10.2 10 1\n" +
+		"example.com/app/ok/b.go:1.1,10.2 19 1\n" +
+		"example.com/app/ok/b.go:11.1,12.2 1 0\n")
+	scopesPass, weakPass := parseGoCoverageByPackage(goCovPass)
+	if len(scopesPass) != 2 || len(weakPass) != 0 {
+		t.Fatalf("expected all packages >90%% to pass, got scopes=%+v weak=%v", scopesPass, weakPass)
+	}
+
+	// 2. Node.js LCOV catches per-file line <=90%, function <=90%, or branch <=90% even when aggregate >90%.
+	workDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(workDir, "a.js"), []byte("export const a = 1;\nexport const b = 2;\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(workDir, "b.js"), []byte("export function f(x) {\n  return x ? 1 : 2;\n}\n"), 0o600)
+
+	// b.js has 100% lines (2/2) but 50% branches (1/2) -> must fail!
+	lcovWeakBranch := []byte(
+		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
+			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:1\nFNH:1\nBRF:2\nBRH:1\nend_of_record\n")
+	agg, lf, nScopes, nWeak, ok := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakBranch)
+	if !ok || lf != 4 || agg != 100.0 || len(nScopes) != 2 || len(nWeak) != 1 || !strings.Contains(nWeak[0], "b.js (branch 50.00%)") {
+		t.Fatalf("expected weak branch in b.js to fail, got agg=%.2f lf=%d scopes=%+v weak=%v ok=%v", agg, lf, nScopes, nWeak, ok)
+	}
+
+	// All metrics >90% passes.
+	lcovPass := []byte(
+		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
+			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:1\nFNH:1\nBRF:2\nBRH:2\nend_of_record\n")
+	aggPass, _, _, nWeakPass, okPass := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovPass)
+	if !okPass || aggPass != 100.0 || len(nWeakPass) != 0 {
+		t.Fatalf("expected all Node LCOV metrics >90%% to pass, got agg=%.2f weak=%v ok=%v", aggPass, nWeakPass, okPass)
+	}
+
+	// 3. Receipt promotion rejects any failing CoverageScopes entry.
+	cov95 := 95.0
+	rec := SourceVerificationReceipt{
+		ProjectID:               "p1",
+		PolicyVersion:           VerifyPolicyVersion,
+		GovernancePolicyVersion: governance.PolicyVersion,
+		Provenance:              ProvenanceTrustedVerified,
+		PublishReady:            true,
+		Status:                  "passed",
+		CoverageApplicable:      true,
+		CoveragePercent:         &cov95,
+		CoverageScopes:          []CoverageScopeMetric{{Scope: "weak", Passed: false}},
+		RequiredCheckIDs:        []string{"tests_coverage"},
+		Checks:                  []VerificationCheck{{ID: "tests_coverage", Required: true, Status: "passed"}},
+	}
+	rec.ReceiptDigest = computeReceiptDigest(rec)
+	if err := validateReceiptForPromotion("p1", rec); err == nil {
+		t.Fatal("expected validateReceiptForPromotion to reject failing CoverageScopes entry")
+	}
+}

@@ -445,11 +445,17 @@ afterGoLint:
 		return
 	}
 	rec.CoveragePercent = &cov
+	scopes, weakPkgs := parseGoCoverageByPackage(covRaw)
+	rec.CoverageScopes = scopes
 	if cov <= DefaultCoverageThreshold {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("aggregate statement coverage %.1f%% does not exceed %.0f%% threshold (%d tests)", cov, DefaultCoverageThreshold, passedTests)})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("aggregate statement coverage %.2f%% does not exceed %.0f%% threshold (%d tests)", cov, DefaultCoverageThreshold, passedTests)})
 		return
 	}
-	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "passed", Required: true, Detail: fmt.Sprintf("%.1f%% aggregate statement coverage (%d tests)", cov, passedTests)})
+	if len(weakPkgs) > 0 {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("per-package statement coverage must exceed %.0f%%: %s", DefaultCoverageThreshold, strings.Join(weakPkgs, ", "))})
+		return
+	}
+	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Tests & Aggregate Coverage (>90%)", Status: "passed", Required: true, Detail: fmt.Sprintf("%.2f%% aggregate statement coverage (%d tests, %d packages >90%%)", cov, passedTests, len(scopes))})
 }
 
 func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
@@ -522,17 +528,22 @@ func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps
 		return
 	}
 	lcovRaw := []byte(lcovOut)
-	cov, totalLF, ok := computeAggregateNodeLCOV(workDir, dt.JSSourceFiles, lcovRaw)
+	cov, totalLF, scopes, weakFiles, ok := computeDetailedNodeLCOV(workDir, dt.JSSourceFiles, lcovRaw)
 	if !ok || totalLF == 0 {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: "no instrumentable non-test JS source lines measured"})
 		return
 	}
 	rec.CoveragePercent = &cov
+	rec.CoverageScopes = scopes
 	if cov <= DefaultCoverageThreshold {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("aggregate LCOV line coverage %.1f%% does not exceed %.0f%% threshold (%d passed)", cov, DefaultCoverageThreshold, passCount)})
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("aggregate LCOV line coverage %.2f%% does not exceed %.0f%% threshold (%d passed)", cov, DefaultCoverageThreshold, passCount)})
 		return
 	}
-	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "passed", Required: true, Detail: fmt.Sprintf("%.1f%% aggregate LCOV line coverage (%d passed)", cov, passCount)})
+	if len(weakFiles) > 0 {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "failed", Required: true, Detail: fmt.Sprintf("per-file line/function/branch coverage must exceed %.0f%%: %s", DefaultCoverageThreshold, strings.Join(weakFiles, ", "))})
+		return
+	}
+	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Node.js Tests & Aggregate LCOV Coverage (>90%)", Status: "passed", Required: true, Detail: fmt.Sprintf("%.2f%% aggregate LCOV line coverage (%d passed, %d files >90%%)", cov, passCount, len(scopes))})
 }
 
 func inspectGoModules(workDir string, dt discoveredTree) (extMods []string, missingSum string) {
