@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { LogIn, RotateCw, ShieldCheck } from "lucide-react";
+import { LogIn, RotateCw } from "lucide-react";
 import { fetchAuthStatus, startNexusLogin } from "@/adapters/auth-api";
 import { authErrorMessage, safeReturnTo } from "@/domain/auth";
 import { BrandMark } from "@/components/BrandMark";
@@ -35,7 +35,6 @@ export function LoginPage() {
 
   const [statusState, setStatusState] = useState<StatusState>("loading");
   const [statusCheckNonce, setStatusCheckNonce] = useState(0);
-  const [issuer, setIssuer] = useState("");
   const [redirecting, setRedirecting] = useState(false);
   const [justLoggedOut] = useState(() => consumeLoggedOutFlag());
   const autoRedirectedRef = useRef(false);
@@ -57,7 +56,6 @@ export function LoginPage() {
         setStatusState("unreachable");
         return;
       }
-      setIssuer(result.issuer);
       setStatusState("ready");
     });
     return () => {
@@ -106,9 +104,7 @@ export function LoginPage() {
             </div>
             <div className="space-y-1">
               <CardTitle className="text-xl tracking-tight">Sign in to Masih Awam Workspace</CardTitle>
-              <CardDescription>
-                Continue with your Masih Awam Nexus account via Single Sign-On (OIDC).
-              </CardDescription>
+              <CardDescription>Sign in with your Masih Awam Nexus account.</CardDescription>
             </div>
           </CardHeader>
 
@@ -116,7 +112,7 @@ export function LoginPage() {
             {statusState === "unreachable" ? (
               <div className="space-y-3 text-center">
                 <p role="alert" className="text-sm text-destructive">
-                  Cannot reach the Workspace server. Check that the backend is running and try again.
+                  Workspace is unreachable. Please try again.
                 </p>
                 <Button type="button" variant="outline" onClick={retryCheck} className="w-full rounded-full">
                   <RotateCw className="size-4" aria-hidden="true" />
@@ -144,18 +140,8 @@ export function LoginPage() {
                   className="w-full rounded-full"
                 >
                   <LogIn className="size-4" aria-hidden="true" />
-                  {redirecting ? "Redirecting to Masih Awam Nexus..." : "Continue with Masih Awam Nexus"}
+                  {redirecting ? "Signing in..." : "Continue with Nexus"}
                 </Button>
-
-                <div className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
-                  <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                  <span>Protected by OIDC Authorization Code + PKCE (S256)</span>
-                </div>
-                {issuer && (
-                  <p className="truncate text-center font-mono text-[10px] text-muted-foreground" title={issuer}>
-                    Provider: {issuer}
-                  </p>
-                )}
               </>
             )}
           </CardContent>

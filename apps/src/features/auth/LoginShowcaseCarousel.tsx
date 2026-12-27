@@ -19,7 +19,7 @@ export function LoginShowcaseCarousel() {
   return (
     <aside
       aria-label="Workspace highlights"
-      className="relative hidden flex-col justify-between overflow-hidden border-r border-border bg-[#020202] p-10 text-white lg:col-span-6 lg:flex"
+      className="relative hidden flex-col justify-between overflow-hidden border-r border-border bg-[#020202] p-10 text-white lg:flex"
     >
       {LOGIN_SHOWCASE_SLIDES.map((slide, index) =>
         index === activeIndex || index === 0 ? (

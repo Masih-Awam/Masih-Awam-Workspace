@@ -23,9 +23,9 @@ describe("authErrorMessage", () => {
   it("maps known OIDC error codes and falls back for unknown codes", () => {
     expect(authErrorMessage(null)).toBeNull();
     expect(authErrorMessage("")).toBeNull();
-    expect(authErrorMessage("oidc_unavailable")).toContain("Nexus SSO");
-    expect(authErrorMessage("issuer_mismatch")).toContain("issuer");
-    expect(authErrorMessage("missing_code")).toContain("authorization code");
+    expect(authErrorMessage("oidc_unavailable")).toContain("temporarily unavailable");
+    expect(authErrorMessage("issuer_mismatch")).toContain("verify");
+    expect(authErrorMessage("missing_code")).toContain("could not be completed");
     expect(authErrorMessage("unknown_code")).toBe("Sign-in failed. Please try again.");
   });
 });

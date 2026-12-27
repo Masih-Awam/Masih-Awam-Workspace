@@ -62,7 +62,7 @@ describe("LoginPage Nexus SSO", () => {
     );
 
     await waitFor(() => expect(mockStartNexusLogin).toHaveBeenCalledWith("/projects/p1"));
-    expect(screen.getByText(/Redirecting to Masih Awam Nexus/i)).toBeTruthy();
+    expect(screen.getByText(/Signing in\.\.\./i)).toBeTruthy();
   });
 
   it("does not auto-redirect right after logout and lets user sign back in manually", async () => {
@@ -84,7 +84,7 @@ describe("LoginPage Nexus SSO", () => {
     expect(status.closest('[role="status"]')).not.toBeNull();
     expect(mockStartNexusLogin).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Masih Awam Nexus/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue with Nexus/i }));
     expect(mockStartNexusLogin).toHaveBeenCalledWith("/projects");
   });
 
@@ -103,10 +103,12 @@ describe("LoginPage Nexus SSO", () => {
     );
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("issuer verification");
+    expect(alert.textContent).toContain("verify");
     expect(mockStartNexusLogin).not.toHaveBeenCalled();
+    expect(screen.queryByText(/PKCE/i)).toBeNull();
+    expect(screen.queryByText(/Provider:/i)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Masih Awam Nexus/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue with Nexus/i }));
     expect(mockStartNexusLogin).toHaveBeenCalledWith("/projects");
   });
 
@@ -125,5 +127,21 @@ describe("LoginPage Nexus SSO", () => {
     fireEvent.click(retry);
     expect(check).toHaveBeenCalledTimes(1);
     expect(mockStartNexusLogin).not.toHaveBeenCalled();
+  });
+
+  it("keeps the desktop login split in two columns without 12-column spans", async () => {
+    mockFetchAuthStatus.mockResolvedValue({ status: "unreachable" });
+    setAuthState({ user: null, checked: true, sessionStatus: "unreachable", check: vi.fn() });
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole("button", { name: /Retry/i });
+    const aside = screen.getByRole("complementary", { name: "Workspace highlights" });
+    expect(aside.className).not.toContain("col-span-6");
+    expect(aside.parentElement?.className).toContain("lg:grid-cols-[minmax(440px,1.05fr)_1fr]");
   });
 });

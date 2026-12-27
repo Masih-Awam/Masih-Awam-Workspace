@@ -20,11 +20,11 @@ export function parseUser(value: unknown): User | null {
 }
 
 export const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  oidc_unavailable: "Masih Awam Nexus SSO is temporarily unavailable. Check that Nexus is running and try again.",
-  invalid_state: "Your sign-in session expired or was invalid. Please try again.",
-  issuer_mismatch: "The identity provider response failed issuer verification.",
-  callback_failed: "Could not complete sign-in with Masih Awam Nexus. Please try again.",
-  missing_code: "Sign-in response did not include an authorization code. Please try again.",
+  oidc_unavailable: "Sign-in is temporarily unavailable. Please try again.",
+  invalid_state: "Your sign-in session expired. Please try again.",
+  issuer_mismatch: "Could not verify the sign-in response. Please try again.",
+  callback_failed: "Could not complete sign-in. Please try again.",
+  missing_code: "Sign-in could not be completed. Please try again.",
   access_denied: "Sign-in was canceled or denied.",
 };
 
