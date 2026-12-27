@@ -261,6 +261,10 @@ export function GlbViewer({ artifact }: { artifact: IdeArtifactRecord }) {
         </div>
       </div>
 
+      <div role="note" className="rounded border border-border bg-muted/30 px-2.5 py-1 text-[11px] text-muted-foreground">
+        Wireframe geometry preview only — materials, textures, lighting, skinning, and animations are not rendered.
+      </div>
+
       {scene?.warning && (
         <div role="status" className="flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
           <AlertTriangle className="size-3.5 shrink-0" />

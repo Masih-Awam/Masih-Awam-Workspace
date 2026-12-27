@@ -76,15 +76,19 @@ func (r *ArtifactRegistry) projectDirs(projectID string) (projDir, blobsDir, sta
 	return
 }
 
-func syncArtifactDir(dir string) {
+func syncArtifactDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
-		return
+		return err
 	}
 	defer func() { _ = d.Close() }()
-	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) {
-		return
+	if err := d.Sync(); err != nil {
+		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EROFS) {
+			return nil
+		}
+		return err
 	}
+	return nil
 }
 
 func (r *ArtifactRegistry) reconcileAllProjects() {
@@ -174,7 +178,9 @@ func (r *ArtifactRegistry) saveIndexLocked(projectID string, idx projectArtifact
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	syncArtifactDir(projDir)
+	if err := syncArtifactDir(projDir); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -281,6 +287,9 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 	pLock.Lock()
 	defer pLock.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(projDir, 0o750); err != nil {
 		return nil, err
 	}
@@ -302,7 +311,10 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 		}
 		renamedPaths = append(renamedPaths, c.blobPath)
 	}
-	syncArtifactDir(blobsDir)
+	if err := syncArtifactDir(blobsDir); err != nil {
+		cleanupNewBlobs()
+		return nil, err
+	}
 
 	newRecords := make([]ArtifactRecord, 0, len(staged))
 	for _, c := range staged {
@@ -311,6 +323,10 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 	}
 
 	evictedIDs := r.planQuotaEvictionLocked(blobsDir, &idx, len(newRecords))
+	if err := ctx.Err(); err != nil {
+		cleanupNewBlobs()
+		return nil, err
+	}
 	if r.beforeSaveIndexHook != nil {
 		if hErr := r.beforeSaveIndexHook(job.ProjectID); hErr != nil {
 			cleanupNewBlobs()
@@ -325,7 +341,7 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 		_ = os.Remove(filepath.Join(blobsDir, vid+".bin"))
 	}
 	if len(evictedIDs) > 0 {
-		syncArtifactDir(blobsDir)
+		_ = syncArtifactDir(blobsDir)
 	}
 	return newRecords, nil
 }
@@ -491,7 +507,7 @@ func (r *ArtifactRegistry) Delete(_ context.Context, projectID, artifactID strin
 		return err
 	}
 	_ = os.Remove(filepath.Join(blobsDir, artifactID+".bin"))
-	syncArtifactDir(blobsDir)
+	_ = syncArtifactDir(blobsDir)
 	return nil
 }
 

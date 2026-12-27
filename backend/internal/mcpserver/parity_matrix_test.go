@@ -89,6 +89,9 @@ var expectedMCPTools = []string{
 	"source_artifacts_list",
 	"source_artifact_get",
 	"source_artifact_delete",
+	"source_timeline_get",
+	"source_timeline_update",
+	"source_timeline_retime",
 	"source_verify",
 	"source_publish_status",
 	// 9. GitHub Development & Collaboration Parity (#58 Amendment I) — when GitHub service is wired

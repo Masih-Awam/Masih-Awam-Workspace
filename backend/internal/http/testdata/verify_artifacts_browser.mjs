@@ -20,6 +20,8 @@ try {
     "--no-sandbox",
     "--disable-gpu",
     "--autoplay-policy=no-user-gesture-required",
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${TMP_ROOT}`,
     "--window-size=1280,900",
@@ -383,21 +385,207 @@ try {
 
   await selectOption("Summary PDF");
   const pdfCheck = await evalJS(`(async () => {
-    const iframe = document.querySelector('iframe');
-    const src = iframe?.getAttribute('src') || '';
-    const r = src ? await fetch(src) : null;
+    const dlLink = [...document.querySelectorAll('a')].find(a => a.textContent.includes('Download'));
+    const href = dlLink?.getAttribute('href') || '';
+    const r = href ? await fetch(href) : null;
+    const cd = r?.headers.get('content-disposition') || '';
     const txt = r ? await r.text() : '';
     return {
-      ok: Boolean(iframe && r?.status === 200 && txt.includes('%PDF-1.4') && txt.includes('xref') && txt.includes('%%EOF')),
+      ok: Boolean(document.body.innerText.includes('never executed automatically') && r?.status === 200 && cd.includes('attachment') && txt.includes('%PDF-1.4')),
       status: r?.status,
-      src
+      contentDisposition: cd
     };
   })()`);
-  if (!pdfCheck.ok) throw new Error("PDF check failed: " + JSON.stringify(pdfCheck));
+  if (!pdfCheck.ok) throw new Error("PDF download-only check failed: " + JSON.stringify(pdfCheck));
 
   await selectOption("Raw Binary");
   const binCheck = await evalJS(`({ ok: document.body.innerText.includes('never executed automatically') })`);
   if (!binCheck.ok) throw new Error("Binary fallback check failed");
+
+  // Phase 2: Seed media.timeline.json + timeline-driven Makefile, then exercise Subtitles & Timeline tab!
+  const p2Seed = await evalJS(`(async () => {
+    const tRes = await fetch('/api/v1/projects/motion-verify/ide/timeline');
+    const tData = await tRes.json();
+    const curRev = tData.revision;
+    const manifest = JSON.stringify({
+      schemaVersion: 1,
+      workloadKind: 'media',
+      language: 'python',
+      timelinePath: 'media.timeline.json',
+      artifacts: {
+        targets: {
+          render: {
+            title: 'Render Motion + Audio',
+            outputs: [
+              { path: 'dist/motion.mp4', label: 'Motion Graphics MP4' },
+              { path: 'dist/captions.vtt', label: 'Indonesian WebVTT' }
+            ]
+          }
+        }
+      }
+    }, null, 2);
+    const tl = JSON.stringify({
+      schemaVersion: 1,
+      title: 'Narasi Browser Test',
+      language: 'id',
+      fps: 12,
+      width: 320,
+      height: 180,
+      timingAuthority: 'narration_audio',
+      scenes: [
+        { id: 's1', title: 'Pembuka', startSec: 0, endSec: 2.0 },
+        { id: 's2', title: 'Penutup', startSec: 2.0, endSec: 4.0 }
+      ],
+      cues: [
+        { id: 'c1', sceneId: 's1', startSec: 0, endSec: 2.0, text: 'Halo dari Studio' },
+        { id: 'c2', sceneId: 's2', startSec: 2.0, endSec: 4.0, text: 'Animasi mengikuti suara' }
+      ]
+    }, null, 2);
+    const mk = [
+      '.PHONY: render',
+      'render:',
+      '\\tmkdir -p dist',
+      '\\tpython3 render_timeline.py',
+      '\\tffmpeg -y -framerate 12 -i /sandbox-rw/tmp/p2_frame_%03d.ppm -i "$(MAWAM_VOICEOVER_PATH)" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest -movflags +faststart dist/motion.mp4'
+    ].join('\\n');
+    const py = [
+      'import json, os',
+      'tl = json.load(open(os.environ["MAWAM_TIMELINE_PATH"], "r", encoding="utf-8"))',
+      'fps, w, h = int(tl.get("fps", 12)), int(tl.get("width", 320)), int(tl.get("height", 180))',
+      'total = max(s["endSec"] for s in tl["scenes"])',
+      'os.makedirs("/sandbox-rw/tmp", exist_ok=True)',
+      'hdr = f"P6\\\\n{w} {h}\\\\n255\\\\n".encode("ascii")',
+      'for f in range(int(round(total * fps))):',
+      '    t = f / fps',
+      '    sc = next((s for s in tl["scenes"] if s["startSec"] <= t < s["endSec"]), tl["scenes"][-1])',
+      '    rgb = (245, 158, 11) if sc["id"] == "s1" else (56, 189, 248)',
+      '    with open(f"/sandbox-rw/tmp/p2_frame_{f:03d}.ppm", "wb") as fp:',
+      '        fp.write(hdr); fp.write(bytes(rgb) * (w * h))',
+      'def fmt(sec):',
+      '    ms = int(round(sec * 1000))',
+      '    return f"{ms//3600000:02d}:{(ms//60000)%60:02d}:{(ms//1000)%60:02d}.{ms%1000:03d}"',
+      'with open("dist/captions.vtt", "w", encoding="utf-8") as vf:',
+      '    vf.write("WEBVTT\\\\nLanguage: id\\\\n\\\\n")',
+      '    for i, c in enumerate(tl["cues"], 1):',
+      '        st, en, tx = c["startSec"], c["endSec"], c["text"]',
+      '        vf.write(f"{i}\\\\n{fmt(st)} --> {fmt(en)}\\\\n{tx}\\\\n\\\\n")'
+    ].join('\\n');
+    const cs = await fetch('/api/v1/projects/motion-verify/files/changeset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedRevision: curRev,
+        message: 'add phase 2 timeline',
+        ops: [
+          { op: 'upsert', path: 'mawam.workspace.json', content: manifest },
+          { op: 'upsert', path: 'media.timeline.json', content: tl },
+          { op: 'upsert', path: 'Makefile', content: mk },
+          { op: 'upsert', path: 'render_timeline.py', content: py }
+        ]
+      })
+    });
+    return { ok: cs.ok, status: cs.status };
+  })()`);
+  if (!p2Seed.ok) throw new Error("Phase 2 seed failed: " + JSON.stringify(p2Seed));
+
+  await evalJS(`(() => {
+    const refBtn = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Refresh artifacts');
+    if (refBtn) refBtn.click();
+  })()`);
+  await new Promise((r) => setTimeout(r, 1000));
+
+  await evalJS(`(() => {
+    const btn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Subtitles & Timeline'));
+    if (!btn) throw new Error('Subtitles & Timeline tab not found');
+    btn.click();
+  })()`);
+  let tlLoaded = false;
+  for (let i = 0; i < 30; i++) {
+    tlLoaded = await evalJS(`document.body.innerText.includes('Narasi Browser Test')`);
+    if (tlLoaded) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (!tlLoaded) throw new Error("TimelineStudioPanel did not load");
+
+  // Test browser MediaRecorder start/stop with fake test device.
+  await evalJS(`(() => {
+    const recBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Record Voice'));
+    if (!recBtn) throw new Error('Record Voice button not found');
+    recBtn.click();
+  })()`);
+  await new Promise((r) => setTimeout(r, 1200));
+  await evalJS(`(() => {
+    const stopBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Stop Recording'));
+    if (!stopBtn) throw new Error('Stop Recording button not found');
+    stopBtn.click();
+  })()`);
+  await new Promise((r) => setTimeout(r, 700));
+  const micAudition = await evalJS(`document.body.innerText.includes('Audition Recording')`);
+  if (!micAudition) throw new Error("MediaRecorder did not produce Audition Recording");
+  await evalJS(`(() => {
+    const discBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Discard'));
+    if (discBtn) discBtn.click();
+  })()`);
+
+  // Upload a real 4.0s WAV voiceover via /ide/media-inputs, then retime, save, and regenerate!
+  const wavUpload = await evalJS(`(async () => {
+    const sr = 16000, dur = 4.0, n = sr * dur, dataLen = n * 2;
+    const buf = new ArrayBuffer(44 + dataLen);
+    const dv = new DataView(buf);
+    const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+    writeStr(0, 'RIFF'); dv.setUint32(4, 36 + dataLen, true); writeStr(8, 'WAVEfmt ');
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    writeStr(36, 'data'); dv.setUint32(40, dataLen, true);
+    const fd = new FormData();
+    fd.append('file', new Blob([buf], { type: 'audio/wav' }), 'dub-id-4s.wav');
+    const up = await fetch('/api/v1/projects/motion-verify/ide/media-inputs', { method: 'POST', body: fd });
+    const asset = await up.json();
+    if (!up.ok) return { ok: false, status: up.status, asset };
+    const tlRes = await fetch('/api/v1/projects/motion-verify/ide/timeline');
+    const tlData = await tlRes.json();
+    const tl = tlData.timeline;
+    tl.voiceover = { inputAssetId: asset.id, sha256: asset.sha256, filename: asset.filename, durationSec: asset.durationSec };
+    const retRes = await fetch('/api/v1/projects/motion-verify/ide/timeline/retime', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ timeline: tl, apply: true, expectedRevision: tlData.revision })
+    });
+    return { ok: retRes.ok, durationSec: asset.durationSec };
+  })()`);
+  if (!wavUpload.ok) throw new Error("Phase 2 WAV upload+retime failed: " + JSON.stringify(wavUpload));
+
+  // Switch back to Artifacts & regenerate video from the 4.0s voiceover!
+  await evalJS(`(() => {
+    const btn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Artifacts');
+    if (btn) btn.click();
+  })()`);
+  await new Promise((r) => setTimeout(r, 700));
+  await evalJS(`(() => {
+    const btn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Render Motion + Audio'));
+    if (!btn) throw new Error('Render Motion + Audio button not found for Phase 2');
+    btn.click();
+  })()`);
+
+  let p2Ready = false;
+  for (let i = 0; i < 60; i++) {
+    p2Ready = await evalJS(`document.body.innerText.includes('Indonesian WebVTT')`);
+    if (p2Ready) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!p2Ready) throw new Error("Phase 2 regenerate did not produce Indonesian WebVTT");
+
+  await selectOption("Motion Graphics MP4");
+  const p2VideoCheck = await evalJS(`(async () => {
+    const v = document.querySelector('video');
+    if (!v) return { ok: false };
+    if (v.readyState < 1) {
+      await new Promise((res) => { v.addEventListener('loadedmetadata', res, { once: true }); setTimeout(res, 5000); });
+    }
+    const tracks = [...v.querySelectorAll('track')].map(t => t.getAttribute('label'));
+    return { ok: v.duration >= 3.8 && tracks.includes('Indonesian WebVTT'), duration: v.duration, tracks };
+  })()`);
+  if (!p2VideoCheck.ok) throw new Error("Phase 2 regenerated MP4 check failed: " + JSON.stringify(p2VideoCheck));
 
   const layoutCheck = await evalJS(`({
     scrollWidth: document.documentElement.scrollWidth,
@@ -424,6 +612,8 @@ try {
     glbCheck,
     pdfCheck,
     binCheck,
+    micAudition,
+    p2VideoCheck,
     range206Count,
     layoutCheck,
     consoleErrors,

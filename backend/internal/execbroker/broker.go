@@ -45,12 +45,13 @@ var sandboxQuotaDirs = []string{
 
 // StartJobRequest requests an explicit opt-in sandboxed execution job.
 type StartJobRequest struct {
-	TaskID         string `json:"taskId"`
-	ExecutionMode  string `json:"executionMode"`
-	GrantID        string `json:"grantId,omitempty"`
-	CredentialID   string `json:"-"`
-	IsOwnerSession bool   `json:"-"`
-	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
+	TaskID           string `json:"taskId"`
+	ExecutionMode    string `json:"executionMode"`
+	GrantID          string `json:"grantId,omitempty"`
+	CredentialID     string `json:"-"`
+	IsOwnerSession   bool   `json:"-"`
+	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
+	TimeoutSeconds   int    `json:"timeoutSeconds,omitempty"`
 }
 
 // JobRecord captures the immutable metadata and live/final status of a sandbox job.
@@ -152,6 +153,7 @@ type Broker struct {
 	caches           *CacheCoordinator
 	grants           *GrantStore
 	artifacts        *ArtifactRegistry
+	mediaInputs      *MediaInputStore
 	activeQuotaBytes int64
 
 	mu           sync.Mutex
@@ -186,6 +188,13 @@ func (b *Broker) SetGrants(gs *GrantStore) {
 func (b *Broker) SetArtifacts(reg *ArtifactRegistry) {
 	b.mu.Lock()
 	b.artifacts = reg
+	b.mu.Unlock()
+}
+
+// SetMediaInputs attaches a MediaInputStore for staging creator voice-overs into Makefile jobs.
+func (b *Broker) SetMediaInputs(m *MediaInputStore) {
+	b.mu.Lock()
+	b.mediaInputs = m
 	b.mu.Unlock()
 }
 
@@ -350,7 +359,12 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		failCleanup()
 		return JobRecord{}, err
 	}
+	if req.ExpectedRevision > 0 && rev != req.ExpectedRevision {
+		failCleanup()
+		return JobRecord{}, fmt.Errorf("%w: checkout revision %d differs from admitted revision %d", ErrPolicyDenied, rev, req.ExpectedRevision)
+	}
 	var declaredOutputs *DeclaredArtifactTarget
+	var timelineEnv []string
 	if isMakeTask {
 		_, targets, mErr := readMakefileTargetsFromDir(workDir)
 		if mErr != nil {
@@ -370,6 +384,15 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		if dErr != nil {
 			failCleanup()
 			return JobRecord{}, dErr
+		}
+		b.mu.Lock()
+		mi := b.mediaInputs
+		b.mu.Unlock()
+		var tErr error
+		timelineEnv, tErr = stageTimelineInputsForJob(mi, projectID, workDir)
+		if tErr != nil {
+			failCleanup()
+			return JobRecord{}, tErr
 		}
 	} else {
 		for _, reqFile := range profile.RequiredFiles {
@@ -444,7 +467,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		cmd.Dir = workDir
 		extraReadPaths = makeROPaths
 		readOnlyWorkDir = false
-		cmd.Env = []string{
+		cmd.Env = append([]string{
 			"PATH=" + makePathEnv,
 			"HOME=/sandbox-rw/home",
 			"TMPDIR=/sandbox-rw/tmp",
@@ -453,7 +476,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 			"CARGO_HOME=/sandbox-rw/cargo",
 			"npm_config_cache=/sandbox-rw/npm",
 			"LANG=C.UTF-8",
-		}
+		}, timelineEnv...)
 	} else {
 		cmd = exec.CommandContext(jobCtx, toolProbe.BinaryPath, profile.Args...)
 		cmd.Dir = workDir
@@ -597,6 +620,10 @@ func (b *Broker) waitJob(
 	entry.record.FinishedAt = &finished
 	entry.record.DurationMs = finished.Sub(entry.record.StartedAt).Milliseconds()
 	switch {
+	case waitErr == nil && collectErr == nil && len(collectedIDs) > 0:
+		entry.record.Status = "succeeded"
+		entry.record.ExitCode = 0
+		entry.record.ArtifactIDs = collectedIDs
 	case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
 		entry.record.Status = "timed_out"
 		entry.record.Error = "job exceeded execution time limit"
@@ -608,7 +635,6 @@ func (b *Broker) waitJob(
 	case waitErr == nil && collectErr == nil:
 		entry.record.Status = "succeeded"
 		entry.record.ExitCode = 0
-		entry.record.ArtifactIDs = collectedIDs
 	case waitErr == nil && collectErr != nil:
 		entry.record.Status = "failed"
 		entry.record.ExitCode = 0

@@ -79,8 +79,12 @@ func (s *server) listIDEArtifacts(c *fiber.Ctx) error {
 		return previewBrokerError(c, err)
 	}
 	var targets []execbroker.DeclaredArtifactTarget
-	if desc, dErr := execbroker.DescribeWorkload(c.UserContext(), s.sourceFiles, p.ID); dErr == nil && desc.Artifacts != nil {
-		targets = desc.Artifacts.Targets
+	timelinePath := ""
+	if desc, dErr := execbroker.DescribeWorkload(c.UserContext(), s.sourceFiles, p.ID); dErr == nil {
+		if desc.Artifacts != nil {
+			targets = desc.Artifacts.Targets
+		}
+		timelinePath = desc.TimelinePath
 	}
 	if targets == nil {
 		targets = []execbroker.DeclaredArtifactTarget{}
@@ -99,6 +103,7 @@ func (s *server) listIDEArtifacts(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"projectId":      p.ID,
 		"latestRevision": latestRev,
+		"timelinePath":   timelinePath,
 		"artifacts":      items,
 		"targets":        targets,
 		"policy":         s.artifacts.Policy(),
@@ -148,7 +153,7 @@ func (s *server) getIDEArtifactContent(c *fiber.Ctx) error {
 	}
 
 	safeName := sanitizeContentDispositionFilename(rec.Filename)
-	forceDownload := c.Query("download") == "1" || rec.ViewerKind == "download"
+	forceDownload := c.Query("download") == "1" || rec.ViewerKind == "download" || rec.MediaType == "application/pdf"
 	c.Set("Content-Type", rec.MediaType)
 
 	switch {
@@ -158,10 +163,6 @@ func (s *server) getIDEArtifactContent(c *fiber.Ctx) error {
 	case rec.MediaType == "image/svg+xml":
 		c.Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeName))
 		c.Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'")
-	case rec.MediaType == "application/pdf":
-		c.Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeName))
-		c.Set("X-Frame-Options", "SAMEORIGIN")
-		c.Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; frame-ancestors 'self'")
 	default:
 		c.Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeName))
 		c.Set("Content-Security-Policy", "default-src 'none'; sandbox")

@@ -130,6 +130,8 @@ func validateStagedArtifact(ctx context.Context, stagePath, filename string, siz
 		return validateGLTFArtifact(stagePath)
 	case "pdf":
 		return validatePDFArtifact(stagePath, size)
+	case "vtt", "srt":
+		return validateSubtitleArtifact(stagePath, kind)
 	default:
 		if isKnownPreviewExtension(ext) {
 			return validatedArtifactInfo{}, fmt.Errorf("%w: file %q content does not match declared %s format", ErrArtifactInvalid, filename, ext)
@@ -159,7 +161,7 @@ func readHeaderBytes(path string, n int) ([]byte, error) {
 func isKnownPreviewExtension(ext string) bool {
 	switch ext {
 	case ".mp4", ".m4v", ".webm", ".mp3", ".wav", ".ogg", ".oga",
-		".png", ".jpg", ".jpeg", ".webp", ".svg", ".glb", ".gltf", ".pdf":
+		".png", ".jpg", ".jpeg", ".webp", ".svg", ".glb", ".gltf", ".pdf", ".vtt", ".srt":
 		return true
 	}
 	return false
@@ -194,6 +196,12 @@ func detectArtifactFormat(head []byte, ext string) string {
 	}
 	if ext == ".gltf" && strings.HasPrefix(trimmed, "{") {
 		return "gltf"
+	}
+	if ext == ".vtt" && strings.HasPrefix(strings.TrimPrefix(trimmed, "\xef\xbb\xbf"), "WEBVTT") {
+		return "vtt"
+	}
+	if ext == ".srt" && strings.Contains(trimmed, "-->") {
+		return "srt"
 	}
 	return "binary"
 }
@@ -718,12 +726,40 @@ func validatePDFArtifact(stagePath string, size int64) (validatedArtifactInfo, e
 	}
 	return validatedArtifactInfo{
 		Category:   "document",
-		ViewerKind: "pdf",
+		ViewerKind: "download",
 		MediaType:  "application/pdf",
 		Metadata: ArtifactMetadata{
 			PageCount:      pages,
 			DecodeVerified: false,
-			Warning:        "PDF structure validated; page rendering delegated to browser PDF viewer",
+			Warning:        "Inline PDF preview is disabled pending an isolated PDF renderer; download to view locally.",
 		},
+	}, nil
+}
+
+func validateSubtitleArtifact(stagePath, kind string) (validatedArtifactInfo, error) {
+	raw, err := os.ReadFile(stagePath)
+	if err != nil {
+		return validatedArtifactInfo{}, err
+	}
+	text := strings.TrimPrefix(string(raw), "\xef\xbb\xbf")
+	low := strings.ToLower(text)
+	if strings.Contains(low, "<script") || strings.Contains(low, "javascript:") {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: unsafe script content in subtitle file", ErrArtifactInvalid)
+	}
+	if kind == "vtt" && !strings.HasPrefix(strings.TrimSpace(text), "WEBVTT") {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: missing WEBVTT header", ErrArtifactInvalid)
+	}
+	if kind == "srt" && !strings.Contains(text, "-->") {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: missing SRT timing separator", ErrArtifactInvalid)
+	}
+	mt := "text/vtt; charset=utf-8"
+	if kind == "srt" {
+		mt = "application/x-subrip; charset=utf-8"
+	}
+	return validatedArtifactInfo{
+		Category:   "document",
+		ViewerKind: "subtitle",
+		MediaType:  mt,
+		Metadata:   ArtifactMetadata{DecodeVerified: true},
 	}, nil
 }

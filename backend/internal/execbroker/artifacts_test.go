@@ -383,7 +383,7 @@ fs.writeFileSync("out/data.bin", Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02
 	for _, it := range items {
 		seenKind[it.ViewerKind] = true
 	}
-	for _, want := range []string{"svg", "image", "model3d", "pdf", "download"} {
+	for _, want := range []string{"svg", "image", "model3d", "download"} {
 		if !seenKind[want] {
 			t.Fatalf("missing viewerKind %q in %+v", want, items)
 		}

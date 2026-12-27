@@ -44,6 +44,7 @@ type WorkloadDescriptor struct {
 	OpenAPIPath         string                `json:"openapiPath,omitempty"`
 	SQLDir              string                `json:"sqlDir,omitempty"`
 	MediaSpecPath       string                `json:"mediaSpecPath,omitempty"`
+	TimelinePath        string                `json:"timelinePath,omitempty"`
 	Artifacts           *ArtifactWorkloadSpec `json:"artifacts,omitempty"`
 	BlockedCapabilities map[string]string     `json:"blockedCapabilities,omitempty"`
 }
@@ -57,6 +58,7 @@ type workspaceManifest struct {
 	OpenAPIPath           string `json:"openapiPath"`
 	SQLDir                string `json:"sqlDir"`
 	MediaSpec             string `json:"mediaSpec"`
+	TimelinePath          string `json:"timelinePath"`
 	Artifacts             *struct {
 		Targets map[string]struct {
 			Title       string                   `json:"title,omitempty"`
@@ -160,6 +162,7 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 		desc.OpenAPIPath = mf.OpenAPIPath
 		desc.SQLDir = mf.SQLDir
 		desc.MediaSpecPath = mf.MediaSpec
+		desc.TimelinePath = mf.TimelinePath
 		if mf.Artifacts != nil && len(mf.Artifacts.Targets) > 0 {
 			policy := DefaultArtifactPolicy()
 			names := make([]string, 0, len(mf.Artifacts.Targets))
@@ -223,6 +226,12 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 			desc.WorkloadKind = "media"
 		}
 	}
+	if desc.TimelinePath == "" && has["media.timeline.json"] {
+		desc.TimelinePath = "media.timeline.json"
+		if desc.WorkloadKind == "blank" {
+			desc.WorkloadKind = "media"
+		}
+	}
 	if desc.SQLDir == "" && hasSQL {
 		desc.SQLDir = "migrations"
 		if desc.WorkloadKind == "blank" {
@@ -276,7 +285,7 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 		tabs = append(tabs, "sql")
 		desc.BlockedCapabilities["sql.migrate"] = "raw SQL migration execution is BLOCKED by AGENTS.md §6"
 	}
-	if desc.MediaSpecPath != "" || desc.WorkloadKind == "media" || desc.WorkloadKind == "artifacts" || (desc.Artifacts != nil && len(desc.Artifacts.Targets) > 0) {
+	if desc.MediaSpecPath != "" || desc.TimelinePath != "" || desc.WorkloadKind == "media" || desc.WorkloadKind == "artifacts" || (desc.Artifacts != nil && len(desc.Artifacts.Targets) > 0) {
 		tabs = append(tabs, "media")
 		desc.BlockedCapabilities["media.native_cpp"] = "optional native C/C++ media SDK rendering is BLOCKED pending host SDK provisioning"
 	}

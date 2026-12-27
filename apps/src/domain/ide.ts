@@ -376,6 +376,7 @@ export interface IdeWorkloadDescriptor {
   openapiPath?: string;
   sqlDir?: string;
   mediaSpecPath?: string;
+  timelinePath?: string;
   blockedCapabilities?: Record<string, string>;
 }
 

@@ -118,25 +118,31 @@ func (s *server) startIDEJob(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	if s.execBroker == nil {
-		return writeProblem(c, fiber.StatusServiceUnavailable, "broker_unavailable", "Execution broker is not configured.")
+	if s.execBroker == nil || s.sourceFiles == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "broker_unavailable", "Execution broker or canonical source is not configured.")
 	}
 	var req execbroker.StartJobRequest
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid job request payload.")
 	}
-	curRev := ""
-	if s.sourceFiles != nil {
-		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
-			curRev = strconv.FormatInt(tree.Revision, 10)
+	actorID, credID, isAgent := s.resolveGovernanceCaller(c, user)
+	if isAgent {
+		tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID)
+		if tErr != nil {
+			return sourceFilesError(c, tErr)
 		}
+		if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, strconv.FormatInt(tree.Revision, 10)); !admitted {
+			return aErr
+		}
+		req.CredentialID = credID
+		req.IsOwnerSession = false
+		req.ExpectedRevision = tree.Revision
+	} else {
+		actorID = user.ID
+		req.CredentialID = "session:" + user.ID
+		req.IsOwnerSession = true
 	}
-	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
-		return aErr
-	}
-	req.CredentialID = "session:" + user.ID
-	req.IsOwnerSession = true
-	rec, err := s.execBroker.StartJob(c.UserContext(), p.ID, user.ID, req)
+	rec, err := s.execBroker.StartJob(c.UserContext(), p.ID, actorID, req)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -219,19 +225,24 @@ func (s *server) cancelIDEJob(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	if s.execBroker == nil {
-		return writeProblem(c, fiber.StatusServiceUnavailable, "broker_unavailable", "Execution broker is not configured.")
+	if s.execBroker == nil || s.sourceFiles == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "broker_unavailable", "Execution broker or canonical source is not configured.")
 	}
-	curRev := ""
-	if s.sourceFiles != nil {
-		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
-			curRev = strconv.FormatInt(tree.Revision, 10)
+	actorID, credID, isAgent := s.resolveGovernanceCaller(c, user)
+	isOwner := !isAgent
+	if isAgent {
+		tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID)
+		if tErr != nil {
+			return sourceFilesError(c, tErr)
 		}
+		if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, strconv.FormatInt(tree.Revision, 10)); !admitted {
+			return aErr
+		}
+	} else {
+		actorID = user.ID
+		credID = "session:" + user.ID
 	}
-	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
-		return aErr
-	}
-	rec, err := s.execBroker.CancelJob(p.ID, c.Params("jobId"), user.ID, "session:"+user.ID, true)
+	rec, err := s.execBroker.CancelJob(p.ID, c.Params("jobId"), actorID, credID, isOwner)
 	if err != nil {
 		return execBrokerError(c, err)
 	}

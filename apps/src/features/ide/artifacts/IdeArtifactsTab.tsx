@@ -6,6 +6,7 @@ import {
 import { cancelIdeJobApi, getIdeJobApi, startIdeJobApi } from "@/adapters/ide-api";
 import { deleteIdeArtifactApi, listIdeArtifactsApi } from "@/adapters/ide-artifacts-api";
 import { cancelIdeMediaApi, getIdeMediaApi, renderIdeMediaApi } from "@/adapters/ide-workloads-api";
+import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { CodeEditorSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,9 @@ const GlbViewer = lazy(() =>
 );
 const BinaryFallbackViewer = lazy(() =>
   import("./BinaryFallbackViewer").then((m) => ({ default: m.BinaryFallbackViewer })),
+);
+const TimelineStudioPanel = lazy(() =>
+  import("./TimelineStudioPanel").then((m) => ({ default: m.TimelineStudioPanel })),
 );
 
 function viewerIcon(kind: IdeArtifactViewerKind) {
@@ -64,6 +68,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   const [startingTarget, setStartingTarget] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [subView, setSubView] = useState<"artifacts" | "timeline">("artifacts");
   const [diagSpec, setDiagSpec] = useState<IdeMediaSpec | null>(null);
   const [diagRenders, setDiagRenders] = useState<IdeMediaRenderRecord[]>([]);
   const [diagBusy, setDiagBusy] = useState(false);
@@ -162,12 +167,26 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   useEffect(() => {
     const onVisibilityReconcile = () => {
       if (!document.hidden && (!activeJob || activeJob.status !== "running")) {
-        void loadArtifacts(true);
+        void loadArtifacts(true, true);
       }
     };
     document.addEventListener("visibilitychange", onVisibilityReconcile);
-    return () => document.removeEventListener("visibilitychange", onVisibilityReconcile);
-  }, [activeJob, loadArtifacts]);
+    const unsub = subscribeProjectEvents(projectId, {
+      onSourceUpdated: () => {
+        if (!document.hidden) void loadArtifacts(true, true);
+      },
+    });
+    const idleTimer = setInterval(() => {
+      if (!document.hidden && (!activeJob || activeJob.status !== "running")) {
+        void loadArtifacts(true, true);
+      }
+    }, 5000);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityReconcile);
+      unsub();
+      clearInterval(idleTimer);
+    };
+  }, [activeJob, loadArtifacts, projectId]);
 
   useEffect(() => {
     if (!showDiagnostics) return;
@@ -234,6 +253,8 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
 
   const artifacts = data?.artifacts ?? [];
   const targets = data?.targets ?? [];
+  const hasTimeline = Boolean(data?.timelinePath);
+  const subtitleTracks = artifacts.filter((a) => a.viewerKind === "subtitle" && a.mediaType.includes("text/vtt"));
   const selected: IdeArtifactRecord | null =
     artifacts.find((a) => a.id === selectedId) ?? artifacts[0] ?? null;
   const staleSelected = selected ? isStaleArtifact(selected, data?.latestRevision) : false;
@@ -252,6 +273,26 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {hasTimeline && (
+            <div className="flex items-center rounded border border-border p-0.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={subView === "artifacts" ? "secondary" : "ghost"}
+                onClick={() => setSubView("artifacts")}
+              >
+                Artifacts
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={subView === "timeline" ? "secondary" : "ghost"}
+                onClick={() => setSubView("timeline")}
+              >
+                Subtitles &amp; Timeline
+              </Button>
+            </div>
+          )}
           {targets.map((t) => (
             <Button
               key={t.name}
@@ -297,7 +338,19 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
         </div>
       )}
 
-      {artifacts.length === 0 ? (
+      {subView === "timeline" && hasTimeline ? (
+        <Suspense fallback={<PanelListSkeleton rows={5} label="Loading subtitle and timeline workspace..." />}>
+          <TimelineStudioPanel
+            projectId={projectId}
+            rendering={startingTarget !== null || activeJob?.status === "running"}
+            onTriggerRender={() => {
+              const targetName = targets[0]?.name ?? "render";
+              setSubView("artifacts");
+              void handleRunTarget(targetName);
+            }}
+          />
+        </Suspense>
+      ) : artifacts.length === 0 ? (
         <div className="rounded border border-dashed border-border p-6 text-center text-muted-foreground">
           {targets.length > 0
             ? "No artifacts collected yet. Run a declared Makefile target above to render and collect outputs."
@@ -387,7 +440,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
               ) : (
                 <Suspense fallback={<CodeEditorSkeleton label="Loading artifact viewer..." />}>
                   {(selected.viewerKind === "video" || selected.viewerKind === "audio") && (
-                    <MediaPlayerViewer artifact={selected} />
+                    <MediaPlayerViewer artifact={selected} subtitleTracks={subtitleTracks} />
                   )}
                   {(selected.viewerKind === "image" || selected.viewerKind === "svg") && (
                     <ImageSvgViewer artifact={selected} />

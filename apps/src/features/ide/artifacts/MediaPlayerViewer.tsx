@@ -22,7 +22,13 @@ function checkMediaPlayability(mediaType: string, metadata: IdeArtifactRecord["m
   return null;
 }
 
-export function MediaPlayerViewer({ artifact }: { artifact: IdeArtifactRecord }) {
+export function MediaPlayerViewer({
+  artifact,
+  subtitleTracks = [],
+}: {
+  artifact: IdeArtifactRecord;
+  subtitleTracks?: IdeArtifactRecord[];
+}) {
   const isVideo = artifact.viewerKind === "video";
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -129,7 +135,20 @@ export function MediaPlayerViewer({ artifact }: { artifact: IdeArtifactRecord })
           onError={() =>
             setDecodeErr(`Browser could not decode ${artifact.mediaType} (${artifact.metadata.videoCodec || "unknown codec"}).`)
           }
-        />
+        >
+          {subtitleTracks
+            .filter((t) => t.contentUrl && t.mediaType.includes("text/vtt"))
+            .map((t, idx) => (
+              <track
+                key={t.id}
+                kind="subtitles"
+                src={t.contentUrl}
+                srcLang="id"
+                label={t.label || t.filename}
+                default={idx === 0}
+              />
+            ))}
+        </video>
       ) : (
         <div className="rounded border border-border bg-muted/20 p-3">
           <audio

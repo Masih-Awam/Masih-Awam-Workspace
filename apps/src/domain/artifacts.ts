@@ -1,7 +1,7 @@
 import type { IdeJobRecord } from "./ide";
 
 export type IdeArtifactCategory = "video" | "audio" | "image" | "model3d" | "document" | "binary";
-export type IdeArtifactViewerKind = "video" | "audio" | "image" | "svg" | "model3d" | "pdf" | "download";
+export type IdeArtifactViewerKind = "video" | "audio" | "image" | "svg" | "model3d" | "pdf" | "subtitle" | "download";
 
 export interface IdeArtifactMetadata {
   videoCodec?: string;
@@ -78,6 +78,7 @@ export interface IdeArtifactPolicy {
 export interface IdeArtifactsResponse {
   projectId: string;
   latestRevision: number;
+  timelinePath?: string;
   artifacts: IdeArtifactRecord[];
   targets: IdeDeclaredArtifactTarget[];
   policy: IdeArtifactPolicy;
@@ -111,6 +112,8 @@ export function viewerKindLabel(kind: IdeArtifactViewerKind): string {
       return "3D Model";
     case "pdf":
       return "PDF Document";
+    case "subtitle":
+      return "Subtitles";
     default:
       return "Binary Download";
   }

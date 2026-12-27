@@ -314,5 +314,29 @@ func openapiPathsIDE() map[string]any {
 		"get":  oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Stream or range-seek a validated High-Code artifact", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact bytes."}, "206": oaMap{"description": "Partial byte range."}, "416": oaProblem("Range not satisfiable.")}},
 		"head": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect artifact headers and byte length", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact headers."}}},
 	}
+	inParam := oaPathParam("inputId", "Media input asset ID.")
+	p["/api/v1/projects/{project}/ide/timeline"] = oaMap{
+		"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect media.timeline.json, voice-over inputs, and alignment/TTS capabilities", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"200": oaMap{"description": "Timeline state.", "content": oaJSON(obj)}}},
+		"put": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Validate and commit media.timeline.json with OCC", "security": sec, "parameters": []oaMap{projParam}, "requestBody": oaMap{"required": true, "content": oaJSON(obj)}, "responses": oaMap{"200": oaMap{"description": "Committed timeline.", "content": oaJSON(obj)}}},
+	}
+	p["/api/v1/projects/{project}/ide/timeline/retime"] = oaMap{
+		"post": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Compute or apply audio-driven scene retiming", "security": sec, "parameters": []oaMap{projParam}, "requestBody": oaMap{"required": false, "content": oaJSON(obj)}, "responses": oaMap{"200": oaMap{"description": "Retimed timeline and conflicts.", "content": oaJSON(obj)}}},
+	}
+	p["/api/v1/projects/{project}/ide/timeline/align"] = oaMap{
+		"post": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Run automatic forced alignment if provisioned", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"503": oaProblem("Alignment engine unavailable.")}},
+	}
+	p["/api/v1/projects/{project}/ide/timeline/tts"] = oaMap{
+		"post": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Run authorized TTS synthesis if provisioned", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"503": oaProblem("TTS engine unavailable.")}},
+	}
+	p["/api/v1/projects/{project}/ide/media-inputs"] = oaMap{
+		"post": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Upload and validate a creator voice-over or audio input", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"201": oaMap{"description": "Validated audio input.", "content": oaJSON(obj)}}},
+	}
+	p["/api/v1/projects/{project}/ide/media-inputs/{inputId}/content"] = oaMap{
+		"get":  oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Stream or range-seek a validated media input audio asset", "security": sec, "parameters": []oaMap{projParam, inParam}, "responses": oaMap{"200": oaMap{"description": "Audio bytes."}, "206": oaMap{"description": "Partial byte range."}}},
+		"head": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect media input headers", "security": sec, "parameters": []oaMap{projParam, inParam}, "responses": oaMap{"200": oaMap{"description": "Audio headers."}}},
+	}
+	p["/api/v1/projects/{project}/ide/media-inputs/{inputId}"] = oaMap{
+		"delete": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Delete a validated media input asset", "security": sec, "parameters": []oaMap{projParam, inParam}, "responses": oaMap{"200": oaMap{"description": "Deleted.", "content": oaJSON(obj)}}},
+	}
 	return p
 }

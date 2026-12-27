@@ -40,6 +40,10 @@ func previewBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusUnprocessableEntity, "artifact_invalid", err.Error())
 	case errors.Is(err, execbroker.ErrArtifactQuotaExceeded):
 		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "artifact_quota_exceeded", err.Error())
+	case errors.Is(err, execbroker.ErrInvalidTimeline), errors.Is(err, execbroker.ErrMediaInputInvalid):
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_media_input", err.Error())
+	case errors.Is(err, execbroker.ErrMediaInputNotFound):
+		return writeProblem(c, fiber.StatusNotFound, "media_input_not_found", err.Error())
 	default:
 		return execBrokerError(c, err)
 	}
