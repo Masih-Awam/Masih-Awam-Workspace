@@ -101,8 +101,17 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Verify r1: %v", err)
 		}
-		if rec1.Status != "blocked" || rec1.PublishReady || rec1.PolicyVersion != VerifyPolicyVersion || rec1.ReceiptDigest == "" || rec1.CoveragePercent == nil || *rec1.CoveragePercent <= 90.0 {
-			t.Fatalf("expected fail-closed blocked receipt with >90%% diagnostic coverage, got %+v", rec1)
+		if rec1.Status != "blocked" || rec1.PublishReady || rec1.PolicyVersion != VerifyPolicyVersion || rec1.ReceiptDigest == "" || rec1.CoverageApplicable {
+			t.Fatalf("expected fail-closed blocked receipt with passing critical tests, got %+v", rec1)
+		}
+		foundNodeTestsPass := false
+		for _, ch := range rec1.Checks {
+			if ch.ID == "tests_coverage" && ch.Status == "passed" {
+				foundNodeTestsPass = true
+			}
+		}
+		if !foundNodeTestsPass {
+			t.Fatalf("expected tests_coverage check passed on Node receipt, got %+v", rec1.Checks)
 		}
 		if _, err := vs.Publish(ctx, "hc-m6-cli", "owner-1", rec1.ID); !errors.Is(err, ErrReceiptUntrusted) {
 			t.Fatalf("expected ErrReceiptUntrusted when High-Code promotion is blocked, got %v", err)
@@ -162,13 +171,13 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 			t.Fatalf("expected prior generation preserved across source update, got %+v err=%v", cur, err)
 		}
 
-		// Partial coverage negative test: unimported.mjs at r2 drops aggregate LCOV below 90%!
+		// Under Section 7, adding unimported.mjs with passing critical tests does NOT fail on <=90% coverage.
 		rec2, err := vs.Verify(ctx, VerifyRequest{ProjectID: "hc-m6-cli", ActorID: "owner-1", IsOwner: true, ExpectedRevision: 2})
 		if err != nil {
 			t.Fatalf("Verify r2: %v", err)
 		}
-		if rec2.Status != "failed" || rec2.PublishReady || rec2.CoveragePercent == nil || *rec2.CoveragePercent > 90.0 {
-			t.Fatalf("expected partial coverage failure <=90%% at r2, got %+v", rec2)
+		if rec2.Status != "blocked" || rec2.PublishReady || rec2.CoverageApplicable {
+			t.Fatalf("expected non-failed blocked receipt without coverage gate at r2, got %+v", rec2)
 		}
 
 		// Zero-tests negative test
@@ -212,12 +221,12 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 	}
 	rustBlocked := false
 	for _, c := range rustRec.Checks {
-		if c.ID == "rust_coverage" && c.Status == "blocked" {
+		if c.ID == "rust_tests" && c.Status == "blocked" {
 			rustBlocked = true
 		}
 	}
 	if !rustBlocked {
-		t.Fatalf("expected rust_coverage check blocked, got %+v", rustRec.Checks)
+		t.Fatalf("expected rust_tests check blocked, got %+v", rustRec.Checks)
 	}
 }
 

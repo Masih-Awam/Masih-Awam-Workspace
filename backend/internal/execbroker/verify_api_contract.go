@@ -21,8 +21,6 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 )
 
-const maxVerifyCoverageFileBytes = 4 << 20
-
 var openAPIPathKeyRe = regexp.MustCompile(`^\s*"?(/[^"\s:{][^"\s:]*)"?\s*:\s*$`)
 
 // checkWorkDirTamperHygiene rejects source or test files that directly reference the verifier's
@@ -43,21 +41,6 @@ func checkWorkDirTamperHygiene(workDir string, files []string) error {
 		}
 	}
 	return nil
-}
-
-// readRegularBoundedFile reads a regular non-symlinked file up to maxBytes.
-func readRegularBoundedFile(path string, maxBytes int64) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("refusing symlink or non-regular verification output %s", filepath.Base(path))
-	}
-	if info.Size() > maxBytes {
-		return nil, fmt.Errorf("verification output %s exceeds %d byte limit", filepath.Base(path), maxBytes)
-	}
-	return os.ReadFile(path)
 }
 
 func extractStaticOpenAPIGetPaths(raw []byte) []string {

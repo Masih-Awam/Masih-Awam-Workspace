@@ -95,8 +95,17 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Verify Go E2E: %v", err)
 		}
-		if goRec.Status != "blocked" || goRec.PublishReady || goRec.SBOMDigest == "" || goRec.CoveragePercent == nil || *goRec.CoveragePercent <= 90.0 {
-			t.Fatalf("expected diagnostic pass + fail-closed blocked Go receipt, got %+v", goRec)
+		if goRec.Status != "blocked" || goRec.PublishReady || goRec.SBOMDigest == "" || goRec.CoverageApplicable {
+			t.Fatalf("expected passing critical tests + fail-closed blocked Go receipt, got %+v", goRec)
+		}
+		foundGoTestsPass := false
+		for _, ch := range goRec.Checks {
+			if ch.ID == "tests_coverage" && ch.Status == "passed" {
+				foundGoTestsPass = true
+			}
+		}
+		if !foundGoTestsPass {
+			t.Fatalf("expected tests_coverage check passed on Go receipt, got %+v", goRec.Checks)
 		}
 		if _, err := vs.Publish(ctx, "hc-gov-go", "owner", goRec.ID); err == nil {
 			t.Fatal("expected Publish to fail closed while trusted_evidence_boundary / vulnerability_audit are blocked")
