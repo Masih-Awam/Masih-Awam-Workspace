@@ -203,7 +203,8 @@ func validGitHubGrantOp(op string) bool {
 	switch op {
 	case "link", "create_branch", "commit_push", "pull", "create_pr",
 		"switch_branch", "stage", "unstage", "commit_local", "push_pending",
-		"delete_branch", "revert_commit", "import_repo", "issue_comment", "pr_review":
+		"delete_branch", "revert_commit", "import_repo", "issue_comment", "pr_review",
+		"ensure_dev_branch":
 		return true
 	default:
 		return false
@@ -221,7 +222,7 @@ func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (
 	if !validGitHubGrantOp(req.Operation) {
 		return GitHubGrant{}, fmt.Errorf("%w: unsupported github grant operation %q", ErrGrantDenied, req.Operation)
 	}
-	if (req.Operation == "create_branch" || req.Operation == "create_pr") && strings.TrimSpace(req.BaseBranch) == "" {
+	if (req.Operation == "create_branch" || req.Operation == "create_pr" || req.Operation == "ensure_dev_branch") && strings.TrimSpace(req.BaseBranch) == "" {
 		return GitHubGrant{}, fmt.Errorf("%w: baseBranch is required for %s", ErrGrantDenied, req.Operation)
 	}
 	if req.Operation == "commit_push" || req.Operation == "pull" || req.Operation == "switch_branch" || req.Operation == "push_pending" || req.Operation == "revert_commit" {
@@ -304,7 +305,7 @@ func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) 
 		s.appendAuditLocked("denied", g, "target_identity_mismatch")
 		return GitHubGrant{}, fmt.Errorf("%w: grant GitHub account, installation, repository, branch, or operation mismatch", ErrGrantDenied)
 	}
-	if (g.Operation == "create_branch" || g.Operation == "create_pr") && g.BaseBranch != req.BaseBranch {
+	if (g.Operation == "create_branch" || g.Operation == "create_pr" || g.Operation == "ensure_dev_branch") && g.BaseBranch != req.BaseBranch {
 		s.appendAuditLocked("denied", g, "base_branch_mismatch")
 		return GitHubGrant{}, fmt.Errorf("%w: grant base branch mismatch", ErrGrantDenied)
 	}
