@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestSingleDepthDelegationLifecycleAndFailClosed(t *testing.T) {
@@ -165,5 +166,61 @@ func TestPolicySummaryAndDelegationEdgeCases(t *testing.T) {
 	}
 	if got := svc.ListDelegations("u-other", ""); len(got) != 0 {
 		t.Fatalf("expected 0 delegations for u-other, got %+v", got)
+	}
+}
+
+func TestLeafDelegationScopeNarrowingExpiryAndRevocation(t *testing.T) {
+	svc := NewService(nil)
+	ctx := context.Background()
+
+	// 1. Restricted parent inherits scope when requested allowedProjects is omitted.
+	rec1, err := svc.StartDelegation(ctx, StartDelegationInput{
+		ActorID: "u1", CredentialID: "mcp:c1", TaskID: "t1",
+		ParentRestricted: true, ParentAllowedProjects: []string{"p1", "p2"},
+		Purpose: "leaf scoped",
+	})
+	if err != nil || !rec1.Restricted || len(rec1.AllowedProjects) != 2 || !rec1.AllowedPathsAdvisory || rec1.ExpiresAt == nil {
+		t.Fatalf("unexpected restricted inherited leaf: %+v err=%v", rec1, err)
+	}
+
+	// 2. Restricted parent can narrow to a subset, but CANNOT widen to p3.
+	recNarrow, err := svc.StartDelegation(ctx, StartDelegationInput{
+		ActorID: "u1", CredentialID: "mcp:c1", TaskID: "t1",
+		ParentRestricted: true, ParentAllowedProjects: []string{"p1", "p2"},
+		RequestedAllowedProjects: []string{"p1"},
+		Purpose:                  "leaf narrowed",
+	})
+	if err != nil || !recNarrow.Restricted || len(recNarrow.AllowedProjects) != 1 || recNarrow.AllowedProjects[0] != "p1" {
+		t.Fatalf("expected narrowed leaf [p1], got %+v err=%v", recNarrow, err)
+	}
+	if _, err := svc.StartDelegation(ctx, StartDelegationInput{
+		ActorID: "u1", CredentialID: "mcp:c1", TaskID: "t1",
+		ParentRestricted: true, ParentAllowedProjects: []string{"p1"},
+		RequestedAllowedProjects: []string{"p2"},
+		Purpose:                  "escalate",
+	}); !errors.Is(err, ErrDelegationScopeViolation) {
+		t.Fatalf("expected ErrDelegationScopeViolation on widening attempt, got %v", err)
+	}
+
+	// 3. Parent expiry caps leaf expiry, and expired leaf fails AuthenticateLeafToken.
+	parentExp := time.Now().UTC().Add(30 * time.Millisecond)
+	recExp, err := svc.StartDelegation(ctx, StartDelegationInput{
+		ActorID: "u1", CredentialID: "mcp:c2", TaskID: "t2",
+		ParentExpiresAt: &parentExp, Purpose: "short-lived",
+	})
+	if err != nil || recExp.ExpiresAt == nil || !recExp.ExpiresAt.Equal(parentExp) {
+		t.Fatalf("expected leaf expiry capped at parentExp, got %+v err=%v", recExp, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if _, err := svc.AuthenticateLeafToken(recExp.LeafToken); !errors.Is(err, ErrInvalidDelegationLineage) {
+		t.Fatalf("expected expired leaf token rejection, got %v", err)
+	}
+
+	// 4. RevokeDelegationsByCredential revokes rec1 & recNarrow immediately.
+	if n := svc.RevokeDelegationsByCredential("mcp:c1"); n != 2 {
+		t.Fatalf("expected 2 revoked delegations for mcp:c1, got %d", n)
+	}
+	if _, err := svc.AuthenticateLeafToken(rec1.LeafToken); !errors.Is(err, ErrInvalidDelegationLineage) {
+		t.Fatalf("expected revoked leaf token rejection, got %v", err)
 	}
 }

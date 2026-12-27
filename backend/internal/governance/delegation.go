@@ -18,6 +18,7 @@ import (
 const (
 	MaxDelegationDepth  = 1
 	maxStoredDelegation = 512
+	defaultLeafTokenTTL = 2 * time.Hour
 )
 
 var (
@@ -28,32 +29,40 @@ var (
 
 // DelegationRecord represents a server-tracked single-depth sub-agent delegation.
 type DelegationRecord struct {
-	ID              string     `json:"delegationId"`
-	ParentAgentID   string     `json:"parentAgentId"`
-	RootActorID     string     `json:"rootActorId"`
-	CredentialID    string     `json:"credentialId,omitempty"`
-	TaskID          string     `json:"taskId"`
-	Depth           int        `json:"depth"`
-	MaxDepth        int        `json:"maxDepth"`
-	Purpose         string     `json:"purpose"`
-	AllowedPaths    []string   `json:"allowedPaths,omitempty"`
-	Status          string     `json:"status"` // "active" | "completed"
-	EnforcementMode string     `json:"enforcementMode"`
-	LeafToken       string     `json:"leafToken,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	CompletedAt     *time.Time `json:"completedAt,omitempty"`
+	ID                   string     `json:"delegationId"`
+	ParentAgentID        string     `json:"parentAgentId"`
+	RootActorID          string     `json:"rootActorId"`
+	CredentialID         string     `json:"credentialId,omitempty"`
+	TaskID               string     `json:"taskId"`
+	Depth                int        `json:"depth"`
+	MaxDepth             int        `json:"maxDepth"`
+	Purpose              string     `json:"purpose"`
+	Restricted           bool       `json:"restricted,omitempty"`
+	AllowedProjects      []string   `json:"allowedProjects,omitempty"`
+	AllowedPaths         []string   `json:"allowedPaths,omitempty"`
+	AllowedPathsAdvisory bool       `json:"allowedPathsAdvisory"`
+	Status               string     `json:"status"` // "active" | "completed" | "revoked"
+	EnforcementMode      string     `json:"enforcementMode"`
+	LeafToken            string     `json:"leafToken,omitempty"`
+	CreatedAt            time.Time  `json:"createdAt"`
+	ExpiresAt            *time.Time `json:"expiresAt,omitempty"`
+	CompletedAt          *time.Time `json:"completedAt,omitempty"`
 }
 
 // StartDelegationInput requests a server-verified leaf sub-agent delegation record.
 type StartDelegationInput struct {
-	ActorID            string
-	CredentialID       string
-	TaskID             string
-	ParentAgentID      string
-	ParentDelegationID string
-	ParentDepth        int
-	Purpose            string
-	AllowedPaths       []string
+	ActorID                  string
+	CredentialID             string
+	TaskID                   string
+	ParentAgentID            string
+	ParentDelegationID       string
+	ParentDepth              int
+	ParentRestricted         bool
+	ParentAllowedProjects    []string
+	RequestedAllowedProjects []string
+	ParentExpiresAt          *time.Time
+	Purpose                  string
+	AllowedPaths             []string
 }
 
 // StartDelegation creates a depth-1 leaf delegation record, failing closed on any nested delegation attempt.
@@ -99,30 +108,64 @@ func (s *Service) StartDelegation(_ context.Context, in StartDelegationInput) (D
 	now := s.now()
 	s.evictDelegationsLocked(now)
 
-	cleanPaths := make([]string, 0, len(in.AllowedPaths))
-	for _, p := range in.AllowedPaths {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			cleanPaths = append(cleanPaths, trimmed)
+	exp := now.Add(defaultLeafTokenTTL)
+	if in.ParentExpiresAt != nil {
+		if !now.Before(*in.ParentExpiresAt) {
+			return DelegationRecord{}, fmt.Errorf("%w: parent credential is expired", ErrDelegationScopeViolation)
+		}
+		if in.ParentExpiresAt.Before(exp) {
+			exp = *in.ParentExpiresAt
 		}
 	}
+
+	cleanParent := dedupNonEmpty(in.ParentAllowedProjects)
+	cleanReq := dedupNonEmpty(in.RequestedAllowedProjects)
+	var restricted bool
+	var allowedProjects []string
+	if in.ParentRestricted {
+		restricted = true
+		if len(cleanReq) == 0 {
+			allowedProjects = cleanParent
+		} else {
+			parentSet := make(map[string]bool, len(cleanParent))
+			for _, p := range cleanParent {
+				parentSet[p] = true
+			}
+			for _, p := range cleanReq {
+				if !parentSet[p] {
+					return DelegationRecord{}, fmt.Errorf("%w: requested project %q exceeds parent project scope", ErrDelegationScopeViolation, p)
+				}
+			}
+			allowedProjects = cleanReq
+		}
+	} else if len(cleanReq) > 0 {
+		restricted = true
+		allowedProjects = cleanReq
+	}
+
+	cleanPaths := dedupNonEmpty(in.AllowedPaths)
 
 	leafToken, tErr := newLeafDelegationToken()
 	if tErr != nil {
 		return DelegationRecord{}, tErr
 	}
 	rec := DelegationRecord{
-		ID:              "del-" + uuid.NewString()[:12],
-		ParentAgentID:   parentAgent,
-		RootActorID:     actorID,
-		CredentialID:    credID,
-		TaskID:          taskID,
-		Depth:           in.ParentDepth + 1,
-		MaxDepth:        MaxDelegationDepth,
-		Purpose:         purpose,
-		AllowedPaths:    cleanPaths,
-		Status:          "active",
-		EnforcementMode: "workspace_leaf_token_fail_closed_external_root_sharing_advisory",
-		CreatedAt:       now,
+		ID:                   "del-" + uuid.NewString()[:12],
+		ParentAgentID:        parentAgent,
+		RootActorID:          actorID,
+		CredentialID:         credID,
+		TaskID:               taskID,
+		Depth:                in.ParentDepth + 1,
+		MaxDepth:             MaxDelegationDepth,
+		Purpose:              purpose,
+		Restricted:           restricted,
+		AllowedProjects:      allowedProjects,
+		AllowedPaths:         cleanPaths,
+		AllowedPathsAdvisory: true,
+		Status:               "active",
+		EnforcementMode:      "workspace_leaf_token_fail_closed_external_root_sharing_advisory",
+		CreatedAt:            now,
+		ExpiresAt:            &exp,
 	}
 	if s.leafTokens == nil {
 		s.leafTokens = map[string]string{}
@@ -131,6 +174,23 @@ func (s *Service) StartDelegation(_ context.Context, in StartDelegationInput) (D
 	s.delegations[rec.ID] = rec
 	rec.LeafToken = leafToken // Returned once to the parent launcher; never stored in plaintext.
 	return rec, nil
+}
+
+func dedupNonEmpty(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, item := range in {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	return out
 }
 
 // AuthenticateLeafToken resolves a server-issued mawam_del_... bearer token into an active depth-1 DelegationRecord.
@@ -152,7 +212,62 @@ func (s *Service) AuthenticateLeafToken(rawToken string) (DelegationRecord, erro
 	if !exists || rec.Status != "active" {
 		return DelegationRecord{}, fmt.Errorf("%w: leaf delegation %q is not active", ErrInvalidDelegationLineage, delID)
 	}
+	if rec.ExpiresAt != nil && !s.now().Before(*rec.ExpiresAt) {
+		rec.Status = "revoked"
+		s.delegations[delID] = rec
+		delete(s.leafTokens, hashLeafToken(tok))
+		return DelegationRecord{}, fmt.Errorf("%w: leaf delegation %q is expired", ErrInvalidDelegationLineage, delID)
+	}
 	return rec, nil
+}
+
+// RevokeDelegationsByActor revokes all active leaf delegations owned by actorID.
+func (s *Service) RevokeDelegationsByActor(actorID string) int {
+	uid := strings.TrimSpace(actorID)
+	if uid == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for id, rec := range s.delegations {
+		if rec.RootActorID == uid && rec.Status == "active" {
+			rec.Status = "revoked"
+			s.delegations[id] = rec
+			count++
+		}
+	}
+	s.pruneInactiveLeafTokensLocked()
+	return count
+}
+
+// RevokeDelegationsByCredential revokes all active leaf delegations minted under credentialID.
+func (s *Service) RevokeDelegationsByCredential(credentialID string) int {
+	cid := strings.TrimSpace(credentialID)
+	if cid == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for id, rec := range s.delegations {
+		if rec.CredentialID == cid && rec.Status == "active" {
+			rec.Status = "revoked"
+			s.delegations[id] = rec
+			count++
+		}
+	}
+	s.pruneInactiveLeafTokensLocked()
+	return count
+}
+
+func (s *Service) pruneInactiveLeafTokensLocked() {
+	for tokHash, delID := range s.leafTokens {
+		rec, exists := s.delegations[delID]
+		if !exists || rec.Status != "active" {
+			delete(s.leafTokens, tokHash)
+		}
+	}
 }
 
 func newLeafDelegationToken() (string, error) {

@@ -11,10 +11,11 @@ import (
 )
 
 type delegateStartInput struct {
-	TaskID        string   `json:"taskId,omitempty" jsonschema:"Task identifier (defaults to active MCP taskId)"`
-	ParentAgentID string   `json:"parentAgentId,omitempty" jsonschema:"Identifier of the parent execution agent"`
-	Purpose       string   `json:"purpose" jsonschema:"Scoped purpose for the direct leaf sub-agent"`
-	AllowedPaths  []string `json:"allowedPaths,omitempty" jsonschema:"Optional file/directory scopes assigned exclusively to this leaf sub-agent"`
+	TaskID          string   `json:"taskId,omitempty" jsonschema:"Task identifier (cannot override caller X-Mawam-Task-Id when set)"`
+	ParentAgentID   string   `json:"parentAgentId,omitempty" jsonschema:"Identifier of the parent execution agent"`
+	Purpose         string   `json:"purpose" jsonschema:"Scoped purpose for the direct leaf sub-agent"`
+	AllowedProjects []string `json:"allowedProjects,omitempty" jsonschema:"Optional project IDs to narrow leaf access (must be subset of parent scope)"`
+	AllowedPaths    []string `json:"allowedPaths,omitempty" jsonschema:"Advisory file/directory scopes for external harness orchestration (not enforced by Workspace runtime)"`
 }
 
 type delegateStatusInput struct {
@@ -50,23 +51,38 @@ func registerDelegationTools(s *mcp.Server, deps Dependencies) {
 		}
 		var taskID, parentDelID string
 		var parentDepth int
-		if scope, ok := AuthScopeFromContext(ctx); ok {
+		var parentRestricted bool
+		var parentProjects []string
+		var parentExp = (*governance.DelegationRecord)(nil)
+		_ = parentExp
+		scope, hasScope := AuthScopeFromContext(ctx)
+		if hasScope {
 			taskID = scope.TaskID
 			parentDelID = scope.DelegationID
 			parentDepth = scope.DelegationDepth
+			parentRestricted = scope.Restricted
+			parentProjects = scope.AllowedProjects
 		}
 		if t := strings.TrimSpace(in.TaskID); t != "" {
+			if hasScope && strings.TrimSpace(scope.TaskID) != "" && t != strings.TrimSpace(scope.TaskID) {
+				return nil, governance.DelegationRecord{}, governance.ErrDelegationScopeViolation
+			}
 			taskID = t
 		}
+		var parentExpiresAt = scope.TokenExpiresAt
 		rec, err := deps.Governance.StartDelegation(ctx, governance.StartDelegationInput{
-			ActorID:            actorID,
-			CredentialID:       credID,
-			TaskID:             taskID,
-			ParentAgentID:      in.ParentAgentID,
-			ParentDelegationID: parentDelID,
-			ParentDepth:        parentDepth,
-			Purpose:            in.Purpose,
-			AllowedPaths:       in.AllowedPaths,
+			ActorID:                  actorID,
+			CredentialID:             credID,
+			TaskID:                   taskID,
+			ParentAgentID:            in.ParentAgentID,
+			ParentDelegationID:       parentDelID,
+			ParentDepth:              parentDepth,
+			ParentRestricted:         parentRestricted,
+			ParentAllowedProjects:    parentProjects,
+			RequestedAllowedProjects: in.AllowedProjects,
+			ParentExpiresAt:          parentExpiresAt,
+			Purpose:                  in.Purpose,
+			AllowedPaths:             in.AllowedPaths,
 		})
 		if err != nil {
 			return nil, governance.DelegationRecord{}, err

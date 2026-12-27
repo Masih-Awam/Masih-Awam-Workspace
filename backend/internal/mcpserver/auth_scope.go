@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
@@ -20,6 +21,7 @@ type AuthScope struct {
 	IsOwnerSession  bool
 	AllowedProjects []string
 	Restricted      bool
+	TokenExpiresAt  *time.Time
 	TaskID          string
 	EvidenceID      string
 	DelegationID    string

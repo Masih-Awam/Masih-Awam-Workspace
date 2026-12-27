@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -69,15 +70,26 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 			rawTok := strings.TrimSpace(auth[len(prefix):])
 			if strings.HasPrefix(rawTok, "mawam_del_") && s.governance != nil {
 				if rec, err := s.governance.AuthenticateLeafToken(rawTok); err == nil {
-					effectiveTask := taskID
-					if effectiveTask == "" {
-						effectiveTask = rec.TaskID
+					if strings.HasPrefix(rec.CredentialID, "mcp:") && s.svc != nil {
+						parentTokenID := strings.TrimPrefix(rec.CredentialID, "mcp:")
+						if !s.svc.IsMCPTokenActive(c.UserContext(), rec.RootActorID, parentTokenID) {
+							s.governance.RevokeDelegationsByCredential(rec.CredentialID)
+							slog.Warn("mcp.auth.leaf_parent_inactive", "delegationId", rec.ID, "host", c.Hostname())
+							return mcpserver.AuthScope{}, false
+						}
+					}
+					if taskID != "" && rec.TaskID != "" && taskID != rec.TaskID {
+						slog.Warn("mcp.auth.leaf_task_mismatch", "delegationId", rec.ID, "host", c.Hostname())
+						return mcpserver.AuthScope{}, false
 					}
 					return mcpserver.AuthScope{
 						UserID:          rec.RootActorID,
 						CredentialID:    "del:" + rec.ID,
 						IsOwnerSession:  false,
-						TaskID:          effectiveTask,
+						Restricted:      rec.Restricted,
+						AllowedProjects: slices.Clone(rec.AllowedProjects),
+						TokenExpiresAt:  rec.ExpiresAt,
+						TaskID:          rec.TaskID,
 						EvidenceID:      evidenceID,
 						DelegationID:    rec.ID,
 						DelegationDepth: rec.Depth,
@@ -94,6 +106,7 @@ func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {
 					IsOwnerSession:  len(tok.AllowedProjects) == 0,
 					AllowedProjects: tok.AllowedProjects,
 					Restricted:      len(tok.AllowedProjects) > 0,
+					TokenExpiresAt:  &tok.ExpiresAt,
 					TaskID:          taskID,
 					EvidenceID:      evidenceID,
 				}, true
@@ -169,6 +182,9 @@ func (s *server) revokeMCPToken(c *fiber.Ctx) error {
 	}
 	if err := s.svc.RevokeMCPTokens(c.UserContext(), user.ID); err != nil {
 		return writeProblem(c, fiber.StatusInternalServerError, "mcp_token_revoke_failed", "Failed to revoke MCP Bearer token.")
+	}
+	if s.governance != nil {
+		s.governance.RevokeDelegationsByActor(user.ID)
 	}
 	return c.JSON(fiber.Map{"active": false, "revoked": true})
 }
