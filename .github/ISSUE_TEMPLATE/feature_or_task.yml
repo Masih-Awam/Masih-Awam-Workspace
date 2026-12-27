@@ -61,7 +61,7 @@ body:
       value: |
         - [ ] Behavior implemented within issue scope
         - [ ] Tests added/updated in application-root `test/`
-        - [ ] Focused tests/typecheck pass; full quality gates (`apps/`, `backend/`, 800-line limit) only when explicitly requested by owner
+        - [ ] Focused tests/typecheck pass; full local gates (`apps/`, `backend/`, 800-line limit) and manual CI only when explicitly requested by owner (no mandatory pre-merge CI; owner-authorized main CI gates release publication)
     validations:
       required: true
 
@@ -81,5 +81,5 @@ body:
       options:
         - label: "I verified this is the public Masih-Awam-Workspace repository and confirmed no secrets or credentials are included."
           required: true
-        - label: "I will follow CONTRIBUTING.md and AGENTS.md (correct branch per policy, focused development checks, full gates/CI only on explicit owner request, mandatory CONTRIBUTOR handoff & independent REVIEWER issue comments, PR review — no direct push to main)."
+        - label: "I will follow CONTRIBUTING.md and AGENTS.md (correct branch per policy, focused development verification, no mandatory pre-merge CI, full gates/CI only on explicit owner request, mandatory CONTRIBUTOR handoff & independent REVIEWER issue comments, PR review — no direct push to main)."
           required: true
