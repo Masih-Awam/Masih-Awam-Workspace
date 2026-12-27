@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Download, Maximize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatDurationSec, type IdeArtifactRecord } from "@/domain/artifacts";
@@ -43,15 +43,6 @@ export function MediaPlayerViewer({
     () => checkMediaPlayability(artifact.mediaType, artifact.metadata, isVideo),
     [artifact.mediaType, artifact.metadata, isVideo],
   );
-
-  useEffect(() => {
-    setPlaying(false);
-    setCurrentTime(0);
-    setDuration(artifact.metadata.durationSec ?? 0);
-    setDecodeErr(null);
-  }, [artifact.id, artifact.metadata.durationSec]);
-
-  const mediaEl = isVideo ? videoRef.current : audioRef.current;
 
   const togglePlay = async () => {
     const el = isVideo ? videoRef.current : audioRef.current;
@@ -228,7 +219,6 @@ export function MediaPlayerViewer({
             size="xs"
             variant="ghost"
             aria-label="Fullscreen video"
-            disabled={!mediaEl}
             onClick={handleFullscreen}
           >
             <Maximize2 className="size-3.5" />

@@ -14,10 +14,6 @@ export function DocumentViewer({ artifact }: { artifact: IdeArtifactRecord }) {
 
   useEffect(() => {
     const ac = new AbortController();
-    setLoading(true);
-    setErrMsg("");
-    setPreview(null);
-    setPageIdx(0);
 
     void getIdeArtifactPreviewApi(artifact.projectId, artifact.id, ac.signal).then((res) => {
       if (ac.signal.aborted) return;

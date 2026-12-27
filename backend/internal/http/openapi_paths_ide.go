@@ -311,14 +311,14 @@ func openapiPathsIDE() map[string]any {
 		"delete": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Delete a High-Code artifact", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Deleted.", "content": oaJSON(obj)}, "404": oaProblem("Artifact not found.")}},
 	}
 	p["/api/v1/projects/{project}/ide/artifacts/{artifactId}/content"] = oaMap{
-		"get":  oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Stream or range-seek a validated High-Code artifact", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact bytes."}, "206": oaMap{"description": "Partial byte range."}, "416": oaProblem("Range not satisfiable.")}},
-		"head": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect artifact headers and byte length", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact headers."}}},
+		"get":  oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Stream or range-seek a validated High-Code artifact", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact bytes.", "content": oaMap{"application/octet-stream": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}, "206": oaMap{"description": "Partial byte range.", "content": oaMap{"application/octet-stream": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}, "416": oaProblem("Range not satisfiable.")}},
+		"head": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect artifact headers and byte length", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact headers.", "content": oaMap{"application/octet-stream": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}}},
 	}
 	p["/api/v1/projects/{project}/ide/artifacts/{artifactId}/preview"] = oaMap{
 		"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Get safe script-free document preview for PDF, DOCX, or PPTX artifacts", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Document preview payload.", "content": oaJSON(obj)}}},
 	}
 	p["/api/v1/projects/{project}/ide/artifacts/{artifactId}/preview/page/{page}"] = oaMap{
-		"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Stream a sandbox-rendered PNG page for a PDF artifact", "security": sec, "parameters": []oaMap{projParam, artParam, oaPathParam("page", "1-based page number.")}, "responses": oaMap{"200": oaMap{"description": "PNG page image."}}},
+		"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Stream a sandbox-rendered PNG page for a PDF artifact", "security": sec, "parameters": []oaMap{projParam, artParam, oaPathParam("page", "1-based page number.")}, "responses": oaMap{"200": oaMap{"description": "PNG page image.", "content": oaMap{"image/png": oaMap{"schema": oaMap{"type": "string", "format": "binary"}}}}}},
 	}
 	p["/api/v1/projects/{project}/ide/timeline"] = oaMap{
 		"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect canonical manual subtitle timeline source", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"200": oaMap{"description": "Subtitle timeline state.", "content": oaJSON(obj)}}},

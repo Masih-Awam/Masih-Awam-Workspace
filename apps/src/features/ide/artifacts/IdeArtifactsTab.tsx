@@ -105,8 +105,12 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   );
 
   useEffect(() => {
-    void loadArtifacts(false);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadArtifacts(false);
+    });
     return () => {
+      cancelled = true;
       abortRef.current?.abort();
     };
   }, [loadArtifacts]);
@@ -450,15 +454,15 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
                 ) : (
                   <Suspense fallback={<CodeEditorSkeleton label="Loading artifact viewer..." />}>
                     {(selected.viewerKind === "video" || selected.viewerKind === "audio") && (
-                      <MediaPlayerViewer artifact={selected} subtitleTracks={subtitleTracks} />
+                      <MediaPlayerViewer key={selected.id} artifact={selected} subtitleTracks={subtitleTracks} />
                     )}
                     {(selected.viewerKind === "image" || selected.viewerKind === "svg") && (
-                      <ImageSvgViewer artifact={selected} />
+                      <ImageSvgViewer key={selected.id} artifact={selected} />
                     )}
                     {(selected.viewerKind === "pdf" || selected.viewerKind === "document") && (
-                      <DocumentViewer artifact={selected} />
+                      <DocumentViewer key={selected.id} artifact={selected} />
                     )}
-                    {selected.viewerKind === "model3d" && <GlbViewer artifact={selected} />}
+                    {selected.viewerKind === "model3d" && <GlbViewer key={selected.id} artifact={selected} />}
                     {selected.viewerKind === "download" && <BinaryFallbackViewer artifact={selected} />}
                   </Suspense>
                 )}

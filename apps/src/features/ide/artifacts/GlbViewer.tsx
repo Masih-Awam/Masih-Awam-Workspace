@@ -163,9 +163,6 @@ export function GlbViewer({ artifact }: { artifact: IdeArtifactRecord }) {
   useEffect(() => {
     if (!artifact.contentUrl) return;
     const ac = new AbortController();
-    setLoading(true);
-    setErrMsg(null);
-    setScene(null);
     void fetch(artifact.contentUrl, { signal: ac.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);

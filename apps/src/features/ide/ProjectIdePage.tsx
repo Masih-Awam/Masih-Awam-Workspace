@@ -771,14 +771,9 @@ export function ProjectIdePage() {
       {mode === "highcode" && showBottomPanel && (
         <Suspense fallback={<PanelListSkeleton rows={3} label="Loading jobs panel..." />}>
           <IdeJobsPanel
-            projectId={project.id} revision={revision}
-            jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
-            startingJob={startingJob}
-            taskError={taskError}
-            onClearTaskError={clearTaskError}
-            onStartTask={(taskId) => void startTask(taskId)}
-            onSelectJob={(jobId) => void selectJob(jobId)}
-            onCancelJob={(jobId) => void cancelJob(jobId)}
+            projectId={project.id} revision={revision} jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
+            startingJob={startingJob} taskError={taskError} onClearTaskError={clearTaskError}
+            onStartTask={(taskId) => void startTask(taskId)} onSelectJob={(jobId) => void selectJob(jobId)} onCancelJob={(jobId) => void cancelJob(jobId)}
             onEvictCache={() => void evictIdeCacheApi(project.id)}
             onPublished={() => { if (workload?.preview.supported) { setPreviewAutoStartNonce((n) => n + 1); setWorkspaceTab("preview"); } }}
             onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }} onClose={() => setShowBottomPanel(false)}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Download, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,12 +8,6 @@ export function ImageSvgViewer({ artifact }: { artifact: IdeArtifactRecord }) {
   const [zoom, setZoom] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState(false);
-
-  useEffect(() => {
-    setZoom(1);
-    setLoading(true);
-    setLoadErr(false);
-  }, [artifact.id]);
 
   if (!artifact.contentUrl) {
     return <p className="text-xs text-muted-foreground">Image content URL is unavailable.</p>;

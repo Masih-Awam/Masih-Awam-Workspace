@@ -116,27 +116,16 @@ export function TimelineStudioPanel({
 
   useEffect(() => {
     const ac = new AbortController();
-    void loadTimeline(ac.signal);
+    void Promise.resolve().then(() => {
+      if (!ac.signal.aborted) void loadTimeline(ac.signal);
+    });
     return () => ac.abort();
   }, [loadTimeline]);
-
-  useEffect(() => {
-    if (videos.length === 0) {
-      setSelectedVideoId("");
-      return;
-    }
-    setSelectedVideoId((prev) => (prev && videos.some((v) => v.id === prev) ? prev : videos[0].id));
-  }, [videos]);
 
   const selectedVideo = useMemo(
     () => videos.find((v) => v.id === selectedVideoId) ?? videos[0] ?? null,
     [videos, selectedVideoId],
   );
-
-  useEffect(() => {
-    setCurrentTime(0);
-    setVideoDuration(selectedVideo?.metadata.durationSec ?? 0);
-  }, [selectedVideo?.id, selectedVideo?.metadata.durationSec]);
 
   useEffect(() => {
     const videoEl = videoRef.current;
@@ -381,7 +370,8 @@ export function TimelineStudioPanel({
 
   const selectedIdx = draft.cues.findIndex((c) => c.id === selectedCueId);
   const selectedCue = selectedIdx >= 0 ? draft.cues[selectedIdx] : null;
-  const videoTotal = Math.max(videoDuration, draft.cues.reduce((m, c) => Math.max(m, c.endSec), 0), 1);
+  const effectiveDuration = videoDuration > 0 ? videoDuration : (selectedVideo?.metadata.durationSec ?? 0);
+  const videoTotal = Math.max(effectiveDuration, draft.cues.reduce((m, c) => Math.max(m, c.endSec), 0), 1);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5">
@@ -396,7 +386,13 @@ export function TimelineStudioPanel({
               <select
                 aria-label="Preview video"
                 value={selectedVideo?.id ?? ""}
-                onChange={(e) => setSelectedVideoId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  const next = videos.find((v) => v.id === nextId);
+                  setSelectedVideoId(nextId);
+                  setCurrentTime(0);
+                  setVideoDuration(next?.metadata.durationSec ?? 0);
+                }}
                 className="rounded border border-border bg-background px-2 py-0.5 text-xs"
               >
                 {videos.map((v) => (
