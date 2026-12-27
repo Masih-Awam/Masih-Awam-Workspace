@@ -32,7 +32,8 @@ type GitHubGrant struct {
 	RepoID             int64      `json:"repoId"`
 	Branch             string     `json:"branch"`
 	BaseBranch         string     `json:"baseBranch,omitempty"`
-	Operation          string     `json:"operation"` // "link" | "create_branch" | "commit_push" | "pull" | "create_pr"
+	Operation          string     `json:"operation"` // "link" | "create_branch" | "commit_push" | "pull" | "create_pr" | "ensure_dev_branch" | "issue_*"
+	IssueNumber        int        `json:"issueNumber,omitempty"`
 	ExpectedLocalRev   int64      `json:"expectedLocalRevision,omitempty"`
 	ExpectedRemoteHead string     `json:"expectedRemoteHead,omitempty"`
 	ExpectEmptyRemote  bool       `json:"expectEmptyRemote,omitempty"`
@@ -56,6 +57,7 @@ type IssueGitHubGrantRequest struct {
 	Branch             string `json:"branch"`
 	BaseBranch         string `json:"baseBranch,omitempty"`
 	Operation          string `json:"operation"`
+	IssueNumber        int    `json:"issueNumber,omitempty"`
 	ExpectedLocalRev   int64  `json:"expectedLocalRevision,omitempty"`
 	ExpectedRemoteHead string `json:"expectedRemoteHead,omitempty"`
 	ExpectEmptyRemote  bool   `json:"expectEmptyRemote,omitempty"`
@@ -75,6 +77,7 @@ type AuthorizeGitHubGrantRequest struct {
 	Branch             string
 	BaseBranch         string
 	Operation          string
+	IssueNumber        int
 	ExpectedLocalRev   int64
 	ExpectedRemoteHead string
 	ExpectEmptyRemote  bool
@@ -204,7 +207,7 @@ func validGitHubGrantOp(op string) bool {
 	case "link", "create_branch", "commit_push", "pull", "create_pr",
 		"switch_branch", "stage", "unstage", "commit_local", "push_pending",
 		"delete_branch", "revert_commit", "import_repo", "issue_comment", "pr_review",
-		"ensure_dev_branch":
+		"ensure_dev_branch", "issue_create", "issue_update", "issue_close", "issue_reopen", "issue_comment_edit":
 		return true
 	default:
 		return false
@@ -236,6 +239,9 @@ func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (
 	if (req.Operation == "stage" || req.Operation == "unstage" || req.Operation == "commit_local") && req.ExpectedLocalRev <= 0 {
 		return GitHubGrant{}, fmt.Errorf("%w: expectedLocalRevision is required for %s", ErrGrantDenied, req.Operation)
 	}
+	if (req.Operation == "issue_update" || req.Operation == "issue_close" || req.Operation == "issue_reopen" || req.Operation == "issue_comment_edit") && req.IssueNumber <= 0 {
+		return GitHubGrant{}, fmt.Errorf("%w: issueNumber > 0 is required for %s", ErrGrantDenied, req.Operation)
+	}
 	ttl := req.TTLSeconds
 	if ttl <= 0 || ttl > 3600 {
 		ttl = GitHubGrantTTLSeconds
@@ -254,6 +260,7 @@ func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (
 		Branch:             strings.TrimSpace(req.Branch),
 		BaseBranch:         strings.TrimSpace(req.BaseBranch),
 		Operation:          req.Operation,
+		IssueNumber:        req.IssueNumber,
 		ExpectedLocalRev:   req.ExpectedLocalRev,
 		ExpectedRemoteHead: strings.TrimSpace(req.ExpectedRemoteHead),
 		ExpectEmptyRemote:  req.ExpectEmptyRemote,
@@ -326,6 +333,12 @@ func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) 
 	if (g.Operation == "stage" || g.Operation == "unstage" || g.Operation == "commit_local") && req.ExpectedLocalRev != g.ExpectedLocalRev {
 		s.appendAuditLocked("denied", g, "local_revision_mismatch")
 		return GitHubGrant{}, fmt.Errorf("%w: grant local revision mismatch", ErrGrantDenied)
+	}
+	if g.Operation == "issue_update" || g.Operation == "issue_close" || g.Operation == "issue_reopen" || g.Operation == "issue_comment_edit" || (g.Operation == "issue_comment" && g.IssueNumber > 0) {
+		if req.IssueNumber <= 0 || req.IssueNumber != g.IssueNumber {
+			s.appendAuditLocked("denied", g, "issue_number_mismatch")
+			return GitHubGrant{}, fmt.Errorf("%w: grant issue number mismatch", ErrGrantDenied)
+		}
 	}
 
 	g.ConsumedAt = &now

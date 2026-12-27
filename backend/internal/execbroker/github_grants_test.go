@@ -74,3 +74,71 @@ func TestGitHubGrantStoreLifecycleAndEnforcement(t *testing.T) {
 		t.Fatalf("expected ErrGrantRevoked after RevokeByUser, got %v", err)
 	}
 }
+
+func TestGitHubGrantIssueTargetAndDevBranchBinding(t *testing.T) {
+	gs := NewGitHubGrantStore(t.TempDir())
+
+	// Issue-targeted ops require IssueNumber > 0.
+	for _, op := range []string{"issue_update", "issue_close", "issue_reopen", "issue_comment_edit"} {
+		if _, err := gs.Issue(IssueGitHubGrantRequest{
+			ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+			GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: op,
+		}, "user-1"); !errors.Is(err, ErrGrantDenied) {
+			t.Fatalf("expected ErrGrantDenied for %s without issueNumber, got %v", op, err)
+		}
+	}
+
+	// Issue-targeted grant rejects cross-issue, cross-repo, cross-project, and replay.
+	gi, err := gs.Issue(IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_close", IssueNumber: 64,
+	}, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gs.AuthorizeAndConsume(AuthorizeGitHubGrantRequest{
+		GrantID: gi.ID, ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_close", IssueNumber: 65,
+	}); !errors.Is(err, ErrGrantDenied) {
+		t.Fatalf("expected cross-issue denial, got %v", err)
+	}
+	if _, err := gs.AuthorizeAndConsume(AuthorizeGitHubGrantRequest{
+		GrantID: gi.ID, ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 99, Branch: "dev/alice", Operation: "issue_close", IssueNumber: 64,
+	}); !errors.Is(err, ErrGrantDenied) {
+		t.Fatalf("expected cross-repo denial, got %v", err)
+	}
+	if _, err := gs.AuthorizeAndConsume(AuthorizeGitHubGrantRequest{
+		GrantID: gi.ID, ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_close", IssueNumber: 64,
+	}); err != nil {
+		t.Fatalf("expected valid issue_close consume, got %v", err)
+	}
+	if _, err := gs.AuthorizeAndConsume(AuthorizeGitHubGrantRequest{
+		GrantID: gi.ID, ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "issue_close", IssueNumber: 64,
+	}); !errors.Is(err, ErrGrantDenied) {
+		t.Fatalf("expected replay denial, got %v", err)
+	}
+
+	// ensure_dev_branch requires BaseBranch and rejects mismatched BaseBranch.
+	if _, err := gs.Issue(IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", Operation: "ensure_dev_branch",
+	}, "user-1"); !errors.Is(err, ErrGrantDenied) {
+		t.Fatal("expected ErrGrantDenied when ensure_dev_branch omits baseBranch")
+	}
+	gdb, err := gs.Issue(IssueGitHubGrantRequest{
+		ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", BaseBranch: "main", Operation: "ensure_dev_branch",
+	}, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gs.AuthorizeAndConsume(AuthorizeGitHubGrantRequest{
+		GrantID: gdb.ID, ActorID: "user-1", CredentialID: "mcp:tok-1", ProjectID: "proj-1", ConnectionUserID: "user-1",
+		GitHubUserID: 101, InstallationID: 7, RepoID: 42, Branch: "dev/alice", BaseBranch: "release", Operation: "ensure_dev_branch",
+	}); !errors.Is(err, ErrGrantDenied) {
+		t.Fatalf("expected baseBranch mismatch denial, got %v", err)
+	}
+}

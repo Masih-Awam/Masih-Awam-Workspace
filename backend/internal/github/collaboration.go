@@ -643,7 +643,7 @@ func (s *Service) CommentLinkedIssue(ctx context.Context, userID, projectID stri
 		return IssueComment{}, err
 	}
 	if authorize != nil {
-		if aErr := authorize(AuthorizedTarget{GitHubUserID: ghUID, InstallationID: instID, RepoID: b.repoID, Branch: b.branch}); aErr != nil {
+		if aErr := authorize(AuthorizedTarget{GitHubUserID: ghUID, InstallationID: instID, RepoID: b.repoID, Branch: b.branch, IssueNumber: number}); aErr != nil {
 			return IssueComment{}, aErr
 		}
 	}

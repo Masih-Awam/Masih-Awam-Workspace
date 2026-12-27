@@ -4,12 +4,14 @@ import {
   issueProjectGitHubGrantApi,
   listProjectGitHubGrantsApi,
   revokeProjectGitHubGrantApi,
+  type GitHubGrantOperation,
   type GitHubGrantRecord,
   type McpCredentialOption,
 } from "@/adapters/github-api";
 import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -26,7 +28,8 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
   const [grants, setGrants] = useState<GitHubGrantRecord[]>([]);
   const [credentials, setCredentials] = useState<McpCredentialOption[]>([]);
   const [selectedCred, setSelectedCred] = useState("");
-  const [operation, setOperation] = useState<"commit_push" | "pull" | "create_branch" | "create_pr">("commit_push");
+  const [operation, setOperation] = useState<GitHubGrantOperation>("commit_push");
+  const [issueNumber, setIssueNumber] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,8 +76,20 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
     };
   }, [expanded, load, cancelLoad]);
 
+  const requiresIssueNumber =
+    operation === "issue_update" ||
+    operation === "issue_close" ||
+    operation === "issue_reopen" ||
+    operation === "issue_comment_edit";
+  const supportsIssueNumber = requiresIssueNumber || operation === "issue_comment";
+
   const handleIssue = async () => {
     if (!selectedCred) return;
+    const parsedIssue = Number.parseInt(issueNumber.trim(), 10);
+    if (requiresIssueNumber && (!Number.isFinite(parsedIssue) || parsedIssue <= 0)) {
+      setError("Enter a valid positive issue number for this operation.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -82,6 +97,9 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
         credentialId: selectedCred,
         operation,
         branch,
+        ...(supportsIssueNumber && Number.isFinite(parsedIssue) && parsedIssue > 0
+          ? { issueNumber: parsedIssue }
+          : {}),
         expectedLocalRevision: localRevision,
         expectedRemoteHead: remoteHeadSha || "",
         expectEmptyRemote: !remoteHeadSha && operation === "commit_push",
@@ -157,15 +175,33 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={operation} onValueChange={(v) => setOperation(v as typeof operation)}>
-                <SelectTrigger className="h-7 w-32 text-[11px]"><SelectValue /></SelectTrigger>
+              <Select value={operation} onValueChange={(v) => setOperation(v as GitHubGrantOperation)}>
+                <SelectTrigger className="h-7 w-36 text-[11px]"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="commit_push">commit_push</SelectItem>
                   <SelectItem value="pull">pull</SelectItem>
                   <SelectItem value="create_branch">create_branch</SelectItem>
                   <SelectItem value="create_pr">create_pr</SelectItem>
+                  <SelectItem value="ensure_dev_branch">ensure_dev_branch</SelectItem>
+                  <SelectItem value="issue_create">issue_create</SelectItem>
+                  <SelectItem value="issue_comment">issue_comment</SelectItem>
+                  <SelectItem value="issue_update">issue_update</SelectItem>
+                  <SelectItem value="issue_close">issue_close</SelectItem>
+                  <SelectItem value="issue_reopen">issue_reopen</SelectItem>
+                  <SelectItem value="issue_comment_edit">issue_comment_edit</SelectItem>
                 </SelectContent>
               </Select>
+              {supportsIssueNumber && (
+                <Input
+                  type="number"
+                  min={1}
+                  value={issueNumber}
+                  onChange={(e) => setIssueNumber(e.target.value)}
+                  placeholder={requiresIssueNumber ? "Issue #" : "Issue # (opt)"}
+                  aria-label="Issue number"
+                  className="h-7 w-24 text-[11px]"
+                />
+              )}
               <Button type="button" size="xs" disabled={busy || !selectedCred} onClick={() => void handleIssue()}>
                 <KeyRound className="size-3" /> Issue Single-Use Grant
               </Button>
@@ -179,6 +215,7 @@ export function GitHubGrantsSection({ projectId, branch, localRevision, remoteHe
                   <div className="flex min-w-0 items-center gap-1.5">
                     <code className="truncate font-mono">{g.id}</code>
                     <Badge variant="outline" className="text-[10px]">{g.operation}</Badge>
+                    {g.issueNumber ? <Badge variant="secondary" className="text-[10px]">#{g.issueNumber}</Badge> : null}
                   </div>
                   <div className="flex items-center gap-1">
                     <Button type="button" size="xs" variant="ghost" onClick={() => void handleCopy(g.id)}>

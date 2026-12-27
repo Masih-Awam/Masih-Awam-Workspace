@@ -338,6 +338,19 @@ export async function createGitHubPullRequestApi(
   return parseJsonOrThrow(res);
 }
 
+export type GitHubGrantOperation =
+  | "commit_push"
+  | "pull"
+  | "create_branch"
+  | "create_pr"
+  | "ensure_dev_branch"
+  | "issue_create"
+  | "issue_comment"
+  | "issue_update"
+  | "issue_close"
+  | "issue_reopen"
+  | "issue_comment_edit";
+
 export interface GitHubGrantRecord {
   id: string;
   actorId: string;
@@ -346,6 +359,7 @@ export interface GitHubGrantRecord {
   repoId: number;
   branch: string;
   operation: string;
+  issueNumber?: number;
   expectedLocalRevision?: number;
   expectedRemoteHead?: string;
   expectEmptyRemote?: boolean;
@@ -375,8 +389,9 @@ export async function issueProjectGitHubGrantApi(
   projectId: string,
   input: {
     credentialId: string;
-    operation: "commit_push" | "pull" | "create_branch" | "create_pr";
+    operation: GitHubGrantOperation;
     branch?: string;
+    issueNumber?: number;
     expectedLocalRevision?: number;
     expectedRemoteHead?: string;
     expectEmptyRemote?: boolean;

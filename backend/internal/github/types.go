@@ -219,6 +219,7 @@ type AuthorizedTarget struct {
 	LocalRev       int64
 	RemoteHead     string
 	IsEmptyRemote  bool
+	IssueNumber    int
 }
 
 // AuthorizeTargetFunc validates and consumes a scoped grant inside the project operation lock
