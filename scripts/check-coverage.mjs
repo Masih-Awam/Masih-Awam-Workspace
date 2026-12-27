@@ -1,14 +1,19 @@
 #!/usr/bin/env node
-// Manual/on-demand coverage gate (never invoked automatically during WIP development).
+// Manual/on-demand diagnostic coverage script (never a default, final, or release prerequisite).
 // Scope: Go `backend/internal/...` (excluding `webui`), CLI `cli/test/cli.test.mjs`,
 // and Frontend `apps/` Vitest aggregate summary (statements, branches, functions, lines).
+// By default (Section 7), exits 0 whenever tests pass and prints diagnostic percentages;
+// pass `--min-coverage=<pct>` explicitly if you want to assert a diagnostic threshold.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-const THRESHOLD = 90.0;
-const args = new Set(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const minArg = rawArgs.find((a) => a.startsWith("--min-coverage="));
+const THRESHOLD = minArg ? Number.parseFloat(minArg.split("=")[1]) : 0.0;
+const enforceThreshold = Number.isFinite(THRESHOLD) && THRESHOLD > 0;
+const args = new Set(rawArgs);
 const onlyGo = args.has("--go-only");
 const onlyCLI = args.has("--cli-only");
 const onlyFrontend = args.has("--frontend-only");
@@ -54,8 +59,8 @@ if (runAll || onlyGo) {
     for (const pkg of pkgs) {
       const pct = seen.get(pkg) ?? 0.0;
       const short = pkg.replace("github.com/Masih-Awam/Masih-Awam-Workspace/backend/", "");
-      const ok = pct > THRESHOLD;
-      console.log(`  ${ok ? "PASS" : "FAIL"} ${short}: ${pct.toFixed(1)}%`);
+      const ok = !enforceThreshold || pct > THRESHOLD;
+      console.log(`  ${ok ? "INFO" : "FAIL"} ${short}: ${pct.toFixed(1)}%`);
       if (!ok) {
         failures.push(`Go ${short}: ${pct.toFixed(1)}% <= ${THRESHOLD.toFixed(1)}%`);
       }
@@ -85,8 +90,8 @@ if (runAll || onlyCLI) {
       ["branch", branchPct],
       ["funcs", funcPct],
     ]) {
-      const ok = pct > THRESHOLD;
-      console.log(`  ${ok ? "PASS" : "FAIL"} cli ${label}: ${pct.toFixed(2)}%`);
+      const ok = !enforceThreshold || pct > THRESHOLD;
+      console.log(`  ${ok ? "INFO" : "FAIL"} cli ${label}: ${pct.toFixed(2)}%`);
       if (!ok) {
         failures.push(`CLI ${label}: ${pct.toFixed(2)}% <= ${THRESHOLD.toFixed(1)}%`);
       }
@@ -120,8 +125,8 @@ if (runAll || onlyFrontend) {
     const total = summary.total ?? {};
     for (const metric of ["statements", "branches", "functions", "lines"]) {
       const pct = Number(total[metric]?.pct ?? 0);
-      const ok = pct > THRESHOLD;
-      console.log(`  ${ok ? "PASS" : "FAIL"} frontend ${metric}: ${pct.toFixed(2)}%`);
+      const ok = !enforceThreshold || pct > THRESHOLD;
+      console.log(`  ${ok ? "INFO" : "FAIL"} frontend ${metric}: ${pct.toFixed(2)}%`);
       if (!ok) {
         failures.push(`Frontend ${metric}: ${pct.toFixed(2)}% <= ${THRESHOLD.toFixed(1)}%`);
       }

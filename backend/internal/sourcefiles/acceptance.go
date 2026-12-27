@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// MinAgentCoverageThreshold is the strict >90% coverage bar (90.00% fails).
-const MinAgentCoverageThreshold = 90.0
+// Optional diagnostic coverage is never mandatory; low or absent coverage does not block acceptance.
+const MinAgentCoverageThreshold = 0.0
 
 // ReportCoverageMetric records one measured coverage metric for a specific scope (package/file/model).
 type ReportCoverageMetric struct {
@@ -147,11 +147,6 @@ func EvaluateDevelopmentAcceptance(
 		out.Reasons = []string{manifest.BlockedReason}
 		return out
 	}
-	if len(manifest.RequiredCoverageScopes) == 0 {
-		out.DevelopmentAcceptance = "blocked"
-		out.Reasons = []string{"manifest requires at least one verifiable coverage scope"}
-		return out
-	}
 
 	if len(activeReports) == 0 {
 		out.DevelopmentAcceptance = "missing"
@@ -162,7 +157,7 @@ func EvaluateDevelopmentAcceptance(
 	var failReasons []string
 	var blockReasons []string
 
-	// Build allowed scope->metric lookup from manifest.
+	// Build optional allowed scope->metric lookup if manifest specifies RequiredCoverageScopes, or CriticalTestScopes.
 	allowedScopes := map[string]map[string]bool{}
 	for _, reqScope := range manifest.RequiredCoverageScopes {
 		mSet := map[string]bool{}
@@ -170,6 +165,10 @@ func EvaluateDevelopmentAcceptance(
 			mSet[mt] = true
 		}
 		allowedScopes[reqScope.Scope] = mSet
+	}
+	knownCritical := map[string]bool{}
+	for _, cs := range manifest.CriticalTestScopes {
+		knownCritical[cs] = true
 	}
 
 	reportedCov := map[string]map[string]float64{}
@@ -190,13 +189,18 @@ func EvaluateDevelopmentAcceptance(
 			failReasons = append(failReasons, fmt.Sprintf("report %s (%s) missing required command, executionLocation, or toolchainVersions", r.TaskName, r.ID))
 		}
 		for _, cm := range r.CoverageMetrics {
-			allowedMetrics, ok := allowedScopes[cm.Scope]
-			if !ok {
+			if len(allowedScopes) > 0 {
+				allowedMetrics, ok := allowedScopes[cm.Scope]
+				if !ok {
+					failReasons = append(failReasons, fmt.Sprintf("unknown coverage scope %q not present in canonical manifest", cm.Scope))
+					continue
+				}
+				if !allowedMetrics[cm.Metric] {
+					failReasons = append(failReasons, fmt.Sprintf("disallowed coverage metric %q for scope %q", cm.Metric, cm.Scope))
+					continue
+				}
+			} else if len(knownCritical) > 0 && !knownCritical[cm.Scope] {
 				failReasons = append(failReasons, fmt.Sprintf("unknown coverage scope %q not present in canonical manifest", cm.Scope))
-				continue
-			}
-			if !allowedMetrics[cm.Metric] {
-				failReasons = append(failReasons, fmt.Sprintf("disallowed coverage metric %q for scope %q", cm.Metric, cm.Scope))
 				continue
 			}
 			if _, ok := reportedCov[cm.Scope]; !ok {
@@ -207,9 +211,6 @@ func EvaluateDevelopmentAcceptance(
 				continue
 			}
 			reportedCov[cm.Scope][cm.Metric] = cm.Percent
-			if cm.Percent <= MinAgentCoverageThreshold {
-				failReasons = append(failReasons, fmt.Sprintf("coverage %s (%s) = %.2f%% does not exceed %.0f%%", cm.Scope, cm.Metric, cm.Percent, MinAgentCoverageThreshold))
-			}
 		}
 	}
 
@@ -234,19 +235,7 @@ func EvaluateDevelopmentAcceptance(
 		}
 	}
 
-	// Verify every required scope and metric in manifest is covered >90%.
-	for _, reqScope := range manifest.RequiredCoverageScopes {
-		gotMetrics, ok := reportedCov[reqScope.Scope]
-		if !ok {
-			blockReasons = append(blockReasons, fmt.Sprintf("missing coverage for required scope %q", reqScope.Scope))
-			continue
-		}
-		for _, mt := range reqScope.Metrics {
-			if _, has := gotMetrics[mt]; !has {
-				blockReasons = append(blockReasons, fmt.Sprintf("missing %s coverage metric for scope %q", mt, reqScope.Scope))
-			}
-		}
-	}
+	// Numerical coverage is optional diagnostic metadata only; absent or low coverage does not block acceptance.
 
 	// Verify trusted GitHub linkage and full 40-hex SHA binding on EVERY active report contributing to acceptance.
 	if linkage == nil || !linkage.Linked || !linkage.InSync || !IsValidFullGitSHA(linkage.RemoteHeadSHA) {

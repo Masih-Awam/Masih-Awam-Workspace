@@ -28,8 +28,8 @@ const (
 	ProvenanceUnverified        = "UNVERIFIED"
 	ProvenanceBlockedUnverified = "BLOCKED_UNVERIFIED"
 	ProvenanceFailedUnverified  = "FAILED_UNVERIFIED"
-	VerifyPolicyVersion         = "m6-failclosed-v4-gov-v2"
-	DefaultCoverageThreshold    = 90.0
+	VerifyPolicyVersion         = "m6-failclosed-v5-gov-v3"
+	DefaultCoverageThreshold    = 0.0
 	maxVerifyOutputBytes        = 128 * 1024
 	maxStoredReceiptsPerProj    = 30
 	maxRetainedGenerations      = 5
@@ -334,14 +334,6 @@ func validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt
 	}
 	if !rec.PublishReady || rec.Status != "passed" || len(rec.RequiredCheckIDs) == 0 {
 		return ErrReceiptUntrusted
-	}
-	if rec.CoverageApplicable && (rec.CoveragePercent == nil || *rec.CoveragePercent <= DefaultCoverageThreshold) {
-		return ErrReceiptUntrusted
-	}
-	for _, sc := range rec.CoverageScopes {
-		if !sc.Passed {
-			return ErrReceiptUntrusted
-		}
 	}
 	byID := map[string]VerificationCheck{}
 	for _, c := range rec.Checks {

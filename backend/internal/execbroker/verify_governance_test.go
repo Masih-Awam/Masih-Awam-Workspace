@@ -125,51 +125,31 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 }
 
 func TestPerPackageGoAndPerFileNodeCoverageStrict90(t *testing.T) {
-	// 1. Go per-package coverage catches 90.00% weak package even when aggregate >90%.
+	// 1. Go per-package diagnostic parser computes exact statement percentages without failing on <=90% under Section 7.
 	goCov := []byte("mode: atomic\n" +
 		"example.com/app/strong/a.go:1.1,10.2 100 1\n" +
 		"example.com/app/weak/b.go:1.1,9.2 9 1\n" +
 		"example.com/app/weak/b.go:10.1,11.2 1 0\n")
 	scopes, weak := parseGoCoverageByPackage(goCov)
-	if len(scopes) != 2 || len(weak) != 1 || !strings.Contains(weak[0], "example.com/app/weak (90.00%)") {
-		t.Fatalf("expected weak package at exact 90.00%% to fail, got scopes=%+v weak=%v", scopes, weak)
+	if len(scopes) != 2 || len(weak) != 0 || scopes[1].StatementPct == nil || *scopes[1].StatementPct != 90.0 {
+		t.Fatalf("expected diagnostic Go package pct 90.0 with no mandatory failure, got scopes=%+v weak=%v", scopes, weak)
 	}
 
-	// Both packages >90% passes.
-	goCovPass := []byte("mode: atomic\n" +
-		"example.com/app/strong/a.go:1.1,10.2 10 1\n" +
-		"example.com/app/ok/b.go:1.1,10.2 19 1\n" +
-		"example.com/app/ok/b.go:11.1,12.2 1 0\n")
-	scopesPass, weakPass := parseGoCoverageByPackage(goCovPass)
-	if len(scopesPass) != 2 || len(weakPass) != 0 {
-		t.Fatalf("expected all packages >90%% to pass, got scopes=%+v weak=%v", scopesPass, weakPass)
-	}
-
-	// 2. Node.js LCOV catches per-file line <=90%, function <=90%, or branch <=90% even when aggregate >90%.
+	// 2. Node.js LCOV diagnostic parser computes line/function/branch percentages without failing on <=90%.
 	workDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(workDir, "a.js"), []byte("export const a = 1;\nexport const b = 2;\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(workDir, "b.js"), []byte("export function f(x) {\n  return x ? 1 : 2;\n}\n"), 0o600)
 
-	// b.js has 100% lines (2/2) but 50% branches (1/2) -> must fail!
 	lcovWeakBranch := []byte(
 		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
 			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:1\nFNH:1\nBRF:2\nBRH:1\nend_of_record\n")
 	agg, lf, nScopes, nWeak, ok := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakBranch)
-	if !ok || lf != 4 || agg != 100.0 || len(nScopes) != 2 || len(nWeak) != 1 || !strings.Contains(nWeak[0], "b.js (branch 50.00%)") {
-		t.Fatalf("expected weak branch in b.js to fail, got agg=%.2f lf=%d scopes=%+v weak=%v ok=%v", agg, lf, nScopes, nWeak, ok)
+	if !ok || lf != 4 || agg != 100.0 || len(nScopes) != 2 || len(nWeak) != 0 || nScopes[1].BranchPct == nil || *nScopes[1].BranchPct != 50.0 {
+		t.Fatalf("expected diagnostic branch 50.0 with no mandatory failure, got agg=%.2f lf=%d scopes=%+v weak=%v ok=%v", agg, lf, nScopes, nWeak, ok)
 	}
 
-	// All metrics >90% passes.
-	lcovPass := []byte(
-		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
-			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:1\nFNH:1\nBRF:2\nBRH:2\nend_of_record\n")
-	aggPass, _, _, nWeakPass, okPass := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovPass)
-	if !okPass || aggPass != 100.0 || len(nWeakPass) != 0 {
-		t.Fatalf("expected all Node LCOV metrics >90%% to pass, got agg=%.2f weak=%v ok=%v", aggPass, nWeakPass, okPass)
-	}
-
-	// 3. Receipt promotion rejects any failing CoverageScopes entry.
-	cov95 := 95.0
+	// 3. Receipt promotion accepts valid TRUSTED_VERIFIED receipt without coverage (Section 7),
+	//    while still rejecting untrusted/forged/failed-check receipts.
 	rec := SourceVerificationReceipt{
 		ProjectID:               "p1",
 		PolicyVersion:           VerifyPolicyVersion,
@@ -177,15 +157,17 @@ func TestPerPackageGoAndPerFileNodeCoverageStrict90(t *testing.T) {
 		Provenance:              ProvenanceTrustedVerified,
 		PublishReady:            true,
 		Status:                  "passed",
-		CoverageApplicable:      true,
-		CoveragePercent:         &cov95,
-		CoverageScopes:          []CoverageScopeMetric{{Scope: "weak", Passed: false}},
+		CoverageApplicable:      false,
 		RequiredCheckIDs:        []string{"tests_coverage"},
 		Checks:                  []VerificationCheck{{ID: "tests_coverage", Required: true, Status: "passed"}},
 	}
 	rec.ReceiptDigest = computeReceiptDigest(rec)
+	if err := validateReceiptForPromotion("p1", rec); err != nil {
+		t.Fatalf("expected validateReceiptForPromotion to accept valid receipt without coverage, got %v", err)
+	}
+	rec.PublishReady = false
 	if err := validateReceiptForPromotion("p1", rec); err == nil {
-		t.Fatal("expected validateReceiptForPromotion to reject failing CoverageScopes entry")
+		t.Fatal("expected validateReceiptForPromotion to reject non-publishReady receipt")
 	}
 
 	// 4. Malformed Go lines and Node LCOV edge cases (weak line, weak func, missing SF).
@@ -197,17 +179,17 @@ func TestPerPackageGoAndPerFileNodeCoverageStrict90(t *testing.T) {
 	lcovWeakFunc := []byte(
 		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
 			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:2\nFNH:1\nBRF:0\nBRH:0\nend_of_record\n")
-	_, _, _, weakFn, okFn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakFunc)
-	if !okFn || len(weakFn) != 1 || !strings.Contains(weakFn[0], "func 50.00%") {
-		t.Fatalf("expected weak func in b.js, got weak=%v ok=%v", weakFn, okFn)
+	_, _, fnScopes, _, okFn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakFunc)
+	if !okFn || len(fnScopes) != 2 || fnScopes[1].FunctionPct == nil || *fnScopes[1].FunctionPct != 50.0 {
+		t.Fatalf("expected diagnostic func 50.0 in b.js, got scopes=%+v ok=%v", fnScopes, okFn)
 	}
 
 	lcovWeakLine := []byte(
 		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
 			"SF:b.js\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nFNF:1\nFNH:1\nBRF:0\nBRH:0\nend_of_record\n")
-	_, _, _, weakLn, okLn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakLine)
-	if !okLn || len(weakLn) != 1 || !strings.Contains(weakLn[0], "line 50.00%") {
-		t.Fatalf("expected weak line in b.js, got weak=%v ok=%v", weakLn, okLn)
+	_, _, lnScopes, _, okLn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakLine)
+	if !okLn || len(lnScopes) != 2 || lnScopes[1].LinePct == nil || *lnScopes[1].LinePct != 50.0 {
+		t.Fatalf("expected diagnostic line 50.0 in b.js, got scopes=%+v ok=%v", lnScopes, okLn)
 	}
 
 	if _, _, _, _, okEmpty := computeDetailedNodeLCOV(workDir, []string{"a.js"}, []byte("SF:a.js\nDA:1,1\nLF:1\nLH:5\nend_of_record\n")); okEmpty {

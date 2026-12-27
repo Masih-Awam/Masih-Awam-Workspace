@@ -64,14 +64,16 @@ type StackCheckRequirement struct {
 	CheckKinds []string `json:"checkKinds"`
 }
 
-// AcceptanceManifest defines the deterministic required checks and coverage scopes for a project revision.
+// AcceptanceManifest defines the deterministic required checks and critical-test scopes for a project revision.
 type AcceptanceManifest struct {
 	AuthoringMode          string                  `json:"authoringMode"`
 	Languages              []string                `json:"languages"`
 	RequiredCheckKinds     []string                `json:"requiredCheckKinds"`
 	RequiredStackChecks    []StackCheckRequirement `json:"requiredStackChecks,omitempty"`
 	NotApplicableChecks    []NotApplicableCheck    `json:"notApplicableChecks,omitempty"`
-	RequiredCoverageScopes []RequiredCoverageScope `json:"requiredCoverageScopes"`
+	CoverageMandatory      bool                    `json:"coverageMandatory"`
+	CriticalTestScopes     []string                `json:"criticalTestScopes,omitempty"`
+	RequiredCoverageScopes []RequiredCoverageScope `json:"requiredCoverageScopes,omitempty"`
 	ExclusionPolicy        string                  `json:"exclusionPolicy"`
 	BlockedReason          string                  `json:"blockedReason,omitempty"`
 }
@@ -166,23 +168,13 @@ func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, sema
 			pkgs = append(pkgs, p)
 		}
 		sort.Strings(pkgs)
-		for _, p := range pkgs {
-			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
-				Scope:   p,
-				Metrics: []string{"statement"},
-			})
-		}
+		m.CriticalTestScopes = append(m.CriticalTestScopes, pkgs...)
 	}
 
 	if hasTS {
 		addStackChecks("typescript", []string{"format", "lint", "typecheck", "unit_tests", "build", "security_audit"})
 		sort.Strings(tsFiles)
-		for _, f := range tsFiles {
-			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
-				Scope:   f,
-				Metrics: []string{"line", "branch", "function"},
-			})
-		}
+		m.CriticalTestScopes = append(m.CriticalTestScopes, tsFiles...)
 	}
 	if hasJS {
 		addStackChecks("javascript", []string{"format", "lint", "unit_tests", "build", "security_audit"})
@@ -193,23 +185,13 @@ func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, sema
 			})
 		}
 		sort.Strings(jsFiles)
-		for _, f := range jsFiles {
-			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
-				Scope:   f,
-				Metrics: []string{"line", "branch", "function"},
-			})
-		}
+		m.CriticalTestScopes = append(m.CriticalTestScopes, jsFiles...)
 	}
 
 	if hasRust {
 		addStackChecks("rust", []string{"format", "lint", "unit_tests", "build", "security_audit"})
 		sort.Strings(rsFiles)
-		for _, f := range rsFiles {
-			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
-				Scope:   f,
-				Metrics: []string{"line", "function"},
-			})
-		}
+		m.CriticalTestScopes = append(m.CriticalTestScopes, rsFiles...)
 	}
 
 	if hasPython {
@@ -221,27 +203,19 @@ func BuildAcceptanceManifest(authoringMode string, files map[string][]byte, sema
 			})
 		}
 		sort.Strings(pyFiles)
-		for _, f := range pyFiles {
-			m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
-				Scope:   f,
-				Metrics: []string{"line", "branch"},
-			})
-		}
+		m.CriticalTestScopes = append(m.CriticalTestScopes, pyFiles...)
 	}
 
 	if semanticTargets > 0 {
-		m.RequiredCoverageScopes = append(m.RequiredCoverageScopes, RequiredCoverageScope{
-			Scope:   "model",
-			Metrics: []string{"semantic_target", "semantic_node", "semantic_branch"},
-		})
+		m.CriticalTestScopes = append(m.CriticalTestScopes, "model")
 	}
 
 	if len(langs) == 0 && semanticTargets == 0 {
 		m.BlockedReason = "no verifiable source files or semantic targets discovered in canonical snapshot"
 		return m
 	}
-	if len(m.RequiredCoverageScopes) == 0 {
-		m.BlockedReason = "no non-test source or model coverage scopes discovered in canonical snapshot"
+	if len(m.CriticalTestScopes) == 0 {
+		m.BlockedReason = "no non-test source or model scopes discovered in canonical snapshot"
 		return m
 	}
 

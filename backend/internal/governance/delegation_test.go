@@ -125,7 +125,7 @@ func TestLeafTokenAuthenticationAndBoundaries(t *testing.T) {
 
 func TestPolicySummaryAndDelegationEdgeCases(t *testing.T) {
 	sum := Summary()
-	if sum.PolicyVersion != PolicyVersion || sum.MaxFileLines != 800 || sum.MaxDelegationDepth != 1 || sum.MinCoveragePercent != 90 || !sum.CoverageStrictGreaterThan {
+	if sum.PolicyVersion != "gov-v3" || sum.MaxFileLines != 800 || sum.MaxDelegationDepth != 1 || sum.MandatoryCoverageThreshold || sum.CoveragePolicy != "optional_diagnostic_only" || !sum.CriticalTestsRequired {
 		t.Fatalf("unexpected Summary(): %+v", sum)
 	}
 	if sum.DefaultExecutionMode != "development_wip" || sum.AutoFullVerification || sum.FullVerificationTrigger != "explicit_owner_request_only" || sum.AutoCIEnabled || !sum.ZeroWarningsRequired {

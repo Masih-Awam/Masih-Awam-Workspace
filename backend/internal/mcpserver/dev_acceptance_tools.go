@@ -76,7 +76,7 @@ type projectReportSubmitInput struct {
 	TestsSkipped      int                                  `json:"testsSkipped,omitempty" jsonschema:"Tests skipped"`
 	WarningsCount     int                                  `json:"warningsCount,omitempty" jsonschema:"Linter/compiler/audit warning count"`
 	ErrorsCount       int                                  `json:"errorsCount,omitempty" jsonschema:"Error count"`
-	CoverageMetrics   []sourcefiles.ReportCoverageMetric   `json:"coverageMetrics,omitempty" jsonschema:"Measured coverage per scope and metric (>90% required)"`
+	CoverageMetrics   []sourcefiles.ReportCoverageMetric   `json:"coverageMetrics,omitempty" jsonschema:"Optional diagnostic coverage metrics (not required)"`
 	Summary           string                               `json:"summary" jsonschema:"Concise outcome summary"`
 	LogExcerpt        string                               `json:"logExcerpt,omitempty" jsonschema:"Bounded log excerpt (max 16 KiB)"`
 	Artifacts         []sourcefiles.QuarantinedArtifactRef `json:"artifacts,omitempty" jsonschema:"Optional untrusted artifact metadata references (always quarantined)"`
@@ -452,7 +452,7 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_development_status",
 		Title:       "Inspect Revision-Bound Development Acceptance Status",
-		Description: "Evaluate AGENT_REPORTED development acceptance against the stack-aware required-check & coverage manifest and trusted GitHub linkage, separately from explicit TRUSTED_VERIFIED publication. Routine WIP states report verificationMode=wip_pending without requiring automatic full verification or CI; explicit final acceptance fails closed on missing/failing checks, <=90% coverage, warnings, or SHA mismatch. Requires zero Workspace sandbox invocations.",
+		Description: "Evaluate AGENT_REPORTED development acceptance against the stack-aware required-check manifest and trusted GitHub linkage, separately from explicit TRUSTED_VERIFIED publication. Routine WIP states report verificationMode=wip_pending without requiring automatic full verification or CI; explicit final acceptance requires passing critical tests, zero warnings/errors, and matching remote SHA (numerical coverage is optional diagnostic only). Requires zero Workspace sandbox invocations.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectDevStatusInput) (*mcp.CallToolResult, sourcefiles.DevelopmentAcceptanceStatus, error) {
 		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
