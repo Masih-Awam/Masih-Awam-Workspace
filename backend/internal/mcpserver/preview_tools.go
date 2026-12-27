@@ -185,4 +185,5 @@ func registerPreviewTools(s *mcp.Server, deps Dependencies) {
 		}
 		return nil, rec, nil
 	})
+	registerArtifactTools(s, deps)
 }

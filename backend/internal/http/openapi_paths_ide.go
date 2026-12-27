@@ -302,5 +302,17 @@ func openapiPathsIDE() map[string]any {
 	}
 	p["/api/v1/projects/{project}/ide/annotations/{annotationId}"] = oaMap{"patch": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Update or resolve Agentation annotation", "security": sec, "parameters": []oaMap{projParam, annParam}, "requestBody": oaMap{"required": true, "content": oaJSON(obj)}, "responses": oaMap{"200": oaMap{"description": "Updated.", "content": oaJSON(obj)}}}}
 	p["/api/v1/projects/{project}/ide/media/artifact/{renderId}"] = oaMap{"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Download rendered media artifact", "security": sec, "parameters": []oaMap{projParam, rndParam}, "responses": oaMap{"200": oaMap{"description": "Media artifact.", "content": oaJSON(obj)}}}}
+	artParam := oaPathParam("artifactId", "Artifact ID.")
+	p["/api/v1/projects/{project}/ide/artifacts"] = oaMap{
+		"get": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "List collected High-Code job artifacts and declared targets", "security": sec, "parameters": []oaMap{projParam}, "responses": oaMap{"200": oaMap{"description": "Artifact list.", "content": oaJSON(obj)}}},
+	}
+	p["/api/v1/projects/{project}/ide/artifacts/{artifactId}"] = oaMap{
+		"get":    oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect a High-Code artifact record", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact record.", "content": oaJSON(obj)}, "404": oaProblem("Artifact not found.")}},
+		"delete": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Delete a High-Code artifact", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Deleted.", "content": oaJSON(obj)}, "404": oaProblem("Artifact not found.")}},
+	}
+	p["/api/v1/projects/{project}/ide/artifacts/{artifactId}/content"] = oaMap{
+		"get":  oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Stream or range-seek a validated High-Code artifact", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact bytes."}, "206": oaMap{"description": "Partial byte range."}, "416": oaProblem("Range not satisfiable.")}},
+		"head": oaMap{"tags": []string{"Codegen & Runtime"}, "summary": "Inspect artifact headers and byte length", "security": sec, "parameters": []oaMap{projParam, artParam}, "responses": oaMap{"200": oaMap{"description": "Artifact headers."}}},
+	}
 	return p
 }

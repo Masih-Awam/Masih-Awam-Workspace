@@ -222,7 +222,7 @@ func resolveMakeEnvironment(caps CapabilityReport, makeProbe ToolProbe) (makeBin
 	}
 	addDir(filepath.Dir(makeProbe.BinaryPath))
 
-	for _, tool := range []string{"go", "node", "npm", "rustc", "cargo"} {
+	for _, tool := range []string{"go", "node", "npm", "rustc", "cargo", "ffmpeg", "ffprobe", "python3"} {
 		probe, pErr := VerifyTrustedAdmission(caps, tool, false)
 		if pErr != nil {
 			continue

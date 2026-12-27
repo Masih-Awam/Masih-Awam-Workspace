@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Film, Play, ShieldAlert, Square } from "lucide-react";
+import { ExternalLink, ShieldAlert } from "lucide-react";
 import {
-  cancelIdeMediaApi,
-  getIdeMediaApi,
   getIdeOpenApiApi,
   inspectIdeSqlApi,
   migrateIdeSqlApi,
-  renderIdeMediaApi,
   requestIdePreviewApi,
   verifyIdeOpenApiApi,
 } from "@/adapters/ide-workloads-api";
@@ -15,8 +12,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
-  IdeMediaRenderRecord,
-  IdeMediaSpec,
   IdeOpenAPIInspection,
   IdeSQLInspection,
 } from "@/domain/ide";
@@ -243,102 +238,6 @@ export function IdeSqlTab({ projectId }: { projectId: string }) {
               <div className="text-muted-foreground">sha256: {m.sha256.slice(0, 16)}… · {m.statements.join(", ")}</div>
             </div>
           ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function IdeMediaTab({ projectId }: { projectId: string }) {
-  const [spec, setSpec] = useState<IdeMediaSpec | null>(null);
-  const [renders, setRenders] = useState<IdeMediaRenderRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [errMsg, setErrMsg] = useState("");
-
-  const loadMedia = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setErrMsg("");
-    const res = await getIdeMediaApi(projectId, signal);
-    if (signal?.aborted) return;
-    setLoading(false);
-    if (res.ok) {
-      setSpec(res.data.spec);
-      setRenders(res.data.renders);
-    } else {
-      setErrMsg(res.message);
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    const ac = new AbortController();
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) void loadMedia(ac.signal);
-    });
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [loadMedia]);
-
-  if (loading && !spec && renders.length === 0) {
-    return <PanelListSkeleton rows={4} label="Loading media renders..." />;
-  }
-
-  const handleRender = async () => {
-    setBusy(true);
-    setErrMsg("");
-    const res = await renderIdeMediaApi(projectId);
-    setBusy(false);
-    if (!res.ok) {
-      setErrMsg(res.message);
-      return;
-    }
-    const refreshed = await getIdeMediaApi(projectId);
-    if (refreshed.ok) {
-      setSpec(refreshed.data.spec);
-      setRenders(refreshed.data.renders);
-    }
-  };
-
-  const latest = renders[0] ?? null;
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-            <Film className="size-4" /> {spec?.title || "Engine-Neutral Media"}
-          </h2>
-          {spec && (
-            <p className="text-muted-foreground">
-              Engine: {spec.engine} · {spec.width}x{spec.height} @ {spec.fps}fps ({spec.durationSec}s)
-            </p>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <Button type="button" size="xs" disabled={busy} onClick={() => void handleRender()}>
-            <Play className="size-3" /> Render Media (Sandbox FFmpeg)
-          </Button>
-          {latest?.status === "running" && (
-            <Button type="button" size="xs" variant="destructive" onClick={() => void cancelIdeMediaApi(projectId, latest.id)}>
-              <Square className="size-3" /> Cancel
-            </Button>
-          )}
-        </div>
-      </div>
-      {errMsg && <p className="text-destructive">{errMsg}</p>}
-      {latest?.status === "succeeded" && latest.artifactUrl && (
-        <div className="space-y-2 rounded border border-border p-3">
-          <video controls src={latest.artifactUrl} className="max-h-72 w-full rounded bg-black" />
-          <div className="flex flex-wrap gap-2 font-mono text-[11px] text-muted-foreground">
-            <Badge variant="secondary">{latest.provenance}</Badge>
-            <span>codec: {latest.codec}</span>
-            <span>{latest.width}x{latest.height}</span>
-            <span>{latest.durationSec}</span>
-            <span>sha256: {latest.sha256?.slice(0, 12)}…</span>
-          </div>
         </div>
       )}
     </div>

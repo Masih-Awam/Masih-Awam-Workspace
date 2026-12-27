@@ -79,6 +79,7 @@ type JobRecord struct {
 	DurationMs        int64      `json:"durationMs"`
 	OutputBytes       int        `json:"outputBytes"`
 	OutputTruncated   bool       `json:"outputTruncated"`
+	ArtifactIDs       []string   `json:"artifactIds,omitempty"`
 }
 
 // JobDetail returns a job record along with a bounded output slice from Offset.
@@ -90,14 +91,15 @@ type JobDetail struct {
 }
 
 type jobEntry struct {
-	mu          sync.Mutex
-	record      JobRecord
-	output      bytes.Buffer
-	truncated   bool
-	cancel      context.CancelFunc
-	subscribers map[chan struct{}]struct{}
-	workDir     string
-	cacheDir    string
+	mu              sync.Mutex
+	record          JobRecord
+	output          bytes.Buffer
+	truncated       bool
+	cancel          context.CancelFunc
+	subscribers     map[chan struct{}]struct{}
+	workDir         string
+	cacheDir        string
+	declaredOutputs *DeclaredArtifactTarget
 }
 
 func (e *jobEntry) appendOutput(chunk []byte) {
@@ -149,6 +151,7 @@ type Broker struct {
 	workRoot         string
 	caches           *CacheCoordinator
 	grants           *GrantStore
+	artifacts        *ArtifactRegistry
 	activeQuotaBytes int64
 
 	mu           sync.Mutex
@@ -177,6 +180,20 @@ func (b *Broker) SetGrants(gs *GrantStore) {
 	b.mu.Lock()
 	b.grants = gs
 	b.mu.Unlock()
+}
+
+// SetArtifacts attaches an ArtifactRegistry for collecting declared Makefile outputs before workspace cleanup.
+func (b *Broker) SetArtifacts(reg *ArtifactRegistry) {
+	b.mu.Lock()
+	b.artifacts = reg
+	b.mu.Unlock()
+}
+
+// Artifacts returns the attached ArtifactRegistry, if configured.
+func (b *Broker) Artifacts() *ArtifactRegistry {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.artifacts
 }
 
 // SetActiveQuotaBytesForTest overrides the kernel tmpfs active writable quota in tests.
@@ -333,6 +350,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		failCleanup()
 		return JobRecord{}, err
 	}
+	var declaredOutputs *DeclaredArtifactTarget
 	if isMakeTask {
 		_, targets, mErr := readMakefileTargetsFromDir(workDir)
 		if mErr != nil {
@@ -346,6 +364,12 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		if pErr := enforceMakefileWorkdirPolicy(workDir); pErr != nil {
 			failCleanup()
 			return JobRecord{}, pErr
+		}
+		var dErr error
+		declaredOutputs, dErr = LookupDeclaredArtifactTarget(workDir, makeTarget)
+		if dErr != nil {
+			failCleanup()
+			return JobRecord{}, dErr
 		}
 	} else {
 		for _, reqFile := range profile.RequiredFiles {
@@ -474,11 +498,12 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		StartedAt:         now,
 	}
 	entry := &jobEntry{
-		record:      rec,
-		cancel:      cancel,
-		subscribers: make(map[chan struct{}]struct{}),
-		workDir:     workDir,
-		cacheDir:    cacheDir,
+		record:          rec,
+		cancel:          cancel,
+		subscribers:     make(map[chan struct{}]struct{}),
+		workDir:         workDir,
+		cacheDir:        cacheDir,
+		declaredOutputs: declaredOutputs,
 	}
 
 	w := &jobOutputWriter{entry: entry}
@@ -540,14 +565,43 @@ func (b *Broker) waitJob(
 	waitErr := cmd.Wait()
 	finished := time.Now().UTC()
 
+	var collectErr error
+	var collectedIDs []string
+	if waitErr == nil && jobCtx.Err() == nil && entry.declaredOutputs != nil {
+		b.mu.Lock()
+		reg := b.artifacts
+		b.mu.Unlock()
+		if reg != nil {
+			entry.mu.Lock()
+			recSnapshot := entry.record
+			entry.mu.Unlock()
+			collectCtx, collectCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			collected, cErr := reg.CollectFromJob(collectCtx, recSnapshot, entry.workDir, *entry.declaredOutputs)
+			collectCancel()
+			if cErr != nil {
+				collectErr = cErr
+			} else {
+				collectedIDs = make([]string, 0, len(collected))
+				for _, a := range collected {
+					collectedIDs = append(collectedIDs, a.ID)
+				}
+			}
+		}
+	}
+
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 
 	entry.record.FinishedAt = &finished
 	entry.record.DurationMs = finished.Sub(entry.record.StartedAt).Milliseconds()
-	if waitErr == nil {
+	if waitErr == nil && collectErr == nil {
 		entry.record.Status = "succeeded"
 		entry.record.ExitCode = 0
+		entry.record.ArtifactIDs = collectedIDs
+	} else if waitErr == nil && collectErr != nil {
+		entry.record.Status = "failed"
+		entry.record.ExitCode = 0
+		entry.record.Error = sanitizeWorkDirText(collectErr.Error(), entry.workDir)
 	} else {
 		switch {
 		case errors.Is(jobCtx.Err(), context.DeadlineExceeded):

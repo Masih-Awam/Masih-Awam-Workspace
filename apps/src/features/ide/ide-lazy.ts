@@ -25,5 +25,5 @@ export const IdeSqlTab = lazy(() =>
   import("./IdeWorkloadTabs").then((m) => ({ default: m.IdeSqlTab })),
 );
 export const IdeMediaTab = lazy(() =>
-  import("./IdeWorkloadTabs").then((m) => ({ default: m.IdeMediaTab })),
+  import("./artifacts/IdeArtifactsTab").then((m) => ({ default: m.IdeArtifactsTab })),
 );
