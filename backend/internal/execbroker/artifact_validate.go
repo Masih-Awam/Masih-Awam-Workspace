@@ -265,6 +265,9 @@ func validateMediaArtifact(ctx context.Context, stagePath, kind string, policy A
 	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil || len(parsed.Streams) == 0 {
 		return validatedArtifactInfo{}, fmt.Errorf("%w: ffprobe found no valid media streams", ErrArtifactInvalid)
 	}
+	if !matchesExpectedContainer(kind, parsed.Format.FormatName) {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: container %q does not match expected %s format", ErrArtifactInvalid, parsed.Format.FormatName, kind)
+	}
 
 	var meta ArtifactMetadata
 	for _, st := range parsed.Streams {
@@ -306,6 +309,9 @@ func validateMediaArtifact(ctx context.Context, stagePath, kind string, policy A
 		}
 		if meta.Width > policy.MaxMediaWidth || meta.Height > policy.MaxMediaHeight {
 			return validatedArtifactInfo{}, fmt.Errorf("%w: video %dx%d exceeds %dx%d limit", ErrArtifactQuotaExceeded, meta.Width, meta.Height, policy.MaxMediaWidth, policy.MaxMediaHeight)
+		}
+		if fpsVal, ok := parseFPSRational(meta.FPS); ok && policy.MaxMediaFPS > 0 && fpsVal > float64(policy.MaxMediaFPS)+0.01 {
+			return validatedArtifactInfo{}, fmt.Errorf("%w: video %.2f fps exceeds %d fps limit", ErrArtifactQuotaExceeded, fpsVal, policy.MaxMediaFPS)
 		}
 	}
 
@@ -354,6 +360,53 @@ func validateMediaArtifact(ctx context.Context, stagePath, kind string, policy A
 	}, nil
 }
 
+func matchesExpectedContainer(kind, formatName string) bool {
+	low := strings.ToLower(strings.TrimSpace(formatName))
+	if low == "" {
+		return false
+	}
+	parts := strings.Split(low, ",")
+	has := func(candidates ...string) bool {
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			for _, c := range candidates {
+				if p == c {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	switch kind {
+	case "mp4":
+		return has("mp4", "mov", "m4a", "3gp", "3g2", "mj2")
+	case "webm":
+		return has("webm", "matroska")
+	case "mp3":
+		return has("mp3")
+	case "wav":
+		return has("wav")
+	case "ogg":
+		return has("ogg")
+	default:
+		return false
+	}
+}
+
+func parseFPSRational(raw string) (float64, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), "/")
+	if len(parts) != 2 {
+		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		return v, err == nil && v > 0
+	}
+	num, err1 := strconv.ParseFloat(parts[0], 64)
+	den, err2 := strconv.ParseFloat(parts[1], 64)
+	if err1 != nil || err2 != nil || den <= 0 || num <= 0 {
+		return 0, false
+	}
+	return num / den, true
+}
+
 func validateRasterImage(stagePath, kind string) (validatedArtifactInfo, error) {
 	if kind == "webp" {
 		w, h, err := decodeWebPDimensions(stagePath)
@@ -364,7 +417,12 @@ func validateRasterImage(stagePath, kind string) (validatedArtifactInfo, error) 
 			Category:   "image",
 			ViewerKind: "image",
 			MediaType:  "image/webp",
-			Metadata:   ArtifactMetadata{Width: w, Height: h, DecodeVerified: true},
+			Metadata: ArtifactMetadata{
+				Width:          w,
+				Height:         h,
+				DecodeVerified: false,
+				Warning:        "WebP container header validated; full pixel decode not performed",
+			},
 		}, nil
 	}
 	f, err := os.Open(stagePath)
@@ -375,6 +433,15 @@ func validateRasterImage(stagePath, kind string) (validatedArtifactInfo, error) 
 	cfg, _, err := image.DecodeConfig(f)
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return validatedArtifactInfo{}, fmt.Errorf("%w: malformed %s image", ErrArtifactInvalid, kind)
+	}
+	if cfg.Width > 8192 || cfg.Height > 8192 {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: %s dimensions %dx%d exceed 8192x8192 cap", ErrArtifactQuotaExceeded, kind, cfg.Width, cfg.Height)
+	}
+	if _, sErr := f.Seek(0, io.SeekStart); sErr != nil {
+		return validatedArtifactInfo{}, sErr
+	}
+	if _, _, dErr := image.Decode(f); dErr != nil {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: corrupt or truncated %s payload: %v", ErrArtifactInvalid, kind, dErr)
 	}
 	mt := "image/png"
 	if kind == "jpeg" {
@@ -389,9 +456,17 @@ func validateRasterImage(stagePath, kind string) (validatedArtifactInfo, error) 
 }
 
 func decodeWebPDimensions(path string) (int, int, error) {
+	info, sErr := os.Stat(path)
+	if sErr != nil {
+		return 0, 0, sErr
+	}
 	b, err := readHeaderBytes(path, 32)
 	if err != nil || len(b) < 24 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WEBP" {
 		return 0, 0, errors.New("invalid WebP header")
+	}
+	riffLen := int64(binary.LittleEndian.Uint32(b[4:8])) + 8
+	if riffLen != info.Size() {
+		return 0, 0, errors.New("WebP RIFF chunk size mismatch")
 	}
 	chunk := string(b[12:16])
 	switch chunk {
@@ -429,6 +504,7 @@ func validateSVGArtifact(stagePath string) (validatedArtifactInfo, error) {
 	}
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	hasRootSVG := false
+	inStyle := false
 	for {
 		tok, tErr := dec.Token()
 		if errors.Is(tErr, io.EOF) {
@@ -443,6 +519,17 @@ func validateSVGArtifact(stagePath string) (validatedArtifactInfo, error) {
 			if strings.Contains(upper, "DOCTYPE") || strings.Contains(upper, "ENTITY") {
 				return validatedArtifactInfo{}, fmt.Errorf("%w: SVG DOCTYPE/ENTITY directives are forbidden", ErrArtifactInvalid)
 			}
+		case xml.EndElement:
+			if strings.EqualFold(v.Name.Local, "style") {
+				inStyle = false
+			}
+		case xml.CharData:
+			if inStyle {
+				low := strings.ToLower(string(v))
+				if strings.Contains(low, "@import") || strings.Contains(low, "url(http") || strings.Contains(low, "expression(") {
+					return validatedArtifactInfo{}, fmt.Errorf("%w: SVG <style> external/active directives are forbidden", ErrArtifactInvalid)
+				}
+			}
 		case xml.StartElement:
 			name := strings.ToLower(v.Name.Local)
 			if !hasRootSVG {
@@ -453,6 +540,9 @@ func validateSVGArtifact(stagePath string) (validatedArtifactInfo, error) {
 			}
 			if name == "script" || name == "foreignobject" {
 				return validatedArtifactInfo{}, fmt.Errorf("%w: SVG <%s> element is forbidden", ErrArtifactInvalid, name)
+			}
+			if name == "style" {
+				inStyle = true
 			}
 			for _, attr := range v.Attr {
 				an := strings.ToLower(attr.Name.Local)
@@ -476,7 +566,10 @@ func validateSVGArtifact(stagePath string) (validatedArtifactInfo, error) {
 		Category:   "image",
 		ViewerKind: "svg",
 		MediaType:  "image/svg+xml",
-		Metadata:   ArtifactMetadata{DecodeVerified: true},
+		Metadata: ArtifactMetadata{
+			DecodeVerified: false,
+			Warning:        "SVG XML sanitized structurally; rendered via isolated <img> without script execution",
+		},
 	}, nil
 }
 
@@ -534,11 +627,22 @@ func validateGLTFJSON(raw []byte) (ArtifactMetadata, error) {
 		Asset struct {
 			Version string `json:"version"`
 		} `json:"asset"`
-		Meshes  []json.RawMessage `json:"meshes"`
-		Nodes   []json.RawMessage `json:"nodes"`
-		Buffers []struct {
-			URI string `json:"uri"`
+		ExtensionsRequired []string          `json:"extensionsRequired"`
+		Meshes             []json.RawMessage `json:"meshes"`
+		Nodes              []json.RawMessage `json:"nodes"`
+		Buffers            []struct {
+			URI        string `json:"uri"`
+			ByteLength int    `json:"byteLength"`
 		} `json:"buffers"`
+		BufferViews []struct {
+			Buffer     int `json:"buffer"`
+			ByteOffset int `json:"byteOffset"`
+			ByteLength int `json:"byteLength"`
+		} `json:"bufferViews"`
+		Accessors []struct {
+			BufferView *int `json:"bufferView"`
+			Count      int  `json:"count"`
+		} `json:"accessors"`
 		Images []struct {
 			URI string `json:"uri"`
 		} `json:"images"`
@@ -554,34 +658,56 @@ func validateGLTFJSON(raw []byte) (ArtifactMetadata, error) {
 			return ArtifactMetadata{}, fmt.Errorf("%w: external glTF buffer URI %q is blocked", ErrArtifactInvalid, b.URI)
 		}
 	}
+	for _, bv := range doc.BufferViews {
+		if bv.Buffer < 0 || bv.Buffer >= len(doc.Buffers) || bv.ByteOffset < 0 || bv.ByteLength <= 0 || bv.ByteOffset+bv.ByteLength > doc.Buffers[bv.Buffer].ByteLength {
+			return ArtifactMetadata{}, fmt.Errorf("%w: glTF bufferView out of buffer bounds", ErrArtifactInvalid)
+		}
+	}
+	for _, acc := range doc.Accessors {
+		if acc.Count < 0 || acc.Count > 200_000 {
+			return ArtifactMetadata{}, fmt.Errorf("%w: glTF accessor count %d exceeds 200000 vertex cap", ErrArtifactQuotaExceeded, acc.Count)
+		}
+		if acc.BufferView != nil && (*acc.BufferView < 0 || *acc.BufferView >= len(doc.BufferViews)) {
+			return ArtifactMetadata{}, fmt.Errorf("%w: glTF accessor bufferView index out of range", ErrArtifactInvalid)
+		}
+	}
 	for _, img := range doc.Images {
 		if img.URI != "" && !strings.HasPrefix(strings.ToLower(img.URI), "data:") {
 			return ArtifactMetadata{}, fmt.Errorf("%w: external glTF image URI %q is blocked", ErrArtifactInvalid, img.URI)
 		}
 	}
+	warning := "glTF 2.0 JSON/buffer bounds validated; wireframe preview only"
+	if len(doc.ExtensionsRequired) > 0 {
+		warning = fmt.Sprintf("glTF requires extensions (%s) which are not supported in wireframe preview", strings.Join(doc.ExtensionsRequired, ", "))
+	}
 	return ArtifactMetadata{
 		MeshCount:      len(doc.Meshes),
 		NodeCount:      len(doc.Nodes),
-		DecodeVerified: true,
+		DecodeVerified: false,
+		Warning:        warning,
 	}, nil
 }
 
 func validatePDFArtifact(stagePath string, size int64) (validatedArtifactInfo, error) {
-	if size < 16 {
+	if size < 32 {
 		return validatedArtifactInfo{}, fmt.Errorf("%w: truncated PDF", ErrArtifactInvalid)
 	}
 	raw, err := os.ReadFile(stagePath)
 	if err != nil {
 		return validatedArtifactInfo{}, err
 	}
-	if !bytes.HasPrefix(raw, []byte("%PDF-")) {
-		return validatedArtifactInfo{}, fmt.Errorf("%w: missing %%PDF- header", ErrArtifactInvalid)
+	if !bytes.HasPrefix(raw, []byte("%PDF-1.")) && !bytes.HasPrefix(raw, []byte("%PDF-2.")) {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: invalid %%PDF- version header", ErrArtifactInvalid)
 	}
 	tailStart := max(len(raw)-1024, 0)
 	if !bytes.Contains(raw[tailStart:], []byte("%%EOF")) {
 		return validatedArtifactInfo{}, fmt.Errorf("%w: missing %%EOF trailer", ErrArtifactInvalid)
 	}
-	for _, danger := range [][]byte{[]byte("/JavaScript"), []byte("/JS "), []byte("/Launch"), []byte("/RichMedia")} {
+	hasXRef := bytes.Contains(raw, []byte("xref")) || bytes.Contains(raw, []byte("/Type /XRef"))
+	if !hasXRef || !bytes.Contains(raw, []byte("startxref")) || (!bytes.Contains(raw, []byte("trailer")) && !bytes.Contains(raw, []byte("/Root"))) {
+		return validatedArtifactInfo{}, fmt.Errorf("%w: incomplete PDF cross-reference or trailer structure", ErrArtifactInvalid)
+	}
+	for _, danger := range [][]byte{[]byte("/JavaScript"), []byte("/JS "), []byte("/Launch"), []byte("/RichMedia"), []byte("/OpenAction"), []byte("/AA ")} {
 		if bytes.Contains(raw, danger) {
 			return validatedArtifactInfo{}, fmt.Errorf("%w: active PDF action %s is forbidden", ErrArtifactInvalid, string(danger))
 		}
@@ -594,6 +720,10 @@ func validatePDFArtifact(stagePath string, size int64) (validatedArtifactInfo, e
 		Category:   "document",
 		ViewerKind: "pdf",
 		MediaType:  "application/pdf",
-		Metadata:   ArtifactMetadata{PageCount: pages, DecodeVerified: true},
+		Metadata: ArtifactMetadata{
+			PageCount:      pages,
+			DecodeVerified: false,
+			Warning:        "PDF structure validated; page rendering delegated to browser PDF viewer",
+		},
 	}, nil
 }

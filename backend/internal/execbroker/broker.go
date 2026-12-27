@@ -571,11 +571,13 @@ func (b *Broker) waitJob(
 		b.mu.Lock()
 		reg := b.artifacts
 		b.mu.Unlock()
-		if reg != nil {
+		if reg == nil {
+			collectErr = errors.New("artifact registry is not configured")
+		} else {
 			entry.mu.Lock()
 			recSnapshot := entry.record
 			entry.mu.Unlock()
-			collectCtx, collectCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			collectCtx, collectCancel := context.WithTimeout(jobCtx, 30*time.Second)
 			collected, cErr := reg.CollectFromJob(collectCtx, recSnapshot, entry.workDir, *entry.declaredOutputs)
 			collectCancel()
 			if cErr != nil {
@@ -594,26 +596,26 @@ func (b *Broker) waitJob(
 
 	entry.record.FinishedAt = &finished
 	entry.record.DurationMs = finished.Sub(entry.record.StartedAt).Milliseconds()
-	if waitErr == nil && collectErr == nil {
+	switch {
+	case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
+		entry.record.Status = "timed_out"
+		entry.record.Error = "job exceeded execution time limit"
+		entry.record.ExitCode = -1
+	case errors.Is(jobCtx.Err(), context.Canceled):
+		entry.record.Status = "canceled"
+		entry.record.Error = "job canceled"
+		entry.record.ExitCode = -1
+	case waitErr == nil && collectErr == nil:
 		entry.record.Status = "succeeded"
 		entry.record.ExitCode = 0
 		entry.record.ArtifactIDs = collectedIDs
-	} else if waitErr == nil && collectErr != nil {
+	case waitErr == nil && collectErr != nil:
 		entry.record.Status = "failed"
 		entry.record.ExitCode = 0
 		entry.record.Error = sanitizeWorkDirText(collectErr.Error(), entry.workDir)
-	} else {
-		switch {
-		case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
-			entry.record.Status = "timed_out"
-			entry.record.Error = "job exceeded execution time limit"
-		case errors.Is(jobCtx.Err(), context.Canceled):
-			entry.record.Status = "canceled"
-			entry.record.Error = "job canceled"
-		default:
-			entry.record.Status = "failed"
-			entry.record.Error = waitErr.Error()
-		}
+	default:
+		entry.record.Status = "failed"
+		entry.record.Error = waitErr.Error()
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {
 			entry.record.ExitCode = exitErr.ExitCode()

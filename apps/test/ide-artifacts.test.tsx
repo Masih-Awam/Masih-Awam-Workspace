@@ -223,4 +223,79 @@ describe("IdeArtifactsTab", () => {
       expect(ideApi.startIdeJobApi).toHaveBeenCalledWith("proj-1", "make:render");
     });
   });
+
+  it("surfaces polling error and refreshes on canceled job", async () => {
+    vi.mocked(artifactsApi.listIdeArtifactsApi)
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          ...sampleResponse,
+          artifacts: [],
+          recentJobs: [
+            {
+              id: "job-run",
+              projectId: "proj-1",
+              revision: 3,
+              treeDigest: "abc",
+              taskId: "make:render",
+              language: "make",
+              tool: "make",
+              args: ["--", "render"],
+              executionMode: "workspace_sandbox",
+              executionLocation: "workspace_sandbox",
+              provenance: "WORKSPACE_SANDBOX_DEV",
+              trustedForPublish: false,
+              sandboxDriver: "bwrap",
+              actor: "owner",
+              status: "running",
+              exitCode: 0,
+              startedAt: "2026-12-27T01:05:00Z",
+              durationMs: 0,
+              outputBytes: 0,
+              outputTruncated: false,
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { ...sampleResponse, artifacts: [], recentJobs: [] },
+      });
+    vi.mocked(ideApi.getIdeJobApi).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        job: {
+          id: "job-run",
+          projectId: "proj-1",
+          revision: 3,
+          treeDigest: "abc",
+          taskId: "make:render",
+          language: "make",
+          tool: "make",
+          args: ["--", "render"],
+          executionMode: "workspace_sandbox",
+          executionLocation: "workspace_sandbox",
+          provenance: "WORKSPACE_SANDBOX_DEV",
+          trustedForPublish: false,
+          sandboxDriver: "bwrap",
+          actor: "owner",
+          status: "canceled",
+          exitCode: -1,
+          startedAt: "2026-12-27T01:05:00Z",
+          durationMs: 100,
+          outputBytes: 0,
+          outputTruncated: false,
+        },
+        output: "",
+        nextOffset: 0,
+        done: true,
+      },
+    });
+
+    render(<IdeArtifactsTab projectId="proj-1" />);
+    await waitFor(() => {
+      expect(screen.getByText("Artifact job was canceled.")).toBeInTheDocument();
+    });
+    expect(artifactsApi.listIdeArtifactsApi).toHaveBeenCalledTimes(2);
+  });
 });

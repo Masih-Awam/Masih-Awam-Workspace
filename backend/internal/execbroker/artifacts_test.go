@@ -336,7 +336,14 @@ const jHdr = Buffer.alloc(8); jHdr.writeUInt32LE(jsonBuf.length, 0); jHdr.writeU
 const bHdr = Buffer.alloc(8); bHdr.writeUInt32LE(binBuf.length, 0); bHdr.writeUInt32LE(0x004E4942, 4);
 fs.writeFileSync("out/triangle.glb", Buffer.concat([hdr, jHdr, jsonBuf, bHdr, binBuf]));
 
-fs.writeFileSync("out/report.pdf", "%PDF-1.4\n1 0 obj<</Type /Catalog /Pages 2 0 R>>endobj\n2 0 obj<</Type /Pages /Count 1 /Kids [3 0 R]>>endobj\n3 0 obj<</Type /Page /Parent 2 0 R>>endobj\n%%EOF\n");
+const objs = ["1 0 obj<</Type /Catalog /Pages 2 0 R>>endobj\n","2 0 obj<</Type /Pages /Count 1 /Kids [3 0 R]>>endobj\n","3 0 obj<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R>>endobj\n","4 0 obj<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>endobj\n","5 0 obj<</Length 44>>stream\nBT /F1 12 Tf 20 50 Td (Artifact PDF OK) Tj ET\nendstream\nendobj\n"];
+let pdf = "%PDF-1.4\n"; const offs = [0];
+for (const o of objs) { offs.push(pdf.length); pdf += o; }
+const xrefPos = pdf.length;
+pdf += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n";
+for (let i = 1; i < offs.length; i++) pdf += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+pdf += "trailer<</Size " + (objs.length + 1) + " /Root 1 0 R>>\nstartxref\n" + xrefPos + "\n%%EOF\n";
+fs.writeFileSync("out/report.pdf", pdf);
 fs.writeFileSync("out/data.bin", Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02]));
 `
 
@@ -453,5 +460,102 @@ func TestArtifactSecurityValidationAndRejection(t *testing.T) {
 	_ = os.WriteFile(badMP4, mp4Hdr.Bytes(), 0o600)
 	if _, err := validateStagedArtifact(context.Background(), badMP4, "trunc.mp4", int64(mp4Hdr.Len()), DefaultArtifactPolicy()); err == nil {
 		t.Fatal("expected truncated MP4 rejected")
+	}
+
+	// Incomplete PDF (missing xref/startxref) must be rejected.
+	incompletePDF := filepath.Join(stageDir, "incomplete.pdf")
+	_ = os.WriteFile(incompletePDF, []byte("%PDF-1.4\n1 0 obj<</Type /Catalog>>endobj\n%%EOF\n"), 0o600)
+	if _, err := validateStagedArtifact(context.Background(), incompletePDF, "incomplete.pdf", 48, DefaultArtifactPolicy()); !errors.Is(err, ErrArtifactInvalid) {
+		t.Fatalf("expected incomplete PDF rejected, got %v", err)
+	}
+
+	// Corrupt PNG (valid PNG magic + IHDR, truncated IDAT) must be rejected.
+	badPNG := filepath.Join(stageDir, "corrupt.png")
+	_ = os.WriteFile(badPNG, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"), 0o600)
+	if _, err := validateStagedArtifact(context.Background(), badPNG, "corrupt.png", 33, DefaultArtifactPolicy()); !errors.Is(err, ErrArtifactInvalid) {
+		t.Fatalf("expected corrupt PNG rejected, got %v", err)
+	}
+}
+
+func TestArtifactCrashSafetyCancellationAndQuarantineCap(t *testing.T) {
+	src, _, reg, execRoot := setupArtifactTestBroker(t)
+	ctx := context.Background()
+	projID := "crash-safe"
+	rev, err := src.ApplyChangeset(ctx, projID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 0,
+		Message:          "init",
+		Author:           "owner@example.com",
+		Source:           "test",
+		Ops:              []sourcefiles.ChangeOp{{Op: "upsert", Path: "README.md", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("ApplyChangeset: %v", err)
+	}
+
+	// 1. Seed one valid artifact.
+	wd1 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(wd1, "good.bin"), []byte("good-payload-1"), 0o600)
+	first, err := reg.CollectFromJob(ctx, JobRecord{
+		ID: "job-1", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:build", Actor: "owner",
+	}, wd1, DeclaredArtifactTarget{Name: "build", Outputs: []DeclaredArtifactOutput{{Path: "good.bin"}}})
+	if err != nil || len(first) != 1 {
+		t.Fatalf("CollectFromJob 1 failed: %v", err)
+	}
+
+	// 2. Simulate interrupted index save: new blobs must be rolled back and old artifact preserved.
+	reg.beforeSaveIndexHook = func(string) error {
+		return errors.New("simulated crash before index commit")
+	}
+	wd2 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(wd2, "new.bin"), []byte("new-payload-2"), 0o600)
+	if _, err := reg.CollectFromJob(ctx, JobRecord{
+		ID: "job-2", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:build", Actor: "owner",
+	}, wd2, DeclaredArtifactTarget{Name: "build", Outputs: []DeclaredArtifactOutput{{Path: "new.bin"}}}); err == nil {
+		t.Fatal("expected simulated crash error")
+	}
+	reg.beforeSaveIndexHook = nil
+
+	items, _, err := reg.List(ctx, projID)
+	if err != nil || len(items) != 1 || items[0].ID != first[0].ID {
+		t.Fatalf("expected original artifact preserved after failed save, got %+v err=%v", items, err)
+	}
+	_, blobsDir, _, _ := reg.projectDirs(projID)
+	blobs, _ := os.ReadDir(blobsDir)
+	if len(blobs) != 1 {
+		t.Fatalf("expected zero orphan blobs, got %d", len(blobs))
+	}
+
+	// 3. Canceled context aborts collection cleanly without registering.
+	cCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := reg.CollectFromJob(cCtx, JobRecord{
+		ID: "job-3", ProjectID: projID, Revision: rev.Revision, TreeDigest: rev.TreeDigest, TaskID: "make:build", Actor: "owner",
+	}, wd2, DeclaredArtifactTarget{Name: "build", Outputs: []DeclaredArtifactOutput{{Path: "new.bin"}}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+
+	// 4. Restart reconciliation cleans up orphan .bin files.
+	orphanPath := filepath.Join(blobsDir, "art-orphan.bin")
+	_ = os.WriteFile(orphanPath, []byte("orphan"), 0o600)
+	_ = NewArtifactRegistry(src, execRoot, DefaultArtifactPolicy())
+	if _, err := os.Stat(orphanPath); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan blob cleaned on restart, err=%v", err)
+	}
+
+	// 5. Quarantine entries are bounded at maxQuarantinedPerProject.
+	for i := 0; i < maxQuarantinedPerProject+5; i++ {
+		if _, qErr := reg.QuarantineExternal(projID, rev.Revision, rev.TreeDigest, "ext.bin", []byte("x")); qErr != nil {
+			t.Fatalf("QuarantineExternal: %v", qErr)
+		}
+	}
+	allItems, _, _ := reg.List(ctx, projID)
+	qCount := 0
+	for _, it := range allItems {
+		if it.Quarantined {
+			qCount++
+		}
+	}
+	if qCount != maxQuarantinedPerProject {
+		t.Fatalf("expected %d quarantined entries, got %d", maxQuarantinedPerProject, qCount)
 	}
 }

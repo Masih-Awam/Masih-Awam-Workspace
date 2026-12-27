@@ -1,11 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { IdeArtifactRecord } from "@/domain/artifacts";
 
 export function ImageSvgViewer({ artifact }: { artifact: IdeArtifactRecord }) {
   const [zoom, setZoom] = useState(1);
+  const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState(false);
+
+  useEffect(() => {
+    setZoom(1);
+    setLoading(true);
+    setLoadErr(false);
+  }, [artifact.id]);
 
   if (!artifact.contentUrl) {
     return <p className="text-xs text-muted-foreground">Image content URL is unavailable.</p>;
@@ -60,7 +68,8 @@ export function ImageSvgViewer({ artifact }: { artifact: IdeArtifactRecord }) {
           Failed to render {artifact.mediaType} preview. Download the artifact to inspect it directly.
         </div>
       ) : (
-        <div className="flex max-h-96 items-center justify-center overflow-auto rounded border border-border bg-muted/20 p-4">
+        <div className="relative flex max-h-96 min-h-48 items-center justify-center overflow-auto rounded border border-border bg-muted/20 p-4">
+          {loading && <Skeleton className="absolute inset-4 rounded" aria-label="Loading image preview" />}
           <img
             src={artifact.contentUrl}
             alt={artifact.label || artifact.filename}
@@ -68,7 +77,11 @@ export function ImageSvgViewer({ artifact }: { artifact: IdeArtifactRecord }) {
             decoding="async"
             style={{ transform: `scale(${zoom})`, transformOrigin: "center" }}
             className="max-h-80 max-w-full rounded object-contain transition-transform"
-            onError={() => setLoadErr(true)}
+            onLoad={() => setLoading(false)}
+            onError={() => {
+              setLoading(false);
+              setLoadErr(true);
+            }}
           />
         </div>
       )}

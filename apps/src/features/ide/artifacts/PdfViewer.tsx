@@ -1,7 +1,17 @@
+import { useEffect, useState } from "react";
 import { Download, ExternalLink, FileText } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { IdeArtifactRecord } from "@/domain/artifacts";
 
 export function PdfViewer({ artifact }: { artifact: IdeArtifactRecord }) {
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState(false);
+
+  useEffect(() => {
+    setLoading(true);
+    setLoadErr(false);
+  }, [artifact.id]);
+
   if (!artifact.contentUrl) {
     return <p className="text-xs text-muted-foreground">PDF content URL is unavailable.</p>;
   }
@@ -37,12 +47,26 @@ export function PdfViewer({ artifact }: { artifact: IdeArtifactRecord }) {
         </div>
       </div>
 
-      <iframe
-        title={`PDF preview for ${artifact.filename}`}
-        src={artifact.contentUrl}
-        loading="lazy"
-        className="h-96 w-full rounded border border-border bg-background"
-      />
+      {loadErr ? (
+        <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+          Failed to render PDF inline. Use Open or Download above.
+        </div>
+      ) : (
+        <div className="relative h-96 w-full">
+          {loading && <Skeleton className="absolute inset-0 rounded border border-border" aria-label="Loading PDF preview" />}
+          <iframe
+            title={`PDF preview for ${artifact.filename}`}
+            src={artifact.contentUrl}
+            loading="lazy"
+            className="h-96 w-full rounded border border-border bg-background"
+            onLoad={() => setLoading(false)}
+            onError={() => {
+              setLoading(false);
+              setLoadErr(true);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

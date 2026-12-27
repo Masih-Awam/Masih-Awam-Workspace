@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -81,6 +82,15 @@ func registerArtifactTools(s *mcp.Server, deps Dependencies) {
 		}
 		if deps.ArtifactRegistry == nil {
 			return nil, nil, errors.New("artifact registry is not configured")
+		}
+		curRev := ""
+		if deps.SourceFiles != nil {
+			if tree, tErr := deps.SourceFiles.Tree(ctx, p.ID); tErr == nil {
+				curRev = strconv.FormatInt(tree.Revision, 10)
+			}
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, curRev); err != nil {
+			return nil, nil, err
 		}
 		if err := deps.ArtifactRegistry.Delete(ctx, p.ID, in.ArtifactID); err != nil {
 			return nil, nil, err

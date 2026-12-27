@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -173,6 +174,15 @@ func (s *server) getIDEArtifactContent(c *fiber.Ctx) error {
 
 	rangeHdr := strings.TrimSpace(c.Get("Range"))
 	if rangeHdr != "" {
+		if ifRange := strings.TrimSpace(c.Get("If-Range")); ifRange != "" {
+			// RFC 9110 §13.1.5: If-Range with an entity-tag requires a strong validator;
+			// weak ETags or mismatched validators fall back to full 200 OK.
+			if strings.HasPrefix(ifRange, "W/") || ifRange != etag {
+				rangeHdr = ""
+			}
+		}
+	}
+	if rangeHdr != "" {
 		rng, rErr := c.Range(int(size))
 		if rErr != nil || rng.Type != "bytes" || len(rng.Ranges) != 1 {
 			_ = f.Close()
@@ -210,12 +220,21 @@ func (s *server) getIDEArtifactContent(c *fiber.Ctx) error {
 }
 
 func (s *server) deleteIDEArtifact(c *fiber.Ctx) error {
-	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	p, user, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
 	if s.artifacts == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "artifacts_unavailable", "Artifact registry is not configured.")
+	}
+	curRev := ""
+	if s.sourceFiles != nil {
+		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
+			curRev = strconv.FormatInt(tree.Revision, 10)
+		}
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
+		return aErr
 	}
 	artifactID := c.Params("artifactId")
 	if err := s.artifacts.Delete(c.UserContext(), p.ID, artifactID); err != nil {

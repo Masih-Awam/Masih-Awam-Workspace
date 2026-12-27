@@ -7,17 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
+
+const maxQuarantinedPerProject = 20
 
 type projectArtifactIndex struct {
 	SchemaVersion int              `json:"schemaVersion"`
@@ -26,14 +29,16 @@ type projectArtifactIndex struct {
 
 // ArtifactRegistry persists validated, revision-pinned job artifacts outside canonical source.
 type ArtifactRegistry struct {
-	src      *sourcefiles.Service
-	rootDir  string
-	policy   ArtifactPolicy
-	mu       sync.Mutex
-	byProjMu map[string]*sync.Mutex
+	src                 *sourcefiles.Service
+	rootDir             string
+	policy              ArtifactPolicy
+	mu                  sync.Mutex
+	byProjMu            map[string]*sync.Mutex
+	beforeSaveIndexHook func(projectID string) error
 }
 
-// NewArtifactRegistry creates a durable artifact registry rooted at <workRoot>/artifacts.
+// NewArtifactRegistry creates a durable artifact registry rooted at <workRoot>/artifacts
+// and reconciles any interrupted staging or orphan blobs from prior runs.
 func NewArtifactRegistry(src *sourcefiles.Service, workRoot string, policy ArtifactPolicy) *ArtifactRegistry {
 	rootDir := filepath.Join(workRoot, "artifacts")
 	_ = os.MkdirAll(rootDir, 0o750)
@@ -43,7 +48,7 @@ func NewArtifactRegistry(src *sourcefiles.Service, workRoot string, policy Artif
 		policy:   policy,
 		byProjMu: make(map[string]*sync.Mutex),
 	}
-	reg.cleanupAbandonedStaging()
+	reg.reconcileAllProjects()
 	return reg
 }
 
@@ -71,14 +76,49 @@ func (r *ArtifactRegistry) projectDirs(projectID string) (projDir, blobsDir, sta
 	return
 }
 
-func (r *ArtifactRegistry) cleanupAbandonedStaging() {
+func syncArtifactDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) {
+		return
+	}
+}
+
+func (r *ArtifactRegistry) reconcileAllProjects() {
 	entries, err := os.ReadDir(r.rootDir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if e.IsDir() {
-			_ = os.RemoveAll(filepath.Join(r.rootDir, e.Name(), ".staging"))
+		if !e.IsDir() {
+			continue
+		}
+		projectID := e.Name()
+		_, blobsDir, stageDir, indexPath := r.projectDirs(projectID)
+		_ = os.RemoveAll(stageDir)
+		_ = os.Remove(indexPath + ".tmp")
+
+		idx, lErr := r.loadIndexLocked(projectID)
+		if lErr != nil {
+			continue
+		}
+		referenced := make(map[string]bool, len(idx.Artifacts))
+		for _, a := range idx.Artifacts {
+			if !a.Quarantined && a.ID != "" {
+				referenced[a.ID+".bin"] = true
+			}
+		}
+		blobEntries, bErr := os.ReadDir(blobsDir)
+		if bErr != nil {
+			continue
+		}
+		for _, be := range blobEntries {
+			if !be.IsDir() && strings.HasSuffix(be.Name(), ".bin") && !referenced[be.Name()] {
+				_ = os.Remove(filepath.Join(blobsDir, be.Name()))
+			}
 		}
 	}
 }
@@ -130,7 +170,12 @@ func (r *ArtifactRegistry) saveIndexLocked(projectID string, idx projectArtifact
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	return os.Rename(tmpPath, indexPath)
+	if err := os.Rename(tmpPath, indexPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	syncArtifactDir(projDir)
+	return nil
 }
 
 type stagedCandidate struct {
@@ -139,8 +184,11 @@ type stagedCandidate struct {
 	blobPath  string
 }
 
-// CollectFromJob validates, hashes, and atomically registers all declared outputs from workDir before sandbox cleanup.
+// CollectFromJob validates, hashes, and crash-safely registers all declared outputs from workDir before sandbox cleanup.
 func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, workDir string, target DeclaredArtifactTarget) ([]ArtifactRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(target.Outputs) == 0 {
 		return nil, nil
 	}
@@ -162,6 +210,9 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 	var batchBytes int64
 
 	for i, decl := range target.Outputs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		srcPath, _, rErr := safeResolveWorkDirOutput(workDir, decl.Path, r.policy.MaxArtifactBytes)
 		if rErr != nil {
 			if decl.Optional && errors.Is(rErr, ErrArtifactOutputMissing) {
@@ -185,6 +236,7 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 		if vErr != nil {
 			return nil, vErr
 		}
+		_ = os.Chmod(stagePath, 0o440)
 
 		baseURL := "/api/v1/projects/" + job.ProjectID + "/ide/artifacts/" + artID + "/content"
 		rec := ArtifactRecord{
@@ -221,6 +273,9 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 	if len(staged) == 0 {
 		return nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	pLock := r.projectLock(job.ProjectID)
 	pLock.Lock()
@@ -234,11 +289,20 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 		return nil, err
 	}
 
-	for _, c := range staged {
-		if err := os.Rename(c.stagePath, c.blobPath); err != nil {
-			return nil, err
+	renamedPaths := make([]string, 0, len(staged))
+	cleanupNewBlobs := func() {
+		for _, p := range renamedPaths {
+			_ = os.Remove(p)
 		}
 	}
+	for _, c := range staged {
+		if err := os.Rename(c.stagePath, c.blobPath); err != nil {
+			cleanupNewBlobs()
+			return nil, err
+		}
+		renamedPaths = append(renamedPaths, c.blobPath)
+	}
+	syncArtifactDir(blobsDir)
 
 	newRecords := make([]ArtifactRecord, 0, len(staged))
 	for _, c := range staged {
@@ -246,33 +310,86 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 		newRecords = append(newRecords, c.rec)
 	}
 
-	r.enforceQuotaLocked(blobsDir, &idx, batchBytes, len(newRecords))
+	evictedIDs := r.planQuotaEvictionLocked(blobsDir, &idx, len(newRecords))
+	if r.beforeSaveIndexHook != nil {
+		if hErr := r.beforeSaveIndexHook(job.ProjectID); hErr != nil {
+			cleanupNewBlobs()
+			return nil, hErr
+		}
+	}
 	if err := r.saveIndexLocked(job.ProjectID, idx); err != nil {
+		cleanupNewBlobs()
 		return nil, err
+	}
+	for _, vid := range evictedIDs {
+		_ = os.Remove(filepath.Join(blobsDir, vid+".bin"))
+	}
+	if len(evictedIDs) > 0 {
+		syncArtifactDir(blobsDir)
 	}
 	return newRecords, nil
 }
 
-func (r *ArtifactRegistry) enforceQuotaLocked(blobsDir string, idx *projectArtifactIndex, _ int64, keepTail int) {
+func (r *ArtifactRegistry) planQuotaEvictionLocked(blobsDir string, idx *projectArtifactIndex, keepTail int) []string {
+	actualSize := func(a ArtifactRecord) int64 {
+		if a.Quarantined {
+			return 0
+		}
+		if info, err := os.Stat(filepath.Join(blobsDir, a.ID+".bin")); err == nil && info.Size() > 0 {
+			return info.Size()
+		}
+		return a.SizeBytes
+	}
+
 	var totalBytes int64
+	readyCount := 0
 	for _, a := range idx.Artifacts {
 		if !a.Quarantined {
-			totalBytes += a.SizeBytes
+			totalBytes += actualSize(a)
+			readyCount++
 		}
 	}
+
 	protectedStart := len(idx.Artifacts) - keepTail
 	if protectedStart < 0 {
 		protectedStart = 0
 	}
-	for (len(idx.Artifacts) > r.policy.MaxArtifactsPerProject || totalBytes > r.policy.MaxProjectQuotaBytes) && protectedStart > 0 {
-		victim := idx.Artifacts[0]
-		idx.Artifacts = idx.Artifacts[1:]
-		protectedStart--
-		if !victim.Quarantined {
-			totalBytes -= victim.SizeBytes
-			_ = os.Remove(filepath.Join(blobsDir, victim.ID+".bin"))
+
+	var evictedIDs []string
+	next := make([]ArtifactRecord, 0, len(idx.Artifacts))
+	for i, a := range idx.Artifacts {
+		if !a.Quarantined && i < protectedStart && (readyCount > r.policy.MaxArtifactsPerProject || totalBytes > r.policy.MaxProjectQuotaBytes) {
+			totalBytes -= actualSize(a)
+			readyCount--
+			evictedIDs = append(evictedIDs, a.ID)
+			continue
+		}
+		next = append(next, a)
+	}
+	idx.Artifacts = pruneQuarantined(next, maxQuarantinedPerProject)
+	return evictedIDs
+}
+
+func pruneQuarantined(items []ArtifactRecord, maxQ int) []ArtifactRecord {
+	qCount := 0
+	for _, a := range items {
+		if a.Quarantined {
+			qCount++
 		}
 	}
+	if qCount <= maxQ {
+		return items
+	}
+	toDrop := qCount - maxQ
+	out := make([]ArtifactRecord, 0, len(items)-toDrop)
+	for _, a := range items {
+		if a.Quarantined && toDrop > 0 {
+			toDrop--
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // List returns all registered artifacts for projectID (newest first) with live staleness computed against canonical source.
@@ -323,13 +440,13 @@ func (r *ArtifactRegistry) Get(ctx context.Context, projectID, artifactID string
 	return ArtifactRecord{}, ErrArtifactNotFound
 }
 
-// OpenContent verifies integrity/quarantine status and opens the artifact blob for streaming/range serving.
+// OpenContent verifies registry metadata and immutable blob size, then opens the blob for O(1) range/streaming reads.
 func (r *ArtifactRegistry) OpenContent(ctx context.Context, projectID, artifactID string) (*os.File, ArtifactRecord, error) {
 	rec, err := r.Get(ctx, projectID, artifactID)
 	if err != nil {
 		return nil, ArtifactRecord{}, err
 	}
-	if rec.Quarantined || rec.Status != "ready" || rec.SHA256 == "" {
+	if rec.ProjectID != projectID || rec.Quarantined || rec.Status != "ready" || rec.SHA256 == "" {
 		return nil, ArtifactRecord{}, ErrArtifactNotFound
 	}
 	_, blobsDir, _, _ := r.projectDirs(projectID)
@@ -338,18 +455,10 @@ func (r *ArtifactRegistry) OpenContent(ctx context.Context, projectID, artifactI
 	if err != nil {
 		return nil, ArtifactRecord{}, ErrArtifactNotFound
 	}
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		_ = f.Close()
-		return nil, ArtifactRecord{}, ErrArtifactNotFound
-	}
-	if hex.EncodeToString(h.Sum(nil)) != rec.SHA256 {
+	info, sErr := f.Stat()
+	if sErr != nil || !info.Mode().IsRegular() || info.Size() != rec.SizeBytes {
 		_ = f.Close()
 		return nil, ArtifactRecord{}, ErrArtifactInvalid
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		_ = f.Close()
-		return nil, ArtifactRecord{}, err
 	}
 	return f, rec, nil
 }
@@ -382,6 +491,7 @@ func (r *ArtifactRegistry) Delete(_ context.Context, projectID, artifactID strin
 		return err
 	}
 	_ = os.Remove(filepath.Join(blobsDir, artifactID+".bin"))
+	syncArtifactDir(blobsDir)
 	return nil
 }
 
@@ -414,7 +524,7 @@ func (r *ArtifactRegistry) QuarantineExternal(projectID string, revision int64, 
 	if err != nil {
 		return ArtifactRecord{}, err
 	}
-	idx.Artifacts = append(idx.Artifacts, rec)
+	idx.Artifacts = pruneQuarantined(append(idx.Artifacts, rec), maxQuarantinedPerProject)
 	if err := r.saveIndexLocked(projectID, idx); err != nil {
 		return ArtifactRecord{}, err
 	}

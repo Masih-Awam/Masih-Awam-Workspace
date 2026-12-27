@@ -125,6 +125,15 @@ func (s *server) startIDEJob(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid job request payload.")
 	}
+	curRev := ""
+	if s.sourceFiles != nil {
+		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
+			curRev = strconv.FormatInt(tree.Revision, 10)
+		}
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
+		return aErr
+	}
 	req.CredentialID = "session:" + user.ID
 	req.IsOwnerSession = true
 	rec, err := s.execBroker.StartJob(c.UserContext(), p.ID, user.ID, req)
@@ -212,6 +221,15 @@ func (s *server) cancelIDEJob(c *fiber.Ctx) error {
 	}
 	if s.execBroker == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "broker_unavailable", "Execution broker is not configured.")
+	}
+	curRev := ""
+	if s.sourceFiles != nil {
+		if tree, tErr := s.sourceFiles.Tree(c.UserContext(), p.ID); tErr == nil {
+			curRev = strconv.FormatInt(tree.Revision, 10)
+		}
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, p.ID, "", p.AuthoringMode, curRev); !admitted {
+		return aErr
 	}
 	rec, err := s.execBroker.CancelJob(p.ID, c.Params("jobId"), user.ID, "session:"+user.ID, true)
 	if err != nil {

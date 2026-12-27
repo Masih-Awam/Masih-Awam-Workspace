@@ -72,7 +72,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   const abortRef = useRef<AbortController | null>(null);
 
   const loadArtifacts = useCallback(
-    async (background = false) => {
+    async (background = false, preserveError = false) => {
       const seq = ++reqSeqRef.current;
       abortRef.current?.abort();
       const ac = new AbortController();
@@ -80,7 +80,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
 
       if (background) setRefreshing(true);
       else setLoading(true);
-      setErrMsg("");
+      if (!preserveError) setErrMsg("");
 
       const res = await listIdeArtifactsApi(projectId, ac.signal);
       if (ac.signal.aborted || seq !== reqSeqRef.current) return;
@@ -111,18 +111,33 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (!activeJob || activeJob.status !== "running") return;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let inFlight = false;
     const ac = new AbortController();
 
     const pollOnce = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (inFlight || (typeof document !== "undefined" && document.hidden)) return;
+      inFlight = true;
       const res = await getIdeJobApi(projectId, activeJob.id, 0, ac.signal);
-      if (ac.signal.aborted || !res.ok) return;
+      inFlight = false;
+      if (ac.signal.aborted) return;
+      if (!res.ok) {
+        setErrMsg(res.message);
+        return;
+      }
       setActiveJob(res.data.job);
       if (res.data.done) {
-        if (res.data.job.status === "failed" && res.data.job.error) {
-          setErrMsg(res.data.job.error);
+        let hasJobErr = false;
+        if (res.data.job.status === "failed") {
+          setErrMsg(res.data.job.error || "Artifact job failed.");
+          hasJobErr = true;
+        } else if (res.data.job.status === "canceled") {
+          setErrMsg("Artifact job was canceled.");
+          hasJobErr = true;
+        } else if (res.data.job.status === "timed_out") {
+          setErrMsg("Artifact job timed out.");
+          hasJobErr = true;
         }
-        void loadArtifacts(true);
+        void loadArtifacts(true, hasJobErr);
       }
     };
 
@@ -135,6 +150,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     };
 
     startPolling();
+    void pollOnce();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       ac.abort();
@@ -142,6 +158,16 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [activeJob, projectId, loadArtifacts]);
+
+  useEffect(() => {
+    const onVisibilityReconcile = () => {
+      if (!document.hidden && (!activeJob || activeJob.status !== "running")) {
+        void loadArtifacts(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityReconcile);
+    return () => document.removeEventListener("visibilitychange", onVisibilityReconcile);
+  }, [activeJob, loadArtifacts]);
 
   useEffect(() => {
     if (!showDiagnostics) return;

@@ -124,15 +124,38 @@ func TestArtifactHTTPRangeStreamingAndSecurityHeaders(t *testing.T) {
 		t.Fatalf("unexpected range body: %q", body)
 	}
 
+	// 4b. RFC 9110 §13.1.5 If-Range: strong match -> 206; mismatch or weak ETag -> full 200 OK.
+	ifRangeMatch := e.apiCall(http.MethodGet, binArt.ContentURL, "", map[string]string{"Range": "bytes=0-4", "If-Range": etag})
+	if ifRangeMatch.StatusCode != http.StatusPartialContent || readBody(ifRangeMatch) != "01234" {
+		t.Fatalf("expected 206 for matching If-Range, got %d", ifRangeMatch.StatusCode)
+	}
+	ifRangeMismatch := e.apiCall(http.MethodGet, binArt.ContentURL, "", map[string]string{"Range": "bytes=0-4", "If-Range": `"other"`})
+	if ifRangeMismatch.StatusCode != http.StatusOK || len(readBody(ifRangeMismatch)) != 36 {
+		t.Fatalf("expected 200 full body for mismatched If-Range, got %d", ifRangeMismatch.StatusCode)
+	}
+	ifRangeWeak := e.apiCall(http.MethodGet, binArt.ContentURL, "", map[string]string{"Range": "bytes=0-4", "If-Range": "W/" + etag})
+	if ifRangeWeak.StatusCode != http.StatusOK || len(readBody(ifRangeWeak)) != 36 {
+		t.Fatalf("expected 200 full body for weak ETag If-Range, got %d", ifRangeWeak.StatusCode)
+	}
+
 	badRangeResp := e.apiCall(http.MethodGet, binArt.ContentURL, "", map[string]string{"Range": "bytes=999-1000"})
 	if badRangeResp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
 		t.Fatalf("expected 416 Range Not Satisfiable, got %d", badRangeResp.StatusCode)
 	}
 
-	// 5. Delete requires sameOriginJSON and removes artifact.
+	// 5. Delete requires sameOriginJSON, enforces agent research admission, and removes artifact.
 	delNoOrigin := e.apiCall(http.MethodDelete, "/api/v1/projects/art-http/ide/artifacts/"+binArt.ID, "", nil)
 	if delNoOrigin.StatusCode != http.StatusForbidden && delNoOrigin.StatusCode != http.StatusUnsupportedMediaType {
 		t.Fatalf("expected 403 or 415 DELETE without sameOriginJSON, got %d", delNoOrigin.StatusCode)
+	}
+	agentDelBlocked := e.apiCall(http.MethodDelete, "/api/v1/projects/art-http/ide/artifacts/"+binArt.ID, "{}", map[string]string{
+		"Origin":          issuer,
+		"Content-Type":    "application/json",
+		"X-Mawam-Agent":   "true",
+		"X-Mawam-Task-Id": "task-del-1",
+	})
+	if agentDelBlocked.StatusCode != http.StatusPreconditionRequired {
+		t.Fatalf("expected 428 Precondition Required for unresearched agent DELETE, got %d body=%s", agentDelBlocked.StatusCode, readBody(agentDelBlocked))
 	}
 	delResp := e.apiCall(http.MethodDelete, "/api/v1/projects/art-http/ide/artifacts/"+binArt.ID, "{}", map[string]string{"Origin": issuer, "Content-Type": "application/json"})
 	if delResp.StatusCode != http.StatusOK {
@@ -155,7 +178,7 @@ func TestBrowserArtifactsPlayback(t *testing.T) {
 	}
 	scriptPath := os.Getenv("MAWAM_BROWSER_SCRIPT")
 	if scriptPath == "" {
-		t.Fatal("MAWAM_BROWSER_SCRIPT is required")
+		scriptPath = filepath.Join("testdata", "verify_artifacts_browser.mjs")
 	}
 	webDir, err := filepath.Abs("../../../apps/dist")
 	if err != nil {
