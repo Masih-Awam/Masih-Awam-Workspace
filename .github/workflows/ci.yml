@@ -431,3 +431,50 @@ jobs:
           path: dist-release/${{ matrix.asset }}
           if-no-files-found: error
 
+
+  publish-release:
+    name: Publish AMD64 CLI Release
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - resolve-version
+      - build-release
+      - test-frontend
+      - test-backend
+      - release-gates
+      - connector-sqlite
+      - connector-postgres
+      - connector-mysql
+      - connector-mariadb
+      - e2e-connectivity
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mawam-release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Download verified release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish patch release with verified assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/release/publish.mjs \
+            --version "${{ needs.resolve-version.outputs.version }}" \
+            --revision "${{ needs.resolve-version.outputs.revision }}" \
+            --assets-dir "release-assets" \
+            --run-id "${{ github.run_id }}" \
+            --ref "${{ github.ref }}" \
+            --repository "${{ github.repository }}" \
+            --remote origin
