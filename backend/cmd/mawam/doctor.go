@@ -17,6 +17,7 @@ import (
 
 type doctorReport struct {
 	OK             bool                         `json:"ok"`
+	Version        string                       `json:"version"`
 	Revision       string                       `json:"revision"`
 	OS             string                       `json:"os"`
 	Arch           string                       `json:"arch"`
@@ -38,6 +39,7 @@ func buildDoctorReport() doctorReport {
 	healthy := waitForHealthy(effectivePort(""), 400*time.Millisecond)
 	return doctorReport{
 		OK:             caps.StrictReady(),
+		Version:        buildinfo.DisplayVersion(),
 		Revision:       buildinfo.Revision,
 		OS:             runtime.GOOS,
 		Arch:           runtime.GOARCH,
@@ -72,7 +74,7 @@ func runDoctor(args []string) error {
 		return nil
 	}
 
-	fmt.Printf("Masih Awam Workspace Doctor (%s %s/%s)\n", r.Revision, r.OS, r.Arch)
+	fmt.Printf("Masih Awam Workspace Doctor (%s %s/%s, commit %s)\n", r.Version, r.OS, r.Arch, r.Revision)
 	fmt.Printf("  Data dir:        %s\n", r.Paths.DataDir)
 	fmt.Printf("  State dir:       %s\n", r.Paths.StateDir)
 	fmt.Printf("  Config dir:      %s\n", r.Paths.ConfigDir)
