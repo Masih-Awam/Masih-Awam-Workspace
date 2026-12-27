@@ -134,7 +134,6 @@ export function TimelineStudioPanel({
     setVideoDuration(selectedVideo?.metadata.durationSec ?? 0);
   }, [selectedVideo?.id, selectedVideo?.metadata.durationSec]);
 
-  // Synchronize live VTTCue preview on the selected <video> without rerendering.
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl || typeof videoEl.addTextTrack !== "function") return;
@@ -286,7 +285,7 @@ export function TimelineStudioPanel({
     setRedoStack([]);
     setErrMsg("");
     setConflictMsg("");
-    setStatusMsg("Discarded unsaved subtitle edits.");
+    setStatusMsg("Discarded unsaved edits.");
   };
 
   const handleSave = async () => {
@@ -303,7 +302,7 @@ export function TimelineStudioPanel({
     if (!res.ok) {
       if (res.status === 409) {
         setConflictMsg(
-          `Revision conflict (409): ${timelinePath} changed on the server while you were editing. Your unsaved draft is preserved below.`,
+          `Revision conflict (409): ${timelinePath} changed on the server. Your unsaved draft is preserved.`,
         );
       } else {
         setErrMsg(res.message);
@@ -314,7 +313,7 @@ export function TimelineStudioPanel({
     setRevision(res.data.revision);
     setSavedSnapshot(cloneTimeline(saved));
     setDraft(saved);
-    setStatusMsg(`Saved ${timelinePath} at rev ${res.data.revision}.`);
+    setStatusMsg(`Saved ${timelinePath} at rev ${res.data.revision}`);
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -329,14 +328,14 @@ export function TimelineStudioPanel({
       commitDraft(next);
       setSelectedCueId(imported[0]?.id ?? "");
       setErrMsg("");
-      setStatusMsg(`Imported ${imported.length} cues from ${file.name}.`);
+      setStatusMsg(`Imported ${imported.length} cues`);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "Failed to parse subtitle file.");
     }
   };
 
   if (loading) {
-    return <PanelListSkeleton rows={5} label="Loading manual subtitle editor..." />;
+    return <PanelListSkeleton rows={5} label="Loading subtitle editor..." />;
   }
 
   const selectedIdx = draft.cues.findIndex((c) => c.id === selectedCueId);
@@ -344,132 +343,51 @@ export function TimelineStudioPanel({
   const videoTotal = Math.max(videoDuration, draft.cues.reduce((m, c) => Math.max(m, c.endSec), 0), 1);
 
   return (
-    <div className="space-y-3">
-      {/* Header & Video Binding */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/20 p-2.5">
-        <div className="space-y-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="text-sm font-semibold">{draft.title || "Manual Subtitle Editor"}</h3>
-            <Badge variant="outline" className="font-mono text-[10px]">{timelinePath}</Badge>
-            <Badge variant="secondary" className="font-mono text-[10px]">source rev {revision || latestRevision}</Badge>
-            {dirty && <Badge variant="secondary" className="text-amber-700 dark:text-amber-300">Unsaved draft</Badge>}
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            Edit subtitle text &amp; timing manually and preview directly on the selected video without rerendering.
-          </p>
-        </div>
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+      <span className="sr-only">{draft.title || "Manual Subtitle Editor"}</span>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="flex items-center gap-1 text-[11px]">
-            <span className="text-muted-foreground">Lang</span>
-            <input
-              aria-label="Subtitle language"
-              value={draft.language}
-              onChange={(e) => commitDraft({ ...cloneTimeline(draft), language: e.target.value })}
-              className="w-14 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs"
-            />
-          </label>
+      {/* Compact single-row editor toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/15 px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {videos.length > 0 && (
-            <label className="flex items-center gap-1 text-[11px]">
+            <label className="flex items-center gap-1.5">
               <Film className="size-3.5 text-muted-foreground" />
               <select
                 aria-label="Preview video"
                 value={selectedVideo?.id ?? ""}
                 onChange={(e) => setSelectedVideoId(e.target.value)}
-                className="rounded border border-border bg-background px-2 py-1 text-xs"
+                className="rounded border border-border bg-background px-2 py-0.5 text-xs"
               >
                 {videos.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.label || v.filename} (rendered rev {v.revision})
+                    {v.label || v.filename} (r{v.revision})
                   </option>
                 ))}
               </select>
             </label>
           )}
-        </div>
-      </div>
-
-      {/* Alerts */}
-      {conflictMsg && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-          <span className="flex items-center gap-1.5">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            {conflictMsg}
-          </span>
-          <Button type="button" size="xs" variant="outline" onClick={() => void loadTimeline()}>
-            <RefreshCw className="size-3" /> Reload Latest
-          </Button>
-        </div>
-      )}
-
-      {errMsg && (
-        <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          <span>{errMsg}</span>
-          <Button type="button" size="xs" variant="ghost" onClick={() => setErrMsg("")}>Dismiss</Button>
-        </div>
-      )}
-
-      {validationErrors.length > 0 && (
-        <div role="status" className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
-          Validation: {validationErrors[0]}
-        </div>
-      )}
-
-      {statusMsg && (
-        <div role="status" className="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
-          {statusMsg}
-        </div>
-      )}
-
-      {/* Video Player + Live Caption Preview */}
-      {selectedVideo?.contentUrl ? (
-        <div className="relative overflow-hidden rounded border border-border bg-black">
-          <video
-            ref={videoRef}
-            key={selectedVideo.id}
-            src={selectedVideo.contentUrl}
-            controls
-            playsInline
-            preload="metadata"
-            aria-label={`Subtitle preview video ${selectedVideo.filename}`}
-            className="max-h-64 w-full"
-            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            onLoadedMetadata={(e) => {
-              if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-                setVideoDuration(e.currentTarget.duration);
-              }
-            }}
+          <input
+            aria-label="Subtitle language"
+            title="Subtitle language"
+            value={draft.language}
+            onChange={(e) => commitDraft({ ...cloneTimeline(draft), language: e.target.value })}
+            className="w-11 rounded border border-border bg-background px-1.5 py-0.5 text-center font-mono text-xs"
           />
-          {activeCue && (
-            <div
-              data-testid="live-subtitle-overlay"
-              className="pointer-events-none mx-auto mb-2 max-w-[90%] rounded bg-black/80 px-2.5 py-1 text-center text-xs font-medium text-white"
-            >
-              {activeCue.text}
-            </div>
+          <Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">
+            {timelinePath} · r{revision || latestRevision}
+          </Badge>
+          {dirty && (
+            <Badge variant="secondary" className="text-[10px] text-amber-700 dark:text-amber-300">
+              Unsaved
+            </Badge>
+          )}
+          {statusMsg && (
+            <span role="status" className="text-[11px] text-emerald-600 dark:text-emerald-400">
+              {statusMsg}
+            </span>
           )}
         </div>
-      ) : (
-        <div className="rounded border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-          No rendered video artifact selected yet. You can still edit, import, and export subtitle cues below.
-        </div>
-      )}
 
-      {/* Visual Subtitle Track */}
-      <SubtitleTrackBar
-        cues={draft.cues}
-        durationSec={videoTotal}
-        currentTimeSec={currentTime}
-        selectedCueId={selectedCueId}
-        activeCueId={activeCue?.id ?? null}
-        onSelectCue={(c) => setSelectedCueId(c.id)}
-        onSeek={seekTo}
-        onPreviewTiming={handlePreviewTiming}
-        onCommitTiming={handleCommitTiming}
-      />
-
-      {/* Premiere Pro-inspired Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-border bg-muted/10 p-2">
         <div className="flex flex-wrap items-center gap-1">
           <Button type="button" size="xs" variant="outline" onClick={handleAddCue}>
             <Plus className="size-3" /> Add Cue
@@ -486,18 +404,18 @@ export function TimelineStudioPanel({
           >
             <Merge className="size-3" /> Merge Next
           </Button>
-          <Button type="button" size="xs" variant="outline" disabled={!selectedCue} onClick={handleDeleteSelected}>
-            <Trash2 className="size-3" /> Remove
+          <Button type="button" size="xs" variant="ghost" disabled={!selectedCue} onClick={handleDeleteSelected} aria-label="Remove cue">
+            <Trash2 className="size-3" />
           </Button>
           <Button type="button" size="xs" variant="ghost" disabled={undoStack.length === 0} onClick={handleUndo} aria-label="Undo">
-            <Undo2 className="size-3" /> Undo
+            <Undo2 className="size-3" />
           </Button>
           <Button type="button" size="xs" variant="ghost" disabled={redoStack.length === 0} onClick={handleRedo} aria-label="Redo">
-            <Redo2 className="size-3" /> Redo
+            <Redo2 className="size-3" />
           </Button>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+          <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
+
           <input
             ref={fileInputRef}
             type="file"
@@ -507,7 +425,7 @@ export function TimelineStudioPanel({
             onChange={(e) => void handleImportFile(e)}
           />
           <Button type="button" size="xs" variant="outline" onClick={() => fileInputRef.current?.click()}>
-            <Upload className="size-3" /> Import SRT/VTT
+            <Upload className="size-3" /> Import
           </Button>
           <Button
             type="button"
@@ -541,40 +459,94 @@ export function TimelineStudioPanel({
         </div>
       </div>
 
-      {/* Cue List */}
-      {draft.cues.length === 0 ? (
-        <div className="rounded border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-          No subtitle cues yet. Click <strong>Add Cue</strong> or <strong>Import SRT/VTT</strong> to start editing.
+      {/* Inline alerts (only shown when present) */}
+      {conflictMsg && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200">
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            {conflictMsg}
+          </span>
+          <Button type="button" size="xs" variant="outline" onClick={() => void loadTimeline()}>
+            <RefreshCw className="size-3" /> Reload Latest
+          </Button>
         </div>
-      ) : (
-        <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-          {draft.cues.map((cue, index) => {
-            const isSelected = cue.id === selectedCueId;
-            const isActive = cue.id === activeCue?.id;
-            return (
-              <div
-                key={cue.id}
-                onClick={() => {
-                  setSelectedCueId(cue.id);
-                  seekTo(cue.startSec);
+      )}
+
+      {(errMsg || validationErrors.length > 0) && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+          <span>{errMsg || validationErrors[0]}</span>
+          {errMsg && (
+            <Button type="button" size="xs" variant="ghost" onClick={() => setErrMsg("")}>Dismiss</Button>
+          )}
+        </div>
+      )}
+
+      {/* Split Workspace: Left Video Monitor · Right Cue List */}
+      <div className="grid min-h-0 gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(340px,0.85fr)]">
+        <div className="relative flex min-h-[240px] items-center justify-center overflow-hidden rounded-md border border-border bg-black">
+          {selectedVideo?.contentUrl ? (
+            <>
+              <video
+                ref={videoRef}
+                key={selectedVideo.id}
+                src={selectedVideo.contentUrl}
+                controls
+                playsInline
+                preload="metadata"
+                aria-label={`Subtitle preview video ${selectedVideo.filename}`}
+                className="max-h-[360px] w-full"
+                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onLoadedMetadata={(e) => {
+                  if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                    setVideoDuration(e.currentTarget.duration);
+                  }
                 }}
-                className={`space-y-1.5 rounded border p-2 transition-colors ${
-                  isSelected
-                    ? "border-primary bg-accent/40"
-                    : isActive
-                      ? "border-emerald-500/70 bg-emerald-500/10"
-                      : "border-border hover:bg-accent/20"
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                    <span className="font-semibold">#{index + 1}</span>
-                    <span className="text-muted-foreground">{cue.id}</span>
-                    {isActive && <Badge variant="secondary" className="text-[9px]">Active</Badge>}
-                  </div>
-                  <div className="flex items-center gap-1.5 font-mono text-[11px]" onClick={(e) => e.stopPropagation()}>
-                    <label className="flex items-center gap-1">
-                      <span className="text-muted-foreground">In</span>
+              />
+              {activeCue && (
+                <div
+                  data-testid="live-subtitle-overlay"
+                  className="pointer-events-none absolute bottom-10 left-1/2 max-w-[85%] -translate-x-1/2 rounded bg-black/80 px-3 py-1 text-center text-xs font-medium text-white shadow"
+                >
+                  {activeCue.text}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="p-4 text-center text-xs text-muted-foreground">
+              No rendered video artifact yet.
+            </p>
+          )}
+        </div>
+
+        <div className="flex max-h-[360px] min-h-[240px] flex-col gap-1.5 overflow-y-auto rounded-md border border-border bg-muted/10 p-2">
+          {draft.cues.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-muted-foreground">
+              No cues yet. Click Add Cue or Import.
+            </div>
+          ) : (
+            draft.cues.map((cue, index) => {
+              const isSelected = cue.id === selectedCueId;
+              const isActive = cue.id === activeCue?.id;
+              return (
+                <div
+                  key={cue.id}
+                  onClick={() => {
+                    setSelectedCueId(cue.id);
+                    seekTo(cue.startSec);
+                  }}
+                  className={`space-y-1 rounded border border-l-2 p-2 transition-colors ${
+                    isSelected
+                      ? "border-border border-l-primary bg-accent/40"
+                      : isActive
+                        ? "border-border border-l-emerald-500 bg-emerald-500/10"
+                        : "border-border/70 border-l-transparent bg-background/60 hover:bg-accent/20"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                    <span className="font-semibold text-muted-foreground">
+                      #{index + 1} · {formatTimecodeShort(Math.max(0, cue.endSec - cue.startSec))}
+                    </span>
+                    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="number"
                         step="0.05"
@@ -582,11 +554,9 @@ export function TimelineStudioPanel({
                         aria-label={`Start time for ${cue.id}`}
                         value={cue.startSec}
                         onChange={(e) => handleCueChange(cue.id, { startSec: Number(e.target.value) })}
-                        className="w-20 rounded border border-border bg-background px-1.5 py-0.5 text-xs"
+                        className="w-16 rounded border border-border bg-background px-1 py-0.5 text-[11px]"
                       />
-                    </label>
-                    <label className="flex items-center gap-1">
-                      <span className="text-muted-foreground">Out</span>
+                      <span className="text-muted-foreground">–</span>
                       <input
                         type="number"
                         step="0.05"
@@ -594,27 +564,37 @@ export function TimelineStudioPanel({
                         aria-label={`End time for ${cue.id}`}
                         value={cue.endSec}
                         onChange={(e) => handleCueChange(cue.id, { endSec: Number(e.target.value) })}
-                        className="w-20 rounded border border-border bg-background px-1.5 py-0.5 text-xs"
+                        className="w-16 rounded border border-border bg-background px-1 py-0.5 text-[11px]"
                       />
-                    </label>
-                    <span className="text-[10px] text-muted-foreground">
-                      ({formatTimecodeShort(Math.max(0, cue.endSec - cue.startSec))})
-                    </span>
+                    </div>
                   </div>
+                  <textarea
+                    rows={2}
+                    aria-label={`Subtitle text for ${cue.id}`}
+                    value={cue.text}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => handleCueChange(cue.id, { text: e.target.value })}
+                    className="w-full resize-none rounded border border-border/70 bg-background px-2 py-1 text-xs focus:border-ring focus:outline-none"
+                  />
                 </div>
-                <textarea
-                  rows={2}
-                  aria-label={`Subtitle text for ${cue.id}`}
-                  value={cue.text}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => handleCueChange(cue.id, { text: e.target.value })}
-                  className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
-                />
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
-      )}
+      </div>
+
+      {/* Docked Visual Subtitle Track */}
+      <SubtitleTrackBar
+        cues={draft.cues}
+        durationSec={videoTotal}
+        currentTimeSec={currentTime}
+        selectedCueId={selectedCueId}
+        activeCueId={activeCue?.id ?? null}
+        onSelectCue={(c) => setSelectedCueId(c.id)}
+        onSeek={seekTo}
+        onPreviewTiming={handlePreviewTiming}
+        onCommitTiming={handleCommitTiming}
+      />
     </div>
   );
 }

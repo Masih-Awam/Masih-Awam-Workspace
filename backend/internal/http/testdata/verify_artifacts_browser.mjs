@@ -461,7 +461,7 @@ try {
     setVal(out1, '0.9');
 
     const clickBtn = (txt) => {
-      const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes(txt));
+      const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes(txt) || x.getAttribute('aria-label') === txt);
       if (!b || b.disabled) throw new Error('Button unavailable: ' + txt);
       b.click();
     };

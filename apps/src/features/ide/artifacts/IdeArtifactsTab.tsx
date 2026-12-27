@@ -1,11 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle, Box, Download, Film, FileText, Image as ImageIcon,
-  Music, Play, RefreshCw, Square, Trash2, Wrench,
+  Music, Play, RefreshCw, Square, Trash2,
 } from "lucide-react";
 import { cancelIdeJobApi, getIdeJobApi, startIdeJobApi } from "@/adapters/ide-api";
 import { deleteIdeArtifactApi, listIdeArtifactsApi } from "@/adapters/ide-artifacts-api";
-import { cancelIdeMediaApi, getIdeMediaApi, renderIdeMediaApi } from "@/adapters/ide-workloads-api";
 import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { CodeEditorSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +18,7 @@ import {
   type IdeArtifactsResponse,
   type IdeArtifactViewerKind,
 } from "@/domain/artifacts";
-import { formatBytes, type IdeJobRecord, type IdeMediaRenderRecord, type IdeMediaSpec } from "@/domain/ide";
+import { formatBytes, type IdeJobRecord } from "@/domain/ide";
 
 const MediaPlayerViewer = lazy(() =>
   import("./MediaPlayerViewer").then((m) => ({ default: m.MediaPlayerViewer })),
@@ -67,11 +66,8 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   const [activeJob, setActiveJob] = useState<IdeJobRecord | null>(null);
   const [startingTarget, setStartingTarget] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [cleaningStale, setCleaningStale] = useState(false);
   const [subView, setSubView] = useState<"artifacts" | "timeline">("artifacts");
-  const [diagSpec, setDiagSpec] = useState<IdeMediaSpec | null>(null);
-  const [diagRenders, setDiagRenders] = useState<IdeMediaRenderRecord[]>([]);
-  const [diagBusy, setDiagBusy] = useState(false);
 
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -188,18 +184,6 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     };
   }, [activeJob, loadArtifacts, projectId]);
 
-  useEffect(() => {
-    if (!showDiagnostics) return;
-    const ac = new AbortController();
-    void getIdeMediaApi(projectId, ac.signal).then((res) => {
-      if (!ac.signal.aborted && res.ok) {
-        setDiagSpec(res.data.spec);
-        setDiagRenders(res.data.renders);
-      }
-    });
-    return () => ac.abort();
-  }, [showDiagnostics, projectId]);
-
   const handleRunTarget = async (targetName: string) => {
     setStartingTarget(targetName);
     setErrMsg("");
@@ -231,28 +215,28 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     await loadArtifacts(true);
   };
 
-  const handleDiagRender = async () => {
-    setDiagBusy(true);
-    setErrMsg("");
-    const res = await renderIdeMediaApi(projectId);
-    setDiagBusy(false);
-    if (!res.ok) {
-      setErrMsg(res.message);
-      return;
-    }
-    const refreshed = await getIdeMediaApi(projectId);
-    if (refreshed.ok) {
-      setDiagSpec(refreshed.data.spec);
-      setDiagRenders(refreshed.data.renders);
-    }
-  };
-
   if (loading && !data) {
     return <PanelListSkeleton rows={5} label="Loading project artifacts..." />;
   }
 
   const artifacts = data?.artifacts ?? [];
   const targets = data?.targets ?? [];
+  const staleArtifacts = artifacts.filter((a) => isStaleArtifact(a, data?.latestRevision));
+
+  const handleCleanStale = async () => {
+    if (staleArtifacts.length === 0) return;
+    setCleaningStale(true);
+    setErrMsg("");
+    for (const art of staleArtifacts) {
+      const res = await deleteIdeArtifactApi(projectId, art.id);
+      if (!res.ok) {
+        setErrMsg(res.message);
+        break;
+      }
+    }
+    setCleaningStale(false);
+    await loadArtifacts(true);
+  };
   const videos = artifacts.filter((a) => !a.quarantined && a.viewerKind === "video");
   const hasTimeline = Boolean(data?.timelinePath) || videos.length > 0;
   const selected: IdeArtifactRecord | null =
@@ -268,19 +252,9 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   const staleSelected = selected ? isStaleArtifact(selected, data?.latestRevision) : false;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 text-xs">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-            <Film className="size-4" /> Project Artifacts &amp; Media
-          </h2>
-          <p className="text-muted-foreground">
-            Rev {data?.latestRevision ?? 0} · {artifacts.length} collected artifact{artifacts.length === 1 ? "" : "s"}
-            {data?.policy ? ` · Max ${formatBytes(data.policy.maxArtifactBytes)}/file` : ""}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-2">
           {hasTimeline && (
             <div className="flex items-center rounded border border-border p-0.5">
               <Button
@@ -301,17 +275,36 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
               </Button>
             </div>
           )}
-          {targets.map((t) => (
+          <span className="font-mono text-[11px] text-muted-foreground">
+            r{data?.latestRevision ?? 0} · {artifacts.length}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {subView === "artifacts" &&
+            targets.map((t) => (
+              <Button
+                key={t.name}
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={startingTarget !== null || activeJob?.status === "running"}
+                onClick={() => void handleRunTarget(t.name)}
+              >
+                <Play className="size-3" /> {t.title || `make ${t.name}`}
+              </Button>
+            ))}
+          {subView === "artifacts" && staleArtifacts.length > 0 && (
             <Button
-              key={t.name}
               type="button"
               size="xs"
-              disabled={startingTarget !== null || activeJob?.status === "running"}
-              onClick={() => void handleRunTarget(t.name)}
+              variant="outline"
+              disabled={cleaningStale}
+              onClick={() => void handleCleanStale()}
             >
-              <Play className="size-3" /> {t.title || `make ${t.name}`}
+              <Trash2 className="size-3" /> Clean Stale ({staleArtifacts.length})
             </Button>
-          ))}
+          )}
           {activeJob?.status === "running" && (
             <Button type="button" size="xs" variant="destructive" onClick={() => void handleCancelJob()}>
               <Square className="size-3" /> Cancel Job
@@ -319,13 +312,14 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
           )}
           <Button
             type="button"
-            size="xs"
-            variant="outline"
+            size="icon-xs"
+            variant="ghost"
             aria-label="Refresh artifacts"
+            title="Refresh artifacts"
             disabled={refreshing}
             onClick={() => void loadArtifacts(true)}
           >
-            <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} /> Refresh
+            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
           </Button>
         </div>
       </div>
@@ -361,8 +355,8 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
             : "No declared artifact targets found in mawam.workspace.json."}
         </div>
       ) : (
-        <div className="grid min-h-0 gap-3 lg:grid-cols-[260px_1fr]">
-          <div className="space-y-1.5" role="listbox" aria-label="Collected artifacts">
+        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[260px_1fr]">
+          <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1" role="listbox" aria-label="Collected artifacts">
             {artifacts.map((art) => {
               const isSelected = selected?.id === art.id;
               const stale = isStaleArtifact(art, data?.latestRevision);
@@ -458,42 +452,6 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
           )}
         </div>
       )}
-
-      <div className="border-t border-border pt-2">
-        <button
-          type="button"
-          onClick={() => setShowDiagnostics((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-        >
-          <Wrench className="size-3" />
-          {showDiagnostics ? "Hide" : "Show"} Diagnostics Only (Synthetic FFmpeg Fixture)
-        </button>
-
-        {showDiagnostics && (
-          <div className="mt-2 space-y-2 rounded border border-border bg-muted/20 p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">
-                Diagnostic-only fixture (`media.spec.json`: {diagSpec?.title || "none"}) — not a real project render.
-              </span>
-              {diagSpec && (
-                <div className="flex items-center gap-1.5">
-                  <Button type="button" size="xs" variant="secondary" disabled={diagBusy} onClick={() => void handleDiagRender()}>
-                    Run Diagnostic Fixture
-                  </Button>
-                  {diagRenders[0]?.status === "running" && (
-                    <Button type="button" size="xs" variant="destructive" onClick={() => void cancelIdeMediaApi(projectId, diagRenders[0].id)}>
-                      Cancel
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
-            {diagRenders[0]?.status === "succeeded" && diagRenders[0].artifactUrl && (
-              <video controls preload="metadata" src={diagRenders[0].artifactUrl} className="max-h-44 w-full rounded bg-black" />
-            )}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

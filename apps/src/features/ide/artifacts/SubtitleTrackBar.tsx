@@ -109,10 +109,9 @@ export function SubtitleTrackBar({
   const ticks = [0, 0.25, 0.5, 0.75, 1];
 
   return (
-    <div className="space-y-1 rounded border border-border bg-muted/20 p-2 select-none">
-      <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
-        <span>Subtitle Track · Playhead {formatTimecodeShort(currentTimeSec)} / {formatTimecodeShort(totalSec)}</span>
-        <span>Drag block to shift · drag edges to trim</span>
+    <div className="space-y-1 rounded-md border border-border bg-muted/15 p-2 select-none">
+      <div className="flex items-center justify-between font-mono text-[10px] text-muted-foreground">
+        <span>{formatTimecodeShort(currentTimeSec)} / {formatTimecodeShort(totalSec)}</span>
       </div>
 
       <div
@@ -133,17 +132,15 @@ export function SubtitleTrackBar({
             onSeek(Math.min(totalSec, roundMs(currentTimeSec + 0.5)));
           }
         }}
-        className="relative h-12 w-full cursor-pointer overflow-hidden rounded border border-border bg-background"
+        className="relative h-14 w-full cursor-pointer overflow-hidden rounded border border-border bg-background"
       >
-        {/* Ruler ticks */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex h-3 justify-between border-b border-border/60 px-1 text-[9px] font-mono text-muted-foreground">
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex h-3.5 justify-between border-b border-border/60 px-1.5 text-[9px] font-mono text-muted-foreground">
           {ticks.map((f) => (
             <span key={f}>{formatTimecodeShort(totalSec * f)}</span>
           ))}
         </div>
 
-        {/* Cue blocks */}
-        <div className="absolute inset-x-0 bottom-0 top-3.5">
+        <div className="absolute inset-x-0 bottom-0 top-4">
           {cues.map((cue, idx) => {
             const left = pct(cue.startSec);
             const width = `${Math.max(1.5, ((cue.endSec - cue.startSec) / totalSec) * 100)}%`;
@@ -163,7 +160,7 @@ export function SubtitleTrackBar({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
-                className={`group absolute bottom-1 top-1 flex items-center overflow-hidden rounded border px-1.5 text-[10px] transition-colors ${
+                className={`group absolute bottom-1 top-1 flex items-center overflow-hidden rounded border px-2 text-[11px] transition-colors ${
                   isSelected
                     ? "z-10 border-primary bg-primary/25 text-foreground"
                     : isActive
@@ -174,20 +171,19 @@ export function SubtitleTrackBar({
                 <span
                   aria-label={`Trim start of ${cue.id}`}
                   onPointerDown={(e) => beginDrag(e, idx, "trim-start")}
-                  className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-transparent group-hover:bg-primary/40"
+                  className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-transparent group-hover:bg-primary/50"
                 />
                 <span className="truncate font-medium">{cue.text}</span>
                 <span
                   aria-label={`Trim end of ${cue.id}`}
                   onPointerDown={(e) => beginDrag(e, idx, "trim-end")}
-                  className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-transparent group-hover:bg-primary/40"
+                  className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-transparent group-hover:bg-primary/50"
                 />
               </div>
             );
           })}
         </div>
 
-        {/* Playhead indicator */}
         <div
           aria-hidden="true"
           style={{ left: pct(currentTimeSec) }}

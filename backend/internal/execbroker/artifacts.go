@@ -321,13 +321,25 @@ func (r *ArtifactRegistry) CollectFromJob(ctx context.Context, job JobRecord, wo
 		return nil, err
 	}
 
+	replacedPaths := make(map[string]bool, len(staged))
 	newRecords := make([]ArtifactRecord, 0, len(staged))
 	for _, c := range staged {
-		idx.Artifacts = append(idx.Artifacts, c.rec)
+		replacedPaths[c.rec.DeclaredPath] = true
 		newRecords = append(newRecords, c.rec)
 	}
 
-	evictedIDs := r.planQuotaEvictionLocked(blobsDir, &idx, len(newRecords))
+	var supersededIDs []string
+	kept := make([]ArtifactRecord, 0, len(idx.Artifacts)+len(newRecords))
+	for _, existing := range idx.Artifacts {
+		if !existing.Quarantined && replacedPaths[existing.DeclaredPath] {
+			supersededIDs = append(supersededIDs, existing.ID)
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	idx.Artifacts = append(kept, newRecords...)
+
+	evictedIDs := append(supersededIDs, r.planQuotaEvictionLocked(blobsDir, &idx, len(newRecords))...)
 	if err := ctx.Err(); err != nil {
 		cleanupNewBlobs()
 		return nil, err

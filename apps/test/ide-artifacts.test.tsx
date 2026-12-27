@@ -132,7 +132,7 @@ describe("IdeArtifactsTab", () => {
     expect(screen.getByText(/Loading project artifacts/i)).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText("Project Artifacts & Media")).toBeInTheDocument();
+      expect(screen.getByText("Render Motion")).toBeInTheDocument();
     });
 
     expect(screen.getByText("Render Motion")).toBeInTheDocument();
