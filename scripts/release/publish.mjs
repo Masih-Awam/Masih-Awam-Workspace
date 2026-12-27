@@ -130,6 +130,10 @@ async function assertTagCommit(api, tag, revision) {
   }
 }
 
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export async function publishRelease({
   version,
   revision,
@@ -144,11 +148,6 @@ export async function publishRelease({
   if (ref !== MAIN_REF) throw new Error(`refusing to publish from ${ref}; releases require ${MAIN_REF}`);
   if (!version || !revision) throw new Error("version and revision are required");
   if (!runId) throw new Error("runId is required to distinguish reruns from fresh dispatches");
-
-  const currentMain = await verifyMainHead();
-  if (currentMain !== revision) {
-    throw new Error(`stale main publication: tested source ${revision} but origin/main is ${currentMain}`);
-  }
 
   const localAssets = collectLocalAssets(assetsDir);
   const checksumsAsset = buildChecksumsAsset(localAssets);
@@ -179,6 +178,14 @@ export async function publishRelease({
     log(`Already published ${plan.target.tag} by run ${runId}; verified immutable release, assets, and tag SHA without moving latest backward.`);
     return result;
   }
+
+  const assertFreshMain = async (phase) => {
+    const currentMain = await verifyMainHead();
+    if (currentMain !== revision) {
+      throw new Error(`stale main publication (${phase}): tested source ${revision} but origin/main is ${currentMain}`);
+    }
+  };
+  await assertFreshMain("before staging");
 
   for (const draftId of plan.draftsToDelete) {
     await api.deleteRelease(draftId);
@@ -222,7 +229,13 @@ export async function publishRelease({
         throw new Error(`uploaded asset ${asset.name} checksum mismatch: ${digest} != ${localBySha.get(asset.name)}`);
       }
     }
+    await assertFreshMain("immediately before publication");
+  } catch (error) {
+    log(`Release ${plan.target.tag} remains an unpublished draft after pre-publication failure; rerun safely reuses/recreates the draft.`);
+    throw error;
+  }
 
+  try {
     release = await api.publishRelease(release.id, {
       tag_name: plan.target.tag,
       target_commitish: revision,
@@ -231,14 +244,57 @@ export async function publishRelease({
       prerelease: false,
       make_latest: "true",
     });
-    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, latestPolicy: "require-latest" });
-    const result = { action: "published", tag: plan.target.tag, releaseId: release.id, htmlUrl: release.html_url };
-    log(`Published ${plan.target.tag} as latest with verified assets, checksums, and tag ${revision}.`);
-    return result;
-  } catch (error) {
-    log(`Release ${plan.target.tag} remains an unpublished draft after failure; rerun safely reuses/recreates the draft.`);
-    throw error;
+  } catch (patchError) {
+    let current;
+    try {
+      current = await api.getRelease(release.id);
+    } catch (reconcileError) {
+      log(`Publication request for ${plan.target.tag} failed and its public state is uncertain; rerun will reconcile without incrementing or overwriting a published tag.`);
+      throw new Error(
+        `release publication for ${plan.target.tag} failed with uncertain public state: ${errorMessage(patchError)}; reconciliation failed: ${errorMessage(reconcileError)}`,
+        { cause: patchError },
+      );
+    }
+    if (current.draft) {
+      log(`Release ${plan.target.tag} remains an unpublished draft after publication request failure; rerun safely reuses/recreates the draft.`);
+      throw patchError;
+    }
+    try {
+      await verifyPublishedRelease({ api, release: current, expectedVersion: version, revision, latestPolicy: "require-latest" });
+    } catch (verifyError) {
+      log(`Release ${plan.target.tag} is PUBLIC but post-publication reconciliation verification failed; rerun will verify the existing public release without incrementing or overwriting its tag.`);
+      throw new Error(
+        `release ${plan.target.tag} is public but post-publication verification failed: ${errorMessage(verifyError)}`,
+        { cause: verifyError },
+      );
+    }
+    log(`Publication request for ${plan.target.tag} returned an error, but reconciliation confirmed the public release is valid; rerun remains safe.`);
+    return { action: "published", reconciled: true, tag: plan.target.tag, releaseId: current.id, htmlUrl: current.html_url };
   }
+
+  try {
+    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, latestPolicy: "require-latest" });
+  } catch (verifyError) {
+    let current = null;
+    try {
+      current = await api.getRelease(release.id);
+    } catch {
+      current = null;
+    }
+    if (current?.draft) {
+      log(`Release ${plan.target.tag} remains an unpublished draft after post-publication verification failure; rerun safely reuses/recreates the draft.`);
+      throw verifyError;
+    }
+    log(`Release ${plan.target.tag} is PUBLIC but post-publication verification failed; rerun will verify the existing public release without incrementing or overwriting its tag.`);
+    throw new Error(
+      `release ${plan.target.tag} is public but post-publication verification failed: ${errorMessage(verifyError)}`,
+      { cause: verifyError },
+    );
+  }
+
+  const result = { action: "published", tag: plan.target.tag, releaseId: release.id, htmlUrl: release.html_url };
+  log(`Published ${plan.target.tag} as latest with verified assets, checksums, and tag ${revision}.`);
+  return result;
 }
 
 export function createGithubApi({ token, repository, fetchFn = globalThis.fetch, apiBase = "https://api.github.com" }) {

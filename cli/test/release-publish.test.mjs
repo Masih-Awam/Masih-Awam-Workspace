@@ -41,7 +41,13 @@ function publicRelease(release) {
   };
 }
 
-function createFakeApi({ initialTags = [], failUploadAt = null, tamperAsset = null } = {}) {
+function createFakeApi({
+  initialTags = [],
+  failUploadAt = null,
+  tamperAsset = null,
+  throwAfterPublish = false,
+  failLatestAfterPublishCount = 0,
+} = {}) {
   let nextReleaseId = 1;
   const state = {
     tags: new Set(initialTags),
@@ -50,6 +56,8 @@ function createFakeApi({ initialTags = [], failUploadAt = null, tamperAsset = nu
     latestId: null,
     failUploadAt,
     tamperAsset,
+    throwAfterPublish,
+    failLatestAfterPublishCount,
     uploadAttempts: 0,
     calls: { listTags: 0, listReleases: 0, deleteRelease: 0, createDraft: 0, upload: 0, publish: 0, download: 0, latest: 0 },
   };
@@ -118,6 +126,10 @@ function createFakeApi({ initialTags = [], failUploadAt = null, tamperAsset = nu
         state.tagCommits.set(release.tag_name, release.target_commitish);
         if (payload.make_latest === "true") state.latestId = release.id;
       }
+      if (state.throwAfterPublish) {
+        state.throwAfterPublish = false;
+        throw new Error("simulated lost publish response after public PATCH");
+      }
       return publicRelease(release);
     },
     async downloadAsset(asset) {
@@ -133,6 +145,10 @@ function createFakeApi({ initialTags = [], failUploadAt = null, tamperAsset = nu
     },
     async getLatestRelease() {
       state.calls.latest += 1;
+      if (state.calls.publish > 0 && state.failLatestAfterPublishCount > 0) {
+        state.failLatestAfterPublishCount -= 1;
+        throw new Error("simulated post-publication latest verification failure");
+      }
       if (state.latestId === null) return null;
       const release = state.releases.get(state.latestId);
       return release ? publicRelease(release) : null;
@@ -229,10 +245,20 @@ test("publishRelease recovers safely from partial upload failure using a fresh d
       runId: "1001",
     });
     assert.equal(initialResolve.version, "0.1.0");
+    const failureLogs = [];
     await assert.rejects(
-      () => publishRelease(publishOptions(assetsDir, api, { version: initialResolve.version, runId: "1001" })),
+      () =>
+        publishRelease(
+          publishOptions(assetsDir, api, {
+            version: initialResolve.version,
+            runId: "1001",
+            log: (line) => failureLogs.push(line),
+          }),
+        ),
       /simulated upload interruption/,
     );
+    assert.ok(failureLogs.some((line) => /remains an unpublished draft after pre-publication failure/.test(line)));
+    assert.equal(api.state.calls.publish, 0);
     assert.equal(api.state.tags.has("v0.1.0"), false);
     assert.equal(api.state.latestId, null);
     const failedDraft = [...api.state.releases.values()][0];
@@ -337,6 +363,100 @@ test("subsequent successful fresh dispatch publishes next patch and keeps older 
   }
 });
 
+test("publishRelease rechecks main immediately before public PATCH and leaves only a draft on late drift", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-publish-late-main-"));
+  try {
+    const assetsDir = path.join(tmp, "assets");
+    writeAssets(assetsDir, "late-main");
+    const api = createFakeApi();
+    const logs = [];
+    let mainChecks = 0;
+    await assert.rejects(
+      () =>
+        publishRelease(
+          publishOptions(assetsDir, api, {
+            verifyMainHead: async () => {
+              mainChecks += 1;
+              return mainChecks === 1 ? REVISION : "9".repeat(40);
+            },
+            log: (line) => logs.push(line),
+          }),
+        ),
+      /stale main publication \(immediately before publication\)/,
+    );
+    assert.equal(mainChecks, 2);
+    assert.equal(api.state.calls.createDraft, 1);
+    assert.equal(api.state.calls.upload, 4);
+    assert.equal(api.state.calls.publish, 0);
+    assert.equal(api.state.tags.size, 0);
+    assert.equal(api.state.latestId, null);
+    const draft = [...api.state.releases.values()][0];
+    assert.equal(draft.draft, true);
+    assert.equal(draft.assets.size, 4);
+    assert.ok(logs.some((line) => /remains an unpublished draft after pre-publication failure/.test(line)));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("publishRelease distinguishes public publication after PATCH failure and verification failure", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-publish-public-failure-"));
+  try {
+    const assetsDir = path.join(tmp, "assets");
+    writeAssets(assetsDir, "public-failure");
+
+    const verifyFailureApi = createFakeApi({ failLatestAfterPublishCount: 1 });
+    const verifyLogs = [];
+    await assert.rejects(
+      () =>
+        publishRelease(
+          publishOptions(assetsDir, verifyFailureApi, { log: (line) => verifyLogs.push(line) }),
+        ),
+      /release v0\.1\.0 is public but post-publication verification failed/,
+    );
+    const publicAfterVerifyFailure = [...verifyFailureApi.state.releases.values()][0];
+    assert.equal(publicAfterVerifyFailure.draft, false);
+    assert.equal(verifyFailureApi.state.calls.publish, 1);
+    assert.ok(verifyFailureApi.state.tags.has("v0.1.0"));
+    assert.equal(verifyFailureApi.state.latestId, publicAfterVerifyFailure.id);
+    assert.ok(verifyLogs.some((line) => /is PUBLIC but post-publication verification failed/.test(line)));
+    assert.equal(verifyLogs.some((line) => /remains an unpublished draft/.test(line)), false);
+
+    const snapshotAfterFailure = JSON.stringify(publicRelease(verifyFailureApi.state.releases.get(publicAfterVerifyFailure.id)));
+    const callsBeforeRetry = { ...verifyFailureApi.state.calls };
+    const reconciledRetry = await publishRelease(publishOptions(assetsDir, verifyFailureApi));
+    assert.equal(reconciledRetry.action, "already-published");
+    assert.equal(verifyFailureApi.state.calls.createDraft, callsBeforeRetry.createDraft);
+    assert.equal(verifyFailureApi.state.calls.publish, callsBeforeRetry.publish);
+    assert.equal(verifyFailureApi.state.latestId, publicAfterVerifyFailure.id);
+    assert.equal(
+      JSON.stringify(publicRelease(verifyFailureApi.state.releases.get(publicAfterVerifyFailure.id))),
+      snapshotAfterFailure,
+    );
+
+    const lostResponseApi = createFakeApi({ throwAfterPublish: true });
+    const lostResponseLogs = [];
+    const reconciled = await publishRelease(
+      publishOptions(assetsDir, lostResponseApi, { log: (line) => lostResponseLogs.push(line) }),
+    );
+    assert.equal(reconciled.action, "published");
+    assert.equal(reconciled.reconciled, true);
+    assert.equal(lostResponseApi.state.calls.publish, 1);
+    assert.equal(lostResponseApi.state.calls.createDraft, 1);
+    assert.equal(lostResponseApi.state.releases.size, 1);
+    assert.equal([...lostResponseApi.state.releases.values()][0].draft, false);
+    assert.ok(lostResponseLogs.some((line) => /reconciliation confirmed the public release is valid/.test(line)));
+    assert.equal(lostResponseLogs.some((line) => /remains an unpublished draft/.test(line)), false);
+
+    const rerunAfterLostResponse = await publishRelease(publishOptions(assetsDir, lostResponseApi));
+    assert.equal(rerunAfterLostResponse.action, "already-published");
+    assert.equal(lostResponseApi.state.calls.publish, 1);
+    assert.equal(lostResponseApi.state.releases.size, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("whole-workflow reruns resolve the original version and never requeue a patch or move latest backward", async () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-publish-rerun-"));
   try {
@@ -393,7 +513,11 @@ test("whole-workflow reruns resolve the original version and never requeue a pat
     assert.equal(oldRunResolve.rerun, true);
     const countsBeforeOldRerun = { ...api.state.calls };
     const oldRunRerun = await publishRelease(
-      publishOptions(firstDir, api, { version: oldRunResolve.version, runId: "1001" }),
+      publishOptions(firstDir, api, {
+        version: oldRunResolve.version,
+        runId: "1001",
+        verifyMainHead: async () => "d".repeat(40),
+      }),
     );
     assert.equal(oldRunRerun.action, "already-published");
     assert.equal(api.state.calls.createDraft, countsBeforeOldRerun.createDraft);
