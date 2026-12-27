@@ -99,6 +99,7 @@ type server struct {
 	previewMgr   *execbroker.PreviewManager
 	annotations  *execbroker.AnnotationStore
 	mediaMgr     *execbroker.MediaManager
+	artifacts    *execbroker.ArtifactRegistry
 	verifySvc    *execbroker.VerifyService
 	github       *githubsvc.Service
 	githubGrants *execbroker.GitHubGrantStore
@@ -156,6 +157,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	var previewMgr *execbroker.PreviewManager
 	var annotations *execbroker.AnnotationStore
 	var mediaMgr *execbroker.MediaManager
+	var artifactReg *execbroker.ArtifactRegistry
 	var verifySvc *execbroker.VerifyService
 	var githubGrants *execbroker.GitHubGrantStore
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
@@ -166,6 +168,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		previewMgr = execbroker.NewPreviewManager(srcSvc, execRoot, execBroker.CacheCoordinator())
 		annotations = execbroker.NewAnnotationStore(execRoot)
 		mediaMgr = execbroker.NewMediaManager(srcSvc, execRoot, execBroker.CacheCoordinator())
+		artifactReg = execbroker.NewArtifactRegistry(srcSvc, execRoot, execbroker.DefaultArtifactPolicy())
+		execBroker.SetArtifacts(artifactReg)
 		verifySvc = execbroker.NewVerifyService(srcSvc, opt.ProjectsDir, execRoot, execBroker.CacheCoordinator())
 		githubGrants = execbroker.NewGitHubGrantStore(execRoot)
 		if opt.GitHub != nil {
@@ -203,6 +207,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		previewMgr:   previewMgr,
 		annotations:  annotations,
 		mediaMgr:     mediaMgr,
+		artifacts:    artifactReg,
 		verifySvc:    verifySvc,
 		github:       opt.GitHub,
 		githubGrants: githubGrants,
@@ -220,6 +225,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			PreviewManager:      previewMgr,
 			Annotations:         annotations,
 			MediaManager:        mediaMgr,
+			ArtifactRegistry:    artifactReg,
 			VerifyService:       verifySvc,
 			GitHub:              opt.GitHub,
 			GitHubGrants:        githubGrants,
@@ -372,6 +378,15 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/ide/media/render", s.sameOriginJSON, projectLimit, s.renderIDEMedia)
 	v1.Post("/projects/:project/ide/media/cancel", s.sameOriginJSON, projectLimit, s.cancelIDEMedia)
 	v1.Get("/projects/:project/ide/media/artifact/:renderId", s.getIDEMediaArtifact)
+	v1.Get("/projects/:project/ide/artifacts", s.listIDEArtifacts)
+	v1.Get("/projects/:project/ide/artifacts/:artifactId", s.getIDEArtifact)
+	v1.Get("/projects/:project/ide/artifacts/:artifactId/preview", s.getIDEArtifactPreview)
+	v1.Get("/projects/:project/ide/artifacts/:artifactId/preview/page/:page", s.getIDEArtifactPreviewPage)
+	v1.Get("/projects/:project/ide/artifacts/:artifactId/content", s.getIDEArtifactContent)
+	v1.Head("/projects/:project/ide/artifacts/:artifactId/content", s.getIDEArtifactContent)
+	v1.Delete("/projects/:project/ide/artifacts/:artifactId", s.sameOriginJSON, projectLimit, s.deleteIDEArtifact)
+	v1.Get("/projects/:project/ide/timeline", s.getIDETimeline)
+	v1.Put("/projects/:project/ide/timeline", s.sameOriginJSON, projectLimit, s.putIDETimeline)
 	v1.Post("/projects/:project/ide/verify", s.sameOriginJSON, projectLimit, s.verifyIDESource)
 	v1.Get("/projects/:project/ide/verify/receipts", s.listIDEVerifyReceipts)
 	v1.Post("/projects/:project/ide/publish", s.sameOriginJSON, projectLimit, s.publishIDESource)

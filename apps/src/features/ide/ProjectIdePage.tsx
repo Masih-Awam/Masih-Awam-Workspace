@@ -31,15 +31,12 @@ import {
   type IdeLSPDiagnostic,
 } from "@/domain/ide";
 import { authoringModeOf, kindLabel, techLabel } from "@/domain/project";
-import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
 import { useGitHubStore } from "@/store/github-store";
 import { useIdeStore } from "@/store/ide-store";
 import { useProjectsStore } from "@/store/projects-store";
-import { IdeActivityBar } from "./IdeActivityBar";
 import { IdeFooter } from "./IdeFooter";
 import {
   GitHubConflictResolver,
-  GitHubSourceControlPanel,
   IdeApiTab,
   IdeDiffView,
   IdeJobsPanel,
@@ -48,12 +45,11 @@ import {
   IdePreviewPanel,
   IdeSqlTab,
 } from "./ide-lazy";
+import { IdeSidebar } from "./IdeSidebar";
 import { useIdeGitHubActions } from "./useIdeGitHubActions";
 import { useIdeTelemetry } from "./useIdeTelemetry";
 import { IdeCodeEditor } from "./IdeCodeEditor";
-import { IdeFileExplorer } from "./IdeFileExplorer";
 import { IdeDocViewToggle, type DocViewMode } from "./IdeDocViewToggle";
-import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 
 export function ProjectIdePage() {
@@ -137,6 +133,8 @@ export function ProjectIdePage() {
     jobs,
     activeJob,
     startingJob,
+    taskError,
+    clearTaskError,
     startTask,
     selectJob,
     cancelJob,
@@ -433,77 +431,46 @@ export function ProjectIdePage() {
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <IdeActivityBar
-          sidebarTab={sidebarTab}
+        <IdeSidebar
+          projectId={project.id}
           mode={mode}
+          sidebarTab={sidebarTab}
+          sidebarWidth={sidebarWidth}
           changeCount={ghChangeCount}
+          loading={loading}
+          readOnly={readOnly}
+          dirty={dirty}
+          entries={tree}
+          activePath={activeTabPath}
+          searchQuery={searchQuery}
+          searchResults={searchResults}
+          searching={searching}
+          snapshots={snapshots}
+          selectedGenerationId={selectedGenerationId}
+          generatingDraft={generatingDraft}
+          historyLoading={historyLoading}
+          revision={revision}
+          history={history}
           onSelectTab={setSidebarTab}
-        />
-
-        <aside style={{ width: sidebarWidth }} className="flex min-h-0 shrink-0 flex-col border-r border-border bg-card/40">
-          {sidebarTab === "explorer" && (
-            <IdeFileExplorer
-              entries={tree}
-              loading={loading}
-              activePath={activeTabPath}
-              readOnly={readOnly}
-              onSelectFile={(p) => void openFile(p)}
-              onCreateFile={(p) => createFile(p)}
-              onRenameFile={(oldP, newP) => renameFile(oldP, newP)}
-              onDeleteFile={(p) => deleteFile(p)}
-            />
-          )}
-          {sidebarTab === "search" && (
-            <IdeSearchPanel
-              query={searchQuery}
-              results={searchResults}
-              searching={searching}
-              onSearch={(q) => void runSearch(q)}
-              onSelectMatch={(p, line) => {
-                setRevealLine({ path: p, line });
-                void openFile(p);
-              }}
-            />
-          )}
-          {sidebarTab === "source-control" && (
-            <Suspense fallback={<PanelListSkeleton rows={4} label="Loading source control..." />}>
-              <GitHubSourceControlPanel
-                variant="sidebar"
-                projectId={project.id}
-                dirtyLocal={dirty}
-                onSynced={() => void enterProject(project.id, mode)}
-                onOpenFileDiff={(p) => void handleOpenGitHubDiff(p)}
-                onResolveConflict={(p) => setConflictPath(p)}
-                onDiscardFile={mode === "highcode" ? handleDiscardGitHubFile : undefined}
-              />
-            </Suspense>
-          )}
-          {sidebarTab === "history" && (
-            <IdeHistoryPanel
-              mode={mode}
-              loading={mode === "highcode" ? historyLoading : loading}
-              snapshots={snapshots}
-              selectedGenerationId={selectedGenerationId}
-              generatingDraft={generatingDraft}
-              onSelectSnapshot={(id) => void selectSnapshot(id)}
-              onGenerateDraft={() => void generateDraftSnapshot()}
-              revision={revision}
-              history={history}
-              onOpenDiff={(fromRev, toRev) => void openRevisionDiff(fromRev, toRev)}
-              onRevert={(targetRev) => revertRevision(targetRev)}
-            />
-          )}
-        </aside>
-
-        <PanelResizeHandle
-          side="left"
-          label="Resize file explorer"
-          width={sidebarWidth}
-          min={180}
-          max={480}
-          onResize={setSidebarWidth}
-          onCommit={setSidebarWidth}
-          onReset={() => setSidebarWidth(260)}
+          onResizeSidebar={setSidebarWidth}
+          onResetSidebarWidth={() => setSidebarWidth(260)}
+          onSelectFile={(p) => void openFile(p)}
+          onCreateFile={(p) => createFile(p)}
+          onRenameFile={(oldP, newP) => renameFile(oldP, newP)}
+          onDeleteFile={(p) => deleteFile(p)}
+          onSearch={(q) => void runSearch(q)}
+          onSelectMatch={(p, line) => {
+            setRevealLine({ path: p, line });
+            void openFile(p);
+          }}
+          onSynced={() => void enterProject(project.id, mode)}
+          onOpenFileDiff={(p) => void handleOpenGitHubDiff(p)}
+          onResolveConflict={(p) => setConflictPath(p)}
+          onDiscardFile={mode === "highcode" ? handleDiscardGitHubFile : undefined}
+          onSelectSnapshot={(id) => void selectSnapshot(id)}
+          onGenerateDraft={() => void generateDraftSnapshot()}
+          onOpenRevisionDiff={(fromRev, toRev) => void openRevisionDiff(fromRev, toRev)}
+          onRevertRevision={(targetRev) => revertRevision(targetRev)}
         />
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -769,15 +736,29 @@ export function ProjectIdePage() {
       {mode === "highcode" && showBottomPanel && (
         <Suspense fallback={<PanelListSkeleton rows={3} label="Loading jobs panel..." />}>
           <IdeJobsPanel
-            projectId={project.id} revision={revision}
-            jobs={jobs} activeJob={activeJob} diagnostics={visibleDiagnostics}
+            projectId={project.id}
+            revision={revision}
+            jobs={jobs}
+            activeJob={activeJob}
+            diagnostics={visibleDiagnostics}
             startingJob={startingJob}
+            taskError={taskError}
+            onClearTaskError={clearTaskError}
             onStartTask={(taskId) => void startTask(taskId)}
             onSelectJob={(jobId) => void selectJob(jobId)}
             onCancelJob={(jobId) => void cancelJob(jobId)}
             onEvictCache={() => void evictIdeCacheApi(project.id)}
-            onPublished={() => { if (workload?.preview.supported) { setPreviewAutoStartNonce((n) => n + 1); setWorkspaceTab("preview"); } }}
-            onSelectDiagnostic={(p, line) => { void openFile(p); setRevealLine({ path: p, line }); }} onClose={() => setShowBottomPanel(false)}
+            onPublished={() => {
+              if (workload?.preview.supported) {
+                setPreviewAutoStartNonce((n) => n + 1);
+                setWorkspaceTab("preview");
+              }
+            }}
+            onSelectDiagnostic={(p, line) => {
+              void openFile(p);
+              setRevealLine({ path: p, line });
+            }}
+            onClose={() => setShowBottomPanel(false)}
           />
         </Suspense>
       )}

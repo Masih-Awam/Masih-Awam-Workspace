@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -67,17 +68,25 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
-		if deps.ExecBroker == nil {
-			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
+		if deps.ExecBroker == nil || deps.SourceFiles == nil {
+			return nil, execbroker.JobRecord{}, errors.New("execution broker or canonical source is not configured")
+		}
+		tree, tErr := deps.SourceFiles.Tree(ctx, p.ID)
+		if tErr != nil {
+			return nil, execbroker.JobRecord{}, tErr
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, strconv.FormatInt(tree.Revision, 10)); err != nil {
+			return nil, execbroker.JobRecord{}, err
 		}
 		actorID, credID, isOwner := scopeIdentity(ctx)
 		rec, err := deps.ExecBroker.StartJob(ctx, p.ID, actorID, execbroker.StartJobRequest{
-			TaskID:         in.TaskID,
-			ExecutionMode:  in.ExecutionMode,
-			GrantID:        in.GrantID,
-			CredentialID:   credID,
-			IsOwnerSession: isOwner,
-			TimeoutSeconds: in.TimeoutSeconds,
+			TaskID:           in.TaskID,
+			ExecutionMode:    in.ExecutionMode,
+			GrantID:          in.GrantID,
+			CredentialID:     credID,
+			IsOwnerSession:   isOwner,
+			ExpectedRevision: tree.Revision,
+			TimeoutSeconds:   in.TimeoutSeconds,
 		})
 		if err != nil {
 			return nil, execbroker.JobRecord{}, err
@@ -114,8 +123,15 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, execbroker.JobRecord{}, err
 		}
-		if deps.ExecBroker == nil {
-			return nil, execbroker.JobRecord{}, errors.New("execution broker is not configured")
+		if deps.ExecBroker == nil || deps.SourceFiles == nil {
+			return nil, execbroker.JobRecord{}, errors.New("execution broker or canonical source is not configured")
+		}
+		tree, tErr := deps.SourceFiles.Tree(ctx, p.ID)
+		if tErr != nil {
+			return nil, execbroker.JobRecord{}, tErr
+		}
+		if err := admitGovernanceMutation(ctx, deps, p.ID, "", p.AuthoringMode, strconv.FormatInt(tree.Revision, 10)); err != nil {
+			return nil, execbroker.JobRecord{}, err
 		}
 		actorID, credID, isOwner := scopeIdentity(ctx)
 		rec, err := deps.ExecBroker.CancelJob(p.ID, in.JobID, actorID, credID, isOwner)

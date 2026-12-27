@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
@@ -23,9 +25,16 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileProjectStore: %v", err)
 	}
+	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Go toolchain and sandbox execution reference."))
+	}))
+	defer docSrv.Close()
+
 	e := newEnv(t, httpapi.Options{
 		Projects:    projStore,
 		ProjectsDir: dir,
+		Governance:  governance.NewService(&governance.ResearchFetcher{AllowTestHost: true}),
 	})
 	e.signedIn()
 	sameOrigin := map[string]string{"Origin": issuer}
@@ -184,14 +193,57 @@ func TestExecBrokerHTTPAndMCP(t *testing.T) {
 			"method":  "tools/call",
 			"params":  map[string]any{"name": name, "arguments": args},
 		})
+		taskHdr := "exec-grant-test-a"
+		if bearer == tokAgentB.Token {
+			taskHdr = "exec-grant-test-b"
+		}
 		r := e.apiCall(http.MethodPost, "/mcp", string(payload), map[string]string{
-			"Accept":        "application/json, text/event-stream",
-			"Authorization": "Bearer " + bearer,
+			"Accept":          "application/json, text/event-stream",
+			"Authorization":   "Bearer " + bearer,
+			"X-Mawam-Task-Id": taskHdr,
 		})
 		return r.StatusCode, readBody(r)
 	}
 	callMCP := func(name string, args map[string]any) (int, string) {
 		return callMCPWith(tok.Token, name, args)
+	}
+
+	// Register live research evidence for both MCP credentials so grant isolation checks aren't blocked by #60 research gate
+	for i, bearer := range []string{tok.Token, tokAgentB.Token} {
+		taskID := "exec-grant-test-a"
+		if i == 1 {
+			taskID = "exec-grant-test-b"
+		}
+		code, fetchBody := callMCPWith(bearer, "research_fetch", map[string]any{
+			"taskId": taskID,
+			"url":    docSrv.URL + "/go",
+		})
+		if code != http.StatusOK || strings.Contains(fetchBody, `"isError":true`) {
+			t.Fatalf("research_fetch for token %d failed: code=%d body=%s", i, code, fetchBody)
+		}
+		var rpcResp struct {
+			Result struct {
+				StructuredContent struct {
+					RetrievalID string `json:"retrievalId"`
+				} `json:"structuredContent"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(fetchBody), &rpcResp); err != nil || rpcResp.Result.StructuredContent.RetrievalID == "" {
+			t.Fatalf("parse research_fetch retrievalId failed: err=%v body=%s", err, fetchBody)
+		}
+		code, regBody := callMCPWith(bearer, "research_register_evidence", map[string]any{
+			"taskId":          taskID,
+			"projectId":       "hc-exec",
+			"authoringMode":   "highcode",
+			"baseRevision":    "2",
+			"retrievalIds":    []string{rpcResp.Result.StructuredContent.RetrievalID},
+			"versionSection":  "Go 1.27",
+			"relevance":       "Sandbox execution test reference",
+			"decisionSummary": "Run allowlisted go_test in sandbox",
+		})
+		if code != http.StatusOK || strings.Contains(regBody, `"isError":true`) {
+			t.Fatalf("research_register_evidence for token %d failed: code=%d body=%s", i, code, regBody)
+		}
 	}
 
 	// GET /ide/grants returns non-secret metadata for both active project-authorized credentials

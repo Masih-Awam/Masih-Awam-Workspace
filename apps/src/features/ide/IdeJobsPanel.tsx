@@ -33,6 +33,8 @@ interface IdeJobsPanelProps {
   activeJob: IdeJobDetail | null;
   diagnostics: IdeLSPDiagnostic[];
   startingJob?: boolean;
+  taskError?: string;
+  onClearTaskError?: () => void;
   onStartTask?: (taskId: string) => void;
   onSelectJob: (jobId: string) => void;
   onCancelJob: (jobId: string) => void;
@@ -49,6 +51,8 @@ export function IdeJobsPanel({
   activeJob,
   diagnostics,
   startingJob = false,
+  taskError = "",
+  onClearTaskError,
   onStartTask,
   onSelectJob,
   onCancelJob,
@@ -319,6 +323,19 @@ export function IdeJobsPanel({
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {taskError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 border-b border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[11px] text-destructive"
+              >
+                <span className="truncate">{taskError}</span>
+                {onClearTaskError && (
+                  <Button type="button" size="xs" variant="ghost" onClick={onClearTaskError}>
+                    Dismiss
+                  </Button>
+                )}
+              </div>
+            )}
             {showTaskOutput && (
               <div className="flex items-center justify-between gap-2 border-b border-border bg-background/50 px-3 py-1 text-[11px] text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-2 font-mono">

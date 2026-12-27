@@ -111,6 +111,7 @@ type Dependencies struct {
 	PreviewManager      *execbroker.PreviewManager
 	Annotations         *execbroker.AnnotationStore
 	MediaManager        *execbroker.MediaManager
+	ArtifactRegistry    *execbroker.ArtifactRegistry
 	VerifyService       *execbroker.VerifyService
 	GitHub              *githubsvc.Service
 	GitHubGrants        *execbroker.GitHubGrantStore
@@ -125,11 +126,9 @@ type Dependencies struct {
 }
 
 type emptyInput struct{}
-
 type projectIDInput struct {
 	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
 }
-
 type getElementInput struct {
 	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
 	ElementID string `json:"elementId" jsonschema:"The element identifier inside the project"`

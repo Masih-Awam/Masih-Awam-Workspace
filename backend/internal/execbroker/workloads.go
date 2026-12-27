@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
@@ -31,19 +32,21 @@ type CLISpec struct {
 
 // WorkloadDescriptor summarizes the applicable Milestone 5 tabs and capabilities for a High-Code project.
 type WorkloadDescriptor struct {
-	ProjectID           string            `json:"projectId"`
-	Revision            int64             `json:"revision"`
-	TreeDigest          string            `json:"treeDigest"`
-	Profile             string            `json:"profile"`
-	WorkloadKind        string            `json:"workloadKind"` // "blank" | "web" | "api" | "fullstack" | "cli" | "library" | "worker" | "sql" | "media"
-	Language            string            `json:"language"`
-	ApplicableTabs      []string          `json:"applicableTabs"`
-	Preview             PreviewSpec       `json:"preview"`
-	CLI                 CLISpec           `json:"cli"`
-	OpenAPIPath         string            `json:"openapiPath,omitempty"`
-	SQLDir              string            `json:"sqlDir,omitempty"`
-	MediaSpecPath       string            `json:"mediaSpecPath,omitempty"`
-	BlockedCapabilities map[string]string `json:"blockedCapabilities,omitempty"`
+	ProjectID           string                `json:"projectId"`
+	Revision            int64                 `json:"revision"`
+	TreeDigest          string                `json:"treeDigest"`
+	Profile             string                `json:"profile"`
+	WorkloadKind        string                `json:"workloadKind"` // "blank" | "web" | "api" | "fullstack" | "cli" | "library" | "worker" | "sql" | "media"
+	Language            string                `json:"language"`
+	ApplicableTabs      []string              `json:"applicableTabs"`
+	Preview             PreviewSpec           `json:"preview"`
+	CLI                 CLISpec               `json:"cli"`
+	OpenAPIPath         string                `json:"openapiPath,omitempty"`
+	SQLDir              string                `json:"sqlDir,omitempty"`
+	MediaSpecPath       string                `json:"mediaSpecPath,omitempty"`
+	TimelinePath        string                `json:"timelinePath,omitempty"`
+	Artifacts           *ArtifactWorkloadSpec `json:"artifacts,omitempty"`
+	BlockedCapabilities map[string]string     `json:"blockedCapabilities,omitempty"`
 }
 
 type workspaceManifest struct {
@@ -55,7 +58,15 @@ type workspaceManifest struct {
 	OpenAPIPath           string `json:"openapiPath"`
 	SQLDir                string `json:"sqlDir"`
 	MediaSpec             string `json:"mediaSpec"`
-	Preview               *struct {
+	TimelinePath          string `json:"timelinePath"`
+	Artifacts             *struct {
+		Targets map[string]struct {
+			Title       string                   `json:"title,omitempty"`
+			Description string                   `json:"description,omitempty"`
+			Outputs     []DeclaredArtifactOutput `json:"outputs"`
+		} `json:"targets,omitempty"`
+	} `json:"artifacts,omitempty"`
+	Preview *struct {
 		Tool string   `json:"tool"`
 		Args []string `json:"args"`
 	} `json:"preview"`
@@ -151,6 +162,44 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 		desc.OpenAPIPath = mf.OpenAPIPath
 		desc.SQLDir = mf.SQLDir
 		desc.MediaSpecPath = mf.MediaSpec
+		desc.TimelinePath = mf.TimelinePath
+		if mf.Artifacts != nil && len(mf.Artifacts.Targets) > 0 {
+			policy := DefaultArtifactPolicy()
+			names := make([]string, 0, len(mf.Artifacts.Targets))
+			for name := range mf.Artifacts.Targets {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			targets := make([]DeclaredArtifactTarget, 0, len(names))
+			for _, name := range names {
+				if !ValidMakeTarget(name) {
+					return WorkloadDescriptor{}, fmt.Errorf("%w: invalid artifact target name %q", ErrInvalidWorkloadDescriptor, name)
+				}
+				rawTarget := mf.Artifacts.Targets[name]
+				if len(rawTarget.Outputs) == 0 || len(rawTarget.Outputs) > policy.MaxOutputsPerTarget {
+					return WorkloadDescriptor{}, fmt.Errorf("%w: target %q must declare 1..%d outputs", ErrInvalidWorkloadDescriptor, name, policy.MaxOutputsPerTarget)
+				}
+				outputs := make([]DeclaredArtifactOutput, 0, len(rawTarget.Outputs))
+				for _, out := range rawTarget.Outputs {
+					cleanOut, pErr := ValidateDeclaredOutputPath(out.Path)
+					if pErr != nil {
+						return WorkloadDescriptor{}, fmt.Errorf("%w: target %q output %q: %v", ErrInvalidWorkloadDescriptor, name, out.Path, pErr)
+					}
+					outputs = append(outputs, DeclaredArtifactOutput{
+						Path:     cleanOut,
+						Label:    strings.TrimSpace(out.Label),
+						Optional: out.Optional,
+					})
+				}
+				targets = append(targets, DeclaredArtifactTarget{
+					Name:        name,
+					Title:       strings.TrimSpace(rawTarget.Title),
+					Description: strings.TrimSpace(rawTarget.Description),
+					Outputs:     outputs,
+				})
+			}
+			desc.Artifacts = &ArtifactWorkloadSpec{Targets: targets, Policy: policy}
+		}
 		if mf.DependenciesInstalled != nil && !*mf.DependenciesInstalled {
 			depsUninstalled = true
 		}
@@ -173,6 +222,12 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 	}
 	if desc.MediaSpecPath == "" && has["media.spec.json"] {
 		desc.MediaSpecPath = "media.spec.json"
+		if desc.WorkloadKind == "blank" {
+			desc.WorkloadKind = "media"
+		}
+	}
+	if desc.TimelinePath == "" && has["media.timeline.json"] {
+		desc.TimelinePath = "media.timeline.json"
 		if desc.WorkloadKind == "blank" {
 			desc.WorkloadKind = "media"
 		}
@@ -230,7 +285,7 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 		tabs = append(tabs, "sql")
 		desc.BlockedCapabilities["sql.migrate"] = "raw SQL migration execution is BLOCKED by AGENTS.md §6"
 	}
-	if desc.MediaSpecPath != "" || desc.WorkloadKind == "media" {
+	if desc.MediaSpecPath != "" || desc.TimelinePath != "" || desc.WorkloadKind == "media" || desc.WorkloadKind == "artifacts" || (desc.Artifacts != nil && len(desc.Artifacts.Targets) > 0) {
 		tabs = append(tabs, "media")
 		desc.BlockedCapabilities["media.native_cpp"] = "optional native C/C++ media SDK rendering is BLOCKED pending host SDK provisioning"
 	}
@@ -267,4 +322,49 @@ func sanitizeWorkDirText(raw, workDir string) string {
 		out = strings.ReplaceAll(out, workDir, "/workspace")
 	}
 	return out
+}
+
+// LookupDeclaredArtifactTarget parses mawam.workspace.json in workDir and returns
+// the declared artifact outputs for targetName if configured.
+func LookupDeclaredArtifactTarget(workDir, targetName string) (*DeclaredArtifactTarget, error) {
+	raw, err := os.ReadFile(filepath.Join(workDir, "mawam.workspace.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var mf workspaceManifest
+	if err := json.Unmarshal(raw, &mf); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidWorkloadDescriptor, err)
+	}
+	if mf.Artifacts == nil || len(mf.Artifacts.Targets) == 0 {
+		return nil, nil
+	}
+	rawTarget, ok := mf.Artifacts.Targets[targetName]
+	if !ok {
+		return nil, nil
+	}
+	policy := DefaultArtifactPolicy()
+	if len(rawTarget.Outputs) == 0 || len(rawTarget.Outputs) > policy.MaxOutputsPerTarget {
+		return nil, fmt.Errorf("%w: target %q must declare 1..%d outputs", ErrInvalidWorkloadDescriptor, targetName, policy.MaxOutputsPerTarget)
+	}
+	outputs := make([]DeclaredArtifactOutput, 0, len(rawTarget.Outputs))
+	for _, out := range rawTarget.Outputs {
+		cleanOut, pErr := ValidateDeclaredOutputPath(out.Path)
+		if pErr != nil {
+			return nil, fmt.Errorf("%w: target %q output %q: %v", ErrInvalidWorkloadDescriptor, targetName, out.Path, pErr)
+		}
+		outputs = append(outputs, DeclaredArtifactOutput{
+			Path:     cleanOut,
+			Label:    strings.TrimSpace(out.Label),
+			Optional: out.Optional,
+		})
+	}
+	return &DeclaredArtifactTarget{
+		Name:        targetName,
+		Title:       strings.TrimSpace(rawTarget.Title),
+		Description: strings.TrimSpace(rawTarget.Description),
+		Outputs:     outputs,
+	}, nil
 }

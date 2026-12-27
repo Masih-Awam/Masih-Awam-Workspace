@@ -34,6 +34,14 @@ func previewBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusNotFound, "media_not_found", err.Error())
 	case errors.Is(err, execbroker.ErrMediaEngineBlocked):
 		return writeProblem(c, fiber.StatusForbidden, "media_engine_blocked", err.Error())
+	case errors.Is(err, execbroker.ErrArtifactNotFound):
+		return writeProblem(c, fiber.StatusNotFound, "artifact_not_found", err.Error())
+	case errors.Is(err, execbroker.ErrArtifactInvalid), errors.Is(err, execbroker.ErrArtifactPathRejected), errors.Is(err, execbroker.ErrArtifactOutputMissing):
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "artifact_invalid", err.Error())
+	case errors.Is(err, execbroker.ErrArtifactQuotaExceeded):
+		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "artifact_quota_exceeded", err.Error())
+	case errors.Is(err, execbroker.ErrInvalidTimeline):
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "invalid_timeline", err.Error())
 	default:
 		return execBrokerError(c, err)
 	}

@@ -45,12 +45,13 @@ var sandboxQuotaDirs = []string{
 
 // StartJobRequest requests an explicit opt-in sandboxed execution job.
 type StartJobRequest struct {
-	TaskID         string `json:"taskId"`
-	ExecutionMode  string `json:"executionMode"`
-	GrantID        string `json:"grantId,omitempty"`
-	CredentialID   string `json:"-"`
-	IsOwnerSession bool   `json:"-"`
-	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
+	TaskID           string `json:"taskId"`
+	ExecutionMode    string `json:"executionMode"`
+	GrantID          string `json:"grantId,omitempty"`
+	CredentialID     string `json:"-"`
+	IsOwnerSession   bool   `json:"-"`
+	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
+	TimeoutSeconds   int    `json:"timeoutSeconds,omitempty"`
 }
 
 // JobRecord captures the immutable metadata and live/final status of a sandbox job.
@@ -79,6 +80,7 @@ type JobRecord struct {
 	DurationMs        int64      `json:"durationMs"`
 	OutputBytes       int        `json:"outputBytes"`
 	OutputTruncated   bool       `json:"outputTruncated"`
+	ArtifactIDs       []string   `json:"artifactIds,omitempty"`
 }
 
 // JobDetail returns a job record along with a bounded output slice from Offset.
@@ -90,14 +92,15 @@ type JobDetail struct {
 }
 
 type jobEntry struct {
-	mu          sync.Mutex
-	record      JobRecord
-	output      bytes.Buffer
-	truncated   bool
-	cancel      context.CancelFunc
-	subscribers map[chan struct{}]struct{}
-	workDir     string
-	cacheDir    string
+	mu              sync.Mutex
+	record          JobRecord
+	output          bytes.Buffer
+	truncated       bool
+	cancel          context.CancelFunc
+	subscribers     map[chan struct{}]struct{}
+	workDir         string
+	cacheDir        string
+	declaredOutputs *DeclaredArtifactTarget
 }
 
 func (e *jobEntry) appendOutput(chunk []byte) {
@@ -149,6 +152,7 @@ type Broker struct {
 	workRoot         string
 	caches           *CacheCoordinator
 	grants           *GrantStore
+	artifacts        *ArtifactRegistry
 	activeQuotaBytes int64
 
 	mu           sync.Mutex
@@ -177,6 +181,20 @@ func (b *Broker) SetGrants(gs *GrantStore) {
 	b.mu.Lock()
 	b.grants = gs
 	b.mu.Unlock()
+}
+
+// SetArtifacts attaches an ArtifactRegistry for collecting declared Makefile outputs before workspace cleanup.
+func (b *Broker) SetArtifacts(reg *ArtifactRegistry) {
+	b.mu.Lock()
+	b.artifacts = reg
+	b.mu.Unlock()
+}
+
+// Artifacts returns the attached ArtifactRegistry, if configured.
+func (b *Broker) Artifacts() *ArtifactRegistry {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.artifacts
 }
 
 // SetActiveQuotaBytesForTest overrides the kernel tmpfs active writable quota in tests.
@@ -333,6 +351,11 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		failCleanup()
 		return JobRecord{}, err
 	}
+	if req.ExpectedRevision > 0 && rev != req.ExpectedRevision {
+		failCleanup()
+		return JobRecord{}, fmt.Errorf("%w: checkout revision %d differs from admitted revision %d", ErrPolicyDenied, rev, req.ExpectedRevision)
+	}
+	var declaredOutputs *DeclaredArtifactTarget
 	if isMakeTask {
 		_, targets, mErr := readMakefileTargetsFromDir(workDir)
 		if mErr != nil {
@@ -346,6 +369,12 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		if pErr := enforceMakefileWorkdirPolicy(workDir); pErr != nil {
 			failCleanup()
 			return JobRecord{}, pErr
+		}
+		var dErr error
+		declaredOutputs, dErr = LookupDeclaredArtifactTarget(workDir, makeTarget)
+		if dErr != nil {
+			failCleanup()
+			return JobRecord{}, dErr
 		}
 	} else {
 		for _, reqFile := range profile.RequiredFiles {
@@ -474,11 +503,12 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		StartedAt:         now,
 	}
 	entry := &jobEntry{
-		record:      rec,
-		cancel:      cancel,
-		subscribers: make(map[chan struct{}]struct{}),
-		workDir:     workDir,
-		cacheDir:    cacheDir,
+		record:          rec,
+		cancel:          cancel,
+		subscribers:     make(map[chan struct{}]struct{}),
+		workDir:         workDir,
+		cacheDir:        cacheDir,
+		declaredOutputs: declaredOutputs,
 	}
 
 	w := &jobOutputWriter{entry: entry}
@@ -540,26 +570,64 @@ func (b *Broker) waitJob(
 	waitErr := cmd.Wait()
 	finished := time.Now().UTC()
 
+	var collectErr error
+	var collectedIDs []string
+	if waitErr == nil && jobCtx.Err() == nil && entry.declaredOutputs != nil {
+		b.mu.Lock()
+		reg := b.artifacts
+		b.mu.Unlock()
+		if reg == nil {
+			collectErr = errors.New("artifact registry is not configured")
+		} else {
+			entry.mu.Lock()
+			recSnapshot := entry.record
+			entry.mu.Unlock()
+			collectCtx, collectCancel := context.WithTimeout(jobCtx, 30*time.Second)
+			collected, cErr := reg.CollectFromJob(collectCtx, recSnapshot, entry.workDir, *entry.declaredOutputs)
+			collectCancel()
+			if len(collected) > 0 {
+				collectedIDs = make([]string, 0, len(collected))
+				for _, a := range collected {
+					collectedIDs = append(collectedIDs, a.ID)
+				}
+			}
+			if cErr != nil {
+				collectErr = cErr
+			}
+		}
+	}
+
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 
 	entry.record.FinishedAt = &finished
 	entry.record.DurationMs = finished.Sub(entry.record.StartedAt).Milliseconds()
-	if waitErr == nil {
+	switch {
+	case waitErr == nil && collectErr == nil && len(collectedIDs) > 0:
 		entry.record.Status = "succeeded"
 		entry.record.ExitCode = 0
-	} else {
-		switch {
-		case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
-			entry.record.Status = "timed_out"
-			entry.record.Error = "job exceeded execution time limit"
-		case errors.Is(jobCtx.Err(), context.Canceled):
-			entry.record.Status = "canceled"
-			entry.record.Error = "job canceled"
-		default:
-			entry.record.Status = "failed"
-			entry.record.Error = waitErr.Error()
+		entry.record.ArtifactIDs = collectedIDs
+	case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
+		entry.record.Status = "timed_out"
+		entry.record.Error = "job exceeded execution time limit"
+		entry.record.ExitCode = -1
+	case errors.Is(jobCtx.Err(), context.Canceled):
+		entry.record.Status = "canceled"
+		entry.record.Error = "job canceled"
+		entry.record.ExitCode = -1
+	case waitErr == nil && collectErr == nil:
+		entry.record.Status = "succeeded"
+		entry.record.ExitCode = 0
+	case waitErr == nil && collectErr != nil:
+		entry.record.Status = "failed"
+		entry.record.ExitCode = 0
+		if len(collectedIDs) > 0 {
+			entry.record.ArtifactIDs = collectedIDs
 		}
+		entry.record.Error = sanitizeWorkDirText(collectErr.Error(), entry.workDir)
+	default:
+		entry.record.Status = "failed"
+		entry.record.Error = waitErr.Error()
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {
 			entry.record.ExitCode = exitErr.ExitCode()

@@ -3,8 +3,10 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdePreviewPanel } from "@/features/ide/IdePreviewPanel";
-import { IdeApiTab, IdeMediaTab, IdeSqlTab } from "@/features/ide/IdeWorkloadTabs";
+import { IdeApiTab, IdeSqlTab } from "@/features/ide/IdeWorkloadTabs";
+import { IdeArtifactsTab as IdeMediaTab } from "@/features/ide/artifacts/IdeArtifactsTab";
 import * as api from "@/adapters/ide-workloads-api";
+import * as artifactsApi from "@/adapters/ide-artifacts-api";
 
 describe("M5 Preview & Workloads UI", () => {
   afterEach(() => {
@@ -106,6 +108,26 @@ describe("M5 Preview & Workloads UI", () => {
         migrations: [{ path: "migrations/0001.sql", sha256: "abcdef0123456789", statements: ["CREATE TABLE"] }],
         mutationStatus: "blocked",
         mutationPolicy: "Raw SQL migration execution is BLOCKED by AGENTS.md §6.",
+      },
+    });
+    vi.spyOn(artifactsApi, "listIdeArtifactsApi").mockResolvedValue({
+      ok: true,
+      data: {
+        projectId: "p1",
+        latestRevision: 1,
+        artifacts: [],
+        targets: [{ name: "render", title: "Demo Render", outputs: [{ path: "dist/out.mp4" }] }],
+        policy: {
+          maxArtifactBytes: 64 * 1024 * 1024,
+          maxProjectQuotaBytes: 256 * 1024 * 1024,
+          maxArtifactsPerProject: 50,
+          maxOutputsPerTarget: 16,
+          maxMediaDurationSec: 300,
+          maxMediaWidth: 3840,
+          maxMediaHeight: 2160,
+          maxMediaFps: 60,
+        },
+        recentJobs: [],
       },
     });
     vi.spyOn(api, "getIdeMediaApi").mockResolvedValue({
