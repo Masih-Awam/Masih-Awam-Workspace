@@ -22,6 +22,8 @@ type AuthScope struct {
 	Restricted      bool
 	TaskID          string
 	EvidenceID      string
+	DelegationID    string
+	DelegationDepth int
 }
 
 // WithAuthScope attaches an AuthScope to ctx.

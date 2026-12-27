@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -20,6 +21,9 @@ func (s *server) mcpHandler(c *fiber.Ctx) error {
 		c.Set("WWW-Authenticate", `Bearer realm="mawam-mcp"`)
 		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Valid Bearer token authentication is required to access the MCP endpoint.")
 	}
+	if err := s.bindMCPDelegationScope(c, &scope); err != nil {
+		return writeProblem(c, fiber.StatusForbidden, "nested_delegation_forbidden", err.Error())
+	}
 	if s.mcpHTTP == nil {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
 	}
@@ -27,6 +31,33 @@ func (s *server) mcpHandler(c *fiber.Ctx) error {
 	return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mcpHTTP.ServeHTTP(w, r.WithContext(scopeCtx))
 	}))(c)
+}
+
+func (s *server) bindMCPDelegationScope(c *fiber.Ctx, scope *mcpserver.AuthScope) error {
+	delID := strings.TrimSpace(c.Get("X-Mawam-Delegation-Id"))
+	rawDepth := strings.TrimSpace(c.Get("X-Mawam-Delegation-Depth"))
+	if rawDepth != "" {
+		d, err := strconv.Atoi(rawDepth)
+		if err != nil || d < 0 {
+			return errors.New("invalid X-Mawam-Delegation-Depth header")
+		}
+		if d > 0 && delID == "" {
+			return errors.New("X-Mawam-Delegation-Id is required when delegation depth > 0")
+		}
+	}
+	if delID == "" {
+		return nil
+	}
+	if s.governance == nil {
+		return errors.New("governance service unavailable to verify delegation lineage")
+	}
+	rec, err := s.governance.ValidateDelegation(delID, scope.UserID, scope.CredentialID)
+	if err != nil {
+		return err
+	}
+	scope.DelegationID = rec.ID
+	scope.DelegationDepth = rec.Depth
+	return nil
 }
 
 func (s *server) authenticateMCP(c *fiber.Ctx) (mcpserver.AuthScope, bool) {

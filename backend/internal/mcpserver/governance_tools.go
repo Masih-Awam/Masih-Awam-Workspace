@@ -109,6 +109,8 @@ func registerGovernanceTools(s *mcp.Server, deps Dependencies) {
 		}
 		return nil, ev, nil
 	})
+
+	registerDelegationTools(s, deps)
 }
 
 func admitGovernanceMutation(ctx context.Context, deps Dependencies, projectID, creationIntent, mode, currentRev string) error {

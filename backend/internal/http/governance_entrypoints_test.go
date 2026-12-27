@@ -282,3 +282,69 @@ func TestGovernanceRESTBearerTokenIdentityBinding(t *testing.T) {
 		t.Fatalf("expected 200 on Bearer REST changeset 2 after rebind, got %d: %s", r.StatusCode, readBody(r))
 	}
 }
+
+func TestMCPHTTPDelegationHeaderFailClosed(t *testing.T) {
+	gov := governance.NewService(nil)
+	e := newEnv(t, httpapi.Options{Governance: gov})
+	e.signedIn()
+
+	tokResp := e.apiCall(http.MethodPost, "/api/v1/mcp/token", "{}", nil)
+	var tokOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal([]byte(readBody(tokResp)), &tokOut)
+
+	callMCPWithHeaders := func(tool string, args map[string]any, extra map[string]string) (*http.Response, map[string]any) {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		headers := map[string]string{
+			"Accept":          "application/json, text/event-stream",
+			"Authorization":   "Bearer " + tokOut.Token,
+			"X-Mawam-Task-Id": "http-del-task",
+		}
+		for k, v := range extra {
+			headers[k] = v
+		}
+		r := e.apiCall(http.MethodPost, "/mcp", string(payload), headers)
+		var out map[string]any
+		_ = json.Unmarshal([]byte(readBody(r)), &out)
+		return r, out
+	}
+
+	// 1. Forged delegation depth without server-issued ID fails closed (403).
+	r1, _ := callMCPWithHeaders("governance_delegate_status", map[string]any{}, map[string]string{"X-Mawam-Delegation-Depth": "1"})
+	if r1.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for forged X-Mawam-Delegation-Depth without ID, got %d", r1.StatusCode)
+	}
+
+	// 2. Unknown delegation ID fails closed (403).
+	r2, _ := callMCPWithHeaders("governance_delegate_status", map[string]any{}, map[string]string{"X-Mawam-Delegation-Id": "del-unknown"})
+	if r2.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for unknown X-Mawam-Delegation-Id, got %d", r2.StatusCode)
+	}
+
+	// 3. Start valid depth-1 delegation, then attempt nested delegation with X-Mawam-Delegation-Id -> rejected!
+	r3, out3 := callMCPWithHeaders("governance_delegate_start", map[string]any{"purpose": "leaf worker"}, nil)
+	if r3.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 starting delegation, got %d: %+v", r3.StatusCode, out3)
+	}
+	resMap, _ := out3["result"].(map[string]any)
+	sc, _ := resMap["structuredContent"].(map[string]any)
+	delID, _ := sc["delegationId"].(string)
+	if delID == "" {
+		t.Fatalf("missing delegationId: %+v", out3)
+	}
+
+	r4, out4 := callMCPWithHeaders("governance_delegate_start", map[string]any{"purpose": "nested"}, map[string]string{"X-Mawam-Delegation-Id": delID})
+	if r4.StatusCode != http.StatusOK {
+		t.Fatalf("expected JSON-RPC tool error response, got HTTP %d", r4.StatusCode)
+	}
+	res4, _ := out4["result"].(map[string]any)
+	if isErr, _ := res4["isError"].(bool); !isErr {
+		t.Fatalf("expected isError=true for nested delegation over HTTP MCP, got %+v", out4)
+	}
+}
