@@ -7,6 +7,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   formatChecksums,
+  parseChecksumManifest,
   planPublication,
   renderReleaseNotes,
   sha256Buffer,
@@ -64,7 +65,7 @@ async function downloadAssetBytes(api, asset) {
   return Buffer.from(await (await api.requestRaw(asset.url)).arrayBuffer());
 }
 
-export async function verifyPublishedRelease({ api, release, localBySha, expectedVersion, revision, requireLatest }) {
+export async function verifyPublishedRelease({ api, release, expectedVersion, revision, requireLatest }) {
   if (release.draft) throw new Error(`release ${release.tag_name} is still a draft`);
   if (release.prerelease) throw new Error(`release ${release.tag_name} must not be a prerelease`);
   const expectedTag = `v${expectedVersion}`;
@@ -77,11 +78,17 @@ export async function verifyPublishedRelease({ api, release, localBySha, expecte
   if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) {
     throw new Error(`published release assets mismatch: expected ${expectedNames.join(", ")}, found ${actualNames.join(", ") || "(none)"}`);
   }
+  const checksumsAsset = assets.find((asset) => asset.name === CHECKSUMS_ASSET);
+  const manifest = parseChecksumManifest((await downloadAssetBytes(api, checksumsAsset)).toString("utf8"));
+  const expectedAssetNames = [...EXPECTED_ASSETS].sort();
+  if (JSON.stringify([...manifest.keys()].sort()) !== JSON.stringify(expectedAssetNames)) {
+    throw new Error(`checksums.txt entries mismatch: expected ${expectedAssetNames.join(", ")}, found ${[...manifest.keys()].sort().join(", ") || "(none)"}`);
+  }
   for (const asset of assets) {
-    const bytes = await downloadAssetBytes(api, asset);
-    const digest = sha256Buffer(bytes);
-    const expectedDigest = localBySha.get(asset.name);
-    if (!expectedDigest) throw new Error(`unexpected published asset ${asset.name}`);
+    if (asset.name === CHECKSUMS_ASSET) continue;
+    const digest = sha256Buffer(await downloadAssetBytes(api, asset));
+    const expectedDigest = manifest.get(asset.name);
+    if (!expectedDigest) throw new Error(`missing checksum entry for published asset ${asset.name}`);
     if (digest !== expectedDigest) {
       throw new Error(`published asset ${asset.name} checksum mismatch: ${digest} != ${expectedDigest}`);
     }
@@ -145,7 +152,7 @@ export async function publishRelease({
 
   if (plan.action === "already-published") {
     const release = await api.getRelease(plan.release.id);
-    await verifyPublishedRelease({ api, release, localBySha, expectedVersion: version, revision, requireLatest: true });
+    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, requireLatest: true });
     const result = { action: "already-published", tag: plan.target.tag, releaseId: release.id, htmlUrl: release.html_url };
     log(`Already published ${plan.target.tag} by run ${runId}; verified release, assets, tag SHA, and latest pointer.`);
     return result;
@@ -202,7 +209,7 @@ export async function publishRelease({
       prerelease: false,
       make_latest: "true",
     });
-    await verifyPublishedRelease({ api, release, localBySha, expectedVersion: version, revision, requireLatest: true });
+    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, requireLatest: true });
     const result = { action: "published", tag: plan.target.tag, releaseId: release.id, htmlUrl: release.html_url };
     log(`Published ${plan.target.tag} as latest with verified assets, checksums, and tag ${revision}.`);
     return result;
