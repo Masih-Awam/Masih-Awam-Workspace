@@ -81,8 +81,8 @@ flowchart LR
 ```
 
 - One manual workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), `workflow_dispatch` only) owns every check and native release; pushes/PRs/merges/tags/schedules never trigger CI.
-- Agents must not dispatch or rerun CI unless the owner explicitly requests that run. Owner-authorized commands: `gh workflow run ci.yml --ref dev` (validation only) and `gh workflow run ci.yml --ref main` (all checks + automatic patch release).
-- First release is `v0.1.0`; subsequent successful `main` dispatches increment patch from the highest valid stable tag. Published releases are marked latest (`/releases/latest/download/`). Failed checks/builds never create or advance a version; partial failures stay in drafts and retry safely. See [docs/ci-and-releases.md](docs/ci-and-releases.md).
+- Agents must not dispatch or rerun CI unless the owner explicitly requests that run. Owner-authorized commands: `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref dev` (validation only) and `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main` (all checks + automatic patch release). The manual workflow reports fail-closed `Frontend Fast Check` / `Backend Fast Check` commit statuses on the tested SHA so required checks work without `push`/`pull_request` triggers.
+- First release is `v0.1.0`; subsequent successful fresh `main` dispatches increment patch from the highest valid stable tag, while whole-workflow reruns resolve their original run marker version and verify the immutable release without moving latest backward. Artifact retries overwrite safely; publication rechecks `main` before PATCH and reconciles public failure state. Published releases are marked latest (`/releases/latest/download/`). Failed checks/builds never create or advance a version. See [docs/ci-and-releases.md](docs/ci-and-releases.md).
 
 ## Commands
 
