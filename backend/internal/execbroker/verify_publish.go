@@ -28,8 +28,8 @@ const (
 	ProvenanceUnverified        = "UNVERIFIED"
 	ProvenanceBlockedUnverified = "BLOCKED_UNVERIFIED"
 	ProvenanceFailedUnverified  = "FAILED_UNVERIFIED"
-	VerifyPolicyVersion         = "m6-failclosed-v3-gov-v1"
-	DefaultCoverageThreshold    = 90.0
+	VerifyPolicyVersion         = "m6-failclosed-v5-gov-v3"
+	DefaultCoverageThreshold    = 0.0
 	maxVerifyOutputBytes        = 128 * 1024
 	maxStoredReceiptsPerProj    = 30
 	maxRetainedGenerations      = 5
@@ -62,33 +62,44 @@ type VerifyRequest struct {
 	ExpectedDigest   string
 }
 
+// CoverageScopeMetric records measured coverage for an individual package or source file.
+type CoverageScopeMetric struct {
+	Scope        string   `json:"scope"`
+	StatementPct *float64 `json:"statementPercent,omitempty"`
+	LinePct      *float64 `json:"linePercent,omitempty"`
+	BranchPct    *float64 `json:"branchPercent,omitempty"`
+	FunctionPct  *float64 `json:"functionPercent,omitempty"`
+	Passed       bool     `json:"passed"`
+}
+
 // SourceVerificationReceipt is a revision-bound, server-evaluated verification receipt.
 type SourceVerificationReceipt struct {
-	SchemaVersion           int                 `json:"schemaVersion"`
-	PolicyVersion           string              `json:"policyVersion"`
-	GovernancePolicyVersion string              `json:"governancePolicyVersion,omitempty"`
-	SBOMDigest              string              `json:"sbomDigest,omitempty"`
-	ID                      string              `json:"id"`
-	ProjectID               string              `json:"projectId"`
-	Revision                int64               `json:"revision"`
-	TreeDigest              string              `json:"treeDigest"`
-	ManifestDigest          string              `json:"manifestDigest"`
-	NestedManifestPaths     []string            `json:"nestedManifestPaths,omitempty"`
-	ToolchainDigests        map[string]string   `json:"toolchainDigests,omitempty"`
-	WorkloadKind            string              `json:"workloadKind"`
-	Profile                 string              `json:"profile"`
-	Provenance              string              `json:"provenance"`
-	Status                  string              `json:"status"` // "passed" | "failed" | "blocked" | "stale"
-	Stale                   bool                `json:"stale,omitempty"`
-	PublishReady            bool                `json:"publishReady"`
-	CoveragePercent         *float64            `json:"coveragePercent,omitempty"`
-	CoverageApplicable      bool                `json:"coverageApplicable"`
-	CoverageThreshold       float64             `json:"coverageThreshold"`
-	RequiredCheckIDs        []string            `json:"requiredCheckIds"`
-	Checks                  []VerificationCheck `json:"checks"`
-	ReceiptDigest           string              `json:"receiptDigest"`
-	IssuedBy                string              `json:"issuedBy"`
-	IssuedAt                time.Time           `json:"issuedAt"`
+	SchemaVersion           int                   `json:"schemaVersion"`
+	PolicyVersion           string                `json:"policyVersion"`
+	GovernancePolicyVersion string                `json:"governancePolicyVersion,omitempty"`
+	SBOMDigest              string                `json:"sbomDigest,omitempty"`
+	ID                      string                `json:"id"`
+	ProjectID               string                `json:"projectId"`
+	Revision                int64                 `json:"revision"`
+	TreeDigest              string                `json:"treeDigest"`
+	ManifestDigest          string                `json:"manifestDigest"`
+	NestedManifestPaths     []string              `json:"nestedManifestPaths,omitempty"`
+	ToolchainDigests        map[string]string     `json:"toolchainDigests,omitempty"`
+	WorkloadKind            string                `json:"workloadKind"`
+	Profile                 string                `json:"profile"`
+	Provenance              string                `json:"provenance"`
+	Status                  string                `json:"status"` // "passed" | "failed" | "blocked" | "stale"
+	Stale                   bool                  `json:"stale,omitempty"`
+	PublishReady            bool                  `json:"publishReady"`
+	CoveragePercent         *float64              `json:"coveragePercent,omitempty"`
+	CoverageApplicable      bool                  `json:"coverageApplicable"`
+	CoverageThreshold       float64               `json:"coverageThreshold"`
+	CoverageScopes          []CoverageScopeMetric `json:"coverageScopes,omitempty"`
+	RequiredCheckIDs        []string              `json:"requiredCheckIds"`
+	Checks                  []VerificationCheck   `json:"checks"`
+	ReceiptDigest           string                `json:"receiptDigest"`
+	IssuedBy                string                `json:"issuedBy"`
+	IssuedAt                time.Time             `json:"issuedAt"`
 }
 
 // PublishedSourceArtifact records the atomically promoted immutable High-Code artifact.
@@ -322,9 +333,6 @@ func validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt
 		return ErrReceiptUntrusted
 	}
 	if !rec.PublishReady || rec.Status != "passed" || len(rec.RequiredCheckIDs) == 0 {
-		return ErrReceiptUntrusted
-	}
-	if rec.CoverageApplicable && (rec.CoveragePercent == nil || *rec.CoveragePercent <= DefaultCoverageThreshold) {
 		return ErrReceiptUntrusted
 	}
 	byID := map[string]VerificationCheck{}

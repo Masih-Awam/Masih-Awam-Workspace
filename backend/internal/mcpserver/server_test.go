@@ -326,7 +326,7 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	if err != nil || tokRes.IsError {
 		t.Fatalf("ui_update_design_tokens failed: res=%+v err=%v", tokRes, err)
 	}
-	if raw, _ := json.Marshal(tokRes); !bytes.Contains(raw, []byte(`"publishGate":"MANDATORY BEFORE FINISHING:`)) {
+	if raw, _ := json.Marshal(tokRes); !bytes.Contains(raw, []byte(`"publishGate":"DEVELOPMENT HANDOFF:`)) {
 		t.Fatalf("expected publishGate in mutation output, got %s", raw)
 	}
 	if storedProj, err := store.ProjectByID(ctx, "demo-api"); err != nil {

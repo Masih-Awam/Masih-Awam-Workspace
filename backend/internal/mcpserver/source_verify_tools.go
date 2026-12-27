@@ -28,8 +28,8 @@ func registerSourceVerifyTools(s *mcp.Server, deps Dependencies) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_verify",
-		Title:       "Run Trusted Source-First Verification",
-		Description: "Run server-side trusted source verification (tests, coverage, static checks) against the committed revision and issue a TRUSTED_VERIFIED receipt.",
+		Title:       "Run Explicit Trusted Source-First Verification",
+		Description: "Separate explicit publication operation: run server-side trusted source verification (tests, coverage, static checks) against the committed revision and issue a TRUSTED_VERIFIED receipt. Not required for normal agent-owned development handoff.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceVerifyInput) (*mcp.CallToolResult, execbroker.SourceVerificationReceipt, error) {
 		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
 		if err != nil {

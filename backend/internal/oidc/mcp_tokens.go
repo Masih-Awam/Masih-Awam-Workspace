@@ -252,3 +252,22 @@ func (s *Service) AuthenticateMCPToken(ctx context.Context, rawToken string) (*d
 	_ = s.repo.TouchMCPTokenLastUsed(ctx, tok.ID, now)
 	return tok, nil
 }
+
+// IsMCPTokenActive reports whether tokenID belongs to userID and is neither revoked nor expired.
+func (s *Service) IsMCPTokenActive(ctx context.Context, userID, tokenID string) bool {
+	uid := strings.TrimSpace(userID)
+	tid := strings.TrimSpace(tokenID)
+	if uid == "" || tid == "" {
+		return false
+	}
+	toks, err := s.repo.ListActiveMCPTokensByUser(ctx, uid, s.opt.Now())
+	if err != nil {
+		return false
+	}
+	for _, t := range toks {
+		if t.ID == tid {
+			return true
+		}
+	}
+	return false
+}

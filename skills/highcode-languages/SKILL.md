@@ -12,6 +12,6 @@ description: High-Code language guidance for Go, Rust, and Node.js/TypeScript pr
 - **Node.js / TypeScript**: Preserve `package.json` and `package-lock.json`. Exclude `node_modules/` and `dist/` from canonical source.
 - **General / Blank**: Arbitrary text/source files are supported for inspection, editing, checkout, and checkpointing even without a runtime profile.
 
-## Capability Boundary
+## Agent-Owned Compute Boundary
 
-- Workspace-managed sandbox toolchain installation, LSP diagnostics, and trusted final verification are not enabled in Milestone 3. Report your actual local environment and exact commands in `source_report_submit`.
+- Routine dependency installation, lint, typecheck, tests, and `>90%` coverage run in your own authorized compute environment (not Workspace sandbox). Report your actual environment, exact commands, and measured coverage in `project_report_submit` / `source_report_submit`.

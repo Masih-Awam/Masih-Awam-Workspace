@@ -95,8 +95,17 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Verify Go E2E: %v", err)
 		}
-		if goRec.Status != "blocked" || goRec.PublishReady || goRec.SBOMDigest == "" || goRec.CoveragePercent == nil || *goRec.CoveragePercent <= 90.0 {
-			t.Fatalf("expected diagnostic pass + fail-closed blocked Go receipt, got %+v", goRec)
+		if goRec.Status != "blocked" || goRec.PublishReady || goRec.SBOMDigest == "" || goRec.CoverageApplicable {
+			t.Fatalf("expected passing critical tests + fail-closed blocked Go receipt, got %+v", goRec)
+		}
+		foundGoTestsPass := false
+		for _, ch := range goRec.Checks {
+			if ch.ID == "tests_coverage" && ch.Status == "passed" {
+				foundGoTestsPass = true
+			}
+		}
+		if !foundGoTestsPass {
+			t.Fatalf("expected tests_coverage check passed on Go receipt, got %+v", goRec.Checks)
 		}
 		if _, err := vs.Publish(ctx, "hc-gov-go", "owner", goRec.ID); err == nil {
 			t.Fatal("expected Publish to fail closed while trusted_evidence_boundary / vulnerability_audit are blocked")
@@ -121,5 +130,78 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 		if tamperRec.Status != "failed" || tamperRec.PublishReady {
 			t.Fatalf("expected failed status on coverage tamper attempt, got %+v", tamperRec)
 		}
+	}
+}
+
+func TestPerPackageGoAndPerFileNodeCoverageStrict90(t *testing.T) {
+	// 1. Go per-package diagnostic parser computes exact statement percentages without failing on <=90% under Section 7.
+	goCov := []byte("mode: atomic\n" +
+		"example.com/app/strong/a.go:1.1,10.2 100 1\n" +
+		"example.com/app/weak/b.go:1.1,9.2 9 1\n" +
+		"example.com/app/weak/b.go:10.1,11.2 1 0\n")
+	scopes, weak := parseGoCoverageByPackage(goCov)
+	if len(scopes) != 2 || len(weak) != 0 || scopes[1].StatementPct == nil || *scopes[1].StatementPct != 90.0 {
+		t.Fatalf("expected diagnostic Go package pct 90.0 with no mandatory failure, got scopes=%+v weak=%v", scopes, weak)
+	}
+
+	// 2. Node.js LCOV diagnostic parser computes line/function/branch percentages without failing on <=90%.
+	workDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(workDir, "a.js"), []byte("export const a = 1;\nexport const b = 2;\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(workDir, "b.js"), []byte("export function f(x) {\n  return x ? 1 : 2;\n}\n"), 0o600)
+
+	lcovWeakBranch := []byte(
+		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
+			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:1\nFNH:1\nBRF:2\nBRH:1\nend_of_record\n")
+	agg, lf, nScopes, nWeak, ok := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakBranch)
+	if !ok || lf != 4 || agg != 100.0 || len(nScopes) != 2 || len(nWeak) != 0 || nScopes[1].BranchPct == nil || *nScopes[1].BranchPct != 50.0 {
+		t.Fatalf("expected diagnostic branch 50.0 with no mandatory failure, got agg=%.2f lf=%d scopes=%+v weak=%v ok=%v", agg, lf, nScopes, nWeak, ok)
+	}
+
+	// 3. Receipt promotion accepts valid TRUSTED_VERIFIED receipt without coverage (Section 7),
+	//    while still rejecting untrusted/forged/failed-check receipts.
+	rec := SourceVerificationReceipt{
+		ProjectID:               "p1",
+		PolicyVersion:           VerifyPolicyVersion,
+		GovernancePolicyVersion: governance.PolicyVersion,
+		Provenance:              ProvenanceTrustedVerified,
+		PublishReady:            true,
+		Status:                  "passed",
+		CoverageApplicable:      false,
+		RequiredCheckIDs:        []string{"tests_coverage"},
+		Checks:                  []VerificationCheck{{ID: "tests_coverage", Required: true, Status: "passed"}},
+	}
+	rec.ReceiptDigest = computeReceiptDigest(rec)
+	if err := validateReceiptForPromotion("p1", rec); err != nil {
+		t.Fatalf("expected validateReceiptForPromotion to accept valid receipt without coverage, got %v", err)
+	}
+	rec.PublishReady = false
+	if err := validateReceiptForPromotion("p1", rec); err == nil {
+		t.Fatal("expected validateReceiptForPromotion to reject non-publishReady receipt")
+	}
+
+	// 4. Malformed Go lines and Node LCOV edge cases (weak line, weak func, missing SF).
+	badGoScopes, _ := parseGoCoverageByPackage([]byte("mode: atomic\n\nbadline\na.go:1.1 2\na.go:1.1,2.2 bad 1\na.go:1.1,2.2 0 1\n"))
+	if len(badGoScopes) != 0 {
+		t.Fatalf("expected malformed go coverage lines to be ignored, got %+v", badGoScopes)
+	}
+
+	lcovWeakFunc := []byte(
+		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
+			"SF:b.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:2\nFNH:1\nBRF:0\nBRH:0\nend_of_record\n")
+	_, _, fnScopes, _, okFn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakFunc)
+	if !okFn || len(fnScopes) != 2 || fnScopes[1].FunctionPct == nil || *fnScopes[1].FunctionPct != 50.0 {
+		t.Fatalf("expected diagnostic func 50.0 in b.js, got scopes=%+v ok=%v", fnScopes, okFn)
+	}
+
+	lcovWeakLine := []byte(
+		"SF:a.js\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nFNF:0\nFNH:0\nBRF:0\nBRH:0\nend_of_record\n" +
+			"SF:b.js\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nFNF:1\nFNH:1\nBRF:0\nBRH:0\nend_of_record\n")
+	_, _, lnScopes, _, okLn := computeDetailedNodeLCOV(workDir, []string{"a.js", "b.js"}, lcovWeakLine)
+	if !okLn || len(lnScopes) != 2 || lnScopes[1].LinePct == nil || *lnScopes[1].LinePct != 50.0 {
+		t.Fatalf("expected diagnostic line 50.0 in b.js, got scopes=%+v ok=%v", lnScopes, okLn)
+	}
+
+	if _, _, _, _, okEmpty := computeDetailedNodeLCOV(workDir, []string{"a.js"}, []byte("SF:a.js\nDA:1,1\nLF:1\nLH:5\nend_of_record\n")); okEmpty {
+		t.Fatal("expected invalid LCOV (LH > LF) to return ok=false")
 	}
 }

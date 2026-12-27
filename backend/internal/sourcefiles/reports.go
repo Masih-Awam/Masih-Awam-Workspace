@@ -37,17 +37,30 @@ type QuarantinedArtifactRef struct {
 
 // AgentReportInput submits an untrusted, revision-bound execution report from an external agent session.
 type AgentReportInput struct {
-	Revision    int64                    `json:"revision"`
-	TreeDigest  string                   `json:"treeDigest,omitempty"`
-	SessionID   string                   `json:"sessionId,omitempty"`
-	Environment string                   `json:"environment,omitempty"`
-	TaskName    string                   `json:"taskName"`
-	Command     string                   `json:"command,omitempty"`
-	Status      string                   `json:"status"` // "passed" | "failed" | "skipped" | "blocked"
-	ExitCode    int                      `json:"exitCode"`
-	Summary     string                   `json:"summary"`
-	LogExcerpt  string                   `json:"logExcerpt,omitempty"`
-	Artifacts   []QuarantinedArtifactRef `json:"artifacts,omitempty"`
+	Revision          int64                    `json:"revision"`
+	TreeDigest        string                   `json:"treeDigest,omitempty"`
+	SessionID         string                   `json:"sessionId,omitempty"`
+	Environment       string                   `json:"environment,omitempty"`
+	ExecutionLocation string                   `json:"executionLocation,omitempty"`
+	ToolchainVersions map[string]string        `json:"toolchainVersions,omitempty"`
+	GitSHA            string                   `json:"gitSha,omitempty"`
+	Stack             string                   `json:"stack,omitempty"`
+	CheckKind         string                   `json:"checkKind,omitempty"`
+	TaskName          string                   `json:"taskName"`
+	Command           string                   `json:"command,omitempty"`
+	Status            string                   `json:"status"` // "passed" | "failed" | "skipped" | "blocked"
+	ExitCode          int                      `json:"exitCode"`
+	TestsTotal        int                      `json:"testsTotal,omitempty"`
+	TestsPassed       int                      `json:"testsPassed,omitempty"`
+	TestsFailed       int                      `json:"testsFailed,omitempty"`
+	TestsSkipped      int                      `json:"testsSkipped,omitempty"`
+	WarningsCount     int                      `json:"warningsCount,omitempty"`
+	ErrorsCount       int                      `json:"errorsCount,omitempty"`
+	CriticalTests     []string                 `json:"criticalTests,omitempty"`
+	CoverageMetrics   []ReportCoverageMetric   `json:"coverageMetrics,omitempty"`
+	Summary           string                   `json:"summary"`
+	LogExcerpt        string                   `json:"logExcerpt,omitempty"`
+	Artifacts         []QuarantinedArtifactRef `json:"artifacts,omitempty"`
 }
 
 // AgentReport is a persisted untrusted report explicitly stamped Provenance=AGENT_REPORTED.
@@ -61,10 +74,24 @@ type AgentReport struct {
 	SessionID         string                   `json:"sessionId,omitempty"`
 	Author            string                   `json:"author,omitempty"`
 	Environment       string                   `json:"environment,omitempty"`
+	ExecutionLocation string                   `json:"executionLocation,omitempty"`
+	ToolchainVersions map[string]string        `json:"toolchainVersions,omitempty"`
+	GitSHA            string                   `json:"gitSha,omitempty"`
+	Stack             string                   `json:"stack,omitempty"`
+	CheckKind         string                   `json:"checkKind,omitempty"`
 	TaskName          string                   `json:"taskName"`
 	Command           string                   `json:"command,omitempty"`
 	Status            string                   `json:"status"`
 	ExitCode          int                      `json:"exitCode"`
+	TestsTotal        int                      `json:"testsTotal,omitempty"`
+	TestsPassed       int                      `json:"testsPassed,omitempty"`
+	TestsFailed       int                      `json:"testsFailed,omitempty"`
+	TestsSkipped      int                      `json:"testsSkipped,omitempty"`
+	WarningsCount     int                      `json:"warningsCount,omitempty"`
+	ErrorsCount       int                      `json:"errorsCount,omitempty"`
+	CriticalTests     []string                 `json:"criticalTests,omitempty"`
+	CoverageMetrics   []ReportCoverageMetric   `json:"coverageMetrics,omitempty"`
+	ReportDigest      string                   `json:"reportDigest,omitempty"`
 	Summary           string                   `json:"summary"`
 	LogExcerpt        string                   `json:"logExcerpt,omitempty"`
 	Artifacts         []QuarantinedArtifactRef `json:"artifacts,omitempty"`
@@ -80,31 +107,65 @@ func isValidReportStatus(s string) bool {
 	}
 }
 
-// SubmitReport validates provenance/bounds and persists a revision-bound AGENT_REPORTED record.
-func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in AgentReportInput) (AgentReport, error) {
-	if err := ctx.Err(); err != nil {
-		return AgentReport{}, err
-	}
+// ValidateAndBuildReport validates provenance, counts, coverage metrics, and bounds,
+// and constructs an immutable AGENT_REPORTED record shared across High-Code and Low-Code.
+func ValidateAndBuildReport(projectID, author string, revision int64, treeDigest string, in AgentReportInput) (AgentReport, error) {
 	taskName := strings.TrimSpace(in.TaskName)
 	status := strings.ToLower(strings.TrimSpace(in.Status))
 	summary := strings.TrimSpace(in.Summary)
 	command := strings.TrimSpace(in.Command)
 	environment := strings.TrimSpace(in.Environment)
+	execLocation := strings.TrimSpace(in.ExecutionLocation)
 	sessionID := strings.TrimSpace(in.SessionID)
+	checkKind := strings.TrimSpace(in.CheckKind)
+	gitSHA := strings.TrimSpace(in.GitSHA)
+
 	if taskName == "" || len(taskName) > 128 ||
 		!isValidReportStatus(status) ||
 		summary == "" || len(summary) > 1024 ||
 		len(command) > 512 ||
 		len(environment) > 256 ||
+		len(execLocation) > 128 ||
 		len(sessionID) > 128 {
 		return AgentReport{}, ErrInvalidReport
 	}
-	if status == "passed" && in.ExitCode != 0 {
+	if checkKind != "" && !IsValidCheckKind(checkKind) {
 		return AgentReport{}, ErrInvalidReport
 	}
-	srcRoot, err := s.sourceRoot(projectID)
-	if err != nil {
-		return AgentReport{}, err
+	if gitSHA != "" && !IsValidFullGitSHA(gitSHA) {
+		return AgentReport{}, ErrInvalidReport
+	}
+	if in.TestsTotal < 0 || in.TestsPassed < 0 || in.TestsFailed < 0 || in.TestsSkipped < 0 || in.WarningsCount < 0 || in.ErrorsCount < 0 {
+		return AgentReport{}, ErrInvalidReport
+	}
+	if in.TestsTotal > 0 && in.TestsPassed+in.TestsFailed+in.TestsSkipped != in.TestsTotal {
+		return AgentReport{}, ErrInvalidReport
+	}
+	if status == "passed" {
+		if in.ExitCode != 0 || in.TestsFailed > 0 || in.TestsSkipped > 0 || in.WarningsCount > 0 || in.ErrorsCount > 0 {
+			return AgentReport{}, ErrInvalidReport
+		}
+		if checkKind == "unit_tests" && (in.TestsTotal <= 0 || in.TestsPassed <= 0) {
+			return AgentReport{}, ErrInvalidReport
+		}
+		if checkKind != "" && (command == "" || execLocation == "" || len(in.ToolchainVersions) == 0) {
+			return AgentReport{}, ErrInvalidReport
+		}
+	}
+	cleanCov, ok := ValidateReportCoverageMetrics(in.CoverageMetrics)
+	if !ok {
+		return AgentReport{}, ErrInvalidReport
+	}
+	if len(in.CriticalTests) > 64 {
+		return AgentReport{}, ErrInvalidReport
+	}
+	var cleanCritical []string
+	for _, ct := range in.CriticalTests {
+		trimmed := strings.TrimSpace(ct)
+		if trimmed == "" || len(trimmed) > 256 {
+			return AgentReport{}, ErrInvalidReport
+		}
+		cleanCritical = append(cleanCritical, trimmed)
 	}
 
 	logExcerpt := in.LogExcerpt
@@ -126,8 +187,121 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 			MediaType:   strings.TrimSpace(a.MediaType),
 			SizeBytes:   a.SizeBytes,
 			SHA256:      strings.TrimSpace(a.SHA256),
-			Quarantined: true, // Always quarantined; external artifacts are untrusted.
+			Quarantined: true,
 		})
+	}
+
+	now := time.Now().UTC()
+	id := now.Format("20060102T150405.000000000Z") + "-" + uuid.NewString()[:8]
+	rep := AgentReport{
+		ID:                id,
+		ProjectID:         projectID,
+		Revision:          revision,
+		TreeDigest:        treeDigest,
+		Provenance:        ProvenanceAgentReported,
+		TrustedForPublish: false,
+		SessionID:         sessionID,
+		Author:            author,
+		Environment:       environment,
+		ExecutionLocation: execLocation,
+		ToolchainVersions: in.ToolchainVersions,
+		GitSHA:            gitSHA,
+		Stack:             strings.ToLower(strings.TrimSpace(in.Stack)),
+		CheckKind:         checkKind,
+		TaskName:          taskName,
+		Command:           command,
+		Status:            status,
+		ExitCode:          in.ExitCode,
+		TestsTotal:        in.TestsTotal,
+		TestsPassed:       in.TestsPassed,
+		TestsFailed:       in.TestsFailed,
+		TestsSkipped:      in.TestsSkipped,
+		WarningsCount:     in.WarningsCount,
+		ErrorsCount:       in.ErrorsCount,
+		CriticalTests:     cleanCritical,
+		CoverageMetrics:   cleanCov,
+		Summary:           summary,
+		LogExcerpt:        logExcerpt,
+		Artifacts:         artifacts,
+		SubmittedAt:       now,
+	}
+	rep.ReportDigest = ComputeReportDigest(rep)
+	raw, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return AgentReport{}, err
+	}
+	if len(raw) > MaxReportBytes {
+		return AgentReport{}, ErrInvalidReport
+	}
+	return rep, nil
+}
+
+// PersistReportToDir atomically writes rep to repDir and enforces MaxRetainedReports.
+func PersistReportToDir(repDir string, rep AgentReport) error {
+	raw, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return err
+	}
+	if len(raw) > MaxReportBytes {
+		return ErrInvalidReport
+	}
+	if err := os.MkdirAll(repDir, 0o750); err != nil {
+		return err
+	}
+	if err := writeAtomic(filepath.Join(repDir, rep.ID+".json"), append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	pruneOldReports(repDir, MaxRetainedReports)
+	return nil
+}
+
+// ReadReportsFromDir reads persisted AGENT_REPORTED records from repDir, newest first.
+func ReadReportsFromDir(repDir string, revision int64, limit int) ([]AgentReport, error) {
+	if limit <= 0 || limit > MaxRetainedReports {
+		limit = MaxRetainedReports
+	}
+	entries, err := os.ReadDir(repDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []AgentReport{}, nil
+		}
+		return nil, err
+	}
+	var out []AgentReport
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, rErr := os.ReadFile(filepath.Join(repDir, entry.Name()))
+		if rErr != nil {
+			return nil, rErr
+		}
+		var rep AgentReport
+		if err := json.Unmarshal(raw, &rep); err != nil {
+			return nil, err
+		}
+		if revision > 0 && rep.Revision != revision {
+			continue
+		}
+		out = append(out, rep)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].SubmittedAt.After(out[j].SubmittedAt)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// SubmitReport validates provenance/bounds and persists a revision-bound AGENT_REPORTED record.
+func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in AgentReportInput) (AgentReport, error) {
+	if err := ctx.Err(); err != nil {
+		return AgentReport{}, err
+	}
+	srcRoot, err := s.sourceRoot(projectID)
+	if err != nil {
+		return AgentReport{}, err
 	}
 
 	unlock := s.lockWrite(projectID)
@@ -152,44 +326,13 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 		if trimmedDigest := strings.TrimSpace(in.TreeDigest); trimmedDigest == "" || trimmedDigest != marker.TreeDigest {
 			return ErrStaleReport
 		}
-
-		now := time.Now().UTC()
-		id := now.Format("20060102T150405.000000000Z") + "-" + uuid.NewString()[:8]
-		rep := AgentReport{
-			ID:                id,
-			ProjectID:         projectID,
-			Revision:          marker.Revision,
-			TreeDigest:        marker.TreeDigest,
-			Provenance:        ProvenanceAgentReported,
-			TrustedForPublish: false,
-			SessionID:         strings.TrimSpace(in.SessionID),
-			Author:            author,
-			Environment:       strings.TrimSpace(in.Environment),
-			TaskName:          taskName,
-			Command:           strings.TrimSpace(in.Command),
-			Status:            status,
-			ExitCode:          in.ExitCode,
-			Summary:           summary,
-			LogExcerpt:        logExcerpt,
-			Artifacts:         artifacts,
-			SubmittedAt:       now,
+		rep, vErr := ValidateAndBuildReport(projectID, author, marker.Revision, marker.TreeDigest, in)
+		if vErr != nil {
+			return vErr
 		}
-		raw, mErr := json.MarshalIndent(rep, "", "  ")
-		if mErr != nil {
-			return mErr
+		if pErr := PersistReportToDir(filepath.Join(srcRoot, reportsDirName), rep); pErr != nil {
+			return pErr
 		}
-		if len(raw) > MaxReportBytes {
-			return ErrInvalidReport
-		}
-
-		repDir := filepath.Join(srcRoot, reportsDirName)
-		if err := os.MkdirAll(repDir, 0o750); err != nil {
-			return err
-		}
-		if err := writeAtomic(filepath.Join(repDir, id+".json"), append(raw, '\n'), 0o600); err != nil {
-			return err
-		}
-		pruneOldReports(repDir, MaxRetainedReports)
 		out = rep
 		return nil
 	})

@@ -280,6 +280,14 @@ func (s *server) issueGitHubGrant(c *fiber.Ctx) error {
 		if req.Operation == "create_pr" && strings.TrimSpace(req.BaseBranch) == "" {
 			req.BaseBranch = st.Binding.DefaultBranch
 		}
+		if req.Operation == "ensure_dev_branch" {
+			if st.Connection.User != nil {
+				req.Branch = "dev/" + st.Connection.User.Login
+			}
+			if strings.TrimSpace(req.BaseBranch) == "" {
+				req.BaseBranch = st.Binding.DefaultBranch
+			}
+		}
 		if req.Operation == "commit_push" || req.Operation == "pull" ||
 			req.Operation == "switch_branch" || req.Operation == "stage" || req.Operation == "unstage" ||
 			req.Operation == "commit_local" || req.Operation == "push_pending" || req.Operation == "revert_commit" {

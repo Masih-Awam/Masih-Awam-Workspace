@@ -282,3 +282,153 @@ func TestGovernanceRESTBearerTokenIdentityBinding(t *testing.T) {
 		t.Fatalf("expected 200 on Bearer REST changeset 2 after rebind, got %d: %s", r.StatusCode, readBody(r))
 	}
 }
+
+func TestMCPHTTPDelegationHeaderFailClosed(t *testing.T) {
+	gov := governance.NewService(nil)
+	e := newEnv(t, httpapi.Options{Governance: gov})
+	e.signedIn()
+
+	tokResp := e.apiCall(http.MethodPost, "/api/v1/mcp/token", "{}", nil)
+	var tokOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal([]byte(readBody(tokResp)), &tokOut)
+
+	callMCPWithHeaders := func(tool string, args map[string]any, extra map[string]string) (*http.Response, map[string]any) {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		headers := map[string]string{
+			"Accept":          "application/json, text/event-stream",
+			"Authorization":   "Bearer " + tokOut.Token,
+			"X-Mawam-Task-Id": "http-del-task",
+		}
+		for k, v := range extra {
+			headers[k] = v
+		}
+		r := e.apiCall(http.MethodPost, "/mcp", string(payload), headers)
+		var out map[string]any
+		_ = json.Unmarshal([]byte(readBody(r)), &out)
+		return r, out
+	}
+
+	// 1. Forged delegation depth without server-issued ID fails closed (403).
+	r1, _ := callMCPWithHeaders("governance_delegate_status", map[string]any{}, map[string]string{"X-Mawam-Delegation-Depth": "1"})
+	if r1.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for forged X-Mawam-Delegation-Depth without ID, got %d", r1.StatusCode)
+	}
+
+	// 2. Unknown delegation ID fails closed (403).
+	r2, _ := callMCPWithHeaders("governance_delegate_status", map[string]any{}, map[string]string{"X-Mawam-Delegation-Id": "del-unknown"})
+	if r2.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for unknown X-Mawam-Delegation-Id, got %d", r2.StatusCode)
+	}
+
+	// 3. Start valid depth-1 delegation, then attempt nested delegation with X-Mawam-Delegation-Id -> rejected!
+	r3, out3 := callMCPWithHeaders("governance_delegate_start", map[string]any{"purpose": "leaf worker"}, nil)
+	if r3.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 starting delegation, got %d: %+v", r3.StatusCode, out3)
+	}
+	resMap, _ := out3["result"].(map[string]any)
+	sc, _ := resMap["structuredContent"].(map[string]any)
+	delID, _ := sc["delegationId"].(string)
+	if delID == "" {
+		t.Fatalf("missing delegationId: %+v", out3)
+	}
+
+	r4, out4 := callMCPWithHeaders("governance_delegate_start", map[string]any{"purpose": "nested"}, map[string]string{"X-Mawam-Delegation-Id": delID})
+	if r4.StatusCode != http.StatusOK {
+		t.Fatalf("expected JSON-RPC tool error response, got HTTP %d", r4.StatusCode)
+	}
+	res4, _ := out4["result"].(map[string]any)
+	if isErr, _ := res4["isError"].(bool); !isErr {
+		t.Fatalf("expected isError=true for nested delegation over HTTP MCP, got %+v", out4)
+	}
+
+	// 4. Leaf using server-issued leafToken WITHOUT any delegation headers is STILL enforced at depth 1 (cannot escalate).
+	leafToken, _ := sc["leafToken"].(string)
+	if leafToken == "" {
+		t.Fatalf("expected leafToken in governance_delegate_start response: %+v", sc)
+	}
+	payload5, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "governance_delegate_start", "arguments": map[string]any{"purpose": "escalate"}},
+	})
+	r5 := e.apiCall(http.MethodPost, "/mcp", string(payload5), map[string]string{
+		"Accept":        "application/json, text/event-stream",
+		"Authorization": "Bearer " + leafToken,
+	})
+	var out5 map[string]any
+	_ = json.Unmarshal([]byte(readBody(r5)), &out5)
+	res5, _ := out5["result"].(map[string]any)
+	if isErr, _ := res5["isError"].(bool); !isErr {
+		t.Fatalf("expected leafToken without headers to fail nested delegation, got %+v", out5)
+	}
+
+	// 5. Leaf task override via X-Mawam-Task-Id header is rejected (401).
+	r6 := e.apiCall(http.MethodPost, "/mcp", string(payload5), map[string]string{
+		"Accept":          "application/json, text/event-stream",
+		"Authorization":   "Bearer " + leafToken,
+		"X-Mawam-Task-Id": "forged-other-task",
+	})
+	if r6.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when leaf attempts X-Mawam-Task-Id override, got %d", r6.StatusCode)
+	}
+
+	// 6. Narrowed leaf (allowedProjects: ["p1"]) can access p1 with omitted delegation headers,
+	//    cannot access p2 (same owner), and is immediately rejected (401) when parent MCP token is revoked.
+	_ = e.apiCall(http.MethodPost, "/api/v1/projects", `{"id":"p1","name":"P1","kind":"frontend","stackId":"react"}`, nil)
+	_ = e.apiCall(http.MethodPost, "/api/v1/projects", `{"id":"p2","name":"P2","kind":"frontend","stackId":"react"}`, nil)
+
+	_, outNarrow := callMCPWithHeaders("governance_delegate_start", map[string]any{
+		"purpose":         "p1 only leaf",
+		"allowedProjects": []string{"p1"},
+	}, nil)
+	narrowSC, _ := outNarrow["result"].(map[string]any)["structuredContent"].(map[string]any)
+	narrowLeaf, _ := narrowSC["leafToken"].(string)
+	if narrowLeaf == "" {
+		t.Fatalf("expected narrowed leafToken, got %+v", outNarrow)
+	}
+
+	callLeaf := func(tool string, args map[string]any) (*http.Response, map[string]any) {
+		p, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      3,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		resp := e.apiCall(http.MethodPost, "/mcp", string(p), map[string]string{
+			"Accept":        "application/json, text/event-stream",
+			"Authorization": "Bearer " + narrowLeaf,
+		})
+		var decoded map[string]any
+		_ = json.Unmarshal([]byte(readBody(resp)), &decoded)
+		return resp, decoded
+	}
+
+	rp1, outP1 := callLeaf("project_development_status", map[string]any{"projectId": "p1"})
+	rawP1, _ := json.Marshal(outP1)
+	if rp1.StatusCode != http.StatusOK || strings.Contains(string(rawP1), "project_access_denied") {
+		t.Fatalf("expected narrowed leaf to pass project authorization for p1, got %d %s", rp1.StatusCode, string(rawP1))
+	}
+	rp2, outP2 := callLeaf("project_development_status", map[string]any{"projectId": "p2"})
+	rawP2, _ := json.Marshal(outP2)
+	if rp2.StatusCode != http.StatusOK || !strings.Contains(string(rawP2), "project_access_denied") {
+		t.Fatalf("expected narrowed leaf to be denied access to p2, got %d %s", rp2.StatusCode, string(rawP2))
+	}
+
+	// Revoke parent MCP token -> leaf immediately fails with 401.
+	revResp := e.apiCall(http.MethodPost, "/api/v1/mcp/token/revoke", "{}", nil)
+	if revResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 revoking parent MCP token, got %d", revResp.StatusCode)
+	}
+	rAfterRevoke, _ := callLeaf("project_development_status", map[string]any{"projectId": "p1"})
+	if rAfterRevoke.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for leaf after parent MCP token revocation, got %d", rAfterRevoke.StatusCode)
+	}
+}

@@ -210,4 +210,21 @@ version = "0.9.0"
 	}); !errors.Is(err, ErrInvalidSBOM) {
 		t.Fatalf("expected ErrInvalidSBOM for ambiguous multi-version Cargo dep, got %v", err)
 	}
+
+	// 3. npm lockfile v1 nested dependencies + ValidateCycloneDXSBOM error cases.
+	v1SBOM, _, _, err := BuildCycloneDXSBOM("v1-npm", map[string][]byte{
+		"package.json": []byte(`{"dependencies":{"a":"^1.0.0"}}`),
+		"package-lock.json": []byte(`{
+			"lockfileVersion": 1,
+			"dependencies": {
+				"a": {"version": "1.0.0", "dependencies": {"nested": {"version": "2.0.0"}}}
+			}
+		}`),
+	})
+	if err != nil || len(v1SBOM.Components) < 2 {
+		t.Fatalf("expected valid npm v1 lockfile SBOM, got %+v err=%v", v1SBOM, err)
+	}
+	if err := ValidateCycloneDXSBOM(CycloneDXSBOM{}); !errors.Is(err, ErrInvalidSBOM) {
+		t.Fatalf("expected ErrInvalidSBOM for empty SBOM, got %v", err)
+	}
 }

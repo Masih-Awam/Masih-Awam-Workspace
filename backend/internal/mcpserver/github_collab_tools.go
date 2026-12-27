@@ -55,9 +55,12 @@ type githubListIssuesInput struct {
 }
 
 type githubGetIssueInput struct {
-	ProjectID   string `json:"projectId" jsonschema:"Workspace project ID"`
-	Number      int    `json:"number" jsonschema:"Issue number"`
-	MaxComments int    `json:"maxComments,omitempty" jsonschema:"Max comments to fetch (max 50)"`
+	ProjectID     string `json:"projectId" jsonschema:"Workspace project ID"`
+	Number        int    `json:"number" jsonschema:"Issue number"`
+	MaxComments   int    `json:"maxComments,omitempty" jsonschema:"Max comments per page (max 50, alias for perPage)"`
+	Page          int    `json:"page,omitempty" jsonschema:"Optional 1-indexed comments page (defaults to latest page when commentsOrder=latest)"`
+	PerPage       int    `json:"perPage,omitempty" jsonschema:"Optional comments per page (max 50)"`
+	CommentsOrder string `json:"commentsOrder,omitempty" jsonschema:"Comments order: latest (default) or oldest"`
 }
 
 type githubCommentIssueInput struct {
@@ -301,7 +304,15 @@ func registerGitHubCollabTools(s *mcp.Server, deps Dependencies) {
 		if _, err := loadValidProject(ctx, deps.Projects, in.ProjectID); err != nil {
 			return nil, githubsvc.IssueDetail{}, err
 		}
-		det, err := deps.GitHub.GetLinkedIssue(ctx, scope.UserID, in.ProjectID, in.Number, in.MaxComments)
+		perPage := in.PerPage
+		if perPage <= 0 {
+			perPage = in.MaxComments
+		}
+		det, err := deps.GitHub.GetLinkedIssuePaged(ctx, scope.UserID, in.ProjectID, in.Number, githubsvc.GetIssueCommentsOptions{
+			Page:    in.Page,
+			PerPage: perPage,
+			Order:   in.CommentsOrder,
+		})
 		return nil, det, err
 	})
 
@@ -336,6 +347,7 @@ func registerGitHubCollabTools(s *mcp.Server, deps Dependencies) {
 				RepoID:           target.RepoID,
 				Branch:           target.Branch,
 				Operation:        "issue_comment",
+				IssueNumber:      target.IssueNumber,
 			})
 			return gErr
 		})
@@ -433,4 +445,6 @@ func registerGitHubCollabTools(s *mcp.Server, deps Dependencies) {
 		st, err := deps.GitHub.GetLinkedCheckStatus(ctx, scope.UserID, in.ProjectID, in.Ref, in.PerPage)
 		return nil, st, err
 	})
+
+	registerGitHubIssueTools(s, deps)
 }

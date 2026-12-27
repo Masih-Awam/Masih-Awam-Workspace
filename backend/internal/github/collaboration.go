@@ -247,17 +247,29 @@ func (s *Service) applyRemoteFilesToLocal(
 	parsedProj *domain.Project,
 ) (int64, string, error) {
 	if isLowCode {
+		_, assets, pErr := ParseLowCodeBundle(remoteFiles, p.ID, p.OwnerID)
+		if pErr != nil {
+			return 0, "", pErr
+		}
+		rollbackAssets, cleanupAssets, aErr := s.stageAndSwapLowCodeAssets(p.ID, assets)
+		if aErr != nil {
+			return 0, "", aErr
+		}
 		if as, ok := s.projects.(atomicProjectStore); ok {
 			exp := localRev
 			_, rev, err := as.SaveProjectWithRevision(ctx, *parsedProj, &exp)
 			if err != nil {
+				_ = rollbackAssets()
 				return 0, "", err
 			}
+			cleanupAssets()
 			return rev, ComputeLowCodeCanonicalDigest(remoteFiles), nil
 		}
 		if err := s.projects.SaveProject(ctx, parsedProj); err != nil {
+			_ = rollbackAssets()
 			return 0, "", err
 		}
+		cleanupAssets()
 		return localRev + 1, ComputeLowCodeCanonicalDigest(remoteFiles), nil
 	}
 	ops := make([]sourcefiles.ChangeOp, 0, len(remoteFiles)+len(localFiles))
@@ -643,7 +655,7 @@ func (s *Service) CommentLinkedIssue(ctx context.Context, userID, projectID stri
 		return IssueComment{}, err
 	}
 	if authorize != nil {
-		if aErr := authorize(AuthorizedTarget{GitHubUserID: ghUID, InstallationID: instID, RepoID: b.repoID, Branch: b.branch}); aErr != nil {
+		if aErr := authorize(AuthorizedTarget{GitHubUserID: ghUID, InstallationID: instID, RepoID: b.repoID, Branch: b.branch, IssueNumber: number}); aErr != nil {
 			return IssueComment{}, aErr
 		}
 	}

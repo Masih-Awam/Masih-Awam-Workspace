@@ -97,8 +97,8 @@ func TestEvaluateCoverageBackendAndFullstackTargets(t *testing.T) {
 		{ID: "s-sa", Layer: "logic", TargetID: "sa-create", Cases: []ir.IRTestCase{{ID: "c3"}}},
 	}
 	evSib, pctSib, _, stepSib, checkSib := EvaluateCoverage(untestedSiblingProj, full)
-	if evSib.TargetsCovered != 2 || evSib.TargetsTotal != 3 || pctSib >= 90 || stepSib.OK || checkSib.Status != CheckFailed {
-		t.Fatalf("sibling operation was falsely credited: ev=%+v pct=%.1f step=%+v", evSib, pctSib, stepSib)
+	if evSib.TargetsCovered != 2 || evSib.TargetsTotal != 3 || pctSib >= 90 || !stepSib.OK || checkSib.Status != CheckPassed {
+		t.Fatalf("sibling operation was falsely credited or blocked on diagnostic pct: ev=%+v pct=%.1f step=%+v", evSib, pctSib, stepSib)
 	}
 
 	// Weak per-case assertion (c2 has 0 assertions despite total >= 3) -> fail.
@@ -116,15 +116,15 @@ func TestEvaluateCoverageBackendAndFullstackTargets(t *testing.T) {
 }
 
 func TestEvaluateCoverageThresholdBoundary90Percent(t *testing.T) {
-	// 10 screens: 9 covered = 90.0% (must FAIL, strictly >90% required).
+	// 10 screens, 9 suites with meaningful assertions = 90.0% -> MUST PASS under Section 7 (no mandatory coverage threshold).
 	screens := make([]ir.IRScreen, 10)
-	suites := make([]ir.IRTestSuite, 10)
+	suites := make([]ir.IRTestSuite, 9)
 	cases := make([]toolchain.TestCaseOutcome, 9)
 	for i := 0; i < 10; i++ {
 		id := string(rune('a' + i))
 		screens[i] = ir.IRScreen{ID: "sc-" + id, Name: "S" + id}
-		suites[i] = ir.IRTestSuite{ID: "su-" + id, Layer: "interface", TargetID: "sc-" + id, Cases: []ir.IRTestCase{{ID: "c-" + id}}}
 		if i < 9 {
+			suites[i] = ir.IRTestSuite{ID: "su-" + id, Layer: "interface", TargetID: "sc-" + id, Cases: []ir.IRTestCase{{ID: "c-" + id}}}
 			cases[i] = toolchain.TestCaseOutcome{SuiteID: "su-" + id, CaseID: "c-" + id, Status: "passed"}
 		}
 	}
@@ -134,14 +134,24 @@ func TestEvaluateCoverageThresholdBoundary90Percent(t *testing.T) {
 		Coverage: &toolchain.FlowCoverageRun{Assertions: 9, CaseAssertions: map[string]int{"c-a": 1, "c-b": 1, "c-c": 1, "c-d": 1, "c-e": 1, "c-f": 1, "c-g": 1, "c-h": 1, "c-i": 1}},
 	}
 	_, pct, _, step, check := EvaluateCoverage(proj, res)
-	if pct != 90.0 || step.OK || check.Status != CheckFailed {
-		t.Fatalf("expected exactly 90.0%% to fail (>90%% required), got pct=%.1f step=%+v check=%+v", pct, step, check)
+	if pct != 90.0 || !step.OK || check.Status != CheckPassed {
+		t.Fatalf("expected 90.0%% with meaningful assertions to pass under Section 7, got pct=%.1f step=%+v check=%+v", pct, step, check)
 	}
 
-	// Skipped 10th case must NOT cover 10th screen.
-	res.Cases = append(res.Cases, toolchain.TestCaseOutcome{SuiteID: "su-j", CaseID: "c-j", Status: "skipped"})
-	_, pctSkipped, _, stepSkipped, checkSkipped := EvaluateCoverage(proj, res)
-	if pctSkipped != 90.0 || stepSkipped.OK || checkSkipped.Status != CheckFailed {
-		t.Fatalf("expected skipped case not to count as covered, got pct=%.1f step=%+v check=%+v", pctSkipped, stepSkipped, checkSkipped)
+	// Zero-test suite on executable targets must still FAIL.
+	zeroProj := ir.IRProject{Kind: "frontend", Screens: screens[:1]}
+	_, _, _, stepZero, checkZero := EvaluateCoverage(zeroProj, toolchain.VerifyResult{})
+	if stepZero.OK || checkZero.Status != CheckFailed {
+		t.Fatalf("expected zero-test suite on executable target to fail, got step=%+v check=%+v", stepZero, checkZero)
+	}
+
+	// Failed executed case must FAIL even with CaseAssertions present.
+	resFail := toolchain.VerifyResult{
+		Cases:    append(append([]toolchain.TestCaseOutcome(nil), cases[:8]...), toolchain.TestCaseOutcome{SuiteID: "su-i", CaseID: "c-i", Status: "failed"}),
+		Coverage: res.Coverage,
+	}
+	_, _, _, stepFail, checkFail := EvaluateCoverage(proj, resFail)
+	if stepFail.OK || checkFail.Status != CheckFailed {
+		t.Fatalf("expected failed executed case to fail EvaluateCoverage, got step=%+v check=%+v", stepFail, checkFail)
 	}
 }

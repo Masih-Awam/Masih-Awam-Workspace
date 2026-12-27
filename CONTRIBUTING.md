@@ -265,9 +265,9 @@ Reviewed PR `#<number>`, commit `<sha>`.
 
 ## 7. CI & `main` Branch Enforcement
 
-- **PR CI Workflows**:
-  - [.github/workflows/ci-ghcr.yml](.github/workflows/ci-ghcr.yml): Runs `Frontend Fast Check` (`apps/` test, lint, build) and `Backend Fast Check` (`backend/` `go vet`, `go test -race`) on every PR to `main`.
-  - [.github/workflows/db-integration.yml](.github/workflows/db-integration.yml): Path-filtered DB connector & E2E smoke checks when backend DB/connector files change.
+- **Manual CI Workflows (`workflow_dispatch` only — no automatic push/PR triggers)**:
+  - [.github/workflows/ci.yml](.github/workflows/ci.yml): Manual `workflow_dispatch` workflow running `Frontend Fast Check` (`apps/` test, lint, build) and `Backend Fast Check` (`backend/` `go vet`, `go test -race`) when explicitly dispatched for release verification.
+  - [.github/workflows/db-integration.yml](.github/workflows/db-integration.yml): Manual `workflow_dispatch` workflow running DB connector & E2E smoke checks when explicitly dispatched.
 - **`main` Branch Rulesets (Split Enforcement)**:
   - **Non-bypassable baseline** (`Protect main (non-bypassable)`, `id: 29077342`, `bypass_actors: []`): Requires pull requests targeting `main`, required PR CI checks (`Frontend Fast Check`, `Backend Fast Check`), and blocks direct/force pushes and deletions for everyone (including admins/bots).
   - **Approval-only with narrow owner PR-only bypass** (`Require PR approval (owner PR-only bypass)`, `id: 29078727`): Requires 1 approving review (`required_approving_review_count: 1`), with `bypass_actors` scoped strictly to Repository Admin (`actor_id: 5`, `actor_type: "RepositoryRole"`, `bypass_mode: "pull_request"`) so owner-authored PRs can merge after independent `REVIEWER — APPROVED` + passing CI without requiring a second GitHub account. External-contributor PRs still require formal approval.

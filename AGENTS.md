@@ -13,9 +13,9 @@
 
 ## Test Organization & Coverage
 
-- **Go (`backend/`)**: Keep unit tests (`*_test.go`) alongside their respective packages so white-box testing never requires exposing private symbols solely for tests. Place Go integration and end-to-end tests in `backend/test/`. Target **100% statement coverage** across Go packages.
-- **JavaScript / TypeScript (`apps/`, `web/`, `cli/`)**: Place all automated unit, integration, and end-to-end tests in each sub-application's `test/` directory (`apps/test/`, `web/test/`, `cli/test/`), mirroring the source structure where practical. Keep test files out of `src/` and `bin/`. Target **100% line, statement, function, and branch coverage** across all production source files.
-- **Integrity**: Never artificially inflate coverage through meaningless assertions, exclusions, skipped tests, or weakened production logic. Update test-runner and type-checker configurations when moving or adding tests so they remain discoverable and checked.
+- **Go (`backend/`)**: Keep unit tests (`*_test.go`) alongside their respective packages so white-box testing never requires exposing private symbols solely for tests. Place Go integration and end-to-end tests in `backend/test/`. Write and maintain meaningful risk-based unit tests covering critical business/domain logic, auth/grant boundaries, validation/integrity, persistence/sync/rollback, security-sensitive behavior, state transitions, and regression fixes; numerical coverage is optional diagnostic tooling only on explicit user request.
+- **JavaScript / TypeScript (`apps/`, `web/`, `cli/`)**: Place all automated unit, integration, and end-to-end tests in each sub-application's `test/` directory (`apps/test/`, `web/test/`, `cli/test/`), mirroring the source structure where practical. Keep test files out of `src/` and `bin/`. Write and maintain meaningful risk-based unit tests for critical behavior and regressions; numerical coverage is optional diagnostic tooling only on explicit user request (no mandatory percentage gate).
+- **Integrity**: Never artificially inflate tests or metrics through meaningless assertions, exclusions, skipped tests, or weakened production logic. Update test-runner and type-checker configurations when moving or adding tests so they remain discoverable and checked.
 
 Rules for all agents working in **Masih Awam Workspace** (the agentic AI coding workspace sub-app of **Masih Awam**, part of the ecosystem unified by `Masih Awam Hub`).
 

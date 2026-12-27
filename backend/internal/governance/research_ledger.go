@@ -99,6 +99,8 @@ type Service struct {
 	latestByKey           map[string]string // actor|cred|task -> evidenceID
 	activeTaskByActorProj map[string]string // actor|cred|project -> taskID
 	consumedIntents       map[string]bool   // actor|cred|task|intent -> consumed
+	delegations           map[string]DelegationRecord
+	leafTokens            map[string]string // sha256(leafToken) -> delegationID
 }
 
 // NewService constructs a governance Service using fetcher (or a default SSRF-hardened fetcher).
@@ -115,6 +117,7 @@ func NewService(fetcher *ResearchFetcher) *Service {
 		latestByKey:           map[string]string{},
 		activeTaskByActorProj: map[string]string{},
 		consumedIntents:       map[string]bool{},
+		delegations:           map[string]DelegationRecord{},
 	}
 }
 

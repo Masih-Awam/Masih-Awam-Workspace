@@ -205,6 +205,15 @@ func EvaluateCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*ExactCove
 	for _, suite := range proj.TestSuites {
 		totalCases += len(suite.Cases)
 	}
+	passedCases, failedCases := 0, 0
+	for _, c := range res.Cases {
+		switch c.Status {
+		case "passed":
+			passedCases++
+		case "failed":
+			failedCases++
+		}
+	}
 	weakAssertions := false
 	if totalCases > 0 {
 		if res.Coverage == nil || len(res.Coverage.CaseAssertions) == 0 {
@@ -227,17 +236,17 @@ func EvaluateCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*ExactCove
 		}
 	}
 
-	if covPct <= 90.0 || weakAssertions {
-		reason := fmt.Sprintf("must be >90%% across targets, nodes, and branches (targets %d/%d, nodes %d/%d, branches %d/%d, meaningful assertions %d/%d cases)",
-			ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal, assertions, totalCases)
-		if weakAssertions && covPct > 90.0 {
+	if totalCases == 0 || failedCases > 0 || passedCases == 0 || weakAssertions {
+		reason := fmt.Sprintf("critical unit tests with meaningful assertions are required (passed %d, failed %d, targets %d/%d, nodes %d/%d, branches %d/%d, meaningful assertions %d/%d cases)",
+			passedCases, failedCases, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal, assertions, totalCases)
+		if weakAssertions && totalCases > 0 && failedCases == 0 && passedCases > 0 {
 			reason = fmt.Sprintf("assertion-free or succeeded-only tests detected: meaningful assertions %d < %d test cases (targets %d/%d, nodes %d/%d, branches %d/%d)",
 				assertions, totalCases, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal)
 		}
-		msg := fmt.Sprintf("Measured test coverage is %.1f%% — %s. Add AAA unit tests with meaningful assertions via tests_upsert_suite.",
+		msg := fmt.Sprintf("Diagnostic coverage is %.1f%% — %s. Add AAA unit tests with meaningful assertions via tests_upsert_suite.",
 			covPct, reason)
 		return ev, covPct, msg, toolchain.VerifyStep{
-			Name:    "Unit Test Coverage (>90%)",
+			Name:    "Critical Unit Tests & Meaningful Assertions",
 			OK:      false,
 			Warning: true,
 			Output:  msg,
@@ -250,10 +259,10 @@ func EvaluateCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*ExactCove
 		}
 	}
 
-	okMsg := fmt.Sprintf("Coverage %.1f%% (targets %d/%d, nodes %d/%d, branches %d/%d, meaningful assertions %d/%d cases) — meets >90%% requirement.",
-		covPct, ev.TargetsCovered, ev.TargetsTotal, ev.NodesCovered, ev.NodesTotal, ev.BranchesCovered, ev.BranchesTotal, assertions, totalCases)
+	okMsg := fmt.Sprintf("Critical unit tests passed with meaningful assertions (%d/%d cases; optional diagnostic coverage %.1f%%).",
+		assertions, totalCases, covPct)
 	return ev, covPct, "", toolchain.VerifyStep{
-		Name:    "Unit Test Coverage (>90%)",
+		Name:    "Critical Unit Tests & Meaningful Assertions",
 		OK:      true,
 		Warning: false,
 		Output:  okMsg,

@@ -49,31 +49,43 @@ type sourceResumeInput struct {
 }
 
 type sourceResumeOutput struct {
-	Project       projectSummary            `json:"project"`
-	Revision      int64                     `json:"revision"`
-	TreeDigest    string                    `json:"treeDigest"`
-	FileCount     int                       `json:"fileCount"`
-	TotalBytes    int64                     `json:"totalBytes"`
-	HandoffStatus string                    `json:"handoffStatus"`
-	HandoffStale  bool                      `json:"handoffStale"`
-	Handoff       *sourcefiles.HandoffState `json:"handoff,omitempty"`
-	Reports       []sourcefiles.AgentReport `json:"reports,omitempty"`
-	Capabilities  map[string]string         `json:"capabilities"`
+	Project               projectSummary                           `json:"project"`
+	Revision              int64                                    `json:"revision"`
+	TreeDigest            string                                   `json:"treeDigest"`
+	FileCount             int                                      `json:"fileCount"`
+	TotalBytes            int64                                    `json:"totalBytes"`
+	HandoffStatus         string                                   `json:"handoffStatus"`
+	HandoffStale          bool                                     `json:"handoffStale"`
+	Handoff               *sourcefiles.HandoffState                `json:"handoff,omitempty"`
+	Reports               []sourcefiles.AgentReport                `json:"reports,omitempty"`
+	DevelopmentAcceptance *sourcefiles.DevelopmentAcceptanceStatus `json:"developmentAcceptance,omitempty"`
+	Capabilities          map[string]string                        `json:"capabilities"`
 }
 
 type sourceReportSubmitInput struct {
-	ProjectID   string                               `json:"projectId" jsonschema:"The unique project identifier"`
-	Revision    int64                                `json:"revision" jsonschema:"Committed revision this report was executed against"`
-	TreeDigest  string                               `json:"treeDigest" jsonschema:"Exact tree digest of the committed revision"`
-	SessionID   string                               `json:"sessionId,omitempty" jsonschema:"External agent session identifier"`
-	Environment string                               `json:"environment,omitempty" jsonschema:"Actual external execution environment (OS/arch/toolchain)"`
-	TaskName    string                               `json:"taskName" jsonschema:"Task name (e.g. unit-tests, lint, build)"`
-	Command     string                               `json:"command,omitempty" jsonschema:"Exact command executed"`
-	Status      string                               `json:"status" jsonschema:"passed, failed, skipped, or blocked"`
-	ExitCode    int                                  `json:"exitCode,omitempty" jsonschema:"Process exit code"`
-	Summary     string                               `json:"summary" jsonschema:"Concise outcome summary"`
-	LogExcerpt  string                               `json:"logExcerpt,omitempty" jsonschema:"Bounded log excerpt (max 16 KiB)"`
-	Artifacts   []sourcefiles.QuarantinedArtifactRef `json:"artifacts,omitempty" jsonschema:"Optional untrusted artifact metadata references (always quarantined)"`
+	ProjectID         string                               `json:"projectId" jsonschema:"The unique project identifier"`
+	Revision          int64                                `json:"revision" jsonschema:"Committed revision this report was executed against"`
+	TreeDigest        string                               `json:"treeDigest" jsonschema:"Exact tree digest of the committed revision"`
+	SessionID         string                               `json:"sessionId,omitempty" jsonschema:"External agent session identifier"`
+	Environment       string                               `json:"environment,omitempty" jsonschema:"Actual external execution environment (OS/arch/toolchain)"`
+	ExecutionLocation string                               `json:"executionLocation,omitempty" jsonschema:"Where checks ran (e.g. external_cloud_agent, local_agent)"`
+	ToolchainVersions map[string]string                    `json:"toolchainVersions,omitempty" jsonschema:"Measured toolchain versions"`
+	GitSHA            string                               `json:"gitSha,omitempty" jsonschema:"Pushed Git commit SHA bound to this report"`
+	CheckKind         string                               `json:"checkKind,omitempty" jsonschema:"Check category (unit_tests, lint, typecheck, build, audit, full_gate)"`
+	TaskName          string                               `json:"taskName" jsonschema:"Task name (e.g. unit-tests, lint, build)"`
+	Command           string                               `json:"command,omitempty" jsonschema:"Exact command executed"`
+	Status            string                               `json:"status" jsonschema:"passed, failed, skipped, or blocked"`
+	ExitCode          int                                  `json:"exitCode,omitempty" jsonschema:"Process exit code"`
+	TestsTotal        int                                  `json:"testsTotal,omitempty" jsonschema:"Total tests executed"`
+	TestsPassed       int                                  `json:"testsPassed,omitempty" jsonschema:"Tests passed"`
+	TestsFailed       int                                  `json:"testsFailed,omitempty" jsonschema:"Tests failed"`
+	TestsSkipped      int                                  `json:"testsSkipped,omitempty" jsonschema:"Tests skipped"`
+	WarningsCount     int                                  `json:"warningsCount,omitempty" jsonschema:"Warning count"`
+	ErrorsCount       int                                  `json:"errorsCount,omitempty" jsonschema:"Error count"`
+	CoverageMetrics   []sourcefiles.ReportCoverageMetric   `json:"coverageMetrics,omitempty" jsonschema:"Measured coverage per scope and metric"`
+	Summary           string                               `json:"summary" jsonschema:"Concise outcome summary"`
+	LogExcerpt        string                               `json:"logExcerpt,omitempty" jsonschema:"Bounded log excerpt (max 16 KiB)"`
+	Artifacts         []sourcefiles.QuarantinedArtifactRef `json:"artifacts,omitempty" jsonschema:"Optional untrusted artifact metadata references (always quarantined)"`
 }
 
 type sourceReportsListInput struct {
@@ -228,17 +240,22 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 			sort.Strings(supportedLSPs)
 			lspAvail = "available (" + strings.Join(supportedLSPs, ", ") + ")"
 		}
+		_, _, files, _ := checkoutAllHighCodeFiles(ctx, deps.SourceFiles, p.ID)
+		manifest := sourcefiles.BuildAcceptanceManifest(p.AuthoringMode, files, 0)
+		devStatus := sourcefiles.EvaluateDevelopmentAcceptance(p.ID, p.AuthoringMode, reports, tree.Revision, tree.TreeDigest, manifest, resolveTrustedGitLinkage(ctx, deps, p.ID, tree.Revision))
 		return nil, sourceResumeOutput{
-			Project:       summarizeProject(*p),
-			Revision:      tree.Revision,
-			TreeDigest:    tree.TreeDigest,
-			FileCount:     tree.FileCount,
-			TotalBytes:    tree.TotalBytes,
-			HandoffStatus: handoffStatus,
-			HandoffStale:  handoffStale,
-			Handoff:       handoffPtr,
-			Reports:       reports,
+			Project:               summarizeProject(*p),
+			Revision:              tree.Revision,
+			TreeDigest:            tree.TreeDigest,
+			FileCount:             tree.FileCount,
+			TotalBytes:            tree.TotalBytes,
+			HandoffStatus:         handoffStatus,
+			HandoffStale:          handoffStale,
+			Handoff:               handoffPtr,
+			Reports:               reports,
+			DevelopmentAcceptance: &devStatus,
 			Capabilities: map[string]string{
+				"developmentCompute":   "agent_owned (no Workspace sandbox required)",
 				"sourceEditing":        "available",
 				"bulkCheckout":         "available",
 				"idempotentCheckpoint": "available",
@@ -246,8 +263,8 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 				"agentReports":         "available (untrusted AGENT_REPORTED only)",
 				"sandboxExecution":     sbStatus,
 				"lsp":                  lspAvail,
-				"runtimePreview":       "unavailable (deferred to Milestone 5+)",
-				"trustedVerification":  "unavailable (deferred to Milestone 7+)",
+				"runtimePreview":       "explicit opt-in",
+				"trustedVerification":  "separate explicit TRUSTED_VERIFIED operation",
 			},
 		}, nil
 	})
@@ -262,17 +279,28 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 			return nil, sourcefiles.AgentReport{}, err
 		}
 		rep, err := deps.SourceFiles.SubmitReport(ctx, p.ID, scopeAuthor(ctx), sourcefiles.AgentReportInput{
-			Revision:    in.Revision,
-			TreeDigest:  in.TreeDigest,
-			SessionID:   in.SessionID,
-			Environment: in.Environment,
-			TaskName:    in.TaskName,
-			Command:     in.Command,
-			Status:      in.Status,
-			ExitCode:    in.ExitCode,
-			Summary:     in.Summary,
-			LogExcerpt:  in.LogExcerpt,
-			Artifacts:   in.Artifacts,
+			Revision:          in.Revision,
+			TreeDigest:        in.TreeDigest,
+			SessionID:         in.SessionID,
+			Environment:       in.Environment,
+			ExecutionLocation: in.ExecutionLocation,
+			ToolchainVersions: in.ToolchainVersions,
+			GitSHA:            in.GitSHA,
+			CheckKind:         in.CheckKind,
+			TaskName:          in.TaskName,
+			Command:           in.Command,
+			Status:            in.Status,
+			ExitCode:          in.ExitCode,
+			TestsTotal:        in.TestsTotal,
+			TestsPassed:       in.TestsPassed,
+			TestsFailed:       in.TestsFailed,
+			TestsSkipped:      in.TestsSkipped,
+			WarningsCount:     in.WarningsCount,
+			ErrorsCount:       in.ErrorsCount,
+			CoverageMetrics:   in.CoverageMetrics,
+			Summary:           in.Summary,
+			LogExcerpt:        in.LogExcerpt,
+			Artifacts:         in.Artifacts,
 		})
 		if err != nil {
 			return nil, sourcefiles.AgentReport{}, sourceToolErr(err)
@@ -299,4 +327,6 @@ func registerHandoffTools(s *mcp.Server, deps Dependencies) {
 		}
 		return nil, map[string]any{"projectId": p.ID, "reports": reports}, nil
 	})
+
+	registerDevAcceptanceTools(s, deps)
 }

@@ -10,15 +10,18 @@ import (
 
 // IssueSummary represents a bounded GitHub issue summary.
 type IssueSummary struct {
-	Number        int    `json:"number"`
-	Title         string `json:"title"`
-	State         string `json:"state"`
-	Author        string `json:"author"`
-	Comments      int    `json:"comments"`
-	HTMLURL       string `json:"htmlUrl"`
-	UpdatedAt     string `json:"updatedAt"`
-	UntrustedData bool   `json:"untrustedData"`
-	Authority     string `json:"authority"`
+	Number        int      `json:"number"`
+	Title         string   `json:"title"`
+	State         string   `json:"state"`
+	StateReason   string   `json:"stateReason,omitempty"`
+	Author        string   `json:"author"`
+	Labels        []string `json:"labels,omitempty"`
+	Assignees     []string `json:"assignees,omitempty"`
+	Comments      int      `json:"comments"`
+	HTMLURL       string   `json:"htmlUrl"`
+	UpdatedAt     string   `json:"updatedAt"`
+	UntrustedData bool     `json:"untrustedData"`
+	Authority     string   `json:"authority"`
 }
 
 // IssueComment represents a bounded, untrusted issue or PR comment.
@@ -34,15 +37,21 @@ type IssueComment struct {
 
 // IssueDetail represents a bounded GitHub issue with comments.
 type IssueDetail struct {
-	Number        int            `json:"number"`
-	Title         string         `json:"title"`
-	State         string         `json:"state"`
-	Author        string         `json:"author"`
-	Body          string         `json:"body"`
-	HTMLURL       string         `json:"htmlUrl"`
-	Comments      []IssueComment `json:"comments"`
-	UntrustedData bool           `json:"untrustedData"`
-	Authority     string         `json:"authority"`
+	Number          int            `json:"number"`
+	Title           string         `json:"title"`
+	State           string         `json:"state"`
+	StateReason     string         `json:"stateReason,omitempty"`
+	Author          string         `json:"author"`
+	Labels          []string       `json:"labels,omitempty"`
+	Assignees       []string       `json:"assignees,omitempty"`
+	Body            string         `json:"body"`
+	HTMLURL         string         `json:"htmlUrl"`
+	TotalComments   int            `json:"totalComments,omitempty"`
+	CommentsPage    int            `json:"commentsPage,omitempty"`
+	CommentsHasMore bool           `json:"commentsHasMore,omitempty"`
+	Comments        []IssueComment `json:"comments"`
+	UntrustedData   bool           `json:"untrustedData"`
+	Authority       string         `json:"authority"`
 }
 
 // PullRequestSummary represents a bounded GitHub pull request summary.
