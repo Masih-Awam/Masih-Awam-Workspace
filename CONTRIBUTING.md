@@ -12,19 +12,18 @@ flowchart TD
     B -- No or unverifiable --> X["STOP: report exact blocker to owner"]
     B -- Yes --> C["Create or select GitHub issue"]
     C --> D{"Owner?"}
-    D -- Yes --> E1["Implement on dev (focused tests only; keep release PR closed)"]
+    D -- Yes --> E1["Implement on dev (focused tests/typecheck only; no CI dispatch; keep release PR closed)"]
     E1 --> R1["CONTRIBUTOR handoff -> Independent implementation review"]
     R1 -- Changes requested --> E1
-    R1 -- Approved --> F1["Run all mandatory final quality gates"]
-    F1 --> PR1["Open/reopen PR dev -> main + verify CI + final REVIEWER — APPROVED"]
-    PR1 --> L["Merge dev -> main (CI + rulesets)"]
-    D -- No --> E2["Fork/branch from dev & implement"]
-    E2 --> F2{"All mandatory quality gates & CI pass?"}
-    F2 -- No --> H["Fix findings or report blocker"]
-    H --> F2
-    F2 -- Yes --> I["Push branch & open PR to dev"]
+    R1 -- Approved --> O1{"Owner explicitly requests final verification / CI?"}
+    O1 -- No --> R1
+    O1 -- Yes --> F1["Run owner-requested final gates + single manual CI (dev validation or main release)"]
+    F1 --> PR1["Open/reopen PR dev -> main + verify CI on exact SHA + final REVIEWER — APPROVED"]
+    PR1 --> L["Merge dev -> main (rulesets + owner-authorized CI)"]
+    D -- No --> E2["Fork/branch from dev & implement (focused verification; no CI dispatch)"]
+    E2 --> I["Push branch & open PR to dev"]
     I --> Q["CONTRIBUTOR handoff comment on linked issue"]
-    Q --> R["Independent REVIEWER — APPROVED + formal approval"]
+    Q --> R["Owner-requested CI/final gates + independent REVIEWER — APPROVED + formal approval"]
     R --> P["Merge into dev & delete merged branch"]
     L --> M["Update/close linked issue with verification evidence"]
     P --> M
@@ -68,7 +67,7 @@ Before modifying or pushing Workspace code:
 | **Frontend / Backend** | `apps/`: shadcn/ui (`new-york`) + Tailwind v4 + lucide + Zustand, English UI, single origin (`:8787`); `backend/`: Go + Fiber + GORM, SQLite WAL, `HttpOnly` session cookie + `sameOriginJSON`, sandbox connectors |
 | **Infrastructure / Security** | RFC 9457 (`application/problem+json`), W3C Trace Context (`traceparent`), ISO 8601 UTC logs, OWASP security headers, OpenAPI 3.1.0 + Scalar `/docs` |
 | **Assets & UI** | Clean visual assets, visual bans & strict UI scope discipline |
-| **Pre-Push Quality Gates** | All `apps/`, `web/` (when modified), and `backend/` quality gates in [AGENTS.md](AGENTS.md) §3 and §6 |
+| **Verification Gates** | Development: focused tests/typecheck only; no automatic full suites/coverage; full `apps/`, `web/`, and `backend/` quality gates in [AGENTS.md](AGENTS.md) §3 and §6 only on explicit owner request; never trigger CI without explicit owner request |
 
 - **No unrelated refactors**: Keep changes strictly within the linked issue's scope.
 - **Conflict escalation**: If an existing rule conflicts with framework tooling or actual repository structure, document the conflict and ask the maintainer — never silently invent an exception.
@@ -79,23 +78,25 @@ Before modifying or pushing Workspace code:
 
 1. **Issue first**: Record meaningful features, changes, and bugs in a GitHub issue (one primary issue per coherent change).
 2. **Owner vs External Contributor**:
-   - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required) using **focused tests only**, keeping release PRs closed and **never triggering CI, dispatching Actions, or running full quality gates** until independent implementation review approval is obtained. Only after explicit implementation approval, run all mandatory final quality gates, open/reopen the `dev` → `main` release PR, verify CI on the exact SHA, and obtain final independent merge approval (`REVIEWER — APPROVED`).
-   - **External / non-owner contributors**: MUST use a **public fork** and a dedicated branch from `dev` (`feat/<issue>-short-description`, `fix/<issue>-short-description`, `docs/<issue>-short-description`) and open a PR targeting **`dev`**.
+   - **Owner**: works, commits, and pushes **directly on `dev`** (no per-task feature branch or PR required) using **focused tests/typecheck only**, keeping release PRs closed, and **never triggering/rerunning CI, dispatching Actions, enabling automatic triggers, or running full suites/numeric coverage** unless the owner explicitly asks for that specific run. Independent implementation approval does **not** authorize CI. Only after explicit implementation approval and an explicit owner request for final verification/CI, run the requested final quality gates, open/reopen the `dev` → `main` release PR, run/verify the owner-authorized manual workflow on the exact SHA, and obtain final independent merge approval (`REVIEWER — APPROVED`).
+   - **External / non-owner contributors**: MUST use a **public fork** and a dedicated branch from `dev` (`feat/<issue>-short-description`, `fix/<issue>-short-description`, `docs/<issue>-short-description`) and open a PR targeting **`dev`**. During development run focused tests/typecheck only and do not dispatch CI; CI is executed only when the owner explicitly requests it.
 3. **Protected `main` rules**:
    - NEVER commit directly on `main`, push/force-push `main`, or bypass non-bypassable `main` rulesets (`id: 29077342`).
-4. **Pre-release / pre-PR quality gates** (run and record commands + results):
+4. **Quality gates — focused during development, full only on explicit owner request**:
+   - During development, run only targeted tests and typecheck directly covering the change, and record those commands/results in the handoff. Do **not** run full suites, numeric coverage, `npm audit`, full lint/build, or full Go race suites automatically; there is no mandatory percentage coverage gate.
+   - When the owner explicitly requests final verification before merge, run and record:
 
-| Scope | Required Commands |
+| Scope | Final Gate Commands (explicit owner request only) |
 | --- | --- |
 | **`apps/`** | `npm audit`, `npm run lint` (`--max-warnings 0`), `npm run build` (`tsc -b && vite build`), `npm test` |
-| **`web/`** *(if modified)* | `npm audit`, `npm run lint`, `npm run build` |
+| **`web/`** *(if modified)* | `npm audit`, `npm run lint`, `npm run build`, `npm test` |
 | **`backend/`** | `gofmt -l .` (empty), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...` |
 | **All files** | Max 800 physical lines per source/test file; OWASP Top 10 security check on changed code |
 
-   If any required check fails or cannot run locally, report the exact blocker rather than bypassing it.
+   If a requested check fails or cannot run locally, report the exact blocker rather than bypassing it. Owner-requested unified CI runs the complete check set on GitHub-hosted runners, not in a Workspace project sandbox or on owner infrastructure.
 5. **Pull Requests**:
-   - **External PRs** target upstream `dev` using `.github/PULL_REQUEST_TEMPLATE.md` (`Closes #<number>`), require passing CI + local gates, a `CONTRIBUTOR` handoff comment, formal GitHub PR approval, and an independent `REVIEWER — APPROVED` issue comment for the exact head SHA before merge.
-   - **Owner release PRs** target `main` from `dev` and may use the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`) once CI and local gates pass.
+   - **External PRs** target upstream `dev` using `.github/PULL_REQUEST_TEMPLATE.md` (`Closes #<number>`), require passing owner-requested CI + final gates, a `CONTRIBUTOR` handoff comment, formal GitHub PR approval, and an independent `REVIEWER — APPROVED` issue comment for the exact head SHA before merge.
+   - **Owner release PRs** target `main` from `dev` and may use the narrow approval-only PR-only bypass (`actor_id: 5`, `bypass_mode: "pull_request"`) once owner-requested CI and final gates pass.
    - **Post-merge branch cleanup**: Once an external PR is merged into `dev`, delete the merged head branch immediately (`delete_branch_on_merge` + `git branch -d <branch>` + `git fetch --prune`). Keep only `main` and `dev` long-lived.
 
 ---
@@ -263,14 +264,28 @@ Reviewed PR `#<number>`, commit `<sha>`.
 
 ---
 
-## 7. CI & `main` Branch Enforcement
+## 7. CI, Native CLI Releases & `main` Branch Enforcement
 
-- **Manual CI Workflows (`workflow_dispatch` only — no automatic push/PR triggers)**:
-  - [.github/workflows/ci.yml](.github/workflows/ci.yml): Manual `workflow_dispatch` workflow running `Frontend Fast Check` (`apps/` test, lint, build) and `Backend Fast Check` (`backend/` `go vet`, `go test -race`) when explicitly dispatched for release verification.
-  - [.github/workflows/db-integration.yml](.github/workflows/db-integration.yml): Manual `workflow_dispatch` workflow running DB connector & E2E smoke checks when explicitly dispatched.
+- **Agent CI Prohibition**: Never dispatch, rerun, or enable automatic CI unless the owner explicitly requests that specific run. Independent implementation approval does **not** authorize CI. Never run CI-equivalent full suites or numeric coverage automatically during development.
+- **Single Manual CI Entry Point (`workflow_dispatch` only)**:
+  - [.github/workflows/ci.yml](.github/workflows/ci.yml) is the only active workflow. Pushes, pull requests, merges, tags, schedules, `repository_dispatch`, and indirect automated dispatch do **not** trigger it.
+  - It preserves the required check names **`Frontend Fast Check`** and **`Backend Fast Check`** plus the full frontend/web/CLI checks, Go fmt/vet/lint/race checks, dependency/security checks (`npm audit`, `govulncheck`), SQLite/PostgreSQL/MySQL/MariaDB live connector tests, and the E2E app → sandbox → DB smoke test.
+  - **Validation-only `dev` dispatch**: runs all checks on GitHub-hosted runners for a PR candidate and never publishes a release. **`main` dispatch**: runs all checks and, only after every required check plus all three AMD64 assets pass verification, creates the next patch release.
+  - CI runs exclusively on GitHub-hosted runners — never in a Workspace project sandbox or owner infrastructure.
+  - Owner dispatch commands (only on explicit owner request, see [docs/ci-and-releases.md](docs/ci-and-releases.md)):
+    ```bash
+    gh workflow run ci.yml --ref dev   # validation only, no release
+    gh workflow run ci.yml --ref main  # all checks + automatic patch release
+    ```
+- **Native CLI Release Policy** (details in [docs/ci-and-releases.md](docs/ci-and-releases.md)):
+  - Publishes native Go `backend/cmd/mawam` binaries for AMD64 only: `mawam_linux_amd64`, `mawam_windows_amd64.exe`, `mawam_darwin_amd64`, plus a real `checksums.txt` SHA-256 manifest and release notes. No ARM64 builds, emulation, signing/notarization, or npm registry publication.
+  - Version tags are `v0.1.0`, `v0.1.1`, ... derived from the highest existing valid stable tag (first release `v0.1.0`); no version-bump commits to `main`. Release binaries embed the version and exact tested source SHA.
+  - Publication is globally serialized, checks the tested SHA is still the tip of `main`, stages a draft release, verifies all assets/checksums before publishing, marks the numbered release GitHub latest, and safely handles reruns/partial failures without overwriting immutable published tags. Failed checks/builds never create or advance a version.
+  - `cli/release-checksums.json` and the npm wrapper ship no placeholder digests; the installer trust boundary (bundled trusted metadata, explicit caller override only) is never weakened.
 - **`main` Branch Rulesets (Split Enforcement)**:
   - **Non-bypassable baseline** (`Protect main (non-bypassable)`, `id: 29077342`, `bypass_actors: []`): Requires pull requests targeting `main`, required PR CI checks (`Frontend Fast Check`, `Backend Fast Check`), and blocks direct/force pushes and deletions for everyone (including admins/bots).
   - **Approval-only with narrow owner PR-only bypass** (`Require PR approval (owner PR-only bypass)`, `id: 29078727`): Requires 1 approving review (`required_approving_review_count: 1`), with `bypass_actors` scoped strictly to Repository Admin (`actor_id: 5`, `actor_type: "RepositoryRole"`, `bypass_mode: "pull_request"`) so owner-authored PRs can merge after independent `REVIEWER — APPROVED` + passing CI without requiring a second GitHub account. External-contributor PRs still require formal approval.
+  - **Known bootstrap constraint**: because CI is manual-only, required status checks on a `main` PR must be produced by an owner-authorized `workflow_dispatch` on the exact candidate SHA (for example `dev` validation). Do not weaken rulesets or bypass required checks to work around missing runs; report any strict/up-to-date bootstrap blocker to the owner.
   - Verify active rulesets anytime with:
     ```bash
     gh api repos/Masih-Awam/Masih-Awam-Workspace/rulesets
