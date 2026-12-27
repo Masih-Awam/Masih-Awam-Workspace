@@ -55,6 +55,7 @@ type EnsureDevBranchResult struct {
 	Created             bool   `json:"created"`
 	Reused              bool   `json:"reused"`
 	Bound               bool   `json:"bound"`
+	Synced              bool   `json:"synced"`
 	EmptyRemote         bool   `json:"emptyRemote,omitempty"`
 	RemoteHeadSHA       string `json:"remoteHeadSha,omitempty"`
 	LocalRevision       int64  `json:"localRevision"`
@@ -64,9 +65,116 @@ type EnsureDevBranchResult struct {
 	AssetSyncLimitation string `json:"assetSyncLimitation,omitempty"`
 }
 
+func (s *Service) applyValidatedSnapshotAndSaveBinding(
+	ctx context.Context,
+	p *domain.Project,
+	binding *domain.GitHubProjectBinding,
+	localFiles, remoteFiles map[string][]byte,
+	localRev int64,
+	localDigest string,
+	targetBranch, headSHA, op, message, actor, userID, credID string,
+	isLowCode bool,
+	parsedProj *domain.Project,
+) (int64, error) {
+	origProj := *p
+	prevBranch := binding.Branch
+	prevHead := binding.LastSyncedCommitSHA
+	targetDigest := ComputeTreeDigest(remoteFiles)
+	if isLowCode {
+		targetDigest = ComputeLowCodeCanonicalDigest(remoteFiles)
+	}
+	journal := syncOpJournal{
+		Op: op, Phase: "applying_local",
+		RepoID:         binding.RepoID,
+		OriginalBranch: prevBranch, TargetBranch: targetBranch,
+		OriginalHead: prevHead, TargetHead: headSHA,
+		OriginalRev: localRev, OriginalDigest: localDigest, ExpectedTargetDigest: targetDigest,
+	}
+	if jErr := s.writeSyncJournal(p.ID, journal); jErr != nil {
+		return 0, jErr
+	}
+	newRev, newDigest, applyErr := s.applyRemoteFilesToLocal(ctx, p, binding, localFiles, remoteFiles, localRev,
+		message, actor, isLowCode, parsedProj)
+	if applyErr != nil {
+		journal.Error = applyErr.Error()
+		_ = s.writeSyncJournal(p.ID, journal)
+		return 0, applyErr
+	}
+	now := s.now()
+	binding.Branch = targetBranch
+	binding.LastSyncedCommitSHA = headSHA
+	binding.LastSyncedLocalRev = newRev
+	binding.LastSyncedDigest = newDigest
+	binding.LastSyncedAt = &now
+	binding.ManagedPaths = filterExportablePaths(sortedMapKeys(remoteFiles))
+	binding.Status = "in_sync"
+	binding.LastError = ""
+	binding.UpdatedAt = now
+	var saveErr error
+	if s.testBeforeBindingSave != nil {
+		saveErr = s.testBeforeBindingSave()
+	}
+	if saveErr == nil {
+		saveErr = s.repo.UpsertGitHubBinding(ctx, binding)
+	}
+	if saveErr != nil {
+		binding.Branch = prevBranch
+		rbErr := s.rollbackLocalAfterApplyFailure(ctx, &origProj, localRev, newRev, actor, isLowCode)
+		if rbErr != nil {
+			journal.Phase = "rollback_failed"
+			journal.AppliedRev = newRev
+			journal.Error = fmt.Sprintf("binding save failed (%v); local rollback failed (%v)", saveErr, rbErr)
+			_ = s.writeSyncJournal(p.ID, journal)
+			return 0, &ProviderError{
+				Sentinel: ErrConflict, StatusCode: http.StatusInternalServerError, Code: "github_sync_recovery_required",
+				Message: journal.Error,
+			}
+		}
+		if cErr := s.clearSyncJournal(p.ID); cErr != nil {
+			return 0, cErr
+		}
+		return 0, saveErr
+	}
+	if cErr := s.clearSyncJournal(p.ID); cErr != nil {
+		return 0, cErr
+	}
+	_ = s.recordAudit(ctx, p.ID, userID, actor, credID, op, binding.RepoID, targetBranch, newRev, prevHead, headSHA, "ok", message)
+	return newRev, nil
+}
+
+func (s *Service) fetchAndValidateTargetSnapshot(ctx context.Context, tok string, binding *domain.GitHubProjectBinding, projectID, ownerID, headSHA string, isLowCode bool) (map[string][]byte, *domain.Project, error) {
+	snap, err := s.provider.FetchSnapshot(ctx, tok, binding.Owner, binding.RepoName, headSHA)
+	if err != nil {
+		return nil, nil, err
+	}
+	if vErr := validateCompleteSnapshot(snap); vErr != nil {
+		return nil, nil, vErr
+	}
+	remoteFiles := make(map[string][]byte, len(snap.Files))
+	for _, f := range snap.Files {
+		remoteFiles[f.Path] = f.Content
+	}
+	var parsedProj *domain.Project
+	if isLowCode {
+		var assets map[string][]byte
+		var pErr error
+		parsedProj, assets, pErr = ParseLowCodeBundle(remoteFiles, projectID, ownerID)
+		if pErr != nil {
+			return nil, nil, pErr
+		}
+		if len(assets) > 0 {
+			return nil, nil, &ProviderError{
+				Sentinel: ErrUnsupportedEntry, StatusCode: http.StatusUnprocessableEntity,
+				Code: "github_non_atomic_assets_pull", Message: "Switching to asset-bearing Low-Code branches is blocked until atomic asset revisions are supported.",
+			}
+		}
+	}
+	return remoteFiles, parsedProj, nil
+}
+
 // EnsureUserDevBranch resolves the authenticated user's GitHub login from the trusted connection,
 // creates `dev/<username>` from the authorized base branch if missing (or reuses it if present),
-// and binds/syncs the project safely without force-pushing or clobbering dirty local changes.
+// and atomically binds/syncs the project without force-pushing or clobbering dirty local changes.
 func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID string, req EnsureDevBranchRequest) (EnsureDevBranchResult, error) {
 	ctx, cancel := s.trackUserContext(ctx, userID)
 	defer cancel()
@@ -90,8 +198,9 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 	}
 
 	mode := domain.NormalizeAuthoringMode(p.AuthoringMode)
+	isLowCode := mode == domain.AuthoringModeLowCode
 	assetNote := ""
-	if mode == domain.AuthoringModeLowCode {
+	if isLowCode {
 		assetNote = "Low-Code model+asset bundle push to dev/<username> is supported; pulling or switching to asset-bearing Low-Code snapshots remains explicitly blocked (github_non_atomic_assets_pull)."
 	}
 
@@ -113,8 +222,7 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 		baseBranch = strings.TrimSpace(binding.DefaultBranch)
 	}
 	if baseBranch == "" {
-		repoInfo, rErr := s.provider.GetRepo(ctx, tok, binding.Owner, binding.RepoName)
-		if rErr == nil && strings.TrimSpace(repoInfo.DefaultBranch) != "" {
+		if repoInfo, rErr := s.provider.GetRepo(ctx, tok, binding.Owner, binding.RepoName); rErr == nil && strings.TrimSpace(repoInfo.DefaultBranch) != "" {
 			baseBranch = strings.TrimSpace(repoInfo.DefaultBranch)
 		}
 	}
@@ -124,6 +232,9 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 
 	headSHA, hErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, targetBranch)
 	if errors.Is(hErr, ErrEmptyRepo) {
+		if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "binding empty dev branch"); err != nil {
+			return EnsureDevBranchResult{}, err
+		}
 		if req.Authorize != nil {
 			if aErr := req.Authorize(AuthorizedTarget{
 				GitHubUserID: ghUID, InstallationID: instID, RepoID: binding.RepoID,
@@ -144,19 +255,24 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 		_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "ensure_dev_branch", binding.RepoID, targetBranch, localRev, "", "", "ok", "Bound empty repository to "+targetBranch)
 		return EnsureDevBranchResult{
 			ProjectID: projectID, GitHubLogin: conn.GitHubLogin, Branch: targetBranch, BaseBranch: baseBranch,
-			Bound: true, EmptyRemote: true, LocalRevision: localRev, AuthoringMode: mode, AssetSyncLimitation: assetNote,
+			Bound: true, Synced: !hasDirtyLocal, EmptyRemote: true, LocalRevision: localRev, AuthoringMode: mode, AssetSyncLimitation: assetNote,
 		}, nil
 	}
 
 	if hErr == nil {
-		// Target dev/<username> branch already exists on remote: reuse it safely.
 		if binding.Branch == targetBranch {
 			behind := binding.LastSyncedCommitSHA != "" && headSHA != binding.LastSyncedCommitSHA
-			diverged := behind && hasDirtyLocal
+			if behind && hasDirtyLocal {
+				return EnsureDevBranchResult{}, &ProviderError{
+					Sentinel: ErrDiverged, StatusCode: http.StatusConflict,
+					Code:    "github_diverged",
+					Message: fmt.Sprintf("Branch %q has both local unsynced changes and remote commits (%s); reconcile divergence safely before continuing.", targetBranch, headSHA[:min(8, len(headSHA))]),
+				}
+			}
 			return EnsureDevBranchResult{
 				ProjectID: projectID, GitHubLogin: conn.GitHubLogin, Branch: targetBranch, BaseBranch: baseBranch,
-				Reused: true, Bound: true, RemoteHeadSHA: headSHA, LocalRevision: localRev,
-				Behind: behind, Diverged: diverged, AuthoringMode: mode, AssetSyncLimitation: assetNote,
+				Reused: true, Bound: true, Synced: !behind && !hasDirtyLocal, RemoteHeadSHA: headSHA, LocalRevision: localRev,
+				Behind: behind, AuthoringMode: mode, AssetSyncLimitation: assetNote,
 			}, nil
 		}
 		if err := s.ensureNoStagedOrPending(ctx, userID, projectID, binding, "switching to dev branch"); err != nil {
@@ -168,6 +284,10 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 				Code: "github_dirty_workspace", Message: fmt.Sprintf("Commit, push, or discard dirty local changes on %q before switching to existing branch %q.", binding.Branch, targetBranch),
 			}
 		}
+		remoteFiles, parsedProj, sErr := s.fetchAndValidateTargetSnapshot(ctx, tok, binding, projectID, p.OwnerID, headSHA, isLowCode)
+		if sErr != nil {
+			return EnsureDevBranchResult{}, sErr
+		}
 		if req.Authorize != nil {
 			if aErr := req.Authorize(AuthorizedTarget{
 				GitHubUserID: ghUID, InstallationID: instID, RepoID: binding.RepoID,
@@ -176,21 +296,18 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 				return EnsureDevBranchResult{}, aErr
 			}
 		}
-		now := s.now()
-		binding.Branch = targetBranch
-		binding.LastSyncedCommitSHA = ""
-		binding.LastSyncedLocalRev = 0
-		binding.LastSyncedDigest = ""
-		binding.ManagedPaths = nil
-		binding.Status = "linked"
-		binding.UpdatedAt = now
-		if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
-			return EnsureDevBranchResult{}, err
+		newRev, aErr := s.applyValidatedSnapshotAndSaveBinding(
+			ctx, p, binding, localFiles, remoteFiles, localRev, localDigest,
+			targetBranch, headSHA, "ensure_dev_branch",
+			fmt.Sprintf("Switch and sync existing dev branch %s (%s)", targetBranch, headSHA[:min(8, len(headSHA))]),
+			actorOrUser(req.ActorID, userID), userID, req.CredentialID, isLowCode, parsedProj,
+		)
+		if aErr != nil {
+			return EnsureDevBranchResult{}, aErr
 		}
-		_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "ensure_dev_branch", binding.RepoID, targetBranch, localRev, "", headSHA, "ok", "Reused existing dev branch "+targetBranch)
 		return EnsureDevBranchResult{
 			ProjectID: projectID, GitHubLogin: conn.GitHubLogin, Branch: targetBranch, BaseBranch: baseBranch,
-			Reused: true, Bound: true, RemoteHeadSHA: headSHA, LocalRevision: localRev, Behind: true,
+			Reused: true, Bound: true, Synced: true, RemoteHeadSHA: headSHA, LocalRevision: newRev,
 			AuthoringMode: mode, AssetSyncLimitation: assetNote,
 		}, nil
 	}
@@ -198,12 +315,11 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 		return EnsureDevBranchResult{}, hErr
 	}
 
-	// Branch dev/<username> does not exist yet. Check for `refs/heads/dev` namespace collision first.
 	if _, devErr := s.provider.GetBranchHead(ctx, tok, binding.Owner, binding.RepoName, "dev"); devErr == nil {
 		return EnsureDevBranchResult{}, &ProviderError{
 			Sentinel: ErrConflict, StatusCode: http.StatusConflict,
 			Code:    "github_dev_branch_namespace_conflict",
-			Message: fmt.Sprintf("Cannot create %q because remote branch \"dev\" already occupies the refs/heads/dev Git ref namespace.", targetBranch),
+			Message: fmt.Sprintf("Cannot create %q because remote branch \"dev\" already occupies the refs/heads/dev Git ref namespace. Rename or migrate remote \"dev\" outside Workspace before using per-user dev/<username> branches.", targetBranch),
 		}
 	}
 
@@ -221,6 +337,23 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 			Message: fmt.Sprintf("Remote base branch %q moved from %s to %s; reconcile divergence before creating %q.", baseBranch, binding.LastSyncedCommitSHA[:min(8, len(binding.LastSyncedCommitSHA))], baseSHA[:min(8, len(baseSHA))], targetBranch),
 		}
 	}
+
+	needsBaseSync := baseBranch != binding.Branch || (binding.LastSyncedCommitSHA != "" && baseSHA != binding.LastSyncedCommitSHA)
+	var baseFiles map[string][]byte
+	var parsedBaseProj *domain.Project
+	if needsBaseSync {
+		if hasDirtyLocal {
+			return EnsureDevBranchResult{}, &ProviderError{
+				Sentinel: ErrConflict, StatusCode: http.StatusConflict,
+				Code: "github_dirty_workspace", Message: fmt.Sprintf("Commit, push, or discard dirty local changes before creating %q from different base %q.", targetBranch, baseBranch),
+			}
+		}
+		baseFiles, parsedBaseProj, err = s.fetchAndValidateTargetSnapshot(ctx, tok, binding, projectID, p.OwnerID, baseSHA, isLowCode)
+		if err != nil {
+			return EnsureDevBranchResult{}, err
+		}
+	}
+
 	if req.Authorize != nil {
 		if aErr := req.Authorize(AuthorizedTarget{
 			GitHubUserID: ghUID, InstallationID: instID, RepoID: binding.RepoID,
@@ -234,20 +367,41 @@ func (s *Service) EnsureUserDevBranch(ctx context.Context, userID, projectID str
 	if err != nil {
 		return EnsureDevBranchResult{}, err
 	}
-	now := s.now()
-	if baseBranch != binding.Branch || baseSHA != binding.LastSyncedCommitSHA {
-		binding.LastSyncedCommitSHA = baseSHA
+	if needsBaseSync {
+		newRev, aErr := s.applyValidatedSnapshotAndSaveBinding(
+			ctx, p, binding, localFiles, baseFiles, localRev, localDigest,
+			br.Name, br.CommitSHA, "ensure_dev_branch",
+			fmt.Sprintf("Create and sync %s from %s (%s)", br.Name, baseBranch, br.CommitSHA[:min(8, len(br.CommitSHA))]),
+			actorOrUser(req.ActorID, userID), userID, req.CredentialID, isLowCode, parsedBaseProj,
+		)
+		if aErr != nil {
+			return EnsureDevBranchResult{}, aErr
+		}
+		return EnsureDevBranchResult{
+			ProjectID: projectID, GitHubLogin: conn.GitHubLogin, Branch: br.Name, BaseBranch: baseBranch,
+			Created: true, Bound: true, Synced: true, RemoteHeadSHA: br.CommitSHA, LocalRevision: newRev,
+			AuthoringMode: mode, AssetSyncLimitation: assetNote,
+		}, nil
 	}
+
 	binding.Branch = br.Name
-	binding.UpdatedAt = now
-	if err := s.repo.UpsertGitHubBinding(ctx, binding); err != nil {
-		return EnsureDevBranchResult{}, err
+	binding.LastSyncedCommitSHA = baseSHA
+	binding.UpdatedAt = s.now()
+	var saveErr error
+	if s.testBeforeBindingSave != nil {
+		saveErr = s.testBeforeBindingSave()
+	}
+	if saveErr == nil {
+		saveErr = s.repo.UpsertGitHubBinding(ctx, binding)
+	}
+	if saveErr != nil {
+		return EnsureDevBranchResult{}, fmt.Errorf("remote branch %q created at %s, but binding save failed: %w", br.Name, br.CommitSHA, saveErr)
 	}
 	_ = s.recordAudit(ctx, projectID, userID, actorOrUser(req.ActorID, userID), req.CredentialID, "ensure_dev_branch", binding.RepoID, br.Name, localRev, baseSHA, br.CommitSHA, "ok", "Created per-user dev branch "+br.Name+" from "+baseBranch)
 
 	return EnsureDevBranchResult{
 		ProjectID: projectID, GitHubLogin: conn.GitHubLogin, Branch: br.Name, BaseBranch: baseBranch,
-		Created: true, Bound: true, RemoteHeadSHA: br.CommitSHA, LocalRevision: localRev,
+		Created: true, Bound: true, Synced: !hasDirtyLocal, RemoteHeadSHA: br.CommitSHA, LocalRevision: localRev,
 		AuthoringMode: mode, AssetSyncLimitation: assetNote,
 	}, nil
 }

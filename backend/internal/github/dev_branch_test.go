@@ -206,3 +206,69 @@ func TestDevBranchCreateReuseCheckpointsAndConflicts(t *testing.T) {
 		}
 	}
 }
+
+func TestDevBranchSafetyDifferentBaseDivergenceAndSaveFailure(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHubServer(t)
+	svc := newTestService(t, f)
+
+	// 1. Existing divergent branch (behind + dirty local) returns ErrDiverged instead of claiming ready.
+	divRepoID := setupBoundTestProject(t, svc, f, "user-1", "proj-div", domain.AuthoringModeHighCode, "div-repo",
+		map[string]string{"main": "sha-main-1", "dev/alice": "sha-dev-1"},
+		map[string]map[string][]byte{
+			"sha-main-1": {"README.md": []byte("# init\n")},
+			"sha-dev-1":  {"README.md": []byte("# init\n")},
+		},
+	)
+	if _, err := svc.Pull(ctx, "user-1", "proj-div", PullRequestParams{
+		ExpectedLocalRev: 1, ExpectedRemoteHead: "sha-main-1", ExpectedRepoID: divRepoID, ExpectedBranch: "main", Resolution: "overwrite_local",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.EnsureUserDevBranch(ctx, "user-1", "proj-div", EnsureDevBranchRequest{}); err != nil {
+		t.Fatalf("switch to existing dev/alice failed: %v", err)
+	}
+	// Make local dirty AND advance remote dev/alice.
+	if _, err := svc.sourceFiles.ApplyChangeset(ctx, "proj-div", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 3, Message: "dirty", Author: "user-1", Source: "mcp",
+		Ops: []sourcefiles.ChangeOp{{Op: "upsert", Path: "local.go", Content: "package main\n"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.repos["alice/div-repo"].branches["dev/alice"] = "sha-dev-2"
+	f.repos["alice/div-repo"].commits["sha-dev-2"] = map[string][]byte{"README.md": []byte("# remote\n")}
+	f.mu.Unlock()
+	if _, err := svc.EnsureUserDevBranch(ctx, "user-1", "proj-div", EnsureDevBranchRequest{}); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("expected ErrDiverged for behind+dirty dev/alice, got %v", err)
+	}
+
+	// 2. Different base branch (clean workspace) syncs base snapshot into dev/alice; dirty workspace is blocked.
+	baseRepoID := setupBoundTestProject(t, svc, f, "user-1", "proj-base", domain.AuthoringModeHighCode, "base-repo",
+		map[string]string{"main": "sha-main-1", "release": "sha-rel-1"},
+		map[string]map[string][]byte{
+			"sha-main-1": {"README.md": []byte("# main\n")},
+			"sha-rel-1":  {"README.md": []byte("# release\n"), "rel.txt": []byte("v1\n")},
+		},
+	)
+	if _, err := svc.Pull(ctx, "user-1", "proj-base", PullRequestParams{
+		ExpectedLocalRev: 1, ExpectedRemoteHead: "sha-main-1", ExpectedRepoID: baseRepoID, ExpectedBranch: "main", Resolution: "overwrite_local",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bRes, err := svc.EnsureUserDevBranch(ctx, "user-1", "proj-base", EnsureDevBranchRequest{BaseBranch: "release"})
+	if err != nil || !bRes.Created || !bRes.Synced || bRes.RemoteHeadSHA != "sha-rel-1" {
+		t.Fatalf("expected synced create from different base, got %+v err=%v", bRes, err)
+	}
+
+	// 3. Create succeeds + binding save fails surfaces explicit error.
+	setupBoundTestProject(t, svc, f, "user-1", "proj-savefail", domain.AuthoringModeHighCode, "savefail-repo",
+		map[string]string{"main": "sha-main-1"},
+		map[string]map[string][]byte{"sha-main-1": {"README.md": []byte("# init\n")}},
+	)
+	svc.testBeforeBindingSave = func() error { return errors.New("injected db write failure") }
+	if _, err := svc.EnsureUserDevBranch(ctx, "user-1", "proj-savefail", EnsureDevBranchRequest{BaseBranch: "main"}); err == nil {
+		t.Fatal("expected error when binding save fails after branch creation")
+	}
+	svc.testBeforeBindingSave = nil
+}
