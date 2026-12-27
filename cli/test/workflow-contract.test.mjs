@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+const workflowDir = path.join(repoRoot, ".github", "workflows");
+
+test("exactly one workflow entry point exists and only workflow_dispatch triggers it", () => {
+  const workflowFiles = readdirSync(workflowDir).filter((name) => /\.ya?ml$/.test(name));
+  assert.deepEqual(workflowFiles, ["ci.yml"]);
+  const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+  assert.match(text, /^name: CI & Release$/m);
+  assert.match(text, /^on:\n  workflow_dispatch:\n\nconcurrency:/m);
+  const onSection = /^on:\n([\s\S]*?)^[A-Za-z]/m.exec(text)?.[1] ?? "";
+  assert.equal(onSection.trim(), "workflow_dispatch:");
+  assert.equal(/\b(push|pull_request|schedule|release|repository_dispatch|tags)\s*:/.test(onSection), false);
+  assert.equal(/arm64/i.test(text), false);
+  assert.equal(/db-integration\.yml/.test(text), false);
+});
+
+test("workflow preserves required checks, explicit release gating, and least-privilege permissions", () => {
+  const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+  assert.match(text, /^permissions:\n  contents: read$/m);
+  assert.match(text, /^  test-frontend:\n    name: Frontend Fast Check$/m);
+  assert.match(text, /^  test-backend:\n    name: Backend Fast Check$/m);
+  for (const job of [
+    "resolve-version",
+    "test-frontend",
+    "test-backend",
+    "release-gates",
+    "connector-sqlite",
+    "connector-postgres",
+    "connector-mysql",
+    "connector-mariadb",
+    "e2e-connectivity",
+    "build-release",
+    "publish-release",
+  ]) {
+    assert.match(text, new RegExp(`^  ${job}:$`, "m"), `missing job ${job}`);
+  }
+  const publishIndex = text.indexOf("\n  publish-release:\n");
+  assert.ok(publishIndex > 0);
+  const publishJob = text.slice(publishIndex);
+  assert.match(publishJob, /^    if: github\.ref == 'refs\/heads\/main'$/m);
+  assert.match(publishJob, /^    permissions:\n      contents: write$/m);
+  assert.match(publishJob, /^      group: mawam-release-publish$/m);
+  assert.match(publishJob, /^      cancel-in-progress: false$/m);
+  assert.match(publishJob, /scripts\/release\/publish\.mjs/);
+  for (const requiredNeed of [
+    "resolve-version",
+    "build-release",
+    "test-frontend",
+    "test-backend",
+    "release-gates",
+    "connector-sqlite",
+    "connector-postgres",
+    "connector-mysql",
+    "connector-mariadb",
+    "e2e-connectivity",
+  ]) {
+    assert.match(publishJob, new RegExp(`^      - ${requiredNeed}$`, "m"));
+  }
+  assert.match(text, /node --test cli\/test\/\*\.test\.mjs/);
+  assert.equal(/contents: write/.test(text.slice(0, publishIndex)), false, "only publish job may request write permission");
+});
+
+test("build matrix contains exactly Linux, Windows, and macOS AMD64 targets", () => {
+  const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+  for (const asset of ["mawam_linux_amd64", "mawam_windows_amd64.exe", "mawam_darwin_amd64"]) {
+    assert.ok(text.includes(`asset: ${asset}`), `missing asset ${asset}`);
+  }
+  const assetLines = [...text.matchAll(/^\s+asset:\s+(\S+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(assetLines.sort(), ["mawam_darwin_amd64", "mawam_linux_amd64", "mawam_windows_amd64.exe"]);
+  assert.match(text, /^\s+os: macos-15-intel$/m);
+  assert.match(text, /^\s+os: windows-latest$/m);
+  assert.match(text, /^\s+os: ubuntu-latest$/m);
+  assert.match(text, /GOARCH: amd64/);
+  assert.match(text, /node scripts\/release\/smoke\.mjs/);
+});
