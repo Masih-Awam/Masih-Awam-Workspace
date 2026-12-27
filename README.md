@@ -74,14 +74,19 @@ npm run build
 
 ```mermaid
 flowchart LR
-  O["Owner-authorized workflow_dispatch"] --> C["All CI checks (frontend/backend/security/DB/E2E)"]
+  F["Focused tests + independent review"] --> M["Merge dev -> main (no mandatory CI)"]
+  M --> O["Owner-authorized workflow_dispatch"]
+  O --> C["All actual CI checks (frontend/backend/security/DB/E2E)"]
   C --> D{"ref = main?"}
-  D -- "dev (validation)" --> V["Build/verify AMD64 assets only; no publish"]
-  D -- "main" --> R["Next patch tag v0.1.x + 3 AMD64 assets + checksums.txt -> latest release"]
+  D -- "dev (optional validation)" --> V["Build/verify AMD64 assets only; no publish"]
+  D -- "main" --> G{"All checks and assets pass?"}
+  G -- No --> X["No tag or release"]
+  G -- Yes --> R["Next patch tag v0.1.x + 3 AMD64 assets + checksums.txt -> latest release"]
 ```
 
-- One manual workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), `workflow_dispatch` only) owns every check and native release; pushes/PRs/merges/tags/schedules never trigger CI.
-- Agents must not dispatch or rerun CI unless the owner explicitly requests that run. Owner-authorized commands: `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref dev` (validation only) and `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main` (all checks + automatic patch release). The manual workflow reports fail-closed `Frontend Fast Check` / `Backend Fast Check` commit statuses on the tested SHA so required checks work without `push`/`pull_request` triggers.
+- One manual workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), `workflow_dispatch` only) owns every actual check and native release; pushes/PRs/merges/tags/schedules never trigger CI. `Frontend Fast Check` and `Backend Fast Check` are preserved as CI job names only; there are no required branch status checks, no commit-status reporter, and no `statuses: write` permission.
+- Merge to `main` requires focused development verification and an independent `REVIEWER — APPROVED` for the exact head SHA, without mandatory pre-merge CI or duplicate full local suites.
+- Agents must not dispatch or rerun CI unless the owner explicitly requests that run. Owner-authorized commands: `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref dev` (optional validation only, never publishes) and `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main` (all checks + automatic patch release only if every check/build/asset passes).
 - First release is `v0.1.0`; subsequent successful fresh `main` dispatches increment patch from the highest valid stable tag, while whole-workflow reruns resolve their original run marker version and verify the immutable release without moving latest backward. Artifact retries overwrite safely; publication rechecks `main` before PATCH and reconciles public failure state. Published releases are marked latest (`/releases/latest/download/`). Failed checks/builds never create or advance a version. See [docs/ci-and-releases.md](docs/ci-and-releases.md).
 
 ## Commands

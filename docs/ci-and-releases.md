@@ -1,20 +1,21 @@
 # CI, Native CLI Releases & Patch Versioning
 
-One manually dispatched workflow owns all checks and AMD64 native CLI releases. Pushes, pull requests, merges, tags, schedules, and other workflows never trigger it.
+One manually dispatched workflow owns all actual checks and AMD64 native CLI releases. Pushes, pull requests, merges, tags, schedules, and other workflows never trigger it. Merging into `main` is review-gated and does not require mandatory pre-merge CI; the owner-authorized manual workflow on `main` gates release publication.
 
 ```mermaid
 flowchart TD
-  M["Owner-authorized workflow_dispatch"] --> Q["All CI checks (resolve, frontend, backend, security, DB, E2E) + build/smoke"]
-  Q --> S["Report Required Commit Status: fail-closed aggregate commit statuses on exact tested SHA"]
-  Q --> P{"All validation jobs passed?"}
+  F["Focused development verification"] --> R["Independent REVIEWER — APPROVED for exact SHA"]
+  R --> M["PR merge dev -> main (no mandatory pre-merge CI)"]
+  M --> W["Owner-authorized workflow_dispatch on main"]
+  W --> V["Resolve version: reuse run-ID marker release if rerun, else next patch"]
+  W --> Q["All actual CI checks (frontend, backend, security, DB, E2E)"]
+  V --> A["Build and verify linux/windows/darwin AMD64 + overwrite-safe artifacts"]
+  Q --> A
+  A --> P{"All checks, builds, and assets passed?"}
   P -- No --> X["Stop: no tag, draft, or release"]
-  P -- Yes --> B{"Dispatch ref is protected main?"}
-  B -- No --> V["Validation only (dev build uses 0.0.0-dev; commit statuses still reported)"]
-  B -- Yes --> N["Resolve version: reuse run-ID marker release if rerun, else next patch"]
-  N --> A["Build and verify linux/windows/darwin AMD64"]
-  A --> C["SHA-256 checksums.txt + overwrite-safe artifact upload"]
-  C --> M2["Recheck origin/main immediately before public PATCH"]
-  M2 --> V2["Publish draft -> verify release/tag/latest or reconcile public failure"]
+  P -- Yes --> S["Draft stage -> verify uploaded bytes/checksums"]
+  S --> M2["Recheck origin/main immediately before public PATCH"]
+  M2 --> V2["Publish release/tag/latest or reconcile public failure"]
 ```
 
 ## Workflow Entry Point
@@ -22,7 +23,8 @@ flowchart TD
 - **Only workflow:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
 - **Only trigger:** `workflow_dispatch`. There is no `push`, `pull_request`, `schedule`, `tag`, `release`, `repository_dispatch`, or indirect automatic dispatch.
 - **Agents:** Never dispatch, rerun, or enable automatic CI unless the owner explicitly requests that specific run. Independent implementation approval does **not** authorize CI. See [AGENTS.md](../AGENTS.md) §0/§3/§6 and [CONTRIBUTING.md](../CONTRIBUTING.md) §7.
-- **Canonical branches:** development lands on `dev` in canonical `Masih-Awam/Masih-Awam-Workspace`; only owner-authorized releases merge `dev` → `main`.
+- **Canonical branches:** development lands on `dev` in canonical `Masih-Awam/Masih-Awam-Workspace`; reviewed PRs merge `dev` → `main` without mandatory CI; only an owner-authorized manual `main` dispatch runs checks and publishes releases.
+- **No required status checks:** protected `main` keeps PR/deletion/non-fast-forward protection without `required_status_checks`; the workflow has no status reporter and does not request `statuses: write`.
 - **Runners:** GitHub-hosted runners only — never a Workspace project sandbox or owner infrastructure.
 
 ### Owner Dispatch Commands
@@ -30,16 +32,16 @@ flowchart TD
 Run only when the owner explicitly authorizes that CI run:
 
 ```bash
-# Validation-only PR candidate check on canonical dev: all checks + build/smoke + commit statuses, never publishes
+# Optional validation-only check on dev: all checks + build/smoke, never publishes (not required for merge)
 gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref dev
 
-# Release from canonical protected main: all checks + build/smoke + patch release automatically
+# Release from canonical protected main: all checks + build/smoke + automatic patch release only if every gate passes
 gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main
 ```
 
-## Preserved Check Set & Required Status Reporting
+## Preserved Check Set & Release Gates
 
-Required protected-main check names remain exactly **`Frontend Fast Check`** and **`Backend Fast Check`**.
+The workflow preserves every actual validation job, release dependency, and artifact verification gate. `Frontend Fast Check` and `Backend Fast Check` remain job names only; they are not required branch status checks.
 
 | Job | Covers |
 | --- | --- |
@@ -49,20 +51,16 @@ Required protected-main check names remain exactly **`Frontend Fast Check`** and
 | `Connector SQLite` / `Connector PostgreSQL 17` / `Connector MySQL 8.4` / `Connector MariaDB 11` | Live connector race tests |
 | `E2E App -> Sandbox -> DB Smoke` | Live app → sandbox → four-database connectivity smoke |
 | `Build & Verify AMD64 CLI (linux/windows/darwin)` | Builds each native AMD64 executable with embedded Studio UI/skills, verifies version/help/doctor/embedded UI/server smoke, uploads asset with `overwrite: true` |
-| `Report Required Commit Status` | `if: always()`; posts fail-closed commit statuses for `Frontend Fast Check` and `Backend Fast Check` on the exact tested `github.sha` |
-| `Publish AMD64 CLI Release` | Main-only; globally serialized publication after every check and all three assets pass |
+| `Publish AMD64 CLI Release` | Main-only; globally serialized publication depending on every validation/build job; publishes only after all checks and all three assets pass verification |
 
 Validation-only `dev` dispatches run the same checks and build/smoke jobs with version `0.0.0-dev`, but the publish job is skipped. Only a `main` dispatch can publish.
 
-### Manual-Only Required Status Compatibility
+### Review-First Merge & Release Gate Policy
 
-GitHub does not evaluate job checks created by a `workflow_dispatch` workflow as pull-request required status checks, and manually creating check runs with `GITHUB_TOKEN` can remain "Expected" because check runs belong to check suites. The workflow therefore reports explicit **commit statuses** instead:
-
-- Job `Report Required Commit Status` depends on every validation/build job (`resolve-version`, frontend, backend, security gates, all four connectors, E2E, build-release) and runs with `if: always()`.
-- It computes a fail-closed aggregate: `success` only when **all** ten dependency results are exactly `success`; any failure, cancellation, skip, missing result, or malformed input posts `failure` and the job exits non-zero.
-- It calls `POST /repos/{owner}/{repo}/statuses/{sha}` for exact `github.sha` with the two required contexts `Frontend Fast Check` and `Backend Fast Check`, plus workflow-run `target_url` and a bounded description (≤ 140 chars). It does not create check runs and does not trigger workflows.
-- Token permissions stay least-privilege: top-level `contents: read`; only this job adds `statuses: write` (with `contents: read`); only `Publish AMD64 CLI Release` has `contents: write`.
-- If the reporting job is cancelled or crashes before posting, no success status exists, so the required checks stay fail-closed.
+- **Merge gate:** merge to `main` requires a pull request and an independent `REVIEWER — APPROVED` comment for the exact head SHA after focused development verification. Mandatory pre-merge CI, a `dev` validation dispatch, duplicate full local suites, and required status checks are **not** part of the merge gate.
+- **No status reporter:** the workflow has no `Report Required Commit Status` job or helper, posts no commit statuses, and requests no `statuses: write` permission. Top-level permissions remain `contents: read`; only `Publish AMD64 CLI Release` adds `contents: write`.
+- **Release gate:** every actual validation job, build/smoke verification, artifact digest check, and publication check remains enforced inside the single manual workflow. The publish job depends on all validation/build jobs and runs only for `refs/heads/main`; any check, build, smoke, upload, or verification failure prevents a tag, public release, or version advance.
+- **Optional local/dev work:** full local quality gates and a `dev` validation dispatch remain available only on explicit owner request; they are never mandatory pre-merge blockers.
 
 ### Attempt-Safe Artifact Retry Behavior
 
@@ -137,7 +135,7 @@ sequenceDiagram
 - **Partial failure:** uploads happen only to a GitHub draft release. Pre-publication failures (checks, build, smoke, upload, draft verification, or late `main` drift) leave only a draft; the next retry deletes/recreates the draft and re-verifies every byte before publishing. Published tags/releases are never overwritten.
 - **Publication finalization & reconciliation:** a failed upload is reported as an unpublished draft. A `PATCH` error after the request was sent is reconciled by re-reading the release: if still draft it stays safely unpublished; if already public, the release/assets/tag/latest are verified and a valid public release is reported as reconciled without republishing. A verification failure after a successful public `PATCH` is explicitly reported as **public** (never as a draft); a rerun resolves the same run-marker version and verifies the existing public release without incrementing the version, overwriting the tag, or moving `latest` backward.
 - **Failed checks/builds:** no tag, draft release, or version increment is created.
-- **Token permissions:** top-level `contents: read`; `Report Required Commit Status` adds only `statuses: write`; only `Publish AMD64 CLI Release` grants `contents: write`.
+- **Token permissions:** top-level `contents: read`; only `Publish AMD64 CLI Release` grants `contents: write`. There is no `statuses: write` permission or commit-status reporter.
 - **Checksums:** `checksums.txt` contains real lowercase SHA-256 digests of the three assets; placeholders and all-zero digests are rejected by the release helpers and CLI installer.
 
 ## Installer Trust Boundary & npm Wrapper
@@ -147,16 +145,24 @@ sequenceDiagram
 - Downloaded binaries are verified only against trusted bundled metadata or explicitly provided caller checksums — never against an unauthenticated remote `checksums.txt` fetched from the same release origin. Placeholder/zero digests are always rejected.
 - No npm registry publication or registry credentials are automated. If a future authorized step stages an npm wrapper package, it must inject the release version and actual bundled manifest in staging and verify installation before distribution.
 
-## Branch Protection & Required-Check Bootstrap Sequence
+## Branch Protection & Merge/Release Flow
 
-Protected `main` keeps both active rulesets: `Protect main (non-bypassable)` (`id: 29077342`, required checks `Frontend Fast Check` + `Backend Fast Check` from GitHub Actions `integration_id: 15368`, strict up-to-date) and `Require PR approval (owner PR-only bypass)` (`id: 29078727`, 1 approval). Rulesets are not modified by contributors.
+Protected `main` keeps both active rulesets: `Protect main (non-bypassable)` (`id: 29077342`) and `Require PR approval (owner PR-only bypass)` (`id: 29078727`, 1 approval). Rulesets are not modified by contributors.
 
-**Source/context compatibility:** the two explicit commit status contexts exactly match the required contexts. The ruleset currently pins `integration_id: 15368` (GitHub Actions app); `GITHUB_TOKEN` inside an Actions workflow with `statuses: write` posts commit statuses under the GitHub Actions app identity, which is the expected source for those required checks. Commit statuses are not attached to check suites, avoiding the `workflow_dispatch` job-check and `GITHUB_TOKEN` check-run "Expected" problems documented by GitHub.
+- **`Protect main (non-bypassable)` (`29077342`):** Keeps PR-only merging (including review-thread resolution), deletion protection, and non-fast-forward protection for everyone (including admins/bots). Owner policy removed `required_status_checks` (`Frontend Fast Check`, `Backend Fast Check`, and strict required-check policy), so `main` merges are not blocked on CI statuses and there is no strict up-to-date required-check gate.
+- **`Require PR approval (owner PR-only bypass)` (`29078727`):** Requires 1 approving review in addition to the baseline ruleset. `bypass_actors` is scoped strictly to Repository Admin (`actor_id: 5`, `actor_type: "RepositoryRole"`, `bypass_mode: "pull_request"`) so owner-authored PRs can merge after independent `REVIEWER — APPROVED` for the exact head SHA without requiring a second GitHub account. External-contributor PRs still require formal GitHub PR approval.
 
-**Owner-authoritative bootstrap sequence (no automatic triggers):**
+**Owner-authorized merge and release flow (no automatic triggers):**
 
-1. Only after independent implementation approval and an explicit owner request for final verification/CI, ensure the release PR head `dev` is the exact candidate SHA and up to date with `main` (strict up-to-date).
-2. Owner runs `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref dev` while `dev` is at that exact candidate SHA. `github.sha` is the tested commit; if `dev` moves, statuses belong to the old SHA and a new authorized dispatch is required for the new head.
-3. All validation/build jobs must succeed; `Report Required Commit Status` then posts `Frontend Fast Check` and `Backend Fast Check` commit statuses to that exact SHA. On failure it posts failure statuses and exits non-zero.
-4. In the PR checks/merge box, the owner verifies both required check names are satisfied by the reported commit statuses (not "Expected"/waiting) and that the branch is up to date before merging after `REVIEWER — APPROVED`.
-5. **Remaining owner action only if GitHub rejects the source:** if the merge box reports an unexpected source for these contexts, the owner must update ruleset `29077342` to accept the GitHub Actions commit-status source (or remove the stale pinned integration for those two contexts) after verifying the status is genuinely from this workflow. Never disable required checks, bypass protections, enable `push`/`pull_request` triggers, fake passing statuses, or mutate rulesets without explicit owner approval.
+1. Complete focused development verification on `dev`, post the contributor handoff, and obtain independent `REVIEWER — APPROVED` for the exact head SHA. Optional owner-requested full local gates or a `dev` validation dispatch are never mandatory merge blockers.
+2. Merge the reviewed PR (`dev` → `main`) through required PR protection without mandatory CI.
+3. When the owner explicitly authorizes that specific run, dispatch the single manual workflow on `main` (`gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main`).
+4. The workflow runs every validation job, builds and smoke-verifies the three AMD64 assets, stages a draft, verifies bytes/checksums, rechecks `main`, and publishes as latest only if every check, build, and asset passes. Any failure stops without a tag or release; drafts retry safely and published releases are immutable.
+5. Verify the workflow run and release/tag/latest evidence. Never add required status checks, post fake statuses, enable automatic triggers, bypass reviews, or mutate rulesets without explicit owner approval.
+
+Verify active rulesets anytime with:
+
+```bash
+gh api repos/Masih-Awam/Masih-Awam-Workspace/rulesets
+gh api repos/Masih-Awam/Masih-Awam-Workspace/rules/branches/main
+```
