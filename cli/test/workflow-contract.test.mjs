@@ -89,6 +89,27 @@ test("workflow preserves required checks, explicit release gating, and least-pri
   assert.equal(/contents: write/.test(text.slice(0, publishIndex)), false, "only publish job may request write permission");
 });
 
+test("workflow resolves reruns by run marker and uses attempt-safe exact artifacts", () => {
+  const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+  assert.match(text, /gh api --paginate --slurp "repos\/\$GITHUB_REPOSITORY\/releases\?per_page=100"/);
+  assert.match(text, /--run-id "\$GITHUB_RUN_ID"/);
+  assert.match(text, /--releases-file "\$RUNNER_TEMP\/release-list\.json"/);
+
+  const uploadBlocks = text.split("uses: actions/upload-artifact@v7").slice(1);
+  assert.equal(uploadBlocks.length, 2, "expected SPA and native release artifact uploads");
+  for (const block of uploadBlocks) {
+    assert.match(block.slice(0, 400), /overwrite: true/, "every artifact upload must overwrite on retry");
+  }
+  assert.match(uploadBlocks[0].slice(0, 400), /name: frontend-app-dist/);
+  assert.equal((text.match(/^          overwrite: true$/gm) ?? []).length, 2);
+  for (const name of ["release-linux", "release-windows", "release-darwin"]) {
+    assert.match(text, new RegExp(`^          name: ${name}$`, "m"));
+  }
+  assert.equal((text.match(/^          digest-mismatch: error$/gm) ?? []).length, 3);
+  assert.equal(/pattern: release-\*/.test(text), false);
+  assert.equal(/merge-multiple: true/.test(text), false);
+});
+
 test("build matrix contains exactly Linux, Windows, and macOS AMD64 targets", () => {
   const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
   for (const asset of ["mawam_linux_amd64", "mawam_windows_amd64.exe", "mawam_darwin_amd64"]) {

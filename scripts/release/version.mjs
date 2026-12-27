@@ -132,6 +132,19 @@ export function planPublication({ tags = [], releases = [], targetVersion, runId
   if (!target) return { action: "conflict", reason: "invalid-target-version" };
 
   const parsedReleases = releases.filter((release) => release && typeof release.tag_name === "string");
+  const mismatchedRunRelease = parsedReleases.find((release) => {
+    const marker = parseReleaseMarker(release.body);
+    if (!marker || String(marker.runId) !== String(runId) || marker.revision !== revision) return false;
+    return parseStableTag(release.tag_name)?.tag !== target.tag;
+  });
+  if (mismatchedRunRelease) {
+    return {
+      action: "conflict",
+      reason: "run-marker-version-mismatch",
+      target,
+      existing: mismatchedRunRelease,
+    };
+  }
   const publishedTarget = parsedReleases.find((release) => !release.draft && release.tag_name === target.tag);
   if (publishedTarget) {
     const marker = parseReleaseMarker(publishedTarget.body);

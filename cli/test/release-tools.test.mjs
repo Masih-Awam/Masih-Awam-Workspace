@@ -3,7 +3,13 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DEV_VERSION, resolveVersion, writeGithubOutputs } from "../../scripts/release/resolve-version.mjs";
+import {
+  DEV_VERSION,
+  findRunRelease,
+  readReleasesFile,
+  resolveVersion,
+  writeGithubOutputs,
+} from "../../scripts/release/resolve-version.mjs";
 import { doctorExitAllowed, parseBinaryVersionOutput, validateDoctorReport } from "../../scripts/release/smoke.mjs";
 import {
   compareVersions,
@@ -50,6 +56,7 @@ test("resolveVersion returns first patch on main, dev version elsewhere, and wri
   assert.equal(dev.tag, "");
   assert.equal(dev.publish, "false");
   assert.equal(dev.isMain, false);
+  assert.equal(dev.rerun, false);
 
   const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-release-output-"));
   try {
@@ -59,6 +66,95 @@ test("resolveVersion returns first patch on main, dev version elsewhere, and wri
     assert.match(text, /^version=0\.1\.2$/m);
     assert.match(text, /^tag=v0\.1\.2$/m);
     assert.match(text, /^publish=true$/m);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("resolveVersion pins run-ID marker releases before choosing a new patch for whole-workflow reruns", () => {
+  const published = {
+    id: 9,
+    tag_name: "v0.1.0",
+    draft: false,
+    body: `release notes\n${releaseMarker("77", REVISION)}`,
+  };
+  const rerun = resolveVersion({
+    ref: "refs/heads/main",
+    revision: REVISION,
+    tags: ["v0.1.0", "v0.1.1"],
+    releases: [published],
+    runId: "77",
+  });
+  assert.equal(rerun.version, "0.1.0");
+  assert.equal(rerun.tag, "v0.1.0");
+  assert.equal(rerun.rerun, true);
+
+  const draft = { id: 10, tag_name: "v0.1.2", draft: true, body: releaseMarker("78", REVISION) };
+  const draftResolve = resolveVersion({
+    ref: "refs/heads/main",
+    revision: REVISION,
+    tags: ["v0.1.1"],
+    releases: [draft],
+    runId: "78",
+  });
+  assert.equal(draftResolve.version, "0.1.2");
+  assert.equal(draftResolve.rerun, true);
+
+  const otherRun = resolveVersion({
+    ref: "refs/heads/main",
+    revision: REVISION,
+    tags: ["v0.1.0"],
+    releases: [published],
+    runId: "99",
+  });
+  assert.equal(otherRun.version, "0.1.1");
+  assert.equal(otherRun.rerun, false);
+
+  const otherRevision = resolveVersion({
+    ref: "refs/heads/main",
+    revision: "f".repeat(40),
+    tags: ["v0.1.0"],
+    releases: [published],
+    runId: "77",
+  });
+  assert.equal(otherRevision.version, "0.1.1");
+  assert.equal(otherRevision.rerun, false);
+
+  assert.equal(
+    findRunRelease([published], "77", REVISION).id,
+    9,
+  );
+  assert.throws(
+    () =>
+      resolveVersion({
+        ref: "refs/heads/main",
+        revision: REVISION,
+        tags: [],
+        releases: [
+          published,
+          { id: 11, tag_name: "v0.1.1", draft: true, body: releaseMarker("77", REVISION) },
+        ],
+        runId: "77",
+      }),
+    /ambiguous releases/,
+  );
+  assert.throws(
+    () =>
+      resolveVersion({
+        ref: "refs/heads/main",
+        revision: REVISION,
+        tags: [],
+        releases: [{ id: 12, tag_name: "nightly", draft: true, body: releaseMarker("77", REVISION) }],
+        runId: "77",
+      }),
+    /invalid stable tag/,
+  );
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-release-list-"));
+  try {
+    const page = path.join(tmp, "releases.json");
+    writeFileSync(page, JSON.stringify([[published], [draft]]));
+    assert.deepEqual(readReleasesFile(page).map((release) => release.id), [9, 10]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -164,6 +260,16 @@ test("planPublication handles fresh, draft reuse, reruns, conflicts, and stale t
   const stale = planPublication({ tags: ["v0.1.0", "v0.1.2"], releases: [], targetVersion: "0.1.1", runId: "10", revision: REVISION });
   assert.equal(stale.action, "conflict");
   assert.equal(stale.reason, "stale-target-version");
+
+  const markerMismatch = planPublication({
+    tags: ["v0.1.0", "v0.1.1"],
+    releases: [{ id: 9, tag_name: "v0.1.0", draft: false, body: publishedBody }],
+    targetVersion: "0.1.1",
+    runId: "10",
+    revision: REVISION,
+  });
+  assert.equal(markerMismatch.action, "conflict");
+  assert.equal(markerMismatch.reason, "run-marker-version-mismatch");
 
   assert.equal(planPublication({ tags: [], releases: [], targetVersion: "nope", runId: "1", revision: REVISION }).reason, "invalid-target-version");
 });

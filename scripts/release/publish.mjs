@@ -6,8 +6,10 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
+  compareVersions,
   formatChecksums,
   parseChecksumManifest,
+  parseStableTag,
   planPublication,
   renderReleaseNotes,
   sha256Buffer,
@@ -65,7 +67,13 @@ async function downloadAssetBytes(api, asset) {
   return Buffer.from(await (await api.requestRaw(asset.url)).arrayBuffer());
 }
 
-export async function verifyPublishedRelease({ api, release, expectedVersion, revision, requireLatest }) {
+export async function verifyPublishedRelease({
+  api,
+  release,
+  expectedVersion,
+  revision,
+  latestPolicy = "require-latest",
+}) {
   if (release.draft) throw new Error(`release ${release.tag_name} is still a draft`);
   if (release.prerelease) throw new Error(`release ${release.tag_name} must not be a prerelease`);
   const expectedTag = `v${expectedVersion}`;
@@ -93,12 +101,24 @@ export async function verifyPublishedRelease({ api, release, expectedVersion, re
       throw new Error(`published asset ${asset.name} checksum mismatch: ${digest} != ${expectedDigest}`);
     }
   }
-  if (requireLatest) {
+  await assertTagCommit(api, expectedTag, revision);
+  if (latestPolicy === "require-latest") {
     const latest = await api.getLatestRelease();
     if (!latest || latest.tag_name !== expectedTag) {
       throw new Error(`latest release is ${latest?.tag_name ?? "(none)"}, expected ${expectedTag}`);
     }
-    await assertTagCommit(api, expectedTag, revision);
+  } else if (latestPolicy === "allow-older") {
+    const latest = await api.getLatestRelease();
+    const expectedParsed = parseStableTag(expectedTag);
+    const latestParsed = parseStableTag(latest?.tag_name);
+    if (!latest || !latestParsed || !expectedParsed) {
+      throw new Error(`latest release is ${latest?.tag_name ?? "(none)"}, expected ${expectedTag} or newer`);
+    }
+    if (compareVersions(latestParsed, expectedParsed) < 0) {
+      throw new Error(`latest release is ${latest.tag_name}, older than ${expectedTag}`);
+    }
+  } else {
+    throw new Error(`unknown latestPolicy: ${latestPolicy}`);
   }
 }
 
@@ -146,15 +166,17 @@ export async function publishRelease({
       ? `v${version} was already published by another workflow run`
       : plan.reason === "stale-target-version"
         ? `v${version} is not the next patch after ${plan.expected?.tag}; a fresh dispatch must resolve the version again`
-        : `v${version} cannot be published (${plan.reason})`;
+        : plan.reason === "run-marker-version-mismatch"
+          ? `run ${runId} already has release ${plan.existing?.tag_name} for ${revision}; refusing to create another version`
+          : `v${version} cannot be published (${plan.reason})`;
     throw new Error(detail);
   }
 
   if (plan.action === "already-published") {
     const release = await api.getRelease(plan.release.id);
-    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, requireLatest: true });
+    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, latestPolicy: "allow-older" });
     const result = { action: "already-published", tag: plan.target.tag, releaseId: release.id, htmlUrl: release.html_url };
-    log(`Already published ${plan.target.tag} by run ${runId}; verified release, assets, tag SHA, and latest pointer.`);
+    log(`Already published ${plan.target.tag} by run ${runId}; verified immutable release, assets, and tag SHA without moving latest backward.`);
     return result;
   }
 
@@ -209,7 +231,7 @@ export async function publishRelease({
       prerelease: false,
       make_latest: "true",
     });
-    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, requireLatest: true });
+    await verifyPublishedRelease({ api, release, expectedVersion: version, revision, latestPolicy: "require-latest" });
     const result = { action: "published", tag: plan.target.tag, releaseId: release.id, htmlUrl: release.html_url };
     log(`Published ${plan.target.tag} as latest with verified assets, checksums, and tag ${revision}.`);
     return result;

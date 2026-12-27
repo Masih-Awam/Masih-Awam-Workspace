@@ -12,6 +12,7 @@ import {
   publishRelease,
   validateReleaseAssetNames,
 } from "../../scripts/release/publish.mjs";
+import { resolveVersion } from "../../scripts/release/resolve-version.mjs";
 import { nextPatchVersion, releaseMarker } from "../../scripts/release/version.mjs";
 
 const REVISION = "c3424ad22c07c4be76284cfedc29015b65c4e5cc";
@@ -220,15 +221,46 @@ test("publishRelease recovers safely from partial upload failure using a fresh d
     const assetsDir = path.join(tmp, "assets");
     writeAssets(assetsDir, "partial");
     const api = createFakeApi({ failUploadAt: 2 });
-    await assert.rejects(() => publishRelease(publishOptions(assetsDir, api)), /simulated upload interruption/);
+    const initialResolve = resolveVersion({
+      ref: "refs/heads/main",
+      revision: REVISION,
+      tags: await api.listTags(),
+      releases: await api.listReleases(),
+      runId: "1001",
+    });
+    assert.equal(initialResolve.version, "0.1.0");
+    await assert.rejects(
+      () => publishRelease(publishOptions(assetsDir, api, { version: initialResolve.version, runId: "1001" })),
+      /simulated upload interruption/,
+    );
     assert.equal(api.state.tags.has("v0.1.0"), false);
     assert.equal(api.state.latestId, null);
     const failedDraft = [...api.state.releases.values()][0];
     assert.equal(failedDraft.draft, true);
     assert.equal(failedDraft.assets.size, 1);
+    assert.ok(failedDraft.body.includes(releaseMarker("1001", REVISION)));
+
+    const createsBeforeMismatch = api.state.calls.createDraft;
+    await assert.rejects(
+      () => publishRelease(publishOptions(assetsDir, api, { version: "0.1.1", runId: "1001" })),
+      /refusing to create another version/,
+    );
+    assert.equal(api.state.calls.createDraft, createsBeforeMismatch);
+
+    const rerunResolve = resolveVersion({
+      ref: "refs/heads/main",
+      revision: REVISION,
+      tags: await api.listTags(),
+      releases: await api.listReleases(),
+      runId: "1001",
+    });
+    assert.equal(rerunResolve.version, "0.1.0");
+    assert.equal(rerunResolve.rerun, true);
 
     api.state.failUploadAt = null;
-    const result = await publishRelease(publishOptions(assetsDir, api));
+    const result = await publishRelease(
+      publishOptions(assetsDir, api, { version: rerunResolve.version, runId: "1001" }),
+    );
     assert.equal(result.action, "published");
     assert.equal(api.state.calls.deleteRelease, 1);
     assert.equal(api.state.releases.size, 1);
@@ -300,6 +332,74 @@ test("subsequent successful fresh dispatch publishes next patch and keeps older 
     assert.equal(JSON.stringify(publicRelease(api.state.releases.get(firstRelease.id))), firstSnapshot);
     assert.equal(api.state.latestId, result.releaseId);
     assert.equal(api.state.releases.get(result.releaseId).assets.get("mawam_linux_amd64").bytes.toString(), "second:mawam_linux_amd64");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("whole-workflow reruns resolve the original version and never requeue a patch or move latest backward", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-publish-rerun-"));
+  try {
+    const firstDir = path.join(tmp, "v010");
+    const secondDir = path.join(tmp, "v011");
+    writeAssets(firstDir, "first");
+    writeAssets(secondDir, "second");
+    const api = createFakeApi();
+    const resolveFor = async (runId) =>
+      resolveVersion({
+        ref: "refs/heads/main",
+        revision: REVISION,
+        tags: await api.listTags(),
+        releases: await api.listReleases(),
+        runId,
+      });
+
+    const firstResolve = await resolveFor("1001");
+    assert.equal(firstResolve.version, "0.1.0");
+    assert.equal(firstResolve.rerun, false);
+    const firstPublish = await publishRelease(
+      publishOptions(firstDir, api, { version: firstResolve.version, runId: "1001" }),
+    );
+    assert.equal(firstPublish.tag, "v0.1.0");
+    const releaseOne = api.state.releases.get(firstPublish.releaseId);
+    const releaseOneSnapshot = JSON.stringify(publicRelease(releaseOne));
+
+    const sameRunRerunResolve = await resolveFor("1001");
+    assert.equal(sameRunRerunResolve.version, "0.1.0");
+    assert.equal(sameRunRerunResolve.rerun, true);
+    const countsBeforeSameRerun = { ...api.state.calls };
+    const sameRunRerun = await publishRelease(
+      publishOptions(firstDir, api, { version: sameRunRerunResolve.version, runId: "1001" }),
+    );
+    assert.equal(sameRunRerun.action, "already-published");
+    assert.equal(api.state.calls.createDraft, countsBeforeSameRerun.createDraft);
+    assert.equal(api.state.calls.upload, countsBeforeSameRerun.upload);
+    assert.equal(api.state.calls.publish, countsBeforeSameRerun.publish);
+    assert.equal(api.state.releases.size, 1);
+    assert.equal(api.state.latestId, firstPublish.releaseId);
+    assert.equal(JSON.stringify(publicRelease(api.state.releases.get(releaseOne.id))), releaseOneSnapshot);
+
+    const freshResolve = await resolveFor("1002");
+    assert.equal(freshResolve.version, "0.1.1");
+    assert.equal(freshResolve.rerun, false);
+    const secondPublish = await publishRelease(
+      publishOptions(secondDir, api, { version: freshResolve.version, runId: "1002" }),
+    );
+    assert.equal(secondPublish.tag, "v0.1.1");
+    assert.equal(api.state.latestId, secondPublish.releaseId);
+
+    const oldRunResolve = await resolveFor("1001");
+    assert.equal(oldRunResolve.version, "0.1.0");
+    assert.equal(oldRunResolve.rerun, true);
+    const countsBeforeOldRerun = { ...api.state.calls };
+    const oldRunRerun = await publishRelease(
+      publishOptions(firstDir, api, { version: oldRunResolve.version, runId: "1001" }),
+    );
+    assert.equal(oldRunRerun.action, "already-published");
+    assert.equal(api.state.calls.createDraft, countsBeforeOldRerun.createDraft);
+    assert.equal(api.state.calls.publish, countsBeforeOldRerun.publish);
+    assert.equal(api.state.latestId, secondPublish.releaseId);
+    assert.equal(JSON.stringify(publicRelease(api.state.releases.get(releaseOne.id))), releaseOneSnapshot);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

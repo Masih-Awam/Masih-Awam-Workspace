@@ -20,6 +20,7 @@ jobs:
       revision: ${{ steps.resolve.outputs.revision }}
       publish: ${{ steps.resolve.outputs.publish }}
       is_main: ${{ steps.resolve.outputs.is_main }}
+      rerun: ${{ steps.resolve.outputs.rerun }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -27,9 +28,20 @@ jobs:
           node-version: 26
       - name: List existing stable tags
         run: git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's#.*refs/tags/##' > "$RUNNER_TEMP/release-tags.txt"
+      - name: List existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/release-list.json"
       - name: Resolve target version
         id: resolve
-        run: node scripts/release/resolve-version.mjs --ref "$GITHUB_REF" --revision "$GITHUB_SHA" --tags-file "$RUNNER_TEMP/release-tags.txt" --github-output "$GITHUB_OUTPUT"
+        run: |
+          node scripts/release/resolve-version.mjs \
+            --ref "$GITHUB_REF" \
+            --revision "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --tags-file "$RUNNER_TEMP/release-tags.txt" \
+            --releases-file "$RUNNER_TEMP/release-list.json" \
+            --github-output "$GITHUB_OUTPUT"
 
   test-frontend:
     name: Frontend Fast Check
@@ -77,6 +89,7 @@ jobs:
           name: frontend-app-dist
           path: apps/dist
           if-no-files-found: error
+          overwrite: true
 
   test-backend:
     name: Backend Fast Check
@@ -497,12 +510,24 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      - name: Download verified release assets
+      - name: Download verified Linux release asset
         uses: actions/download-artifact@v8
         with:
-          pattern: release-*
+          name: release-linux
           path: release-assets
-          merge-multiple: true
+          digest-mismatch: error
+      - name: Download verified Windows release asset
+        uses: actions/download-artifact@v8
+        with:
+          name: release-windows
+          path: release-assets
+          digest-mismatch: error
+      - name: Download verified macOS release asset
+        uses: actions/download-artifact@v8
+        with:
+          name: release-darwin
+          path: release-assets
+          digest-mismatch: error
       - name: Publish patch release with verified assets
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
