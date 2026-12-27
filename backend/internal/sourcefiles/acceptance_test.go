@@ -95,24 +95,24 @@ func TestBuildAcceptanceManifestAndValidationRules(t *testing.T) {
 		{Scope: "pkg/b", Metric: "statement", Percent: 92.0},
 	})
 	stReady := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rUnitFail, rFmt, rVet, rLint, rBuild, rSec, rUnitPass}, 1, "d", gm, linkage)
-	if stReady.DevelopmentAcceptance != "ready_for_leader_review" || stReady.SupersededReportCount != 1 {
+	if stReady.DevelopmentAcceptance != "ready_for_leader_review" || stReady.SupersededReportCount != 1 || stReady.VerificationMode != "final_ready" || stReady.FullVerificationRequiredForWIP || stReady.AutoCIRequired || stReady.SandboxInvocationsRequired != 0 {
 		t.Fatalf("expected ready_for_leader_review with 1 superseded report, got %+v", stReady)
 	}
 
-	// Unlinked / nil linkage -> blocked.
+	// Unlinked / nil linkage -> blocked (WIP pending, no auto full verification/CI/sandbox).
 	stUnlinked := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rSec, rUnitPass}, 1, "d", gm, &TrustedGitLinkage{Linked: false, BlockReason: "not linked"})
-	if stUnlinked.DevelopmentAcceptance != "blocked" || !strings.Contains(strings.Join(stUnlinked.Reasons, ";"), "not linked") {
+	if stUnlinked.DevelopmentAcceptance != "blocked" || stUnlinked.VerificationMode != "wip_pending" || stUnlinked.FullVerificationRequiredForWIP || stUnlinked.AutoCIRequired || !strings.Contains(strings.Join(stUnlinked.Reasons, ";"), "not linked") {
 		t.Fatalf("expected blocked when unlinked, got %+v", stUnlinked)
 	}
 
-	// Unknown scope -> failed.
+	// Unknown scope -> failed (final_failed).
 	rUnitUnknown := makePass("unit_tests", "go test", []ReportCoverageMetric{
 		{Scope: "pkg/a", Metric: "statement", Percent: 95.0},
 		{Scope: "pkg/b", Metric: "statement", Percent: 92.0},
 		{Scope: "pkg/fake", Metric: "statement", Percent: 100.0},
 	})
 	stUnknown := EvaluateDevelopmentAcceptance("p1", "highcode", []AgentReport{rFmt, rVet, rLint, rBuild, rSec, rUnitUnknown}, 1, "d", gm, linkage)
-	if stUnknown.DevelopmentAcceptance != "failed" {
+	if stUnknown.DevelopmentAcceptance != "failed" || stUnknown.VerificationMode != "final_failed" {
 		t.Fatalf("expected failed on unknown scope, got %+v", stUnknown)
 	}
 
@@ -177,9 +177,9 @@ func TestStackManifestCompletenessAndNegativeCases(t *testing.T) {
 
 	// 3. TS/JS excludes .d.ts and config files under auditable ExclusionPolicy, and requires format + security_audit.
 	tsManifest := BuildAcceptanceManifest("highcode", map[string][]byte{
-		"src/index.ts":     []byte("export const x = 1;"),
-		"src/env.d.ts":     []byte("declare const x: number;"),
-		"vite.config.ts":   []byte("export default {};"),
+		"src/index.ts":      []byte("export const x = 1;"),
+		"src/env.d.ts":      []byte("declare const x: number;"),
+		"vite.config.ts":    []byte("export default {};"),
 		"src/index.test.ts": []byte("test('x', () => {});"),
 	}, 0)
 	if len(tsManifest.RequiredCoverageScopes) != 1 || tsManifest.RequiredCoverageScopes[0].Scope != "src/index.ts" || tsManifest.ExclusionPolicy == "" {

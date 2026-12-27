@@ -3,7 +3,7 @@ name: engineering-constitution
 description: Always-on universal engineering constitution for all Masih Awam Workspace projects (High-Code and Low-Code). Enforces Clean Architecture, live research, single-depth delegation, dev/<username> cloud checkpoints, >90% per-scope coverage, 0-warning gates, and 800-line file limits.
 metadata:
   author: masih-awam
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # Masih Awam Workspace — Universal Engineering Constitution
@@ -32,9 +32,9 @@ This constitution applies to **every** task in both **Low-Code** and **High-Code
 - **Per-User Dev Branch (`dev/<username>`)**: Resolve `<username>` from the authenticated linked GitHub login (`github_ensure_dev_branch`); never use `dev:<username>`, display names, or guessed logins. Reuse existing `dev/<username>` or create from authorized base; never force-push or push directly to `main`.
 - **Cloud Checkpoints**: After every meaningful milestone and before handoff/stop, commit and **push** scoped changes to `dev/<username>` and verify the remote SHA receipt. Do not commit secrets, credentials, or transient artifacts.
 
-## 5. Agent-Owned Compute, Quality Gate (`>90%` & Zero Warnings) & 800-Line Limit
+## 5. Fast WIP Loop, On-Demand Full Verification (`>90%` & Zero Warnings) & 800-Line Limit
 
-- **Agent-Owned Development Compute (Both Modes)**: Routine dependency installation, formatting, strict lint/vet/static analysis, typechecking, unit/integration tests, measured coverage (`>90%`), builds, and audits run in the execution agent's own authorized environment (not Workspace sandbox). Use `source_checkout` (High-Code) or `project_export_generated_source` (Low-Code), then submit revision-bound `AGENT_REPORTED` evidence via `project_report_submit` + `project_development_status`.
-- **Strict Coverage (>90%) & Zero Warnings**: All applicable unit tests pass, measured coverage is strictly **`>90%`** (`90.00%` fails) per package/component across line/statement and branch/function where supported, and lint/typecheck/fmt/vet/build/audit pass with **0 warnings / 0 errors**. Missing instrumentation is `blocked`, never `passed`.
+- **Default Mode Is `DEVELOPMENT/WIP` (Targeted Checks Only)**: During routine edits, checkpoints, pushes, resumes, or progress updates, run **only proportionate targeted checks** relevant to the change. Do **NOT** automatically run full test suites, coverage instrumentation, complete lint/typecheck/build pipelines, security scans, Docker/ARM64 cross-builds, or CI. Report WIP/verification-pending status and deferred checks honestly; partial commits and remote pushes remain mandatory.
+- **On-Demand Full Verification in Agent-Owned Compute (Both Modes)**: Full verification runs **ONLY** when explicitly requested by the user/owner (never inferred from ordinary implementation/checkpoint/push requests). All applicable checks and measured coverage (`>90%` per package/component, `90.00%` fails, `0 warnings / 0 errors`) run in the execution agent's own authorized environment (not Workspace sandbox) via `source_checkout` (High-Code) or `project_export_generated_source` (Low-Code). Reuse valid unchanged evidence for the same revision; submit revision-bound `AGENT_REPORTED` evidence via `project_report_submit` + `project_development_status`.
 - **Separate Trusted Publication**: Explicit `source_verify` / `project_verify_publish` (`TRUSTED_VERIFIED`) and opt-in Workspace sandbox preview/runtime are separate operations, not development handoff prerequisites.
 - **Maximum 800 Physical Lines**: Every applicable source, test, script, and generated file MUST be `<= 800` physical lines (counting blank lines and comments; excluding lockfiles and binary assets).

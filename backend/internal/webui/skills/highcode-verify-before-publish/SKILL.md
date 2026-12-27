@@ -7,16 +7,19 @@ description: High-Code quality gates for agent-owned development acceptance and 
 
 Every **High-Code** (`authoringMode: "highcode"`) project separates **agent-owned development acceptance** from **explicit `TRUSTED_VERIFIED` publication**.
 
-## 1. Agent-Owned Development Handoff (Default, Zero Workspace Sandbox)
+## 1. Agent-Owned Development Loop (Default WIP vs Explicit Final Verification)
 
 1. **Maintain a Self-Documenting `Makefile`**:
    - Define `.PHONY` targets (`typecheck`, `lint`, `test`, `build`, `clean`) so both humans and external cloud/local agents can run reproducible checks.
-2. **Run All Checks in Agent-Owned Compute**:
-   - After `source_checkout` / `source_checkpoint` / Git push to `dev/<username>`, run formatting, strict lint, `go vet`/typecheck, unit tests with strictly `>90%` measured coverage (`90.00%` fails) per package/file, and build in your own environment.
+2. **Default Mode Is `DEVELOPMENT/WIP` (Targeted Checks Only)**:
+   - During routine edits, `source_checkout`, `source_checkpoint`, Git pushes to `dev/<username>`, or resumes, run **only proportionate targeted checks** relevant to the changed files/packages.
+   - Do **NOT** automatically run full test suites, coverage instrumentation, complete lint/typecheck/build pipelines, security scans, Docker/ARM64 cross-builds, or CI after every edit or checkpoint. Report WIP status and deferred checks honestly (`verificationMode: "wip_pending"`).
    - Do **NOT** schedule `source_job_start(executionMode: "workspace_sandbox")` for routine development checks.
-3. **Submit Revision-Bound `AGENT_REPORTED` Evidence**:
-   - Call `project_report_submit` (or `source_report_submit`) bound to the exact committed `revision`, `treeDigest`, and pushed `gitSha`, then verify `project_development_status` returns `developmentAcceptance: "ready_for_leader_review"`.
-   - Post the verified remote SHA, exact commands, exit codes, coverage by metric/scope, and any blockers to the linked GitHub issue before requesting leader review.
+3. **Explicit On-Demand Full Verification & `AGENT_REPORTED` Acceptance**:
+   - Full verification runs **ONLY** when explicitly requested by the user/owner (e.g., finalization, release readiness, or explicit full-check instruction), executing in agent-owned compute with strictly `>90%` measured coverage (`90.00%` fails) per package/file and `0 warnings / 0 errors`.
+   - Reuse valid unchanged evidence for the same revision/environment; invalidate stale evidence after edits.
+   - Submit revision-bound `AGENT_REPORTED` evidence via `project_report_submit` (or `source_report_submit`) bound to the exact committed `revision`, `treeDigest`, and pushed `gitSha`, then verify `project_development_status` returns `developmentAcceptance: "ready_for_leader_review"`.
+   - Post the verified remote SHA, exact commands run (and any deferred checks during WIP), exit codes, coverage by metric/scope, and blockers to the linked GitHub issue.
 
 ## 2. Explicit Trusted Publication (Separate User-Requested Operation)
 

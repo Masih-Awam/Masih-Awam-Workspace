@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Manual/on-demand coverage gate (never invoked automatically during WIP development).
+// Scope: Go `backend/internal/...` (excluding `webui`), CLI `cli/test/cli.test.mjs`,
+// and Frontend `apps/` Vitest aggregate summary (statements, branches, functions, lines).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

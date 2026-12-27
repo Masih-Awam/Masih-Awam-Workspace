@@ -387,7 +387,7 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_report_submit",
 		Title:       "Submit Revision-Bound Development Report (High-Code & Low-Code)",
-		Description: "Submit an untrusted AGENT_REPORTED execution report from agent-owned compute bound to the exact canonical revision, digest, and 40-hex Git SHA. Stamped AGENT_REPORTED (trustedForPublish=false).",
+		Description: "Submit an untrusted AGENT_REPORTED execution report from agent-owned compute bound to the exact canonical revision, digest, and 40-hex Git SHA. Stamped AGENT_REPORTED (trustedForPublish=false). Routine WIP checkpoints do not require full-suite runs; full verification runs only on explicit owner/user request.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectReportSubmitInput) (*mcp.CallToolResult, sourcefiles.AgentReport, error) {
 		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
 		if err != nil {
@@ -452,7 +452,7 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_development_status",
 		Title:       "Inspect Revision-Bound Development Acceptance Status",
-		Description: "Evaluate AGENT_REPORTED development acceptance against the stack-aware required-check & coverage manifest and trusted GitHub linkage, separately from explicit TRUSTED_VERIFIED publication. Requires zero Workspace sandbox invocations.",
+		Description: "Evaluate AGENT_REPORTED development acceptance against the stack-aware required-check & coverage manifest and trusted GitHub linkage, separately from explicit TRUSTED_VERIFIED publication. Routine WIP states report verificationMode=wip_pending without requiring automatic full verification or CI; explicit final acceptance fails closed on missing/failing checks, <=90% coverage, warnings, or SHA mismatch. Requires zero Workspace sandbox invocations.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectDevStatusInput) (*mcp.CallToolResult, sourcefiles.DevelopmentAcceptanceStatus, error) {
 		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)

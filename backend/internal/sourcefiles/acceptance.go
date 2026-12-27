@@ -21,21 +21,24 @@ type ReportCoverageMetric struct {
 // DevelopmentAcceptanceStatus summarizes revision-bound AGENT_REPORTED development readiness,
 // intentionally separate from server-verified TRUSTED_VERIFIED publication.
 type DevelopmentAcceptanceStatus struct {
-	ProjectID                  string             `json:"projectId"`
-	AuthoringMode              string             `json:"authoringMode"`
-	Revision                   int64              `json:"revision"`
-	TreeDigest                 string             `json:"treeDigest"`
-	GitLinkage                 *TrustedGitLinkage `json:"gitLinkage,omitempty"`
-	Provenance                 string             `json:"provenance"`
-	TrustedForPublish          bool               `json:"trustedForPublish"`
-	DevelopmentAcceptance      string             `json:"developmentAcceptance"` // "ready_for_leader_review" | "failed" | "blocked" | "missing"
-	PublicationStatus          string             `json:"publicationStatus"`
-	SandboxInvocationsRequired int                `json:"sandboxInvocationsRequired"`
-	Manifest                   AcceptanceManifest `json:"manifest"`
-	Reasons                    []string           `json:"reasons,omitempty"`
-	CurrentReports             []AgentReport      `json:"currentReports"`
-	SupersededReportCount      int                `json:"supersededReportCount"`
-	HistoricalReportCount      int                `json:"historicalReportCount"`
+	ProjectID                      string             `json:"projectId"`
+	AuthoringMode                  string             `json:"authoringMode"`
+	Revision                       int64              `json:"revision"`
+	TreeDigest                     string             `json:"treeDigest"`
+	GitLinkage                     *TrustedGitLinkage `json:"gitLinkage,omitempty"`
+	Provenance                     string             `json:"provenance"`
+	TrustedForPublish              bool               `json:"trustedForPublish"`
+	DevelopmentAcceptance          string             `json:"developmentAcceptance"` // "ready_for_leader_review" | "failed" | "blocked" | "missing"
+	VerificationMode               string             `json:"verificationMode"`      // "wip_pending" | "final_failed" | "final_ready"
+	FullVerificationRequiredForWIP bool               `json:"fullVerificationRequiredForWip"`
+	AutoCIRequired                 bool               `json:"autoCiRequired"`
+	PublicationStatus              string             `json:"publicationStatus"`
+	SandboxInvocationsRequired     int                `json:"sandboxInvocationsRequired"`
+	Manifest                       AcceptanceManifest `json:"manifest"`
+	Reasons                        []string           `json:"reasons,omitempty"`
+	CurrentReports                 []AgentReport      `json:"currentReports"`
+	SupersededReportCount          int                `json:"supersededReportCount"`
+	HistoricalReportCount          int                `json:"historicalReportCount"`
 }
 
 // ValidateReportCoverageMetrics normalizes, validates metric names, and rejects duplicate (scope, metric) pairs.
@@ -82,17 +85,20 @@ func EvaluateDevelopmentAcceptance(
 	linkage *TrustedGitLinkage,
 ) DevelopmentAcceptanceStatus {
 	out := DevelopmentAcceptanceStatus{
-		ProjectID:                  projectID,
-		AuthoringMode:              authoringMode,
-		Revision:                   currentRevision,
-		TreeDigest:                 currentDigest,
-		GitLinkage:                 linkage,
-		Provenance:                 ProvenanceAgentReported,
-		TrustedForPublish:          false,
-		PublicationStatus:          "separate_explicit_operation",
-		SandboxInvocationsRequired: 0,
-		Manifest:                   manifest,
-		CurrentReports:             []AgentReport{},
+		ProjectID:                      projectID,
+		AuthoringMode:                  authoringMode,
+		Revision:                       currentRevision,
+		TreeDigest:                     currentDigest,
+		GitLinkage:                     linkage,
+		Provenance:                     ProvenanceAgentReported,
+		TrustedForPublish:              false,
+		VerificationMode:               "wip_pending",
+		FullVerificationRequiredForWIP: false,
+		AutoCIRequired:                 false,
+		PublicationStatus:              "separate_explicit_operation",
+		SandboxInvocationsRequired:     0,
+		Manifest:                       manifest,
+		CurrentReports:                 []AgentReport{},
 	}
 
 	// Group current-revision reports by (effectiveStack, CheckKind); latest submission per key supersedes older ones on same revision.
@@ -260,12 +266,15 @@ func EvaluateDevelopmentAcceptance(
 	switch {
 	case len(failReasons) > 0:
 		out.DevelopmentAcceptance = "failed"
+		out.VerificationMode = "final_failed"
 		out.Reasons = failReasons
 	case len(blockReasons) > 0:
 		out.DevelopmentAcceptance = "blocked"
+		out.VerificationMode = "wip_pending"
 		out.Reasons = blockReasons
 	default:
 		out.DevelopmentAcceptance = "ready_for_leader_review"
+		out.VerificationMode = "final_ready"
 	}
 	return out
 }
