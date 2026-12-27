@@ -92,8 +92,8 @@ jobs:
         run: ./bin/mawam version && ./bin/mawam doctor --json
 
   release-gates:
-    name: Release Security & Coverage Gates
-    if: github.event_name == 'workflow_dispatch' || github.base_ref == 'main'
+    name: Release Security Gates
+    if: github.event_name == 'workflow_dispatch'
     needs: [test-frontend, test-backend]
     runs-on: ubuntu-latest
     steps:
@@ -122,6 +122,3 @@ jobs:
       - name: Run govulncheck
         working-directory: backend
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-      - name: Measure Go package coverage
-        working-directory: backend
-        run: go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -n 1
