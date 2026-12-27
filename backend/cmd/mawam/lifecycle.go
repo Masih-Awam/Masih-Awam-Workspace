@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
@@ -53,7 +52,7 @@ func runStart(args []string) error {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	configureDetached(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start background daemon: %w", err)
 	}
@@ -91,7 +90,7 @@ func runStop(_ []string) error {
 		return nil
 	}
 
-	_ = syscall.Kill(pid, syscall.SIGTERM)
+	_ = terminatePID(pid, false)
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if !pidAlive(pid) {
@@ -101,7 +100,7 @@ func runStop(_ []string) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	_ = syscall.Kill(pid, syscall.SIGKILL)
+	_ = terminatePID(pid, true)
 	_ = os.Remove(paths.PIDFile)
 	fmt.Printf("Workspace forcefully stopped (pid %d).\n", pid)
 	return nil
@@ -222,8 +221,7 @@ func readRunningPID(pidFile string) (int, bool) {
 }
 
 func pidAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return processAlive(pid)
 }
 
 func waitForHealthy(port string, timeout time.Duration) bool {
