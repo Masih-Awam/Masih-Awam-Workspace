@@ -2,7 +2,7 @@
 
 ## 1. Configure Design Systems First (`ui_update_design_tokens`)
 - **Always edit `designTokens` first** when starting or restyling a project (`stylePreset`, `colors`, `darkColors`, `fonts`, `radius`, `contentWidth`, `wideWidth`).
-- Set `stylePreset` (`shadcn` | `fluent` | `material` | `apple` | `linear` | `brutalist`) independently from your domain brand palette (`colors` & `darkColors` in kebab-case).
+- Set `stylePreset` (`shadcn` | `fluent` | `material` | `apple` | `linear` | `brutalist` | `avalonia`) independently from your domain brand palette (`colors` & `darkColors` in kebab-case).
 - Every `uiComponent` and `screen` inherits these semantic CSS variables automatically (including Light/Dark mode).
 
 ## 2. Discover Project Components & Blocks (Read-Only)

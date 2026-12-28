@@ -63,6 +63,31 @@ describe("WorkspaceToolchainsTab", () => {
     expect(await screen.findByLabelText("Operation log output")).toBeTruthy();
   });
 
+  it("shows only the latest installation activity instead of full history", () => {
+    const latestOp: DependencyOperation = {
+      ...activeOp,
+      id: "op-video-latest",
+      targetId: "video",
+      action: "repair",
+      status: "succeeded",
+      phase: "complete",
+      createdAt: "2026-12-28T00:00:05Z",
+      updatedAt: "2026-12-28T00:00:06Z",
+    };
+    useDependenciesStore.setState({
+      operations: {
+        "op-node": { ...activeOp, id: "op-node-old", status: "succeeded", phase: "complete" },
+        [latestOp.id]: latestOp,
+      },
+      operationOrder: [latestOp.id, "op-node-old"],
+      operationEventsCursor: { [latestOp.id]: 1, "op-node-old": 1 },
+    });
+    const { container } = render(<WorkspaceToolchainsTab itemId="toolchain:nodejs" requestedProfiles={["frontend"]} />);
+    expect(container.querySelector('[data-operation-id="op-video-latest"]')).toBeTruthy();
+    expect(container.querySelector('[data-operation-id="op-node-old"]')).toBeNull();
+    expect(screen.getByText(/Showing the latest operation only/)).toBeTruthy();
+  });
+
   it("runs one-click Repair all and Install all for every actionable toolchain", async () => {
     const queued = (targetId: string, action: "install" | "repair"): DependencyOperation => ({
       id: `op-${action}-${targetId}`,

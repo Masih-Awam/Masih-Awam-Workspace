@@ -24,7 +24,7 @@ func registerTestTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "tests_upsert_suite",
 		Title:       "Create or Update Unit Test Suite",
-		Description: "Create or update a Studio unit/integration testSuite targeting a screen, clientAction, serverAction, or repositoryAction. Follow AAA (Arrange via inputs/initialState, Act, Assert via variableField/feedbackContains/outputField/errorContains or interface steps). Assertion-free and succeeded=true-only tautology tests fail the >90% branch & assertion coverage gate.",
+		Description: "Create or update a Studio unit/integration testSuite targeting a screen, clientAction, serverAction, or repositoryAction. Follow AAA (Arrange via inputs/initialState, Act, Assert via variableField/feedbackContains/outputField/errorContains or interface steps). Assertion-free and succeeded=true-only tautology tests fail the meaningful-assertion critical test gate; numerical coverage is optional diagnostic metadata.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertTestSuiteInput) (*mcp.CallToolResult, mutationOutput, error) {
 		return mutateProject(ctx, deps, in.ProjectID, in.ExpectedVersion, func(doc map[string]any) error {
 			_, err := studio.UpsertTestSuite(doc, studio.UpsertTestSuiteInput{

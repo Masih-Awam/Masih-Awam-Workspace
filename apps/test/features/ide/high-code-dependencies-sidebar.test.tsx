@@ -117,7 +117,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     expect(await screen.findByText("minimist")).toBeInTheDocument();
     expect(calls.filter((c) => c.url.includes("/audit-preview") || c.url.includes("/audits") || c.url.includes("/audit-consents"))).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Scan vulnerabilities" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scan for vulnerabilities" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(
       "Send the selected public package names and versions to OSV (api.osv.dev). Source files and credentials are not sent.",
@@ -157,10 +157,10 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
-      await screen.findByText("Requested 55 eligible coordinates; waiting for bounded OSV response."),
+      await screen.findByText("Checking 55 coordinates..."),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Scanning vulnerabilities...").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("button", { name: "Scanning vulnerabilities..." })).toBeDisabled();
+    expect(screen.getAllByText("Scanning...").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: "Scanning..." })).toBeDisabled();
   });
 
   it("retries a failed scan against the same approved scope without reopening consent, preserving labeled last-known findings and exclusions", async () => {
@@ -208,11 +208,11 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     });
     renderSidebar();
 
-    expect(await screen.findByText("2 Vulnerabilities")).toBeInTheDocument();
+    expect(await screen.findByText("2 vulnerabilities")).toBeInTheDocument();
     expect(screen.getByText("Scan failed")).toBeInTheDocument();
     expect(screen.getByText("OSV request failed; retry later.")).toBeInTheDocument();
     expect(
-      screen.getByText("Last known findings are retained and labeled; they were not re-verified by this scan."),
+      screen.getByText("Last known findings retained; not re-verified."),
     ).toBeInTheDocument();
     const exclusions = screen.getByText("Excluded from scan (1)").closest("details");
     expect(exclusions).not.toBeNull();
@@ -220,9 +220,9 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
 
     fireEvent.click(rowToggle(IDS.lodash));
     await waitFor(() =>
-      expect(within(rowFor(IDS.lodash)).getByText("[High] Prototype pollution in lodash")).toBeInTheDocument(),
+      expect(within(rowFor(IDS.lodash)).getByText("Prototype pollution in lodash")).toBeInTheDocument(),
     );
-    expect(within(rowFor(IDS.lodash)).getByText("[Moderate] Command injection in lodash")).toBeInTheDocument();
+    expect(within(rowFor(IDS.lodash)).getByText("Command injection in lodash")).toBeInTheDocument();
 
     const retry = screen.getByRole("button", { name: "Retry scan" });
     expect(retry).toBeEnabled();
@@ -240,7 +240,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     });
     expect(auditCall.body).toEqual({ consentId: "consent-1", revision: 4, confirm: true });
     expect(auditCall.body).not.toHaveProperty("coordinates");
-    expect(await screen.findByText(/This is not a whole-project clean result\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Not a clean result\./)).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
   });
 
@@ -320,10 +320,9 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     });
     renderSidebar();
 
-    expect(await screen.findByText("Loading audit findings...")).toBeInTheDocument();
-    expect(screen.getByText("Loading persisted audit findings...")).toBeInTheDocument();
+    expect((await screen.findAllByText("Loading findings...")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
-    expect(screen.queryByText("No findings in scanned subset")).toBeNull();
+    expect(screen.getByText("Partial scan")).toBeInTheDocument();
     expect(calls.some((c) => c.method === "GET" && new URL(c.url, "http://localhost").pathname.endsWith("/dependencies"))).toBe(true);
     expect(calls.some((c) => c.method === "GET" && c.url.includes("/dependencies/audits/aud-persist"))).toBe(true);
 
@@ -331,14 +330,14 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       resolveAudit(jsonResponse(persisted));
       await auditGate;
     });
-    expect(await screen.findByText("2 Vulnerabilities")).toBeInTheDocument();
+    expect(await screen.findByText("2 vulnerabilities")).toBeInTheDocument();
     expect(screen.getByText("Partial scan")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
-    expect(screen.getByText(/10 of 10 coordinates checked · 2 excluded\. This is not a whole-project clean result\./)).toBeInTheDocument();
+    expect(screen.getByText(/10 of 10 checked · 2 excluded\. Not a clean result\./)).toBeInTheDocument();
 
     fireEvent.click(rowToggle(IDS.minimist));
     await waitFor(() =>
-      expect(within(rowFor(IDS.minimist)).getByText("[Critical] Prototype pollution in minimist")).toBeInTheDocument(),
+      expect(within(rowFor(IDS.minimist)).getByText("Prototype pollution in minimist")).toBeInTheDocument(),
     );
     expect(within(rowFor(IDS.minimist)).getByText("GHSA-crit-minimist")).toBeInTheDocument();
     expect(within(rowFor(IDS.lodash)).getByText("1 vuln")).toBeInTheDocument();
@@ -347,7 +346,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     useDependencyStore.getState().reset();
     const callsBeforeRemount = calls.length;
     renderSidebar();
-    expect(await screen.findByText("2 Vulnerabilities")).toBeInTheDocument();
+    expect(await screen.findByText("2 vulnerabilities")).toBeInTheDocument();
     expect(screen.getByText("Partial scan")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
     const remountCalls = calls.slice(callsBeforeRemount);
@@ -355,9 +354,9 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     expect(remountCalls.some((c) => c.method === "GET" && c.url.includes("/dependencies/audits/aud-persist"))).toBe(true);
     fireEvent.click(rowToggle(IDS.lodash));
     await waitFor(() =>
-      expect(within(rowFor(IDS.lodash)).getByText("[High] Prototype pollution in lodash")).toBeInTheDocument(),
+      expect(within(rowFor(IDS.lodash)).getByText("Prototype pollution in lodash")).toBeInTheDocument(),
     );
-    expect(within(rowFor(IDS.lodash)).queryByText("[Moderate] Command injection in lodash")).toBeNull();
+    expect(within(rowFor(IDS.lodash)).queryByText("Command injection in lodash")).toBeNull();
     expect(within(rowFor(IDS.minimist)).getByText("1 vuln")).toBeInTheDocument();
   });
 
@@ -375,7 +374,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     // Unscanned.
     renderSeeded(makeSummary(), null);
     expect(screen.getAllByText("Not scanned").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Public package coordinates are sent to OSV only after explicit confirmation.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Scan for vulnerabilities" })).toBeEnabled();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
 
     // Partial (not whole-scope clean).
@@ -394,8 +393,8 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       findings: [],
     });
     renderSeeded(makeSummary({ audit: auditSummaryOf(partial), counts: { ...makeSummary().counts, findings: 0 } }), partial);
-    expect(screen.getAllByText("No findings in scanned subset").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("10 of 10 coordinates checked · 1 excluded. This is not a whole-project clean result.")).toBeInTheDocument();
+    expect(screen.getAllByText("Partial scan").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("10 of 10 checked · 1 excluded. Not a clean result.")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
 
     // Failed.
@@ -423,8 +422,8 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       findings: [],
     });
     renderSeeded(makeSummary({ audit: auditSummaryOf(stale), counts: { ...makeSummary().counts, findings: 0 } }), stale);
-    expect(screen.getAllByText("Stale scan result").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Stale result · r4")).toBeInTheDocument();
+    expect(screen.getAllByText("Stale result").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("r4")).toBeInTheDocument();
     expect(screen.getByText("Last known result for r4. Rescan to refresh.")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
 
@@ -453,9 +452,9 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       counts: { ...makeSummary().counts, findings: 0 },
     });
     renderSeeded(priorSummary, priorClean, 4);
-    expect(screen.getAllByText("Stale scan result").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Stale result · r3")).toBeInTheDocument();
-    expect(screen.getByText("This inventory is for r3; the editor is at r4. Refresh to inspect r4.")).toBeInTheDocument();
+    expect(screen.getAllByText("Stale result").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("r3 → r4")).toBeInTheDocument();
+    expect(screen.getByText("Inventory r3 · editor r4. Refresh to update.")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
 
     // Empty project is not clean.
@@ -469,8 +468,8 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       },
     });
     renderSeeded(emptySummary, null);
-    expect(screen.getAllByText("No dependencies detected").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("No supported project manifests were found in r4. This is not a clean audit result.").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("No dependencies").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("No supported manifests in r4.").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
 
     // Unresolved requirement with completed-looking audit still has exclusions -> partial, never clean.
@@ -497,9 +496,9 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       }),
       excludedClean,
     );
-    expect(screen.getByText("1 unresolved requirement not treated as resolved.")).toBeInTheDocument();
-    expect(screen.getAllByText("No findings in scanned subset").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/4 of 4 coordinates checked · 1 excluded\. This is not a whole-project clean result\./)).toBeInTheDocument();
+    expect(screen.getByText("1 unresolved")).toBeInTheDocument();
+    expect(screen.getAllByText("Partial scan").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/4 of 4 checked · 1 excluded\. Not a clean result\./)).toBeInTheDocument();
     expect(screen.getByText("Excluded from scan (1)").closest("details")).toHaveTextContent(
       "golang.org/x/text — unresolved version",
     );
@@ -541,7 +540,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     renderSeeded(cleanSummary, clean);
     expect(screen.getAllByText("No known vulnerabilities").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/r4 · 1 coordinate checked/)).toBeInTheDocument();
-    expect(screen.queryByText(/unresolved requirement/)).toBeNull();
+    expect(screen.queryByText(/unresolved/)).toBeNull();
     expect(screen.queryByText(/Excluded from scan/)).toBeNull();
   });
 });

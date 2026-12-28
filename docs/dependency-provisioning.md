@@ -1,6 +1,6 @@
 # Dependency Provisioning, Operations & Recovery
 
-Workspace Settings is the single UI for Workspace-managed database connectors, toolchains, language servers and video dependencies. Project screens keep their local draft/connection/editor state and link to the relevant Settings item instead of hosting installers.
+Workspace Settings is the single UI for Workspace-managed database connectors, toolchains, language servers and video dependencies. Project screens keep their local draft/connection/editor state and link to the relevant Settings item instead of hosting installers. The **Installation Activity** panel shows only the latest operation for the selected tab (active operation if one exists, otherwise the newest record); earlier operation history remains persisted and queryable through the bounded API history.
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ Routes are authenticated session APIs and use the existing `sameOriginJSON` guar
 | Method & path | Behavior |
 | --- | --- |
 | `POST /api/v1/dependencies/operations` | Body: `{ kind: "connector"\|"toolchain", targetId, action: "install"\|"update"\|"repair", profiles?: string[] }`. Returns `202` + operation and `Location`. Identical in-flight requests from the same signed-in actor deduplicate; conflicting/different-actor requests return `409`; targets/actions/profiles are validated against the reviewed catalog. |
-| `GET /api/v1/dependencies/operations?kind=&targetId=&limit=` | Bounded history summaries, newest first (default 20, max 50), private to the signed-in actor. Inventory remains shared. |
+| `GET /api/v1/dependencies/operations?kind=&targetId=&limit=` | Bounded history summaries, newest first (default 20, max 50), private to the signed-in actor. Inventory remains shared; the Settings UI intentionally displays only the latest activity row while full bounded history stays available here. |
 | `GET /api/v1/dependencies/operations/{id}?after=<sequence>` | Operation state, measured progress when known, typed error and incremental events after the sequence cursor. Operations owned by another actor return `404 operation_not_found`. |
 | `POST /api/v1/dependencies/operations/{id}/retry` | Creates a linked retry for a failed/blocked/interrupted retryable operation owned by the signed-in actor with the same normalized target/action/profiles. Never retries by fetching history. |
 
@@ -48,7 +48,7 @@ Real phases include `preflight`, `resolve`, `source`, `download`, `checksum`, `e
 
 ## Persistence, Logs & Recovery
 
-- Operation state is stored atomically at `<state>/sandbox/dependency-operations.json` with owner-only permissions (mode `0600`); retention keeps at most the last 20 terminal operations and 7 days. Active operations are bounded (max 2 concurrent, bounded queue).
+- Operation state is stored atomically at `<state>/sandbox/dependency-operations.json` with owner-only permissions (mode `0600`); retention keeps at most the last 20 terminal operations and 7 days. Active operations are bounded (max 2 concurrent, bounded queue). Historical records remain in this store/API even though the Settings panel presents only the latest operation activity.
 - Per-operation logs and structured error messages/remediation are redacted (Authorization/Bearer, tokens, cookies, passwords, DSN credentials), terminal escapes/control characters are stripped, and retained output is capped at **64 KiB per operation** with an explicit truncation marker. Logs stay in the state directory and are never sent to external telemetry or written to browser storage.
 - Operation history is scoped to the authenticated actor (`actorId`, sent on the internal remote-sandbox boundary via `X-Mawam-Dependency-Actor`); connector/toolchain inventory remains shared. Logout or an account switch clears cached inventory, operations, event cursors, and Settings state in the browser.
 - Graceful HTTP/daemon shutdown cancels active operations (including contained subprocess groups), marks queued and active work `interrupted`, drains workers, and persists the result. Closing Settings or reloading does not cancel operations; reopening reads server state and events. On Workspace restart, incomplete operations are marked `interrupted` with a retryable error; staged temporary directories and interrupted swaps are reconciled without deleting the last healthy committed revision.
@@ -63,12 +63,13 @@ Real phases include `preflight`, `resolve`, `source`, `download`, `checksum`, `e
 
 ## Troubleshooting
 
-| Symptom | Action |
+| Symptom | Cause / action |
 | --- | --- |
-| `trust_pin_missing` / `invalid_checksum_manifest` | Update Workspace to a reviewed build; do not bypass checksum verification. |
-| `checksum_mismatch` | Retry once; if it repeats, verify upstream artifact provenance and the Workspace manifest. |
-| `missing_prerequisite` | Install the documented prerequisite (for Rust: `rustc`/`cargo` + `rust-src`; for gopls: verified Go `>= 1.27.0` in a non-group/world-writable GOROOT or explicit `MAWAM_GO_BIN`; for Linux video: apt/dpkg metadata or working host Chromium libraries) and retry. |
+| `trust_pin_missing` / `invalid_checksum_manifest` | Reviewed target/digest missing or manifest invalid. Update Workspace to a reviewed build; do not bypass checksum verification. |
+| `checksum_mismatch` | Downloaded artifact digest differs. Retry once; if it repeats, verify upstream artifact provenance and the Workspace manifest. |
+| `missing_prerequisite` | Install the documented prerequisite (Rust: `rustc`/`cargo` + `rust-src`; gopls: verified Go `>= 1.27.0` in a non-group/world-writable GOROOT or explicit `MAWAM_GO_BIN`; Linux video: apt/dpkg metadata or working host Chromium libraries) and retry. |
 | `unsupported_platform` on Windows | Builtin connectors/CLI work; use WSL2 or a supported remote sandbox for managed toolchains. |
 | Video renderer blocked | Inspect the operation log health stage; the install never uses `--no-sandbox`, `--disable-web-security`, floating browser downloads, or silent system package installation. |
-| Settings closes/reloads during install | Reopen Workspace Settings; activity is restored from the server for the signed-in actor. Retry is only offered for retryable failed/interrupted operations. |
-| Another member's operation is active | Operation history/retries are private per signed-in actor while inventory is shared; wait for the active operation to finish and refresh Settings. |
+| Settings closes/reloads during install | Reopen Workspace Settings; latest activity/log is restored from server state for the signed-in actor. Retry is offered only for retryable failed/interrupted operations. |
+| Another member's operation is active | The UI shows only the latest activity (yours or shared inventory context per actor rules); history/retries are private per signed-in actor while inventory is shared. Wait for the active operation to finish and refresh Settings. |
+| Earlier operation hidden after a newer one | Expected: the Settings panel shows only the latest operation; query `GET /api/v1/dependencies/operations` for bounded historical records. |

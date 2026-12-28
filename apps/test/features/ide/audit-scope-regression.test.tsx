@@ -255,8 +255,8 @@ describe("dependency audit scope correctness regressions", () => {
     expect(screen.getByText(/r4 · 1 coordinate checked/)).toBeInTheDocument();
     fireEvent.click(rowToggle(ROOT_A_NODE));
     const rowA = rowFor(ROOT_A_NODE);
-    await waitFor(() => expect(within(rowA).getByText("No known vulnerabilities in the scanned scope.")).toBeInTheDocument());
-    expect(within(rowA).queryByText("Not scanned.")).toBeNull();
+    await waitFor(() => expect(within(rowA).getByText("No known vulnerabilities")).toBeInTheDocument());
+    expect(within(rowA).queryByText("Not scanned")).toBeNull();
     const auditReadsAfterRootA = calls.filter(
       (c) => c.method === "GET" && new URL(c.url, "http://localhost").pathname.endsWith(`/dependencies/audits/${auditA.id}`),
     ).length;
@@ -277,8 +277,8 @@ describe("dependency audit scope correctness regressions", () => {
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
     fireEvent.click(rowToggle(ROOT_B_NODE));
     const rowB = rowFor(ROOT_B_NODE);
-    await waitFor(() => expect(within(rowB).getByText("Not scanned.")).toBeInTheDocument());
-    expect(within(rowB).queryByText("No known vulnerabilities in the scanned scope.")).toBeNull();
+    await waitFor(() => expect(within(rowB).getByText("Not scanned")).toBeInTheDocument());
+    expect(within(rowB).queryByText("No known vulnerabilities")).toBeNull();
     expect(within(rowB).queryByText(/No known vulnerabilities/)).toBeNull();
 
     // Switch to All roots: still unscanned, never clean.
@@ -296,7 +296,7 @@ describe("dependency audit scope correctness regressions", () => {
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
     fireEvent.click(rowToggle(ROOT_A_NODE));
     const allRowA = rowFor(ROOT_A_NODE);
-    await waitFor(() => expect(within(allRowA).getByText("Not scanned.")).toBeInTheDocument());
+    await waitFor(() => expect(within(allRowA).getByText("Not scanned")).toBeInTheDocument());
     expect(within(allRowA).queryByText(/No known vulnerabilities/)).toBeNull();
 
     // Only the one matching root-A summary triggered GET /audits/:id; nothing started a scan or preview.
@@ -313,12 +313,12 @@ describe("dependency audit scope correctness regressions", () => {
 
     renderSidebar();
     await waitFor(() => expect(useDependencyStore.getState().audit?.id).toBe(persisted.id));
-    await waitFor(() => expect(screen.getByText("5 Vulnerabilities")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("5 vulnerabilities")).toBeInTheDocument());
     expect(screen.getByText("Partial scan")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
     fireEvent.click(rowToggle(IDS.lodash));
     await waitFor(() =>
-      expect(within(rowFor(IDS.lodash)).getByText("[High] Prototype pollution in lodash")).toBeInTheDocument(),
+      expect(within(rowFor(IDS.lodash)).getByText("Prototype pollution in lodash")).toBeInTheDocument(),
     );
     expect(
       calls.filter((c) => c.method === "GET" && c.url.includes("/dependencies/audits/aud-1")).length,
@@ -330,12 +330,12 @@ describe("dependency audit scope correctness regressions", () => {
     const callsBeforeRemount = calls.length;
     renderSidebar();
     await waitFor(() => expect(useDependencyStore.getState().audit?.id).toBe(persisted.id));
-    await waitFor(() => expect(screen.getByText("5 Vulnerabilities")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("5 vulnerabilities")).toBeInTheDocument());
     expect(screen.getByText("Partial scan")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
     fireEvent.click(rowToggle(IDS.minimist));
     await waitFor(() =>
-      expect(within(rowFor(IDS.minimist)).getByText("[Critical] Prototype pollution in minimist")).toBeInTheDocument(),
+      expect(within(rowFor(IDS.minimist)).getByText("Prototype pollution in minimist")).toBeInTheDocument(),
     );
     const remountCalls = calls.slice(callsBeforeRemount);
     expect(
@@ -369,19 +369,19 @@ describe("dependency audit scope correctness regressions", () => {
     seedDependencyStore({ summary, audit: clean });
     renderSidebar(5);
 
-    expect(screen.getAllByText("Stale scan result").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Stale result · r4")).toBeInTheDocument();
-    expect(screen.getByText("This inventory is for r4; the editor is at r5. Refresh to inspect r5.")).toBeInTheDocument();
+    expect(screen.getAllByText("Stale result").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("r4 → r5")).toBeInTheDocument();
+    expect(screen.getByText("Inventory r4 · editor r5. Refresh to update.")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
-    expect(screen.queryByText("No known vulnerabilities in the scanned scope.")).toBeNull();
+    expect(screen.queryByText("No known vulnerabilities")).toBeNull();
 
     fireEvent.click(rowToggle(IDS.lodash));
     const staleRow = rowFor(IDS.lodash);
-    await waitFor(() => expect(within(staleRow).getByText("Stale scan result; rescan to confirm.")).toBeInTheDocument());
+    await waitFor(() => expect(within(staleRow).getByText("Stale result · rescan")).toBeInTheDocument());
     expect(staleRow).not.toHaveTextContent("No known vulnerabilities");
-    expect(within(staleRow).queryByText("No known vulnerabilities in the scanned scope.")).toBeNull();
-    expect(within(staleRow).queryByText("Not scanned.")).toBeNull();
-    expect(staleRow).toHaveTextContent("Stale scan result; rescan to confirm.");
+    expect(within(staleRow).queryByText("No known vulnerabilities")).toBeNull();
+    expect(within(staleRow).queryByText("Not scanned")).toBeNull();
+    expect(staleRow).toHaveTextContent("Stale result · rescan");
     expectNoAutomaticAuditRequests(calls);
   });
 
@@ -427,7 +427,7 @@ describe("dependency audit scope correctness regressions", () => {
       expect(screen.queryByText("No known vulnerabilities")).toBeNull();
       fireEvent.click(rowToggle(IDS.lodash));
       const row = rowFor(IDS.lodash);
-      await waitFor(() => expect(within(row).getByText("Not scanned.")).toBeInTheDocument());
+      await waitFor(() => expect(within(row).getByText("Not scanned")).toBeInTheDocument());
       expect(within(row).queryByText(/No known vulnerabilities/)).toBeNull();
       expectNoAutomaticAuditRequests(calls);
     }
@@ -442,7 +442,7 @@ describe("dependency audit scope correctness regressions", () => {
     expect(screen.getAllByText("Not scanned").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
     fireEvent.click(rowToggle(IDS.lodash));
-    await waitFor(() => expect(within(rowFor(IDS.lodash)).getByText("Not scanned.")).toBeInTheDocument());
+    await waitFor(() => expect(within(rowFor(IDS.lodash)).getByText("Not scanned")).toBeInTheDocument());
     expect(seeded.calls.some((c) => c.url.includes("/dependencies/audits/"))).toBe(false);
     expectNoAutomaticAuditRequests(seeded.calls);
   });
@@ -477,9 +477,9 @@ describe("dependency audit scope correctness regressions", () => {
     fireEvent.click(rowToggle(IDS.lodash));
     const cleanRow = rowFor(IDS.lodash);
     await waitFor(() =>
-      expect(within(cleanRow).getByText("No known vulnerabilities in the scanned scope.")).toBeInTheDocument(),
+      expect(within(cleanRow).getByText("No known vulnerabilities")).toBeInTheDocument(),
     );
-    expect(within(cleanRow).queryByText("Not scanned.")).toBeNull();
+    expect(within(cleanRow).queryByText("Not scanned")).toBeNull();
     expectNoAutomaticAuditRequests(cleanFetch.calls);
 
     cleanup();
@@ -512,13 +512,13 @@ describe("dependency audit scope correctness regressions", () => {
     });
     renderSidebar();
     await waitFor(() => expect(useDependencyStore.getState().audit?.id).toBe(withFinding.id));
-    await waitFor(() => expect(screen.getByText("1 Vulnerability")).toBeInTheDocument());
-    expect(screen.getByText("1 finding in 1 advisory")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("1 vulnerability")).toBeInTheDocument());
+    expect(screen.getByText("1 finding")).toBeInTheDocument();
     expect(screen.queryByText("No known vulnerabilities")).toBeNull();
     fireEvent.click(rowToggle(IDS.lodash));
     const findingRow = rowFor(IDS.lodash);
     await waitFor(() =>
-      expect(within(findingRow).getByText("[High] Prototype pollution in lodash")).toBeInTheDocument(),
+      expect(within(findingRow).getByText("Prototype pollution in lodash")).toBeInTheDocument(),
     );
     expect(within(findingRow).queryByText(/No known vulnerabilities/)).toBeNull();
     expectNoAutomaticAuditRequests(findingFetch.calls);

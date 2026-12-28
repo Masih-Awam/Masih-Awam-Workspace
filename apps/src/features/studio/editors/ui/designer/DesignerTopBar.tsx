@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
 import { StudioPublishChip } from "../../../frontend/StudioPublishChip";
+import { ProjectSyncStatus } from "../../../shell/ProjectSyncStatus";
 import { DESIGNER_BREAKPOINTS, type BreakpointPreset, type ZoomMode } from "./breakpoints";
 
 const ZOOM_OPTIONS: readonly ZoomMode[] = ["fit", 50, 75, 100, 125];
@@ -225,6 +226,7 @@ export function DesignerTopBar({
           {mode === "preview" ? <Pencil className="size-3" /> : <Eye className="size-3" />}
           <span className="hidden lg:inline">{mode === "preview" ? "Edit" : "Preview"}</span>
         </Button>
+        <ProjectSyncStatus projectId={project.id} />
         <StudioPublishChip project={project} publishState={publishState} onPublish={onPublish} />
         <ThemeToggle />
         <UserMenu />

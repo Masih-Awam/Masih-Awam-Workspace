@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
@@ -9,14 +9,14 @@ export function DependencySummaryCard({
   tone,
   metaLeft,
   metaRight,
-  wrapLabel = false,
+  warning,
 }: {
   icon?: ReactNode;
   label: ReactNode;
   tone?: "destructive" | "success" | "warning" | "muted";
   metaLeft?: ReactNode;
   metaRight?: ReactNode;
-  wrapLabel?: boolean;
+  warning?: ReactNode;
 }) {
   const toneClass =
     tone === "destructive"
@@ -30,29 +30,20 @@ export function DependencySummaryCard({
             : "";
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/25 px-2.5 py-2">
-      <div className="flex items-center justify-between gap-2">
-        {icon ? (
-          <span
-            className={cn(
-              "inline-flex gap-1.5 text-xs font-semibold",
-              wrapLabel ? "min-w-0 items-start whitespace-normal break-words" : "items-center whitespace-nowrap",
-              toneClass,
-            )}
-          >
-            {icon}
-            {wrapLabel ? <span className="min-w-0 break-words">{label}</span> : label}
-          </span>
-        ) : (
-          <span className="text-xs text-muted-foreground">{label}</span>
-        )}
+    <div className="rounded-md border border-border/70 bg-muted/20 px-2.5 py-2">
+      <div className={cn("flex items-center gap-1.5 text-xs font-semibold leading-snug", toneClass)}>
+        {icon}
+        <span className="min-w-0 break-words">{label}</span>
       </div>
       {(metaLeft || metaRight) && (
-        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
-          <span className="whitespace-nowrap">{metaLeft}</span>
-          <span className="whitespace-nowrap">{metaRight}</span>
+        <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground tabular-nums">
+          <span className="truncate">{metaLeft}</span>
+          <span className="shrink-0">{metaRight}</span>
         </div>
       )}
+      {warning ? (
+        <div className="mt-1 flex items-center gap-1 text-[10px] leading-snug text-warning">{warning}</div>
+      ) : null}
     </div>
   );
 }
@@ -69,13 +60,16 @@ export function DependencySearchInput({
   ariaLabel?: string;
 }) {
   return (
-    <Input
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      aria-label={ariaLabel}
-      className="h-7 text-xs"
-    />
+    <div className="relative">
+      <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        className="h-7 pl-7 text-xs"
+      />
+    </div>
   );
 }
 
@@ -87,7 +81,7 @@ export function DependencySegmentedFilters<T extends string>({
   layout = "grid",
   size = "default",
 }: {
-  options: ReadonlyArray<{ value: T; label: ReactNode }>;
+  options: ReadonlyArray<{ value: T; label: ReactNode; ariaLabel?: string }>;
   value: T;
   onChange: (value: T) => void;
   ariaLabel?: string;
@@ -97,9 +91,9 @@ export function DependencySegmentedFilters<T extends string>({
   const wrapperClass =
     layout === "wrap"
       ? "flex flex-wrap gap-0.5 rounded-md bg-muted/40 p-0.5"
-      : "grid grid-cols-3 gap-1 rounded-md bg-muted/40 p-0.5";
+      : "grid grid-cols-3 gap-0.5 rounded-md bg-muted/40 p-0.5";
   const buttonSizeClass =
-    size === "compact" ? "rounded px-1.5 py-0.5 text-[10px]" : "rounded px-2 py-1 text-[11px]";
+    size === "compact" ? "rounded px-1.5 py-0.5 text-[10px]" : "rounded px-1.5 py-1 text-[10px]";
 
   return (
     <div role="group" aria-label={ariaLabel} className={wrapperClass}>
@@ -107,11 +101,12 @@ export function DependencySegmentedFilters<T extends string>({
         <button
           key={option.value}
           type="button"
+          aria-label={option.ariaLabel}
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
             buttonSizeClass,
-            "font-medium capitalize transition-colors",
+            "flex min-w-0 items-center justify-center gap-1 whitespace-nowrap font-medium transition-colors",
             value === option.value
               ? "bg-background text-foreground shadow-xs"
               : "text-muted-foreground hover:text-foreground",
@@ -156,7 +151,7 @@ export function DependencyPackageRow({
   );
 
   return (
-    <div className="py-1.5">
+    <div className="py-1">
       <button
         type="button"
         title={title}
@@ -170,7 +165,7 @@ export function DependencyPackageRow({
               {chevron}
               {nameAndBadges}
             </span>
-            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-[18px] text-[10px] text-muted-foreground">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-[18px] text-[10px] text-muted-foreground [&>span:not(:last-child)]:after:ml-1.5 [&>span:not(:last-child)]:after:content-['·']">
               {meta}
             </span>
           </span>
@@ -183,7 +178,7 @@ export function DependencyPackageRow({
         <div className="flex shrink-0 items-center gap-1.5">{trailing}</div>
       </button>
       {expanded && (
-        <div className="mt-1.5 ml-4 flex flex-col gap-2 border-l border-border pl-2.5 text-[11px]">
+        <div className="mt-1 ml-3.5 flex flex-col gap-2 border-l border-border pl-2.5 text-[11px]">
           {children}
         </div>
       )}
@@ -217,16 +212,26 @@ export function DependencyVulnerabilityCard({
       ? "text-warning"
       : tone === "muted"
         ? "text-muted-foreground"
-        : "text-destructive";
+        : "text-foreground";
+  const badgeToneClass =
+    tone === "warning"
+      ? "bg-warning/15 text-warning"
+      : tone === "muted"
+        ? "bg-muted text-muted-foreground"
+        : "bg-destructive/15 text-destructive";
 
   return (
-    <div className={cn("rounded border p-1.5 text-[10px]", toneClass)}>
-      <div className={cn("font-semibold break-words", titleToneClass)}>
-        {severity ? `[${severity}] ` : null}
-        {title}
+    <div className={cn("rounded-md border px-2 py-1.5 text-[10px]", toneClass)}>
+      <div className="flex items-start gap-1.5">
+        {severity ? (
+          <span className={cn("shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold leading-none", badgeToneClass)}>
+            {severity}
+          </span>
+        ) : null}
+        <span className={cn("min-w-0 font-medium leading-snug break-words", titleToneClass)}>{title}</span>
       </div>
       {metadata && (
-        <div className="mt-0.5 space-y-0.5 break-words text-muted-foreground">{metadata}</div>
+        <div className="mt-1 space-y-0.5 break-words text-muted-foreground">{metadata}</div>
       )}
       {link && (
         <a
@@ -315,7 +320,7 @@ export function DependencyPanelHeader({
     "grid size-6 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50";
 
   return (
-    <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3">
+    <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3">
       <div className="flex items-center gap-2">
         {icon}
         <span className="text-xs font-semibold">{title}</span>

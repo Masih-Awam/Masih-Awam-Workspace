@@ -262,6 +262,25 @@ export function normalizeDependencyRootId(rootId: string | null | undefined): st
   return (rootId ?? "").trim();
 }
 
+export function isAuditExpired(
+  audit: Pick<DependencyAuditSummary, "status" | "expiresAt"> | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!audit || !audit.expiresAt) return false;
+  if (audit.status !== "completed" && audit.status !== "partial" && audit.status !== "failed") return false;
+  const expiresAt = Date.parse(audit.expiresAt);
+  return Number.isFinite(expiresAt) && expiresAt <= nowMs;
+}
+
+export function effectiveAuditStatus(
+  audit: Pick<DependencyAuditSummary, "status" | "expiresAt"> | null | undefined,
+  nowMs: number = Date.now(),
+): string {
+  if (!audit) return "not_scanned";
+  if (audit.status === "stale") return "stale";
+  return isAuditExpired(audit, nowMs) ? "stale" : audit.status;
+}
+
 export function auditMatchesScope(
   audit: AuditScopeFields | null | undefined,
   expected: DependencyAuditScopeExpectation,

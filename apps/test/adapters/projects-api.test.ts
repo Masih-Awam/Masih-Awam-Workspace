@@ -3,6 +3,7 @@ import {
   createProjectRequest,
   deleteProjectRequest,
   fetchProject,
+  fetchProjectHead,
   fetchProjects,
   parseETagVersion,
   saveProjectRequest,
@@ -131,6 +132,66 @@ describe("projects API adapter", () => {
     });
   });
 
+  it("fetches and validates the authoritative project sync head", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          projectId: "proj-1",
+          version: 5,
+          revision: 9,
+          treeDigest: "digest-9",
+          cursor: "cursor-9",
+          epoch: "epoch-1",
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ok = await fetchProjectHead("proj 1");
+    expect(ok).toEqual({
+      ok: true,
+      head: {
+        projectId: "proj-1",
+        version: 5,
+        revision: 9,
+        treeDigest: "digest-9",
+        cursor: "cursor-9",
+        epoch: "epoch-1",
+      },
+    });
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/projects/proj%201/head", {
+      cache: "no-store",
+      signal: undefined,
+    });
+
+    // Missing required numeric fields and malformed JSON fail closed.
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ projectId: "proj-1" }), { status: 200 }))
+        .mockResolvedValueOnce(new Response("not-json", { status: 200 }))
+        .mockRejectedValueOnce(new Error("offline")),
+    );
+    expect((await fetchProjectHead("proj-1")).ok).toBe(false);
+    expect((await fetchProjectHead("proj-1")).ok).toBe(false);
+    expect((await fetchProjectHead("proj-1")).ok).toBe(false);
+
+    // 401/403 are marked unauthorized so the coordinator can stop auto-retry.
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ code: "unauthorized" }), { status: 401 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: "forbidden" }), { status: 403 })),
+    );
+    const unauthorized = await fetchProjectHead("proj-1");
+    expect(unauthorized).toMatchObject({ ok: false, status: 401, unauthorized: true });
+    const forbidden = await fetchProjectHead("proj-1");
+    expect(forbidden).toMatchObject({ ok: false, status: 403, unauthorized: true });
+  });
+
   it("subscribes to project SSE events and cleans up on unsubscribe", () => {
     const listeners = new Map<string, (event: Event) => void>();
     const close = vi.fn();
@@ -152,20 +213,30 @@ describe("projects API adapter", () => {
     vi.stubGlobal("EventSource", FakeEventSource);
 
     const onUpdated = vi.fn();
+    const onSourceUpdated = vi.fn();
     const onDeleted = vi.fn();
     const onError = vi.fn();
-    const unsubscribe = subscribeProjectEvents("proj 1", { onUpdated, onDeleted, onError });
+    const unsubscribe = subscribeProjectEvents("proj 1", { onUpdated, onSourceUpdated, onDeleted, onError });
 
     expect(capturedUrl).toBe("/api/v1/projects/proj%201/events");
     listeners.get("project.updated")?.({ data: JSON.stringify({ version: 7 }) } as MessageEvent<string>);
     listeners.get("connected")?.({ data: JSON.stringify({ projectId: "proj-1", version: 8 }) } as MessageEvent<string>);
     listeners.get("project.updated")?.({ data: "not-json" } as MessageEvent<string>);
+    listeners.get("source.updated")?.({
+      data: JSON.stringify({ revision: 4, treeDigest: "d4", changedPaths: ["a.ts"], source: "http" }),
+    } as MessageEvent<string>);
     listeners.get("project.deleted")?.(new Event("project.deleted"));
     listeners.get("error")?.(new Event("error"));
 
     expect(onUpdated).toHaveBeenCalledTimes(2);
     expect(onUpdated).toHaveBeenNthCalledWith(1, 7);
     expect(onUpdated).toHaveBeenNthCalledWith(2, 8);
+    expect(onSourceUpdated).toHaveBeenCalledWith({
+      revision: 4,
+      source: "http",
+      changedPaths: ["a.ts"],
+      treeDigest: "d4",
+    });
     expect(onDeleted).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledTimes(1);
 

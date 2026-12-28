@@ -1,58 +1,115 @@
 # High-Code Dependencies, Security Audit & Agent Remediation
 
-## 1. Overview & Data Flow
+## Overview & Data Flow
+
+High-Code Dependencies is presented **only in the existing IDE Dependencies sidebar** (activity-rail `Dependencies`) and shares the Low-Code presentation primitives (`DependencyPresentation.tsx`): compact summary card, search, `All`/`Direct`/`Findings` segmented filters, `Critical`/`High`/`Moderate`/`Low`/`Unknown` severity filters with actual counts, expandable package rows (duplicate instances keyed by `instanceId`), advisory cards, `Uses`/`Used by` relationship chips, and on-demand explain. There is no dedicated Dependencies workspace tab, graph canvas, list, findings, compare, or inspector view. Low-Code `DependencyGraphPanel` retains its own overrides/`Add` editor and truthful status states.
 
 ```mermaid
 flowchart LR
   SRC["Immutable committed source revision + treeDigest"] --> SVC["internal/projectdeps service"]
-  UI["IDE Dependencies sidebar"] -->|"same-origin authenticated REST"| SVC
-  MCP["MCP graph / explain / audit / diff / evidence"] --> SVC
-  SVC --> NPM["npm package-lock v2/v3 / shrinkwrap"]
-  SVC --> CARGO["Cargo.lock + optional cargo metadata evidence"]
-  SVC --> GO["go.mod/go.work inventory + agent go list/graph evidence"]
-  SVC --> OSV["Explicit consent only: api.osv.dev"]
-  OSV --> FIND["Findings, coverage & freshness"]
-  FIND --> TASK["Copy agent task / existing source checkout + changeset + report"]
+  UI["IDE Dependencies sidebar"] -->|"authenticated same-origin REST"| SVC
+  MCP["HTTP / stdio MCP dependency tools"] --> SVC
+  SVC --> NPM["npm package.json + lock v2/v3 / shrinkwrap"]
+  SVC --> CARGO["Cargo.toml + Cargo.lock + optional metadata evidence"]
+  SVC --> GO["go.mod/go.work/go.sum inventory + agent go list/graph evidence"]
+  SVC -->|"explicit user-approved consentId only"| OSV["api.osv.dev fixed endpoints"]
+  OSV --> FIND["Findings, coverage status & freshness"]
+  FIND --> TASK["Copy agent task / checkout + changeset + AGENT_REPORTED report"]
 ```
 
-The Workspace application never installs project dependencies, runs project builds/tests, or calls `npm audit`, `cargo`, or `go` while loading Dependencies in the sidebar. Dependency reads use the same immutable canonical source snapshots and project authorization as the High-Code IDE.
+Opening the sidebar performs no install, build, test, shell, package-manager, or network scan: reads use the same immutable canonical source snapshots and project authorization as the High-Code IDE, with bounded reads and `syncstate` invalidation for dependency evidence/audits.
 
-In the Workspace UI, High-Code Dependencies is presented only in the existing IDE Dependencies sidebar. Scanning, consent review, and audit results live in that sidebar; there is no dedicated Dependencies workspace tab, visual graph canvas, list, findings, compare, or inspector view. The backend graph, explain, diff, evidence, audit, and MCP APIs remain available.
-
-## 2. Supported Inputs & Truthful States
+## Supported Inputs & Truthful States
 
 | Root | Canonical files | Behavior |
 | --- | --- | --- |
-| npm | `package.json` + `npm-shrinkwrap.json` (preferred) or `package-lock.json` v2/v3 | Resolved install-instance graph with workspaces, nested duplicate versions, aliases, dev/optional/peer scopes, and explicit unresolved/private diagnostics. v1, Yarn, pnpm and Bun lockfiles are reported unsupported. |
-| Cargo | `Cargo.toml` + `Cargo.lock` | Lock inventory with source/version identity; workspace members and inherited deps; ambiguous references are diagnosed, not guessed. Optional `cargo metadata --format-version 1 --locked --offline` evidence narrows exact selection/features/targets. |
-| Go | `go.mod`, `go.work`, `go.sum` | Declared requirement inventory only (`Declared`/`Unresolved`); checksum entries are supplemental evidence. Resolved graph comes only from revision-bound agent-owned `go list -m -json all` + `go mod graph` evidence. |
+| npm | `package.json` + `npm-shrinkwrap.json` (preferred) or `package-lock.json` v2/v3 | Resolved install-instance graph with workspaces, nested duplicate versions, aliases, dev/optional/peer scopes, and explicit unresolved/private diagnostics. v1, Yarn, pnpm, and Bun lockfiles are reported unsupported. |
+| Cargo | `Cargo.toml` + `Cargo.lock` | Lock inventory with source/version identity; workspace members and inherited deps; ambiguous references are diagnosed, not guessed. Optional revision-bound `cargo metadata --format-version 1 --locked --offline` evidence narrows exact selection/features/targets. |
+| Go | `go.mod`, `go.work`, `go.sum` | Declared requirement inventory only (`Declared`/`Unresolved`); checksums are supplemental. Resolved graph comes only from revision-bound agent-owned `go list -m -json all` + `go mod graph` evidence. |
 | Other | e.g. `requirements.txt`, `pom.xml`, `Gemfile`, `yarn.lock` | Reported as unsupported ecosystem/lock format with reason; never silently empty or clean. |
 | None | no supported manifest | `No dependencies detected`; never a green audit result. |
 
-## 3. OSV Consent, Coverage & Non-Attestation
+| Audit status | Meaning | UI treatment |
+| --- | --- | --- |
+| `not_scanned` | No audit exists for this snapshot/scope | Neutral “Not scanned”; explicit scan action |
+| `scanning` | Persisted active scan; UI resumes polling/`GET /audits/:id` after remount | Scanning state; last-known findings retained and labeled |
+| `completed` | All eligible coordinates queried and parsed; coverage scope may still include exclusions | “No known vulnerabilities” **only** when complete coverage of the resolved scope has zero findings |
+| `partial` | Some batches/scopes unresolved, excluded, paginated, or advisory details incomplete | Findings plus explicit partial-coverage label; explicit retry only |
+| `failed` | Scan failed or timed out; no complete result | Failure reason; prior findings labeled last-known; explicit retry only |
+| `stale` | Stored result passed its 24h `expiresAt` or is for another revision/scope | Stale label with revision; explicit rescan |
+| `unsupported` | Ecosystem/lockfile cannot be audited | Explicit unsupported reason; never clean |
 
-- **Server-side disclosure consent (REST UI)**: `GET /api/v1/projects/:project/dependencies/audit-preview` returns a paginated complete preview (50 coordinates per page, accurate eligible/excluded counts, up to 100 exclusions plus accurate omission count) bound to the exact project/revision/tree digest/snapshot/evidence/root scope and an opaque `scopeDigest`. Page bounds are validated before offset arithmetic: page 1 is the only page for an empty scope, a page past the final page (including exact-full final pages or extreme positive integers) is rejected with `400 invalid_cursor` instead of an empty success or overflow. `POST /api/v1/projects/:project/dependencies/audit-consents` creates a short-lived (10 minute) server-side approval record bound to the authenticated actor, project, exact snapshot/evidence identity, root and approved coordinate set. `POST /api/v1/projects/:project/dependencies/audits` requires that `consentId` plus `confirm=true`; a bare boolean confirmation is rejected, coordinates cannot be added/changed at scan start, and stale/expired/actor/project/root/revision/evidence changes fail closed (`consent_required`, `consent_actor_mismatch`, `consent_project_mismatch`, `consent_expired`, `consent_scope_changed`).
-- **MCP disclosure rule**: `source_dependency_audit(action="start")` is supported on the authenticated Streamable HTTP MCP endpoint, where `AuthScope` carries the authenticated user identity and shares the server-side consent store with the IDE Dependencies sidebar. It requires a user-approved `consentId` created for the same authenticated actor/project/snapshot/evidence/root/coordinate scope plus `confirm=true`; `confirm=true` alone is rejected, and agents cannot create consent or widen approved coordinates. Local stdio `mawam mcp` intentionally has no authenticated user identity or shared consent store, so `action="start"` fails closed with an explicit `consent_required` transport limitation; read-only `action="status"` remains available for persisted audits when project access is authorized. Approved agent-driven scans should use the authenticated HTTP MCP path rather than fabricating a stdio identity.
-- Only exact approved public `ecosystem/name/version` coordinates are sent to fixed `api.osv.dev`; source files, paths and credentials are never sent.
-- Statuses: `not_scanned`, `scanning`, `completed`, `partial`, `failed`, `stale`, `unsupported`. "No known vulnerabilities" appears only when the complete resolved scope was scanned successfully with no findings. Partial/failed/stale states list coverage/exclusions and retain last-known findings labeled as such.
-- **Bounded scan execution**: active audit lookup, reusable-result check and registration are atomic per project/snapshot/scope, so concurrent approved starts singleflight to one operation. At most 2 scans execute concurrently and at most 4 admitted scans wait in the bounded queue; overflow returns typed retryable `429 scan_queue_full` without creating an operation or sending network traffic. Queue wait and scan deadlines fail cleanly with retryable `scan_timeout`, remove active/pending state, and allow the same approved consent scope to be retried only on explicit request.
-- Results are cached by graph/evidence identity and coordinate set (24h TTL). Failed/partial reports are retried only on explicit request. Graph inspection and audits are informational; they are **not** SBOM validation, runtime reachability proof, or `TRUSTED_VERIFIED` attestation.
+## OSV Consent Flow (Sequence)
 
-## 4. Agent Remediation Workflow
+```mermaid
+sequenceDiagram
+  participant UI as IDE Dependencies sidebar
+  participant PD as Go projectdeps
+  participant OSV as api.osv.dev
+  UI->>PD: GET /dependencies + /audits/:id (read-only; no OSV traffic)
+  UI->>PD: GET /dependencies/audit-preview?page=N
+  PD-->>UI: Paginated eligible public coordinates (50/page) + exclusions + scopeDigest
+  Note over UI: User reviews exact scope, eligible/excluded counts, destination api.osv.dev
+  UI->>PD: POST /dependencies/audit-consents {revision, rootId, scope: all_eligible, eligibleCount, scopeDigest}
+  PD-->>UI: consentId bound to actor/project/snapshot/evidence/root/coordinates (10 min TTL)
+  UI->>PD: POST /dependencies/audits {consentId, confirm: true}
+  PD->>PD: Verify consent scope/actor/expiry, atomic singleflight per exact cache key
+  alt capacity available or queued
+    PD-->>UI: 202 scanning audit
+    PD->>OSV: POST /v1/querybatch (approved exact public coords only) + bounded /v1/vulns/{id}
+    UI->>PD: poll GET /dependencies/audits/:id (bounded; pauses on hidden document)
+  else 2 running + 4 queued already full
+    PD-->>UI: 429 scan_queue_full (retryable; no network call)
+  end
+  PD-->>UI: completed / partial / failed / stale record persisted atomically
+```
+
+- **MCP boundary:** authenticated Streamable HTTP MCP `source_dependency_audit(action="start")` shares the same server-side consent store and `AuthScope` actor, so it requires a user-approved `consentId` for the same actor/project/snapshot/evidence/root/coordinates plus `confirm=true`; `confirm=true` alone is rejected and agents cannot create consent or widen coordinates. Local stdio `mawam mcp` has no authenticated user identity or shared consent store and fails closed with `consent_required`; read-only `action="status"` remains available for persisted audits when authorized.
+- **Non-attestation:** graph inspection and OSV audits are informational; they are **not** SBOM validation, runtime reachability proof, or `TRUSTED_VERIFIED` attestation. Evidence submitted via `source_dependency_evidence_submit` is validated metadata only, stamped `AGENT_REPORTED`, and never elevated to trusted status.
+
+## Cache Identity, Expiry & Active Recovery
+
+- **Exact cache/consent identity:** `consentSnapshotKey` binds project, `SnapshotID`, revision, `treeDigest`, evidence identity (IDs + digests + revisions, sorted), and root; `scopeDigest` adds the sorted exact public coordinate set. The in-memory audit reuse key additionally includes `scopeResolved`, evidence identity, scope digest, and coordinate digest — so changed evidence/revision/root/coordinates never reuse an old scan. Evidence writes invalidate the in-memory graph cache and emit a dependency fingerprint change.
+- **Expiry & reuse:** consent records expire after 10 minutes (pruned, bounded to 256 records); audit records carry a 24h `expiresAt`. Only an unexpired `completed` record with the exact same cache key is reused without an explicit scan. Expired `completed`/`partial`/`failed` records are reported as `stale`; failed/partial/stale results are retried only on explicit request, and retries reuse the same approved scope only while its consent remains valid (otherwise re-review/re-approve).
+- **Active scan recovery:** the sidebar resumes polling `GET /dependencies/audits/:id` after remounting when an active scanning record exists; polling is bounded and visibility-aware. Concurrent approved starts for the same scope singleflight to the existing active scan. A failed/unavailable terminal persistence is reported as `audit_persist_failed`, not completed.
+
+## Limits, Error Codes & Recovery
+
+| Limit / behavior | Value |
+| --- | --- |
+| Roots / manifest budget / graph bounds | 64 roots · 16 MiB manifest budget · 20k nodes / 80k edges |
+| Page bounds | 200 interactive nodes / 800 edges per page · 200 list records per page · preview 50 coordinates/page · up to 100 exclusions shown (plus accurate truncation count) |
+| Evidence & OSV bounds | 4 MiB evidence request · 100 OSV coordinates per batch · ≤500 advisory detail lookups |
+| Scan admission | Max 2 concurrent + 4 queued; atomic singleflight per exact scope; 30s deadline including queue wait; retryable overflow/timeout |
+| TTLs | Consent 10 minutes · audit result 24 hours · stale/failed/partial retry only on explicit request |
+| Explanation bounds | 10 paths / 20 hops |
+
+| Symptom / code | Cause | Action |
+| --- | --- | --- |
+| `consent_required` | Missing/expired/unknown `consentId` or `confirm` not true, or stdio MCP start | Open the authenticated sidebar dialog, review/approve scope, retry with returned `consentId`; stdio use read-only status or authenticated HTTP MCP |
+| `consent_expired` / `consent_scope_changed` | Consent TTL elapsed or snapshot/evidence/root/coordinates changed | Re-open disclosure preview and approve the current scope; never widen coordinates at scan start |
+| `consent_actor_mismatch` / `consent_project_mismatch` | Consent belongs to another user/project | Approve under the current authenticated actor/project |
+| `invalid_cursor` | Preview page is non-positive or past the final page | Request a valid page (empty scope has only page 1) |
+| `scan_queue_full` (429, retryable) | 2 scans running and 4 queued | Wait for in-flight scans, then retry the approved scope explicitly |
+| `scan_timeout` (retryable) | Queue wait or scan exceeded 30s | Retry explicitly after in-flight scans complete |
+| `scan_unavailable` / `audit_persist_failed` | OSV/network failure or terminal persistence failure | Keep last-known findings labeled; retry explicitly; never claim a fix from a failed scan |
+| `stale_evidence` / `invalid_evidence` | Evidence not bound to requested revision/digest or malformed | Collect evidence at the exact checked-out revision and resubmit metadata |
+| `highcode_use_changeset` | Attempted Low-Code dependency overrides on High-Code project | Edit `package.json`/lockfile in source and apply via `source_apply_changeset` |
+
+## Agent Remediation Workflow
 
 1. Use `project_dependency_graph` (read-only) and `source_dependency_explain` to inspect the exact revision and bounded paths/impact.
-2. Request an explicit OSV audit when needed; use `source_dependency_diff` to compare revisions (and audits only when coverage is comparable).
+2. Request an explicit OSV audit when needed; use `source_dependency_diff` to compare revisions (compare audits only when coverage is comparable).
 3. Collect resolution evidence in agent-owned compute when required (Go selected list + graph; optional Cargo metadata) and submit with `source_dependency_evidence_submit` bound to revision/digest.
-4. Use existing `source_checkout` / `source_read`; edit manifest and lockfile together with the native package manager in your own environment; prefer the smallest compatible supported upgrade. Apply via `source_apply_changeset(expectedRevision=...)`, handle conflicts by refreshing/rebasing, never overwrite concurrent edits.
-5. Run focused risk-based checks, submit real commands/results via `source_report_submit`, rebuild graph/diff, and explicitly re-scan the new revision. Never claim a fix from a vanished/failed scan; evidence remains `AGENT_REPORTED`.
+4. Use existing `source_checkout`/`source_read`; edit manifest and lockfile together with the native package manager in your own environment; prefer the smallest compatible supported upgrade. Apply via `source_apply_changeset(expectedRevision=...)`, handle conflicts by refreshing/rebasing, never overwrite concurrent edits.
+5. Run focused risk-based checks, submit real commands/results via `source_report_submit`, rebuild graph/diff, and explicitly re-scan the new revision. Numerical coverage is diagnostic only. Evidence remains `AGENT_REPORTED`.
 
-## 5. Limits & API Surface
+## API Surface
 
-- Limits: 64 roots, 16 MiB manifest budget, 20k nodes/80k edges, 200 interactive nodes/800 edges per page, 200 list rows per page, 4 MiB evidence request, 100 OSV coordinates per batch, max 2 concurrent OSV scans, max 4 queued scans with retryable `scan_queue_full` backpressure, 30s scan deadline, 24h audit TTL, explanation bounded to 10 paths / 20 hops.
-- REST: `GET /api/v1/projects/:project/dependencies` (Low-Code legacy shape preserved; High-Code normalized summary), `/dependencies/graph`, `/dependencies/explain`, `/dependencies/diff`, `/dependencies/audit-preview`, `POST /dependencies/audit-consents`, `POST /dependencies/audits` (requires actor-bound `consentId`), `GET /dependencies/audits/:id`, `POST /dependencies/evidence`; `PUT /dependencies/overrides` is Low-Code only (High-Code returns `highcode_use_changeset`).
-- MCP: `project_dependency_graph`, `source_dependency_explain`, `source_dependency_audit`, `source_dependency_diff`, `source_dependency_evidence_submit` (HTTP and stdio share the same service/authorization checks and read-only tools; approved `source_dependency_audit(action="start")` requires the authenticated HTTP MCP identity and shared consent store, while local stdio start fails closed and status reads persisted audits).
+- **REST:** `GET /api/v1/projects/:project/dependencies` (Low-Code legacy shape preserved; High-Code normalized summary), `/dependencies/graph`, `/dependencies/explain`, `/dependencies/diff`, `/dependencies/audit-preview`, `POST /dependencies/audit-consents`, `POST /dependencies/audits` (actor-bound `consentId` + `confirm=true`), `GET /dependencies/audits/:id`, `POST /dependencies/evidence`; `PUT /dependencies/overrides` is Low-Code only (`highcode_use_changeset` for High-Code).
+- **MCP:** `project_dependency_graph`, `source_dependency_explain`, `source_dependency_audit`, `source_dependency_diff`, `source_dependency_evidence_submit`. HTTP and stdio share authorization checks and read-only tools; approved `source_dependency_audit(action="start")` requires the authenticated HTTP identity and shared consent store; stdio fails closed on start and reads persisted audits on status.
 
-## 6. Verification Commands (focused)
+## Focused Verification & Evidence
 
 ```sh
 cd backend
@@ -64,4 +121,4 @@ node node_modules/typescript/bin/tsc -b
 node node_modules/eslint/bin/eslint.js src/features/ide src/domain/dependency-graph.ts src/store/dependency-store.ts src/adapters/dependencies-graph-api.ts --max-warnings 0
 ```
 
-UI verification uses deterministic fixture data and a local mock OSV endpoint; baseline and final Chromium screenshots are recorded during contributor verification (see issue #76 handoff).
+Browser evidence for the sidebar-only presentation lives in [`docs/assets/issue-76/README.md`](assets/issue-76/README.md) (current sidebar acceptance plus clearly labeled historical pre-correction graph/tab evidence). Mock OSV fixtures used for UI checks are labeled deterministic test data, not live vulnerability results.

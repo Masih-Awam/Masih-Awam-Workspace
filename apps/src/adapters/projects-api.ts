@@ -1,7 +1,13 @@
 import type { Project } from "@/domain/project";
+import type { ProjectSyncHead } from "@/domain/sync";
 import { parseProject, parseProjects, projectFailureMessage, type ProjectValidationIssue } from "@/domain/projects-api";
 
-export type ProjectsResult = { ok: true; projects: Project[] } | { ok: false; message: string };
+export type ProjectsResult =
+  | { ok: true; projects: Project[] }
+  | { ok: false; message: string; status?: number; unauthorized?: boolean };
+export type ProjectHeadResult =
+  | { ok: true; head: ProjectSyncHead }
+  | { ok: false; message: string; status?: number; unauthorized?: boolean };
 export type ProjectResult =
   | { ok: true; project: Project }
   | {
@@ -18,6 +24,9 @@ export interface SourceUpdatedEventPayload {
   revision: number;
   source: string;
   changedPaths?: string[];
+  treeDigest?: string;
+  cursor?: string;
+  epoch?: string;
 }
 
 export interface ProjectEventHandlers {
@@ -89,12 +98,18 @@ async function readErrorInfo(response: Response): Promise<{ code: string; curren
   }
 }
 
-export async function fetchProjects(): Promise<ProjectsResult> {
+export async function fetchProjects(signal?: AbortSignal): Promise<ProjectsResult> {
   try {
-    const response = await fetch("/api/v1/projects", { cache: "no-store" });
+    const init: RequestInit = signal ? { cache: "no-store", signal } : { cache: "no-store" };
+    const response = await fetch("/api/v1/projects", init);
     if (!response.ok) {
       const { code, issues } = await readErrorInfo(response);
-      return { ok: false, message: projectFailureMessage(response.status, code, issues) };
+      return {
+        ok: false,
+        message: projectFailureMessage(response.status, code, issues),
+        status: response.status,
+        ...(response.status === 401 || response.status === 403 ? { unauthorized: true } : {}),
+      };
     }
     return { ok: true, projects: parseProjects(await response.json()) };
   } catch {
@@ -196,6 +211,61 @@ export async function deleteProjectRequest(projectId: string): Promise<DeletePro
   }
 }
 
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Fetches the authoritative sync head for a project without caching. */
+export async function fetchProjectHead(projectId: string, signal?: AbortSignal): Promise<ProjectHeadResult> {
+  try {
+    const response = await fetch(`/api/v1/projects/${encodeURIComponent(projectId)}/head`, {
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) {
+      const { code } = await readErrorInfo(response);
+      return {
+        ok: false,
+        message: projectFailureMessage(response.status, code),
+        status: response.status,
+        ...(response.status === 401 || response.status === 403 ? { unauthorized: true } : {}),
+      };
+    }
+    const raw = (await response.json()) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { ok: false, message: projectFailureMessage(0) };
+    }
+    const version = nonNegativeInt(raw.version);
+    const revision = nonNegativeInt(raw.revision);
+    if (version === undefined || revision === undefined) {
+      return { ok: false, message: projectFailureMessage(0) };
+    }
+    const rawResources =
+      raw.resources && typeof raw.resources === "object" && !Array.isArray(raw.resources)
+        ? (raw.resources as Record<string, unknown>)
+        : null;
+    const resources = rawResources
+      ? Object.fromEntries(
+          Object.entries(rawResources).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+        )
+      : undefined;
+    return {
+      ok: true,
+      head: {
+        projectId: typeof raw.projectId === "string" && raw.projectId ? raw.projectId : projectId,
+        version,
+        revision,
+        treeDigest: typeof raw.treeDigest === "string" ? raw.treeDigest : "",
+        ...(resources ? { resources } : {}),
+        cursor: typeof raw.cursor === "string" ? raw.cursor : "",
+        epoch: typeof raw.epoch === "string" ? raw.epoch : "",
+      },
+    };
+  } catch {
+    return { ok: false, message: projectFailureMessage(0) };
+  }
+}
+
 /** Subscribes to Server-Sent Events for a single project's updates and deletion. */
 export function subscribeProjectEvents(projectId: string, handlers: ProjectEventHandlers): () => void {
   if (typeof EventSource === "undefined") {
@@ -224,6 +294,9 @@ export function subscribeProjectEvents(projectId: string, handlers: ProjectEvent
         revision?: unknown;
         source?: unknown;
         changedPaths?: unknown;
+        treeDigest?: unknown;
+        cursor?: unknown;
+        epoch?: unknown;
       };
       if (isPositiveInt(payload.revision)) {
         const changedPaths = Array.isArray(payload.changedPaths)
@@ -233,6 +306,9 @@ export function subscribeProjectEvents(projectId: string, handlers: ProjectEvent
           revision: payload.revision,
           source: typeof payload.source === "string" ? payload.source : "http",
           changedPaths,
+          ...(typeof payload.treeDigest === "string" ? { treeDigest: payload.treeDigest } : {}),
+          ...(typeof payload.cursor === "string" ? { cursor: payload.cursor } : {}),
+          ...(typeof payload.epoch === "string" ? { epoch: payload.epoch } : {}),
         });
       }
     } catch {

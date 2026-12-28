@@ -14,6 +14,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 type projectDepsResponse struct {
@@ -372,6 +373,13 @@ func (s *server) updateProjectDependencyOverrides(c *fiber.Ctx) error {
 	}
 	if nextVer > 0 && s.events != nil {
 		s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: projectID, Version: nextVer, Source: "http"})
+		s.events.Publish(studio.ProjectEvent{
+			Type:        "resource.updated",
+			ProjectID:   projectID,
+			Resource:    syncstate.ResourceDependencies,
+			Fingerprint: syncstate.Fingerprint(s.opt.ProjectsDir, projectID, syncstate.ResourceDependencies),
+			Source:      "http",
+		})
 	}
 	rep, err := s.auditProjectDependencies(c.UserContext(), projectID)
 	if err != nil {

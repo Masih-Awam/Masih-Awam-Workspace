@@ -401,16 +401,91 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Deleted."}, "404": oaProblem("Project not found.")},
 		},
 	}
+	lastEventIDHeader := oaMap{
+		"name":        "Last-Event-ID",
+		"in":          "header",
+		"required":    false,
+		"description": "Last received SSE event cursor (`<epoch>:<seq>`). An invalid cursor, old epoch, or gap emits a `resync_required` event with the authoritative head.",
+		"schema":      oaMap{"type": "string"},
+	}
+	eventStreamSchema := oaMap{
+		"type":        "object",
+		"description": "Additive ProjectEvent payload. Frames include `id: <cursor>`, `event: <type>`, and `data: <json>`. Types: connected, project.updated, project.deleted, source.updated, resource.updated, catalog.updated, resync_required, heads.",
+		"properties": oaMap{
+			"type":         oaMap{"type": "string"},
+			"projectId":    oaMap{"type": "string"},
+			"version":      oaMap{"type": "integer"},
+			"revision":     oaMap{"type": "integer"},
+			"changedPaths": oaMap{"type": "array", "items": oaMap{"type": "string"}},
+			"source":       oaMap{"type": "string"},
+			"timestamp":    oaMap{"type": "string"},
+			"cursor":       oaMap{"type": "string"},
+			"epoch":        oaMap{"type": "string"},
+			"resource":     oaMap{"type": "string"},
+			"fingerprint":  oaMap{"type": "string"},
+			"resources":    oaMap{"type": "object", "additionalProperties": oaMap{"type": "string"}},
+			"treeDigest":   oaMap{"type": "string"},
+			"generation":   oaMap{"type": "integer"},
+			"reset":        oaMap{"type": "boolean"},
+			"reason":       oaMap{"type": "string"},
+		},
+	}
 	p["/api/v1/projects/{project}/events"] = oaMap{
 		"get": oaMap{
-			"tags":       []string{"Projects"},
-			"summary":    "Subscribe to live project events (SSE)",
-			"security":   sec,
-			"parameters": []oaMap{projParam},
+			"tags":        []string{"Projects"},
+			"summary":     "Subscribe to live project events (SSE)",
+			"description": "Authorized project event stream. The connected frame carries the current model version, canonical source revision/tree digest, cursor, and epoch. Events are sent with `id: <cursor>`; a visible `heads` event refreshes the authoritative head at the heartbeat interval. Session and project access are revalidated while the stream is open.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam, lastEventIDHeader},
 			"responses": oaMap{
-				"200": oaMap{"description": "Server-Sent Events stream of project.updated and project.deleted events.", "content": oaMap{"text/event-stream": oaMap{"schema": oaMap{"type": "string"}}}},
+				"200": oaMap{"description": "Server-Sent Events stream of connected, project.updated, project.deleted, source.updated, resource.updated, resync_required, and heads events.", "content": oaMap{"text/event-stream": oaMap{"schema": eventStreamSchema}}},
+				"400": oaProblem("Invalid project identifier."),
 				"401": oaProblem("Not signed in."),
+				"403": oaProblem("No access to this project."),
 				"404": oaProblem("Project not found."),
+				"500": oaProblem("Internal server error."),
+			},
+		},
+	}
+	p["/api/v1/projects/{project}/head"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Get authoritative project and canonical source head",
+			"description": "Read-only lightweight authoritative head: current model version, committed canonical source revision/tree digest (0/empty for Low-Code or uninitialized source), independent resource fingerprints, and event cursor/epoch.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"responses": oaMap{
+				"200": oaMap{"description": "Current project head.", "content": oaJSON(oaMap{
+					"type":     "object",
+					"required": []string{"projectId", "version", "revision", "treeDigest", "cursor", "epoch"},
+					"properties": oaMap{
+						"projectId":  oaMap{"type": "string"},
+						"version":    oaMap{"type": "integer"},
+						"revision":   oaMap{"type": "integer"},
+						"treeDigest": oaMap{"type": "string"},
+						"resources":  oaMap{"type": "object", "additionalProperties": oaMap{"type": "string"}},
+						"cursor":     oaMap{"type": "string"},
+						"epoch":      oaMap{"type": "string"},
+					},
+				})},
+				"400": oaProblem("Invalid project identifier."),
+				"401": oaProblem("Not signed in."),
+				"403": oaProblem("No access to this project."),
+				"404": oaProblem("Project not found."),
+				"500": oaProblem("Internal server error."),
+			},
+		},
+	}
+	p["/api/v1/catalog/events"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Subscribe to user-scoped catalog change events (SSE)",
+			"description": "Authenticated catalog event stream. Emits connected, minimal catalog.updated, resync_required, and visible heads events without any project identifiers, plus `id: <cursor>` on each frame. Session auth is revalidated while the stream is open.",
+			"security":    sec,
+			"parameters":  []oaMap{lastEventIDHeader},
+			"responses": oaMap{
+				"200": oaMap{"description": "Server-Sent Events stream of connected, catalog.updated, resync_required, and heads events.", "content": oaMap{"text/event-stream": oaMap{"schema": eventStreamSchema}}},
+				"401": oaProblem("Not signed in."),
 				"500": oaProblem("Internal server error."),
 			},
 		},

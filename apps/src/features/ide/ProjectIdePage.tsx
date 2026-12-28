@@ -9,7 +9,9 @@ import {
   getIdeLspCompletionApi,
   getIdeLspDefinitionApi, getIdeLspDiagnosticsApi, getIdeLspHoverApi,
 } from "@/adapters/ide-api";
-import { subscribeProjectEvents } from "@/adapters/projects-api";
+import { subscribeProjectSync } from "@/lib/project-sync";
+import type { SyncResourceResult } from "@/lib/project-sync-types";
+import { combineProjectSyncOutcomes, reconcileIdeProjectModel, syncErrorResult } from "./ide-model-reconcile";
 import { CodeEditorSkeleton, PanelListSkeleton, StudioShellSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
@@ -85,13 +87,11 @@ export function ProjectIdePage() {
     searchResults,
     searching,
     diffView,
-    sseStatus,
     bannerMessage,
     enterProject,
     loadHistory,
     disposeProject,
     setSidebarTab,
-    setSseStatus,
     clearBanner,
     selectSnapshot,
     generateDraftSnapshot,
@@ -110,8 +110,8 @@ export function ProjectIdePage() {
     openRevisionDiff,
     closeDiffView,
     runSearch,
-    handleSourceUpdated,
-    reconcileRemote,
+    applyProjectHead,
+    applySourceBatch,
   } = useIdeStore();
 
   const ghStatus = useGitHubStore((s) => s.projectStatuses[projectId]);
@@ -167,7 +167,6 @@ export function ProjectIdePage() {
 
   useEffect(() => {
     if (!activeProjectId) return;
-    let sawError = false;
     let ghRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleGitHubRefresh = () => {
       if (!useGitHubStore.getState().projectStatuses[activeProjectId]) return;
@@ -176,23 +175,42 @@ export function ProjectIdePage() {
         void useGitHubStore.getState().loadProjectStatus(activeProjectId, true);
       }, 350);
     };
-    const unsub = subscribeProjectEvents(activeProjectId, {
-      onConnected: () => {
-        setSseStatus("connected");
-        if (sawError) {
-          sawError = false;
-          void reconcileRemote();
+    const unsub = subscribeProjectSync(activeProjectId, {
+      ownedResources: ["source", "model"],
+      resourcesByCallback: {
+        reconcile: ["source", "model"],
+        sourceUpdated: ["source"],
+        projectUpdated: ["model"],
+      },
+      onReconcile: async (head, reason) => {
+        if (mode !== "highcode") return { base: "skipped", source: "skipped", model: "skipped" };
+        let sourceOutcome: SyncResourceResult;
+        try {
+          sourceOutcome = await applyProjectHead(head, reason);
+        } catch (error) {
+          sourceOutcome = syncErrorResult(error);
         }
+        const modelOutcome = await reconcileIdeProjectModel(activeProjectId, head, reason);
+        return {
+          base: combineProjectSyncOutcomes(sourceOutcome, modelOutcome),
+          source: sourceOutcome,
+          model: modelOutcome,
+        };
       },
-      onError: () => {
-        sawError = true;
-        setSseStatus("error");
+      onProjectUpdated: async (event) => {
+        if (typeof event.version !== "number") return "skipped";
+        const outcome = await useProjectsStore
+          .getState()
+          .handleRemoteProjectEvent(activeProjectId, { type: "updated", version: event.version });
+        return outcome === "conflict" ? "conflict" : outcome === "synced" ? "synced" : "skipped";
       },
-      onSourceUpdated: (payload) => {
-        void handleSourceUpdated(payload.revision, payload.changedPaths);
+      onSourceUpdated: (batch) => {
+        if (mode !== "highcode") return "skipped";
         scheduleGitHubRefresh();
+        return applySourceBatch(batch);
       },
       onDeleted: () => {
+        void useProjectsStore.getState().handleRemoteProjectEvent(activeProjectId, { type: "deleted" });
         navigate("/projects");
       },
     });
@@ -200,7 +218,7 @@ export function ProjectIdePage() {
       if (ghRefreshTimer) clearTimeout(ghRefreshTimer);
       unsub();
     };
-  }, [activeProjectId, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
+  }, [activeProjectId, mode, applyProjectHead, applySourceBatch, navigate]);
 
   useEffect(() => {
     if (sidebarTab === "history" && mode === "highcode" && activeProjectId) {
@@ -755,7 +773,7 @@ export function ProjectIdePage() {
       )}
 
       <IdeFooter
-        mode={mode} revision={revision} sseStatus={sseStatus} capabilities={capabilities}
+        projectId={project.id} mode={mode} revision={revision} capabilities={capabilities}
         lspServers={lspServers} telemetryLoading={telemetryLoading} activeTab={activeTab} cursorPos={cursorPos}
       />
 

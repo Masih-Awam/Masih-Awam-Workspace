@@ -300,6 +300,7 @@ func (s *server) createProject(c *fiber.Ctx) error {
 		}
 	}
 	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: 1, Source: "http"})
+	s.publishCatalogEvent("http")
 	c.Set("ETag", formatProjectETag(1))
 	return sendRawJSON(c, fiber.StatusCreated, p.Data)
 }
@@ -404,6 +405,7 @@ func (s *server) saveProject(c *fiber.Ctx) error {
 	}
 
 	s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: p.ID, Version: nextVer, Source: "http"})
+	s.publishCatalogEvent("http")
 	s.rebindAgentRESTRevision(c, user, p.ID, strconv.FormatInt(existingVer, 10), strconv.FormatInt(nextVer, 10))
 	c.Set("ETag", formatProjectETag(nextVer))
 	return sendRawJSON(c, fiber.StatusOK, savedData)
@@ -477,6 +479,7 @@ func (s *server) deleteProject(c *fiber.Ctx) error {
 		s.projectDeps.InvalidateProject(id)
 	}
 	s.events.Publish(studio.ProjectEvent{Type: "project.deleted", ProjectID: id, Source: "http"})
+	s.publishCatalogEvent("http")
 	if s.opt.Migrations != nil {
 		if err := s.opt.Migrations.DeleteProjectMigrations(c.UserContext(), id); err != nil {
 			slog.Warn("failed to delete project migrations", "project", id, "err", err)

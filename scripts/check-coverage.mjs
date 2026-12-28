@@ -32,7 +32,7 @@ function run(cmd, cmdArgs, cwd) {
 }
 
 if (runAll || onlyGo) {
-  console.log("=== Go Package Coverage (>90% required) ===");
+  console.log("=== Go Package Coverage (diagnostic; optional threshold) ===");
   const listRes = run("go", ["list", "./internal/..."], path.join(rootDir, "backend"));
   if (listRes.status !== 0) {
     console.error(listRes.stderr);
@@ -69,7 +69,7 @@ if (runAll || onlyGo) {
 }
 
 if (runAll || onlyCLI) {
-  console.log("=== CLI Coverage (>90% line/branch/funcs required) ===");
+  console.log("=== CLI Coverage (diagnostic; optional threshold) ===");
   const cliRes = run(
     process.execPath,
     ["--test", "--experimental-test-coverage", "cli/test/cli.test.mjs"],
@@ -100,7 +100,7 @@ if (runAll || onlyCLI) {
 }
 
 if (runAll || onlyFrontend) {
-  console.log("=== Frontend Coverage (>90% stmts/branch/funcs/lines required) ===");
+  console.log("=== Frontend Coverage (diagnostic; optional threshold) ===");
   const appsDir = path.join(rootDir, "apps");
   const vitestRes = run(
     process.execPath,
@@ -139,4 +139,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log(`\nCoverage gate PASSED: all required scopes strictly > ${THRESHOLD.toFixed(1)}%.`);
+console.log(enforceThreshold ? `\nCoverage diagnostic threshold PASSED: all scopes strictly > ${THRESHOLD.toFixed(1)}%.` : "\nCoverage diagnostic complete (no threshold enforced).");

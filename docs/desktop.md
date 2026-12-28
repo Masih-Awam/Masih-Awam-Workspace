@@ -1,6 +1,6 @@
 # Desktop, CLI & Web Distribution
 
-One Masih Awam Workspace product with three entry points over the **same** authoritative Go runtime and embedded React Studio SPA:
+One Masih Awam Workspace product with three entry points over the **same** authoritative Go runtime and embedded React Studio SPA. **Availability (validated 2026-12-29):** the latest published release `v0.1.0` contains only the three standalone CLI binaries plus `checksums.txt`; desktop packages are part of the planned six-asset AMD64 release contract and are **not published yet**. Desktop commands/install sections below apply once a release includes those assets (`gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`).
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,7 @@ flowchart LR
 
 ## Packages & platform prerequisites
 
-| OS | Standalone CLI (unchanged) | Desktop package | Desktop prerequisites |
+| OS | Standalone CLI (published in `v0.1.0`) | Desktop package (planned contract; not published in `v0.1.0`) | Desktop prerequisites |
 | --- | --- | --- | --- |
 | Windows x64 | `mawam_windows_amd64.exe` | `mawam_windows_amd64_setup.exe` (per-user NSIS installer) | 64-bit Windows + Microsoft Edge WebView2 Evergreen Runtime; installer detects it and offers the official remediation link |
 | Linux x64 | `mawam_linux_amd64` | `mawam_linux_amd64.AppImage` | x86-64 Linux with FUSE or `--appimage-extract-and-run`; GTK3 + WebKitGTK 4.1 baseline (bundled in the AppImage; system crypto/loader ABI providers may be used) |
@@ -33,6 +33,8 @@ flowchart LR
 - Windows desktop launch does **not** add Windows workload isolation. Keep the documented Windows degraded sandbox/WSL2 guidance; GUI launch never requires WSL2.
 
 ## Install, update, uninstall
+
+> These instructions apply to a release that includes desktop packages. As of 2026-12-29, `v0.1.0` ships CLI-only assets; do not run the desktop installer commands expecting a current download until a later release publishes them.
 
 ### Windows x64
 
@@ -74,7 +76,7 @@ A second fixture launch through the packaged desktop (`--web-dir`) verifies the 
 | --- | --- | --- |
 | CLI | `mawam serve` / `start` / `stop` / `restart` / `status` / `logs` / `mcp` / `doctor` / `version` | Unchanged standalone behavior and exit codes |
 | CLI | `mawam desktop [--port N] [--bind HOST] [--issuer URL] [--web-dir DIR]` | Launches/focuses the installed native desktop entry point; fails clearly with installation guidance when desktop components are missing (never opens a browser) |
-| Desktop | Start Menu / AppImage / app bundle or `mawam desktop` | Native Wails window loads the existing loopback Studio origin |
+| Desktop | Start Menu / AppImage / app bundle or `mawam desktop` | Native Wails window loads the existing loopback Studio origin (once a release includes desktop assets; `v0.1.0` is CLI-only) |
 
 ### Shared runtime ownership & lifetime
 

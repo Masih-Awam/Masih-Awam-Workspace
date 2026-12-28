@@ -155,13 +155,22 @@ func TestProjectEventsSSEAuthValidationAndLiveDelivery(t *testing.T) {
 	}
 
 	reader := bufio.NewReader(resp.Body)
-	line1, err := reader.ReadString('\n')
-	if err != nil || !strings.Contains(line1, "event: connected") {
-		t.Fatalf("expected connected event, got %q (err=%v)", line1, err)
+	connected := readSSEEventFrame(t, reader)
+	if connected.event != "connected" {
+		t.Fatalf("expected connected event, got %q", connected.event)
 	}
-	// Drain data line and blank line of connected event
-	_, _ = reader.ReadString('\n')
-	_, _ = reader.ReadString('\n')
+	if connected.id == "" || !strings.Contains(connected.id, ":") {
+		t.Fatalf("expected connected frame id cursor, got %q", connected.id)
+	}
+	var connectedPayload map[string]any
+	if err := json.Unmarshal([]byte(connected.data), &connectedPayload); err != nil {
+		t.Fatalf("invalid connected payload: %v", err)
+	}
+	for _, field := range []string{"cursor", "epoch", "revision"} {
+		if _, ok := connectedPayload[field]; !ok {
+			t.Fatalf("connected payload missing %q: %s", field, connected.data)
+		}
+	}
 
 	// Trigger a project update and verify SSE delivers project.updated
 	updReq, _ := http.NewRequest(http.MethodPut, "http://"+ln.Addr().String()+"/api/v1/projects/sse-proj", bytes.NewBufferString(body))
@@ -176,8 +185,43 @@ func TestProjectEventsSSEAuthValidationAndLiveDelivery(t *testing.T) {
 	}
 	_ = updResp.Body.Close()
 
-	evtLine, err := reader.ReadString('\n')
-	if err != nil || !strings.Contains(evtLine, "event: project.updated") {
-		t.Fatalf("expected project.updated event, got %q (err=%v)", evtLine, err)
+	evt := readSSEEventFrame(t, reader)
+	if evt.event != "project.updated" {
+		t.Fatalf("expected project.updated event, got %q", evt.event)
+	}
+	if evt.id == "" || !strings.Contains(evt.id, ":") {
+		t.Fatalf("expected project.updated frame id cursor, got %q", evt.id)
+	}
+}
+
+type sseEventFrame struct {
+	id    string
+	event string
+	data  string
+}
+
+func readSSEEventFrame(t *testing.T, reader *bufio.Reader) sseEventFrame {
+	t.Helper()
+	var frame sseEventFrame
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read SSE frame: %v", err)
+		}
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			if frame.event != "" {
+				return frame
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(trimmed, "id:"):
+			frame.id = strings.TrimSpace(strings.TrimPrefix(trimmed, "id:"))
+		case strings.HasPrefix(trimmed, "event:"):
+			frame.event = strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
+		case strings.HasPrefix(trimmed, "data:"):
+			frame.data = strings.TrimPrefix(strings.TrimPrefix(trimmed, "data:"), " ")
+		}
 	}
 }

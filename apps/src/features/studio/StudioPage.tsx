@@ -9,15 +9,15 @@ import { simulatePublish } from "@/domain/publish";
 import { databaseConnectionKey, databaseSchemaSignature, projectPublishSignature, resolvePublishButtonState } from "@/domain/publish-state";
 import { authoringModeOf, techLabel } from "@/domain/project";
 import { syncBackendServiceEnvs } from "@/domain/service-env";
-import { subscribeProjectEvents } from "@/adapters/projects-api";
 import { getRuntimeStatusApi, listRuntimeStatusesApi, runAppApi } from "@/adapters/runtime-api";
 import { tabsFor } from "@/domain/tree";
 import { validateProject } from "@/domain/validate";
 import { isUiElement } from "@/domain/model";
+import { requestProjectSyncReconcile, subscribeProjectSync } from "@/lib/project-sync";
 import { useLayout } from "@/lib/use-layout";
 import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { elementIdForTab, isDataTab, useStudioStore } from "@/store/studio-store";
 import type { ExternalPublishState } from "./shell/CodegenPublishPanel";
 
 const RunInputsDialog = lazy(() =>
@@ -141,15 +141,64 @@ export function StudioPage() {
   const hasProject = Boolean(project);
   useEffect(() => {
     if (!hasProject || !projectId) return;
-    return subscribeProjectEvents(projectId, {
-      onUpdated: (version) => {
-        void useProjectsStore.getState().handleRemoteProjectEvent(projectId, { type: "updated", version });
+    const reconcile = () => {
+      const store = useProjectsStore.getState();
+      return typeof store.reconcileRemoteProject === "function"
+        ? store.reconcileRemoteProject(projectId)
+        : Promise.resolve("skipped" as const);
+    };
+    return subscribeProjectSync(projectId, {
+      ownedResources: ["model"],
+      onReconcile: reconcile,
+      onProjectUpdated: reconcile,
+      onResourceUpdated: (event) => {
+        const resource = (event as { resource?: unknown } | null | undefined)?.resource;
+        return resource === "model" || resource === "base" ? reconcile() : "skipped";
       },
       onDeleted: () => {
-        void useProjectsStore.getState().handleRemoteProjectEvent(projectId, { type: "deleted" });
+        const store = useProjectsStore.getState();
+        if (typeof store.handleRemoteProjectEvent === "function") {
+          void store.handleRemoteProjectEvent(projectId, { type: "deleted" });
+        }
       },
     });
   }, [hasProject, projectId]);
+
+  const pendingEdit = useProjectsStore((state) => state.pending?.[projectId]);
+  const savingProject = useProjectsStore((state) => Boolean(state.saving?.includes(projectId)));
+  const projectConflict = useProjectsStore((state) => Boolean(state.conflicts?.[projectId]));
+  const remoteVersion = useProjectsStore((state) => state.remoteVersion?.[projectId]);
+  useEffect(() => {
+    if (!hasProject || !projectId || remoteVersion === undefined) return;
+    if (pendingEdit || savingProject || projectConflict) return;
+    requestProjectSyncReconcile(projectId);
+  }, [hasProject, projectId, remoteVersion, pendingEdit, savingProject, projectConflict]);
+
+  const selectedId = useStudioStore((state) => state.selectedId);
+  useEffect(() => {
+    if (!project) return;
+    const ids = new Set(project.elements.map((element) => element.id));
+    const studio = useStudioStore.getState();
+    const openIds = Array.isArray(studio.openIds) ? studio.openIds : [];
+    for (const openId of openIds) {
+      if (!ids.has(elementIdForTab(openId))) studio.closeElement?.(openId);
+    }
+    const afterClose = useStudioStore.getState();
+    const activeElementId = afterClose.activeId ? elementIdForTab(afterClose.activeId) : null;
+    if (!activeElementId || !ids.has(activeElementId)) {
+      const remaining = Array.isArray(afterClose.openIds) ? afterClose.openIds : [];
+      const fallbackId = remaining.find((id) => ids.has(elementIdForTab(id)));
+      if (fallbackId && isDataTab(fallbackId)) afterClose.openData?.(elementIdForTab(fallbackId));
+      else if (fallbackId) afterClose.openElement?.(fallbackId);
+      else if (project.elements[0]) afterClose.openElement?.(project.elements[0].id);
+    }
+    const latest = useStudioStore.getState();
+    if (latest.selectedId && !ids.has(elementIdForTab(latest.selectedId))) {
+      const activeElementNow = latest.activeId ? elementIdForTab(latest.activeId) : null;
+      const fallback = activeElementNow && ids.has(activeElementNow) ? activeElementNow : project.elements[0]?.id;
+      latest.select?.(fallback ?? null);
+    }
+  }, [project, activeId, selectedId]);
 
   // Auto-sync connected backend service URL & random port into FE Environments on open
   const serviceImportCount = project?.serviceImports?.length ?? 0;

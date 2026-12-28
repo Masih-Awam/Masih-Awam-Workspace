@@ -17,20 +17,20 @@ func (s *Service) auditDir(projectID string) string {
 	return filepath.Join(dataDir, "audits")
 }
 
-func (s *Service) saveAuditRecord(rec AuditRecord) {
+func (s *Service) saveAuditRecord(rec AuditRecord) error {
 	dir := s.auditDir(rec.ProjectID)
 	if dir == "" {
-		return
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return
+		return nil
 	}
 	raw, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	_ = os.WriteFile(filepath.Join(dir, rec.ID+".json"), append(raw, '\n'), 0o600)
+	if err := writeDurableFile(filepath.Join(dir, rec.ID+".json"), append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
 	s.enforceAuditRetention(dir)
+	return nil
 }
 
 func (s *Service) enforceAuditRetention(dir string) {

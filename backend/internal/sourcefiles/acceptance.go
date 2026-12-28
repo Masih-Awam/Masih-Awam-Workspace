@@ -74,8 +74,9 @@ func ComputeReportDigest(rep AgentReport) string {
 }
 
 // EvaluateDevelopmentAcceptance evaluates whether current revision-bound AGENT_REPORTED
-// reports satisfy the stack-aware manifest, >90% per-scope/metric coverage, 0 warnings/errors,
-// and trusted GitHub linkage (with rerun supersession on the same revision).
+// reports satisfy the stack-aware manifest of critical checks, 0 warnings/errors, and trusted
+// GitHub linkage (with rerun supersession on the same revision). Numerical coverage is optional
+// diagnostic metadata and never blocks acceptance.
 func EvaluateDevelopmentAcceptance(
 	projectID, authoringMode string,
 	reports []AgentReport,

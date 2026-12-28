@@ -7,7 +7,6 @@ import {
   getSourceDiffApi,
   getSourceFileApi,
   getSourceHistoryApi,
-  getSourceTreeApi,
   listIdeSnapshotsApi,
   revertSourceRevisionApi,
   searchSnapshotApi,
@@ -22,6 +21,7 @@ import {
   type IdeSseStatus,
   type IdeState,
 } from "./ide-store-helpers";
+import { createIdeSyncController } from "./ide-sync";
 import {
   isTabDirty,
   type IdeTabState,
@@ -35,7 +35,6 @@ let snapshotController: AbortController | null = null;
 let diffController: AbortController | null = null;
 let searchController: AbortController | null = null;
 const fileControllers = new Map<string, AbortController>();
-let syncSeq = 0;
 let historySeq = 0;
 let snapshotSeq = 0;
 let diffSeq = 0;
@@ -58,16 +57,18 @@ function cancelAllRequests() {
   fileControllers.clear();
 }
 
-export const useIdeStore = create<IdeState>((set, get) => ({
+export const useIdeStore = create<IdeState>((set, get) => {
+  const sync = createIdeSyncController({ get, set });
+  return {
   ...INITIAL_IDE_DATA,
   historyLoading: false,
 
   disposeProject: () => {
-    syncSeq++;
     historySeq++;
     snapshotSeq++;
     diffSeq++;
     searchSeq++;
+    sync.reset();
     cancelAllRequests();
     set({ ...INITIAL_IDE_DATA, historyLoading: false });
   },
@@ -77,37 +78,39 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   clearBanner: () => set({ bannerMessage: null }),
 
   enterProject: async (projectId, mode) => {
-    syncSeq++;
+    historySeq++;
+    snapshotSeq++;
+    diffSeq++;
+    searchSeq++;
     cancelAllRequests();
+
+    if (mode === "highcode") {
+      const current = get();
+      const sameProject = current.projectId === projectId && current.mode === "highcode";
+      if (!sameProject) {
+        sync.reset();
+        set({ ...INITIAL_IDE_DATA, projectId, mode, loading: true });
+      } else {
+        set({ loading: current.tree.length === 0, error: null });
+      }
+      try {
+        await sync.requestInitialLoad(projectId);
+      } catch (error) {
+        if (get().projectId !== projectId) return;
+        set({ loading: false, error: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
+
+    sync.reset();
     activeController = new AbortController();
     const signal = activeController.signal;
-
     set({
       ...INITIAL_IDE_DATA,
       projectId,
       mode,
       loading: true,
     });
-
-    if (mode === "highcode") {
-      const treeRes = await getSourceTreeApi(projectId, signal);
-      if (signal.aborted || get().projectId !== projectId) return;
-      if (!treeRes.ok) {
-        set({ loading: false, error: treeRes.message });
-        return;
-      }
-      set({
-        loading: false,
-        revision: treeRes.data.revision,
-        treeDigest: treeRes.data.treeDigest,
-        tree: treeRes.data.files ?? [],
-      });
-      const firstFile = treeRes.data.files?.find((f) => !f.binary)?.path ?? treeRes.data.files?.[0]?.path;
-      if (firstFile) {
-        void get().openFile(firstFile);
-      }
-      return;
-    }
 
     // Low-Code read-only snapshot inspection
     const snapRes = await listIdeSnapshotsApi(projectId, signal);
@@ -223,7 +226,12 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
     const res =
       mode === "highcode"
-        ? await getSourceFileApi(projectId, filePath, undefined, ctrl.signal)
+        ? await getSourceFileApi(
+            projectId,
+            filePath,
+            get().revision > 0 ? get().revision : undefined,
+            ctrl.signal,
+          )
         : await getSnapshotFileApi(projectId, selectedGenerationId!, filePath, ctrl.signal);
 
     fileControllers.delete(filePath);
@@ -314,7 +322,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
           set({ saving: false });
           return false;
         }
-        const conflictedTab = await fetchRemoteConflictTabState(projectId, liveTab, remoteRev);
+        const conflictedTab = await fetchRemoteConflictTabState(projectId, liveTab, remoteRev, remoteRev);
         if (get().projectId !== projectId) return false;
         set((state) => ({
           saving: false,
@@ -328,8 +336,10 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       return false;
     }
 
-    const synced = await fetchTreeAndHistory(projectId);
+    const savedContent = tab.content;
+    const synced = await fetchTreeAndHistory(projectId, get().sidebarTab === "history");
     if (get().projectId !== projectId) return false;
+    const savedEntry = synced.tree?.find((entry) => entry.path === filePath);
     set((state) => ({
       saving: false,
       revision: Math.max(state.revision, res.data.revision),
@@ -340,10 +350,11 @@ export const useIdeStore = create<IdeState>((set, get) => ({
         t.path === filePath
           ? {
               ...t,
-              savedContent: tab.content,
+              savedContent,
               baseRevision: res.data.revision,
+              sha256: savedEntry?.sha256 ?? t.sha256,
               conflict: null,
-              size: new Blob([tab.content]).size,
+              size: new Blob([savedContent]).size,
             }
           : t,
       ),
@@ -382,7 +393,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       if (res.status === 409) {
         const remoteRev = res.currentRevision ?? Math.max(get().revision, expectedRev);
         for (const d of dirty) {
-          const conflictedTab = await fetchRemoteConflictTabState(projectId, d, remoteRev);
+          const liveTab = get().openTabs.find((t) => t.path === d.path) ?? d;
+          const conflictedTab = await fetchRemoteConflictTabState(projectId, liveTab, remoteRev, remoteRev);
           if (get().projectId !== projectId) return false;
           set((state) => ({
             openTabs: state.openTabs.map((t) => (t.path === d.path ? { ...t, conflict: conflictedTab.conflict } : t)),
@@ -400,8 +412,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     }
 
     const dirtyMap = new Map(dirty.map((t) => [t.path, t.content]));
-    const synced = await fetchTreeAndHistory(projectId);
+    const synced = await fetchTreeAndHistory(projectId, get().sidebarTab === "history");
     if (get().projectId !== projectId) return false;
+    const treeEntryByPath = new Map((synced.tree ?? []).map((entry) => [entry.path, entry]));
     set((state) => ({
       saving: false,
       revision: Math.max(state.revision, res.data.revision),
@@ -414,7 +427,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
               ...t,
               savedContent: dirtyMap.get(t.path)!,
               baseRevision: res.data.revision,
+              sha256: treeEntryByPath.get(t.path)?.sha256 ?? t.sha256,
               conflict: null,
+              size: new Blob([dirtyMap.get(t.path)!]).size,
             }
           : t,
       ),
@@ -429,15 +444,13 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       { op: "upsert", path: filePath, content: initialContent },
     ]);
     if (!res.ok) return { ok: false, message: res.message };
-    const [treeRes, histRes] = await Promise.all([
-      getSourceTreeApi(projectId),
-      getSourceHistoryApi(projectId),
-    ]);
+    const synced = await fetchTreeAndHistory(projectId, get().sidebarTab === "history");
+    if (get().projectId !== projectId) return { ok: false, message: "Project changed." };
     set((state) => ({
       revision: res.data.revision,
-      treeDigest: res.data.treeDigest,
-      tree: treeRes.ok ? treeRes.data.files : state.tree,
-      history: histRes.ok ? histRes.data : state.history,
+      treeDigest: synced.treeDigest ?? res.data.treeDigest,
+      tree: synced.tree ?? state.tree,
+      history: synced.history ?? state.history,
     }));
     await get().openFile(filePath);
     return { ok: true };
@@ -450,16 +463,24 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       { op: "rename", oldPath, path: newPath },
     ]);
     if (!res.ok) return { ok: false, message: res.message };
-    const [treeRes, histRes] = await Promise.all([
-      getSourceTreeApi(projectId),
-      getSourceHistoryApi(projectId),
-    ]);
+    const synced = await fetchTreeAndHistory(projectId, get().sidebarTab === "history");
+    if (get().projectId !== projectId) return { ok: false, message: "Project changed." };
+    const renamedEntry = synced.tree?.find((entry) => entry.path === newPath);
     set((state) => ({
       revision: res.data.revision,
-      treeDigest: res.data.treeDigest,
-      tree: treeRes.ok ? treeRes.data.files : state.tree,
-      history: histRes.ok ? histRes.data : state.history,
-      openTabs: state.openTabs.map((t) => (t.path === oldPath ? { ...t, path: newPath } : t)),
+      treeDigest: synced.treeDigest ?? res.data.treeDigest,
+      tree: synced.tree ?? state.tree,
+      history: synced.history ?? state.history,
+      openTabs: state.openTabs.map((t) =>
+        t.path === oldPath
+          ? {
+              ...t,
+              path: newPath,
+              baseRevision: res.data.revision,
+              sha256: renamedEntry?.sha256 ?? t.sha256,
+            }
+          : t,
+      ),
       activeTabPath: state.activeTabPath === oldPath ? newPath : state.activeTabPath,
     }));
     return { ok: true };
@@ -472,15 +493,13 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       { op: "delete", path: filePath },
     ]);
     if (!res.ok) return { ok: false, message: res.message };
-    const [treeRes, histRes] = await Promise.all([
-      getSourceTreeApi(projectId),
-      getSourceHistoryApi(projectId),
-    ]);
+    const synced = await fetchTreeAndHistory(projectId, get().sidebarTab === "history");
+    if (get().projectId !== projectId) return { ok: false, message: "Project changed." };
     set((state) => ({
       revision: res.data.revision,
-      treeDigest: res.data.treeDigest,
-      tree: treeRes.ok ? treeRes.data.files : state.tree,
-      history: histRes.ok ? histRes.data : state.history,
+      treeDigest: synced.treeDigest ?? res.data.treeDigest,
+      tree: synced.tree ?? state.tree,
+      history: synced.history ?? state.history,
     }));
     get().closeTab(filePath);
     return { ok: true };
@@ -492,41 +511,104 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     const res = await revertSourceRevisionApi(projectId, targetRevision, revision, message);
     if (!res.ok) return { ok: false, message: res.message };
 
-    const [treeRes, histRes] = await Promise.all([
-      getSourceTreeApi(projectId),
-      getSourceHistoryApi(projectId),
-    ]);
+    const synced = await fetchTreeAndHistory(projectId, get().sidebarTab === "history");
+    if (get().projectId !== projectId) return { ok: false, message: "Project changed." };
     set((state) => ({
       revision: res.data.revision,
-      treeDigest: res.data.treeDigest,
-      tree: treeRes.ok ? treeRes.data.files : state.tree,
-      history: histRes.ok ? histRes.data : state.history,
+      treeDigest: synced.treeDigest ?? res.data.treeDigest,
+      tree: synced.tree ?? state.tree,
+      history: synced.history ?? state.history,
       bannerMessage: `Reverted to revision r${targetRevision} (now at r${res.data.revision}).`,
     }));
 
     // Refresh clean open tabs; flag dirty tabs with conflict
     const tabs = get().openTabs;
     for (const tab of tabs) {
-      const fRes = await getSourceFileApi(projectId, tab.path);
-      if (isTabDirty(tab)) {
+      const fRes = await getSourceFileApi(projectId, tab.path, res.data.revision);
+      if (get().projectId !== projectId) return { ok: false, message: "Project changed." };
+      const liveTab = get().openTabs.find((t) => t.path === tab.path);
+      if (!liveTab) continue;
+      if (!fRes.ok && fRes.status === 404) {
+        if (isTabDirty(liveTab)) {
+          set((state) => ({
+            openTabs: state.openTabs.map((t) =>
+              t.path === tab.path
+                ? {
+                    ...t,
+                    conflict: { remoteRevision: res.data.revision, remoteContent: "", remoteDeleted: true },
+                  }
+                : t,
+            ),
+          }));
+        } else {
+          get().closeTab(tab.path);
+        }
+        continue;
+      }
+      if (!fRes.ok) continue;
+      const remote = fRes.data;
+      if (isTabDirty(liveTab)) {
+        const remoteMatchesBase =
+          remote.content === liveTab.savedContent ||
+          (Boolean(liveTab.sha256) && Boolean(remote.sha256) && liveTab.sha256 === remote.sha256);
+        if (remote.content === liveTab.content) {
+          set((state) => ({
+            openTabs: state.openTabs.map((t) =>
+              t.path === tab.path
+                ? {
+                    ...t,
+                    savedContent: remote.content,
+                    baseRevision: res.data.revision,
+                    sha256: remote.sha256 ?? t.sha256,
+                    conflict: null,
+                  }
+                : t,
+            ),
+          }));
+        } else if (remoteMatchesBase) {
+          set((state) => ({
+            openTabs: state.openTabs.map((t) =>
+              t.path === tab.path
+                ? {
+                    ...t,
+                    baseRevision: res.data.revision,
+                    sha256: remote.sha256 ?? t.sha256,
+                    conflict: null,
+                  }
+                : t,
+            ),
+          }));
+        } else {
+          set((state) => ({
+            openTabs: state.openTabs.map((t) =>
+              t.path === tab.path
+                ? {
+                    ...t,
+                    conflict: {
+                      remoteRevision: res.data.revision,
+                      remoteContent: remote.content,
+                      remoteSha256: remote.sha256,
+                    },
+                  }
+                : t,
+            ),
+          }));
+        }
+      } else {
         set((state) => ({
           openTabs: state.openTabs.map((t) =>
             t.path === tab.path
               ? {
                   ...t,
-                  conflict: {
-                    remoteRevision: res.data.revision,
-                    remoteContent: fRes.ok ? fRes.data.content : "",
-                  },
+                  content: remote.content,
+                  savedContent: remote.content,
+                  baseRevision: res.data.revision,
+                  sha256: remote.sha256,
+                  binary: remote.binary,
+                  truncated: remote.truncated,
+                  size: remote.size,
+                  conflict: null,
                 }
-              : t,
-          ),
-        }));
-      } else if (fRes.ok) {
-        set((state) => ({
-          openTabs: state.openTabs.map((t) =>
-            t.path === tab.path
-              ? { ...t, content: fRes.data.content, savedContent: fRes.data.content, conflict: null }
               : t,
           ),
         }));
@@ -553,6 +635,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
           ...t,
           savedContent: t.conflict.remoteContent,
           baseRevision: t.conflict.remoteRevision,
+          sha256: t.conflict.remoteDeleted ? undefined : (t.conflict.remoteSha256 ?? t.sha256),
           conflict: null,
         };
       }),
@@ -642,110 +725,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     });
   },
 
-  handleSourceUpdated: async (remoteRevision, changedPaths) => {
-    const { projectId, mode, revision } = get();
-    if (!projectId || mode !== "highcode" || remoteRevision <= revision) return;
-
-    const mySeq = ++syncSeq;
-    const [treeRes, histRes] = await Promise.all([
-      getSourceTreeApi(projectId),
-      getSourceHistoryApi(projectId),
-    ]);
-    if (get().projectId !== projectId || syncSeq !== mySeq) return;
-
-    set((state) => ({
-      revision: Math.max(state.revision, remoteRevision),
-      treeDigest: treeRes.ok ? treeRes.data.treeDigest : state.treeDigest,
-      tree: treeRes.ok ? treeRes.data.files : state.tree,
-      history: histRes.ok ? histRes.data : state.history,
-    }));
-
-    const changedSet = changedPaths && changedPaths.length > 0 ? new Set(changedPaths) : null;
-    const pathsToCheck = get()
-      .openTabs.filter((t) => !changedSet || changedSet.has(t.path))
-      .map((t) => t.path);
-
-    for (const filePath of pathsToCheck) {
-      const fRes = await getSourceFileApi(projectId, filePath);
-      if (get().projectId !== projectId || syncSeq !== mySeq) return;
-
-      // Re-read live tab state AFTER await so edits typed during the fetch are never overwritten.
-      const liveTab = get().openTabs.find((t) => t.path === filePath);
-      if (!liveTab) continue;
-
-      if (!fRes.ok && fRes.status === 404) {
-        if (isTabDirty(liveTab)) {
-          set((state) => ({
-            bannerMessage: `External update (r${remoteRevision}) deleted ${filePath}. Your unsaved edits were preserved.`,
-            openTabs: state.openTabs.map((t) =>
-              t.path === filePath
-                ? {
-                    ...t,
-                    conflict: {
-                      remoteRevision,
-                      remoteContent: "",
-                      remoteDeleted: true,
-                    },
-                  }
-                : t,
-            ),
-          }));
-        } else {
-          set({
-            bannerMessage: `File ${filePath} was deleted in r${remoteRevision}.`,
-          });
-          get().closeTab(filePath);
-        }
-        continue;
-      }
-
-      if (!fRes.ok) continue;
-      const latestContent = fRes.data.content;
-      if (isTabDirty(liveTab)) {
-        set((state) => ({
-          bannerMessage: `External update (r${remoteRevision}) modified ${filePath}. Your unsaved edits were preserved.`,
-          openTabs: state.openTabs.map((t) =>
-            t.path === filePath
-              ? {
-                  ...t,
-                  conflict: {
-                    remoteRevision,
-                    remoteContent: latestContent,
-                    remoteSha256: fRes.data.sha256,
-                  },
-                }
-              : t,
-          ),
-        }));
-      } else {
-        set((state) => ({
-          openTabs: state.openTabs.map((t) =>
-            t.path === filePath
-              ? {
-                  ...t,
-                  content: latestContent,
-                  savedContent: latestContent,
-                  baseRevision: fRes.data.revision ?? remoteRevision,
-                  binary: fRes.data.binary,
-                  truncated: fRes.data.truncated,
-                  size: fRes.data.size,
-                  sha256: fRes.data.sha256,
-                  conflict: null,
-                }
-              : t,
-          ),
-        }));
-      }
-    }
-  },
-
-  reconcileRemote: async () => {
-    const { projectId, mode } = get();
-    if (!projectId || mode !== "highcode") return;
-    const treeRes = await getSourceTreeApi(projectId);
-    if (!treeRes.ok || get().projectId !== projectId) return;
-    if (treeRes.data.revision > get().revision) {
-      await get().handleSourceUpdated(treeRes.data.revision);
-    }
-  },
-}));
+  applyProjectHead: (head, reason) => sync.applyProjectHead(head, reason),
+  applySourceBatch: (batch) => sync.applySourceBatch(batch),
+  handleSourceUpdated: (remoteRevision, changedPaths) => sync.handleSourceUpdated(remoteRevision, changedPaths),
+  reconcileRemote: (head, reason) => sync.reconcileRemote(head, reason),
+  };
+});

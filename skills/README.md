@@ -1,6 +1,8 @@
 # Masih Awam Workspace — Built-in Agent Skills
 
-This directory is the **single canonical source** of **24 open-standard (`agentskills.io`) skills** bundled with Masih Awam Workspace (`2` universal/shared + `17` Low-Code companion skills + `5` High-Code skills).
+This directory is the **single canonical source** of **24 open-standard (`agentskills.io`) skills** bundled with Masih Awam Workspace (`2` universal/shared + `17` Low-Code companion skills + `5` High-Code skills). The embedded copy under `backend/internal/webui/skills/` must stay byte-identical (mirrored by `node scripts/sync-webui.mjs`; CI checks parity).
+
+**Canonical policy lane:** skills are task-specific instructions for agents using Workspace and follow current owner policy (`gov-v3`): focused development checks by default, risk-based critical tests, numerical coverage as optional diagnostic metadata only, publication/verification as an explicit manual user request, and repository CI/release only on explicit owner authorization. Repository contribution rules live in the repository-root `AGENTS.md`; do not duplicate conflicting policy blocks in skills.
 
 ## Universal & Core Workspace Operations
 
@@ -16,7 +18,7 @@ This directory is the **single canonical source** of **24 open-standard (`agents
 | [`anti-ai-slop`](./anti-ai-slop/SKILL.md) | Bans generic AI templates, purple-pink gradients, emoji cards, and hardcoded colors. |
 | [`frontend-design-craft`](./frontend-design-craft/SKILL.md) | Aesthetic archetypes, typography scale, 60/30/10 color restraint, and micro-interaction polish. |
 | [`ui-layout-composition`](./ui-layout-composition/SKILL.md) | 4pt/8pt grids, 12/8/4 responsive columns, asymmetric Bento grids, and Gestalt grouping. |
-| [`design-system-tokens`](./design-system-tokens/SKILL.md) | `designTokens` governance, style presets (Shadcn, Fluent 2, Material 3, Apple HIG, Linear, Brutalist). |
+| [`design-system-tokens`](./design-system-tokens/SKILL.md) | `designTokens` governance, 7 style presets (Shadcn, Fluent 2, Material 3, Apple HIG, Linear, Brutalist, Avalonia). |
 | [`ux-copywriting-microcopy`](./ux-copywriting-microcopy/SKILL.md) | Verb-first CTAs, contextual errors, actionable empty states, and anti-cliché microcopy. |
 | [`ux-usability-flow-architecture`](./ux-usability-flow-architecture/SKILL.md) | Task-first ERP/SaaS usability: 5-second rule, zero-memorization context, progressive disclosure, and role-aware actions. |
 | [`data-visualization-dashboards`](./data-visualization-dashboards/SKILL.md) | Chart selection, KPI card hierarchy with `tabular-nums`, and dense table UX. |

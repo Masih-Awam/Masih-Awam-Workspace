@@ -13,6 +13,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 type limitedFileReader struct {
@@ -289,6 +291,15 @@ func (s *server) deleteIDEArtifact(c *fiber.Ctx) error {
 	artifactID := c.Params("artifactId")
 	if err := s.artifacts.Delete(c.UserContext(), p.ID, artifactID); err != nil {
 		return previewBrokerError(c, err)
+	}
+	if s.events != nil {
+		s.events.Publish(studio.ProjectEvent{
+			Type:        "resource.updated",
+			ProjectID:   p.ID,
+			Resource:    syncstate.ResourceArtifacts,
+			Fingerprint: syncstate.Fingerprint(s.opt.ProjectsDir, p.ID, syncstate.ResourceArtifacts),
+			Source:      "http",
+		})
 	}
 	return c.JSON(fiber.Map{"projectId": p.ID, "artifactId": artifactID, "deleted": true})
 }

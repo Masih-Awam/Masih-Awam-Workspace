@@ -15,31 +15,84 @@ flowchart LR
 
 ### Option 1 — Prebuilt Native CLI & Desktop Release (AMD64)
 
-Releases publish exactly six AMD64 assets plus a real SHA-256 manifest: the three raw CLI executables (`mawam_linux_amd64`, `mawam_windows_amd64.exe`, `mawam_darwin_amd64`) and three desktop packages (`mawam_linux_amd64.AppImage`, `mawam_windows_amd64_setup.exe`, `mawam_darwin_amd64.dmg`), plus `checksums.txt`. Historical `v0.1.0` contained only the three CLI assets; new releases require all six.
+The current workflow's release contract is **six AMD64 assets plus a real SHA-256 `checksums.txt`**: the three raw CLI executables (`mawam_linux_amd64`, `mawam_windows_amd64.exe`, `mawam_darwin_amd64`) and three desktop packages (`mawam_linux_amd64.AppImage`, `mawam_windows_amd64_setup.exe`, `mawam_darwin_amd64.dmg`). **Current availability (validated 2026-12-29):** the only published release, `v0.1.0`, contains the three CLI executables + `checksums.txt` and **no desktop packages**. New workflow releases require all six when produced.
+
+#### Verify a downloaded release asset
+
+Pin both downloads to the **same published release tag** (for example `VERSION=v0.1.0`; do not mix `/latest/` asset URLs with a separately resolved manifest). Select the single asset for your platform; the release `checksums.txt` covers every asset, so verify only the file you downloaded against its one unambiguous entry. Do not download other platforms merely to run a whole-manifest `-c` check on a partial download set.
+
+| Platform | `ASSET` | Verification tool |
+| --- | --- | --- |
+| Linux AMD64 | `mawam_linux_amd64` | `sha256sum` (POSIX recipe below) |
+| Intel macOS AMD64 | `mawam_darwin_amd64` | `shasum -a 256` (same POSIX recipe) |
+| Windows AMD64 | `mawam_windows_amd64.exe` (or a desktop package when published) | PowerShell `Get-FileHash` recipe below |
+
+The POSIX recipe fails closed if the entry is missing, duplicated/invalid, or mismatched, and keeps verification before `chmod`/execution. Set `ASSET=mawam_linux_amd64` on Linux or `ASSET=mawam_darwin_amd64` on Intel macOS:
 
 ```bash
-# Latest stable release — standalone CLI (headless, CGO_ENABLED=0)
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
-sha256sum -c checksums.txt
-chmod +x mawam_linux_amd64
-./mawam_linux_amd64 doctor
-./mawam_linux_amd64 start --open
+set -eu
+VERSION=v0.1.0
+ASSET=mawam_linux_amd64
+BASE="https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$VERSION"
+curl -fL -o "$ASSET" "$BASE/$ASSET"
+curl -fL -o checksums.txt "$BASE/checksums.txt"
 
-# Native desktop package (available in releases that include desktop assets)
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64.AppImage
-chmod +x mawam_linux_amd64.AppImage
-./mawam_linux_amd64.AppImage
-./mawam_linux_amd64.AppImage cli version
+verify_asset() {
+  asset="$1"
+  expected="$(awk -v f="$asset" '{ n=$2; sub(/^\*/, "", n); sub(/\r$/, "", n); if (n == f) print tolower($1) }' checksums.txt)"
+  [ "$(printf '%s\n' "$expected" | grep -c . || true)" -eq 1 ] || {
+    echo "checksums.txt must contain exactly one entry for $asset" >&2
+    return 1
+  }
+  printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' || {
+    echo "invalid sha256 entry for $asset" >&2
+    return 1
+  }
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$asset" | awk '{print $1}')"
+  else
+    actual="$(shasum -a 256 "$asset" | awk '{print $1}')"
+  fi
+  [ "$actual" = "$expected" ] || {
+    echo "sha256 mismatch for $asset" >&2
+    return 1
+  }
+}
 
-# Exact version (example v0.1.1)
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.1/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.1/checksums.txt
+verify_asset "$ASSET"
+chmod +x "$ASSET"
+./"$ASSET" doctor
+./"$ASSET" start --open
 ```
 
-- **Windows:** run `mawam_windows_amd64_setup.exe` for the per-user native desktop app (requires WebView2 Evergreen Runtime; installer detects and offers remediation), or run the raw `mawam_windows_amd64.exe` CLI (verify with `Get-FileHash -Algorithm SHA256`). The bundled CLI is at `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe`; PATH is not silently modified. The CLI/GUI run natively, but Windows is **not** a native Workspace project sandbox — native sandbox Node.js provisioning and OS-level isolation require Linux or macOS (WSL2 recommended; GUI launch does not require WSL2).
-- **macOS:** open `mawam_darwin_amd64.dmg` and copy `Masih Awam Workspace.app` to Applications (Intel macOS 12+ only; unsigned — right-click Open). Bundled CLI: `"/Applications/Masih Awam Workspace.app/Contents/MacOS/mawam"`. Raw CLI remains `mawam_darwin_amd64`.
-- **Linux:** `mawam_linux_amd64.AppImage` is executable with desktop entry/icon and bundles GTK3/WebKitGTK 4.1 plus the CLI (`./mawam_linux_amd64.AppImage cli ...`). If FUSE is unavailable use `APPIMAGE_EXTRACT_AND_RUN=1` or `--appimage-extract`; baseline is x86-64 glibc Linux with GTK3/WebKitGTK 4.1, not every distro.
+Windows AMD64 PowerShell equivalent (`$ErrorActionPreference = "Stop"` aborts on missing/mismatch before execution):
+
+```powershell
+$ErrorActionPreference = "Stop"
+$Version = "v0.1.0"
+$Asset = "mawam_windows_amd64.exe"
+$Base = "https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$Version"
+Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Asset
+Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile checksums.txt
+$entries = @(Get-Content checksums.txt | ForEach-Object {
+  $parts = $_ -split "\s+", 2
+  if ($parts.Count -eq 2 -and (($parts[1] -replace '^\*', '').Trim()) -eq $Asset) { $parts[0].ToLowerInvariant() }
+})
+if ($entries.Count -ne 1 -or $entries[0] -notmatch '^[0-9a-f]{64}$') {
+  throw "checksums.txt must contain exactly one valid sha256 entry for $Asset"
+}
+$actual = (Get-FileHash -Algorithm SHA256 -Path $Asset).Hash.ToLowerInvariant()
+if ($actual -ne $entries[0]) { throw "sha256 mismatch for $Asset" }
+& ".\$Asset" version
+```
+
+Comparing against a checksum manifest fetched from the same release origin detects corruption/truncation, **not independent publisher authentication**. For an independent trust boundary, use the staged npm wrapper's bundled metadata or another trusted channel you already control.
+
+Use the recipe with the appropriate `ASSET` for the current published release (`v0.1.0` has CLI assets only), or for a future release that includes desktop packages (verify availability first with `gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`).
+
+- **Windows:** when published, `mawam_windows_amd64_setup.exe` installs the per-user native desktop app (requires WebView2 Evergreen Runtime; installer detects and offers remediation); the raw `mawam_windows_amd64.exe` CLI is verified with the PowerShell recipe above. The bundled CLI is at `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe`; PATH is not silently modified. The CLI/GUI run natively, but Windows is **not** a native Workspace project sandbox — native sandbox Node.js provisioning and OS-level isolation require Linux or macOS (WSL2 recommended; GUI launch does not require WSL2).
+- **macOS:** when published, `mawam_darwin_amd64.dmg` installs `Masih Awam Workspace.app` (Intel macOS 12+ only; unsigned — right-click Open). The raw CLI `mawam_darwin_amd64` is verified with the POSIX recipe (`ASSET=mawam_darwin_amd64`; falls back to `shasum -a 256`). Bundled app CLI: `"/Applications/Masih Awam Workspace.app/Contents/MacOS/mawam"`.
+- **Linux:** when published, `mawam_linux_amd64.AppImage` is executable with desktop entry/icon and bundles GTK3/WebKitGTK 4.1 plus the CLI (`./mawam_linux_amd64.AppImage cli ...`; verify its asset name with the same recipe before running). If FUSE is unavailable use `APPIMAGE_EXTRACT_AND_RUN=1` or `--appimage-extract`; baseline is x86-64 glibc Linux with GTK3/WebKitGTK 4.1, not every distro.
 - **No ARM64 release claims:** ARM64 builds/emulation, signing/notarization, extra DEB/RPM/MSI packages, auto-update, and npm registry publication are out of scope.
 - See [docs/desktop.md](desktop.md) for desktop lifecycle/ownership, external-browser auth handoff, security boundaries, install/update/uninstall and troubleshooting.
 
@@ -61,9 +114,14 @@ The wrapper resolves native binaries only for Linux, macOS, and Windows **AMD64 
 
 ### Option 4 — Build From Source
 
+Prerequisites: Node.js 26 LTS and Go 1.27.5+ (`backend/go.mod`). The SPA and web packages carry their own lockfiles (`apps/package-lock.json`, `web/package-lock.json`).
+
 ```bash
-npm ci --workspace=masih-awam-workspace-app
-npm run build
+npm --prefix apps ci --workspaces=false
+npm --prefix apps run build
+node scripts/sync-webui.mjs
+go -C backend build -o ../bin/mawam ./cmd/mawam
+./bin/mawam doctor
 ./bin/mawam serve
 ```
 
@@ -84,10 +142,11 @@ npm run build
 
 ## Platform Support & OS Sandboxing Drivers
 
-- **Prebuilt CLI/desktop releases**: Linux, macOS (Intel `darwin/amd64`), and Windows on **AMD64 (x64)** only. No ARM64 release assets are built or claimed.
+- **Prebuilt CLI/desktop releases**: Linux, macOS (Intel `darwin/amd64`), and Windows on **AMD64 (x64)** only. No ARM64 release assets are built or claimed. Current `v0.1.0` is CLI-only; desktop packages follow the planned six-asset contract.
 - **Desktop runtime prerequisites**: Linux AppImage GTK3/WebKitGTK 4.1 (FUSE or extract fallback); Windows WebView2 Evergreen Runtime (per-user installer, unsigned); Intel macOS 12+ (unsigned DMG, Apple Silicon out of scope). Wails v3.2.0 Linux build uses GTK3/WebKitGTK 4.1, not GTK4/WebKitGTK 6.0.
 - **Native sandbox Node.js provisioning & OS isolation**: supported on **Linux and macOS**. Windows CLI/desktop is not a native Windows project sandbox; use WSL2 for sandbox workloads (launching the GUI does not require WSL2).
 - `mawam version` prints the injected release version and exact source commit (`mawam <version> (commit <sha>)`); development builds report `dev`.
+- **Sign-in**: open `http://localhost:8787` and continue with the configured Nexus OIDC SSO (`OIDC_ISSUER`, PKCE S256, `HttpOnly` sealed session cookie; no tokens in JS). The built-in OIDC provider endpoints (`/oidc/*`) remain for configured `OIDC_CLIENTS`; local password login/setup routes are removed.
 
 | Platform | Driver (`SANDBOX_DRIVER`) | Capabilities (`FS` / `PID` / `Net` / `RLimit`) | Mechanisms |
 | --- | --- | --- | --- |
@@ -97,7 +156,7 @@ npm run build
 
 Set `WORKLOAD_REQUIRE_OS_SANDBOX` (defaults to `true`) to fail closed unless `bwrap`, Landlock, or `sandbox-exec` is active (and fail closed on `IsolateNet` workloads when `WORKLOAD_REQUIRE_OS_SANDBOX=true` if the active driver lacks `networkIsolation`). Set `WORKLOAD_ALLOW_UNSAFE_BASIC=true` only for explicit local development opt-in.
 
-## Workspace Dependency Management (`#74`)
+## Workspace Dependency Management
 
 All Workspace-managed connector, toolchain, language-server and video dependency installation lives in **Workspace Settings** (Databases / Toolchains & LSP). It is backed by one Go operation lifecycle and persisted under `<XDG state>/sandbox/dependency-operations.json`.
 
@@ -119,11 +178,15 @@ flowchart LR
 
 ## Desktop Lifecycle & Ownership
 
-- Desktop and CLI share XDG/`MAWAM_HOME` state and one loopback origin (default `http://localhost:8787` on `127.0.0.1`). No second server/port is started.
-- Running runtimes write owner-only `state/mawam.instance.json` (owner, PID + OS process-start identity, profile, version/revision, exact listener host/port, issuer and random metadata secret). Metadata symlinks/insecure permissions or Windows owner/DACL problems are rejected. The runtime exposes a fresh-challenge `GET /api/v1/runtime/identity` HMAC proof and an authenticated `POST /api/v1/runtime/shutdown`; the secret is never transmitted to the candidate listener, and redirects/proxies are disabled. Desktop also requires loopback-only bind/issuer matching the exact port. Desktop/CLI starts, stops, cleanup and foreground `serve` startup serialize on `state/mawam.lock`; stale metadata/PID reuse is detected by OS process identity, unverified/legacy PID-only targets are never signalled, foreign port occupants are never killed, and incompatible revisions fail with guidance.
-- Desktop starts the shared backend via `mawam serve` only when no verified loopback runtime exists. Authenticated graceful shutdown is attempted first (including on Windows), with forced termination only after re-verifying process and runtime identity. Window close stops a daemon owned by that desktop launch; a CLI-owned daemon is left running. Use `mawam stop` for an explicit stop and `mawam status` to inspect ownership/verification/version.
-- `mawam desktop` resolves `mawam-desktop` beside the CLI or on PATH (`MAWAM_DESKTOP_BIN` override). Desktop double launches are focused via the Wails single-instance facility where available; a per-profile `state/mawam.desktop.lock` guarantees a second window is never created when that facility is unavailable, exiting with clear guidance instead.
-- Auth uses the system browser (RFC 8252) with a short-lived single-use server-side transaction bound to the desktop instance/generation and OIDC transaction; successful completion yields a fresh HttpOnly Workspace session cookie only to the WebView. Desktop logout cancels pending Nexus/GitHub handoffs, rotates/clears the instance cookie, and returns no provider `end_session_url`/token hint to desktop JavaScript. Tokens are never passed through URL/query, JS, storage, clipboard or native bridge. Full details and security limitations are in [docs/desktop.md](desktop.md).
+Desktop is a thin Wails v3.2.0 shell over the same loopback runtime; [desktop.md](desktop.md) is the detailed reference (auth handoff, native policy, smoke evidence, troubleshooting). Key invariants:
+
+| Area | Behavior |
+| --- | --- |
+| **Shared state** | Desktop and CLI share XDG/`MAWAM_HOME` paths, projects, credentials, migrations, logs, and one loopback origin (`mawam.instance.json`, `mawam.lock`) |
+| **Verified attach** | Owner-only metadata + PID/process-start identity + fresh HMAC challenge-response at `/api/v1/runtime/identity`; redirects/proxies disabled; foreign listeners never killed |
+| **Ownership & stop** | Authenticated graceful `POST /api/v1/runtime/shutdown` first; window close stops only a desktop-owned daemon; CLI-owned runtime stays running; `mawam stop` stops explicitly |
+| **External auth** | System-browser SSO/GitHub handoff (RFC 8252) with single-use instance/generation-bound transactions; no tokens in URL/JS/storage/bridge; no provider `end_session_url` returned to desktop JS |
+| **Single window** | Per-profile `mawam.desktop.lock`; second launch focuses via Wails support where available or exits clearly |
 
 ## XDG Directories & Environment Variables
 
@@ -140,7 +203,7 @@ By default, state lives under standard XDG directories (`~/.local/share/mawam`, 
 | `WEB_DIR` | unset (uses embedded SPA) | Override built SPA directory on disk |
 | `MAWAM_DESKTOP_BIN` | unset (sibling/PATH lookup) | Explicit path to the installed `mawam-desktop` executable for `mawam desktop` (must be a usable file; missing/invalid fails clearly) |
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG SQLite DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD*` | `admin@masihawam.com` / unset | **Default (unset)**: interactive first-run setup in the Web UI (enter email and create password). **Preconfigured**: set `ADMIN_EMAIL` and `ADMIN_PASSWORD_FILE` (or `ADMIN_PASSWORD`) before first start (`*_FILE` takes precedence in server startup; conflicting sources are rejected in `reset-admin-password`). |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD*` | `admin@masihawam.com` / unset | Optional local admin seed: when `ADMIN_PASSWORD` or `ADMIN_PASSWORD_FILE` is set before first start, an initial local user row is created (`*_FILE` takes precedence; no random bootstrap password is auto-generated). Workspace browser sign-in itself uses Nexus OIDC SSO; legacy local password setup/login routes are removed. `mawam reset-admin-password` updates the configured account when it exists (conflicting password sources are rejected). |
 | `SANDBOX_DRIVER` | `auto` | Force OS isolation driver (`auto`, `bwrap`, `landlock`, `seatbelt`, `basic`) |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `true` | Require kernel/namespace sandbox (`bwrap`, Landlock, or `sandbox-exec`); set `false` only for explicit relaxed development mode |
 | `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Optional explicit verified Go compiler path (absolute GOROOT `bin/go`) and optional 64-char SHA-256 pin for gopls provisioning |
@@ -155,4 +218,4 @@ workspace.example.com {
 }
 ```
 
-Set `ISSUER=https://workspace.example.com` so OIDC metadata and `Secure` session cookies match your public origin.
+Set `ISSUER=https://workspace.example.com` so OIDC metadata and `Secure` session cookies match your public origin. Reverse proxies must not buffer SSE for `/api/v1/projects/*/events` and `/api/v1/catalog/events` (the server emits `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform`; ensure proxy buffering/compression does not delay frames).

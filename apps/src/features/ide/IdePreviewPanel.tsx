@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Globe, Maximize2, Minimize2, Monitor, Play, RefreshCw, Smartphone, Square, Tablet } from "lucide-react";
 import {
   getIdePreviewStatusApi,
@@ -8,6 +8,7 @@ import {
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { subscribeProjectSync } from "@/lib/project-sync";
 import { Input } from "@/components/ui/input";
 import type { IdePreviewStatus } from "@/domain/ide";
 
@@ -35,8 +36,15 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
   const [errorMsg, setErrorMsg] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [statusRefreshNonce, setStatusRefreshNonce] = useState(0);
+  const requestStatusRefresh = useCallback(() => {
+    if (typeof document !== "undefined" && document.hidden) return "skipped" as const;
+    setStatusRefreshNonce((n) => n + 1);
+    return "skipped" as const;
+  }, []);
 
   useEffect(() => {
+    if (typeof document !== "undefined" && document.hidden) return;
     const ac = new AbortController();
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -54,7 +62,23 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
       cancelled = true;
       ac.abort();
     };
-  }, [projectId, revision]);
+  }, [projectId, revision, statusRefreshNonce]);
+
+  useEffect(() => {
+    const unsub = subscribeProjectSync(projectId, {
+      onReconcile: requestStatusRefresh,
+      onProjectUpdated: requestStatusRefresh,
+      onSourceUpdated: requestStatusRefresh,
+    });
+    const onVisibility = () => {
+      if (!document.hidden) requestStatusRefresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      unsub();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [projectId, requestStatusRefresh]);
 
   useEffect(() => {
     if (autoStartNonce <= 0 || !previewSupported) return;

@@ -170,7 +170,7 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
     <aside aria-label="Dependency Graph" className="flex h-full min-h-0 w-full min-w-0 flex-col bg-card text-card-foreground">
       <DependencyPanelHeader
         icon={<GitFork className="size-3.5 text-primary" />}
-        title="Dependency Graph"
+        title="Dependencies"
         onRefresh={() => void loadGraph()}
         refreshing={loading}
         onClose={onClose}
@@ -180,24 +180,24 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
         <DependencySummaryCard
           icon={
             report ? (
-              vulnTotal > 0 || !(report.ok && !report.error) ? (
-                <ShieldAlert className="size-3.5 shrink-0" />
-              ) : (
+              report.ok && !report.error && vulnTotal === 0 ? (
                 <ShieldCheck className="size-3.5 shrink-0" />
+              ) : (
+                <ShieldAlert className="size-3.5 shrink-0" />
               )
             ) : undefined
           }
           label={
             report
               ? vulnTotal > 0
-                ? `${vulnTotal} Vulnerabilities`
+                ? `${vulnTotal} vulnerabilit${vulnTotal === 1 ? "y" : "ies"}`
                 : report.ok && !report.error
                   ? "No known vulnerabilities"
                   : report.error
                     ? "Scan failed"
                     : "Not scanned"
               : loading
-                ? "Loading dependencies..."
+                ? "Loading..."
                 : "Unavailable"
           }
           tone={
@@ -206,24 +206,36 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
                 ? "destructive"
                 : report.ok && !report.error
                   ? "success"
-                  : "warning"
-              : undefined
+                  : report.error
+                    ? "warning"
+                    : "muted"
+              : "muted"
           }
           metaLeft={report ? `${report.directCount} direct` : undefined}
-          metaRight={report ? `${report.totalPackages} total pkgs` : undefined}
+          metaRight={report ? `${report.totalPackages} package${report.totalPackages === 1 ? "" : "s"}` : undefined}
         />
 
         <DependencySearchInput
           value={query}
           onChange={setQuery}
-          placeholder="Search library (e.g. react, vite)..."
+          placeholder="Search packages"
+          ariaLabel="Search packages"
         />
 
-        <DependencySegmentedFilters
+        <DependencySegmentedFilters<FilterMode>
+          ariaLabel="Filter dependencies"
           options={[
-            { value: "all", label: "all" },
-            { value: "direct", label: "direct" },
-            { value: "vulns", label: `Findings (${vulnTotal})` },
+            { value: "all", label: "All" },
+            { value: "direct", label: "Direct" },
+            {
+              value: "vulns",
+              label: (
+                <>
+                  Findings <span className="tabular-nums opacity-70">{vulnTotal}</span>
+                </>
+              ),
+              ariaLabel: `Findings (${vulnTotal})`,
+            },
           ]}
           value={filter}
           onChange={setFilter}
@@ -250,7 +262,7 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
           )}
           {loading && !report && <PanelListSkeleton rows={5} label="Loading dependencies..." />}
           {!loading && !error && filteredNodes.length === 0 && (
-            <div className="p-4 text-center text-xs text-muted-foreground">No matching dependencies found.</div>
+            <div className="p-4 text-center text-xs text-muted-foreground">No matching dependencies</div>
           )}
           {filteredNodes.map((node) => {
             const isOpen = !!expanded[node.name];
@@ -264,13 +276,7 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
                 title={`${node.name}@${node.version}`}
                 expanded={isOpen}
                 onToggle={() => setExpanded((prev) => ({ ...prev, [node.name]: !prev[node.name] }))}
-                badges={
-                  node.direct && (
-                    <Badge variant="outline" className="h-4 px-1 text-[9px]">
-                      direct
-                    </Badge>
-                  )
-                }
+                meta={<span>{node.direct ? "Direct" : "Transitive"}</span>}
                 trailing={
                   <>
                     {nodeVulns.length > 0 && (
@@ -285,7 +291,7 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
                 {nodeVulns.map((v, idx) => (
                   <DependencyVulnerabilityCard
                     key={`${v.package}-${idx}`}
-                    severity={v.severity}
+                    severity={v.severity ? v.severity.charAt(0).toUpperCase() + v.severity.slice(1) : undefined}
                     title={v.title || v.package}
                     metadata={v.fixAvailable ? `Fix: ${v.fixAvailable}` : undefined}
                   />

@@ -9,6 +9,7 @@ import {
 } from "@/adapters/dependencies-graph-api";
 import {
   auditMatchesSummary,
+  isAuditExpired,
   type DependencyAuditPreview,
   type DependencyAuditRecord,
   type DependencyAuditScopeApproval,
@@ -19,6 +20,8 @@ import {
   type DependencyRoot,
   type DependencySummaryResponse,
 } from "@/domain/dependency-graph";
+
+export type DependencyLoadOutcome = "applied" | "skipped" | "error";
 
 export interface DependencyState {
   projectId: string | null;
@@ -60,9 +63,9 @@ export interface DependencyState {
   setScopeFilter: (scope: DependencyScopeFilter) => void;
   selectNode: (nodeId: string | null) => void;
 
-  loadSummary: (projectId: string, revision: number, options?: { force?: boolean }) => Promise<void>;
+  loadSummary: (projectId: string, revision: number, options?: { force?: boolean }) => Promise<DependencyLoadOutcome>;
   loadExplain: (projectId: string, revision: number, nodeId: string) => Promise<void>;
-  loadAudit: (projectId: string, auditId: string) => Promise<void>;
+  loadAudit: (projectId: string, auditId: string) => Promise<DependencyLoadOutcome>;
   loadAuditPreview: (projectId: string, revision: number, rootId: string, page?: number) => Promise<void>;
   startAudit: (
     projectId: string,
@@ -116,6 +119,31 @@ let summarySeq = 0;
 let explainSeq = 0;
 let auditSeq = 0;
 let previewSeq = 0;
+let summaryInFlight: { key: string; promise: Promise<DependencyLoadOutcome> } | null = null;
+
+interface PendingScanStart {
+  seq: number;
+  projectId: string;
+  revision: number;
+  rootId: string;
+}
+
+let pendingScanStart: PendingScanStart | null = null;
+
+function pendingScanMatches(projectId: string, revision: number, rootId: string): boolean {
+  return Boolean(
+    pendingScanStart &&
+      pendingScanStart.projectId === projectId &&
+      pendingScanStart.revision === revision &&
+      pendingScanStart.rootId === rootId,
+  );
+}
+
+function clearPendingScan(seq?: number): boolean {
+  if (seq !== undefined && pendingScanStart?.seq !== seq) return false;
+  pendingScanStart = null;
+  return true;
+}
 
 function clearAuditPollTimer(): void {
   if (auditPollTimer !== null) {
@@ -139,6 +167,8 @@ function abortAll(): void {
   previewCtrl?.abort();
   summaryCtrl = explainCtrl = auditCtrl = previewCtrl = null;
   clearAuditPoll();
+  clearPendingScan();
+  summaryInFlight = null;
   summarySeq++;
   explainSeq++;
   auditSeq++;
@@ -300,7 +330,9 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       auditCtrl?.abort();
       previewCtrl?.abort();
       summaryCtrl = explainCtrl = auditCtrl = previewCtrl = null;
+      summaryInFlight = null;
       clearAuditPoll();
+      clearPendingScan();
       summarySeq++;
       explainSeq++;
       auditSeq++;
@@ -322,11 +354,13 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       explainSeq++;
       summaryCtrl?.abort();
       summaryCtrl = null;
+      summaryInFlight = null;
       summarySeq++;
       auditCtrl?.abort();
       auditCtrl = null;
       auditSeq++;
       clearAuditPoll();
+      clearPendingScan();
       set({
         rootId,
         summaryRootId: null as string | null,
@@ -339,6 +373,8 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         lastKnownAudit: null,
         auditLoading: false,
         auditError: null,
+        scanStarting: false,
+        scanError: null,
         auditPreview: null,
         auditPreviewPage: 1,
         auditPreviewLoading: false,
@@ -364,93 +400,148 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       }));
     },
 
-    loadSummary: async (projectId, revision, options) => {
-      const state = get();
-      const rootId = state.rootId;
-      if (
-        !options?.force &&
-        state.projectId === projectId &&
-        state.summary &&
-        state.summaryRootId === rootId &&
-        state.summaryLoading === false &&
-        state.summaryRefreshing === false
-      ) {
-        // Same project/root summary already present: keep it (stale handling is derived from revision mismatch).
-        return;
-      }
+    loadSummary: (projectId, revision, options) => {
+      const initial = get();
+      const scopeRoot = initial.projectId === projectId ? initial.rootId : "";
+      const key = `${projectId}|${scopeRoot}|${revision}`;
+      if (summaryInFlight?.key === key) return summaryInFlight.promise;
 
-      const projectSwitched = state.projectId !== projectId;
-      const effectiveRootId = projectSwitched ? "" : rootId;
-      if (projectSwitched) {
-        abortAll();
-        set({ ...INITIAL_DATA, projectId, summaryLoading: true });
-      } else {
-        const isRefresh = Boolean(state.summary);
-        set({
+      const run = async (): Promise<DependencyLoadOutcome> => {
+        const state = get();
+        const rootId = state.rootId;
+        const cachedAudit = state.audit ?? state.summary?.audit;
+        const cachedAuditExpired = Boolean(cachedAudit && isAuditExpired(cachedAudit, Date.now()));
+        if (
+          !options?.force &&
+          !cachedAuditExpired &&
+          state.projectId === projectId &&
+          state.summary &&
+          state.summary.revision === revision &&
+          state.summaryRootId === rootId &&
+          !state.summaryError &&
+          state.summaryLoading === false &&
+          state.summaryRefreshing === false
+        ) {
+          return "skipped";
+        }
+
+        const projectSwitched = state.projectId !== projectId;
+        const effectiveRootId = projectSwitched ? "" : rootId;
+        if (projectSwitched) {
+          abortAll();
+          set({ ...INITIAL_DATA, projectId, summaryLoading: true });
+        } else {
+          const isRefresh = Boolean(state.summary);
+          set({
+            projectId,
+            summaryLoading: !isRefresh,
+            summaryRefreshing: isRefresh,
+            summaryError: null,
+          });
+        }
+
+        const seq = ++summarySeq;
+        summaryCtrl?.abort();
+        const ctrl = new AbortController();
+        summaryCtrl = ctrl;
+
+        const res = await getDependencySummaryApi(
           projectId,
-          summaryLoading: !isRefresh,
-          summaryRefreshing: isRefresh,
+          { revision, rootId: effectiveRootId || undefined },
+          ctrl.signal,
+        );
+        if (seq !== summarySeq || get().projectId !== projectId || get().rootId !== effectiveRootId) return "skipped";
+        if (!res.ok) {
+          if (res.code === "aborted") return "skipped";
+          set({ summaryLoading: false, summaryRefreshing: false, summaryError: res.message });
+          return "error";
+        }
+
+        const nextSummary = res.data;
+        const previousAudit = get().audit;
+        const summaryAudit = nextSummary.audit;
+        const acceptedSummaryAudit =
+          summaryAudit?.id && auditMatchesSummary(summaryAudit, nextSummary, effectiveRootId)
+            ? summaryAudit
+            : null;
+        const pending = pendingScanStart;
+        const pendingSameScope = Boolean(
+          pending &&
+            pending.projectId === projectId &&
+            pending.revision === nextSummary.revision &&
+            pending.rootId === effectiveRootId,
+        );
+        const pendingScopeChanged = Boolean(pending && !pendingSameScope);
+        if (pendingScopeChanged) clearPendingScan();
+        const pendingAcceptedBySummary =
+          Boolean(pending && pendingSameScope) && acceptedSummaryAudit?.status === "scanning";
+        if (pendingAcceptedBySummary) clearPendingScan();
+        const keepPendingStart = Boolean(pending && pendingSameScope) && !pendingAcceptedBySummary;
+        const clearStarting = pendingScopeChanged || pendingAcceptedBySummary;
+        const reusable =
+          acceptedSummaryAudit && previousAudit &&
+          previousAudit.id === acceptedSummaryAudit.id &&
+          auditMatchesSummary(previousAudit, nextSummary, effectiveRootId)
+            ? previousAudit
+            : null;
+        const auditRecord = acceptedSummaryAudit ? reusable ?? provisionalAudit(acceptedSummaryAudit) : null;
+        if (keepPendingStart) {
+          // A read-only refresh while an explicit consent/start POST is pending must not abort it
+          // or discard the pending state; the server-start event will reconcile via a scanning audit.
+          set((state) => ({
+            summary: nextSummary,
+            rootsCatalog:
+              effectiveRootId === ""
+                ? nextSummary.roots
+                : state.rootsCatalog.length > 0
+                  ? state.rootsCatalog
+                  : nextSummary.roots,
+            summaryRootId: effectiveRootId,
+            summaryLoading: false,
+            summaryRefreshing: false,
+            summaryError: null,
+            lastKnownAudit: retainIfInScope(state.lastKnownAudit, nextSummary, effectiveRootId),
+          }));
+          return "applied";
+        }
+        set((state) => ({
+          summary: nextSummary,
+          rootsCatalog:
+            effectiveRootId === ""
+              ? nextSummary.roots
+              : state.rootsCatalog.length > 0
+                ? state.rootsCatalog
+                : nextSummary.roots,
+          summaryRootId: effectiveRootId,
+          summaryLoading: false,
+          summaryRefreshing: false,
           summaryError: null,
-        });
-      }
-
-      const seq = ++summarySeq;
-      summaryCtrl?.abort();
-      const ctrl = new AbortController();
-      summaryCtrl = ctrl;
-
-      const res = await getDependencySummaryApi(
-        projectId,
-        { revision, rootId: effectiveRootId || undefined },
-        ctrl.signal,
-      );
-      if (seq !== summarySeq || get().projectId !== projectId || get().rootId !== effectiveRootId) return;
-      if (!res.ok) {
-        if (res.code === "aborted") return;
-        set({ summaryLoading: false, summaryRefreshing: false, summaryError: res.message });
-        return;
-      }
-
-      const nextSummary = res.data;
-      const previousAudit = get().audit;
-      const summaryAudit = nextSummary.audit;
-      const acceptedSummaryAudit =
-        summaryAudit?.id && auditMatchesSummary(summaryAudit, nextSummary, effectiveRootId)
-          ? summaryAudit
-          : null;
-      const reusable =
-        acceptedSummaryAudit && previousAudit &&
-        previousAudit.id === acceptedSummaryAudit.id &&
-        auditMatchesSummary(previousAudit, nextSummary, effectiveRootId)
-          ? previousAudit
-          : null;
-      const auditRecord = acceptedSummaryAudit ? reusable ?? provisionalAudit(acceptedSummaryAudit) : null;
-      set((state) => ({
-        summary: nextSummary,
-        rootsCatalog:
-          effectiveRootId === ""
-            ? nextSummary.roots
-            : state.rootsCatalog.length > 0
-              ? state.rootsCatalog
-              : nextSummary.roots,
-        summaryRootId: effectiveRootId,
-        summaryLoading: false,
-        summaryRefreshing: false,
-        summaryError: null,
-        audit: auditRecord,
-        auditError: null,
-        auditLoading: Boolean(acceptedSummaryAudit?.id),
-        lastKnownAudit: retainIfInScope(state.lastKnownAudit, nextSummary, effectiveRootId),
-      }));
-      if (acceptedSummaryAudit?.id) {
-        await get().loadAudit(projectId, acceptedSummaryAudit.id);
-      } else {
+          audit: auditRecord,
+          auditError: null,
+          auditLoading: Boolean(acceptedSummaryAudit?.id),
+          scanStarting: clearStarting ? false : state.scanStarting,
+          lastKnownAudit: retainIfInScope(state.lastKnownAudit, nextSummary, effectiveRootId),
+        }));
+        if (acceptedSummaryAudit?.id) {
+          const auditOutcome = await get().loadAudit(projectId, acceptedSummaryAudit.id);
+          if (auditOutcome === "error") return "error";
+          if (auditOutcome === "skipped") return "skipped";
+          return "applied";
+        }
         auditSeq++;
         auditCtrl?.abort();
         auditCtrl = null;
         clearAuditPoll();
         set({ audit: null, auditLoading: false });
-      }
+        return "applied";
+      };
+
+      const promise = run();
+      summaryInFlight = { key, promise };
+      void promise.finally(() => {
+        if (summaryInFlight?.promise === promise) summaryInFlight = null;
+      });
+      return promise;
     },
 
     loadAudit: async (projectId, auditId) => {
@@ -476,14 +567,14 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         };
       });
       const res = await getDependencyAuditApi(projectId, auditId, ctrl.signal);
-      if (seq !== auditSeq || get().projectId !== projectId) return;
+      if (seq !== auditSeq || get().projectId !== projectId) return "skipped";
       if (!res.ok) {
         if (res.code === "aborted") {
           set({ auditLoading: false });
-          return;
+          return "skipped";
         }
         set({ auditLoading: false, auditError: res.message });
-        return;
+        return "error";
       }
       const record = normalizeAuditRecord(res.data);
       const current = get();
@@ -494,17 +585,23 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
           auditError: "Audit record does not match the current dependency scope.",
           lastKnownAudit: retainIfInScope(state.lastKnownAudit, state.summary, state.rootId),
         }));
-        return;
+        return "error";
       }
+      const reconcilePending =
+        record.status === "scanning" &&
+        pendingScanMatches(projectId, record.revision, (record.rootId ?? "").trim());
+      if (reconcilePending) clearPendingScan();
       set((state) => ({
         audit: record,
         auditLoading: false,
         auditError: null,
+        scanStarting: reconcilePending ? false : state.scanStarting,
         lastKnownAudit: retainLastKnown(retainIfInScope(state.lastKnownAudit, state.summary, state.rootId), record),
       }));
       if (record.status === "scanning") {
         schedulePoll(projectId, auditId, seq);
       }
+      return "applied";
     },
 
     loadAuditPreview: async (projectId, revision, rootId, page = 1) => {
@@ -548,8 +645,14 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       const seq = ++auditSeq;
       auditCtrl?.abort();
       clearAuditPoll();
+      pendingScanStart = { seq, projectId, revision, rootId };
       const scopeMatches = (record: DependencyAuditRecord | null | undefined): boolean =>
         Boolean(record && (!state.summary || auditInCurrentScope(record, state.summary, rootId)));
+      const isCurrent = (): boolean =>
+        seq === auditSeq && get().projectId === projectId && get().rootId === rootId;
+      const releasePending = (): void => {
+        if (clearPendingScan(seq) && get().scanStarting) set({ scanStarting: false });
+      };
       set({
         scanStarting: true,
         scanError: null,
@@ -577,9 +680,16 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         },
         ctrl.signal,
       );
-      if (seq !== auditSeq || get().projectId !== projectId) return false;
+      if (!isCurrent()) {
+        releasePending();
+        return false;
+      }
       if (!consentRes.ok) {
-        if (consentRes.code === "aborted") return false;
+        if (consentRes.code === "aborted") {
+          releasePending();
+          return false;
+        }
+        clearPendingScan(seq);
         set({ scanStarting: false, scanError: consentRes.message, auditError: consentRes.message });
         return false;
       }
@@ -588,12 +698,20 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         { consentId: consentRes.data.id, revision, rootId: rootId || undefined, confirm: true },
         ctrl.signal,
       );
-      if (seq !== auditSeq || get().projectId !== projectId) return false;
+      if (!isCurrent()) {
+        releasePending();
+        return false;
+      }
       if (!res.ok) {
-        if (res.code === "aborted") return false;
+        if (res.code === "aborted") {
+          releasePending();
+          return false;
+        }
+        clearPendingScan(seq);
         set({ scanStarting: false, scanError: res.message, auditError: res.message });
         return false;
       }
+      clearPendingScan(seq);
       if (auditCtrl === ctrl) auditCtrl = null;
       const record = normalizeAuditRecord(res.data);
       set((s) => ({

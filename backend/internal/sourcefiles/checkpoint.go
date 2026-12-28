@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 const (
@@ -633,9 +634,21 @@ func (s *Service) ApplyCheckpoint(ctx context.Context, projectID string, req Che
 			Type:         "source.updated",
 			ProjectID:    projectID,
 			Revision:     out.CommittedRevision,
+			TreeDigest:   out.TreeDigest,
 			Source:       src,
 			ChangedPaths: out.ChangedPaths,
 		})
+		if req.Handoff != nil {
+			s.events.Publish(studio.ProjectEvent{
+				Type:        "resource.updated",
+				ProjectID:   projectID,
+				Revision:    out.CommittedRevision,
+				TreeDigest:  out.TreeDigest,
+				Resource:    syncstate.ResourceHandoff,
+				Fingerprint: syncstate.Fingerprint(s.projectsDir, projectID, syncstate.ResourceHandoff),
+				Source:      src,
+			})
+		}
 	}
 	return out, err
 }
@@ -675,6 +688,17 @@ func (s *Service) UpdateHandoff(ctx context.Context, projectID, author string, u
 		out = state
 		return nil
 	})
+	if err == nil && s.events != nil {
+		s.events.Publish(studio.ProjectEvent{
+			Type:        "resource.updated",
+			ProjectID:   projectID,
+			Revision:    out.Revision,
+			TreeDigest:  out.TreeDigest,
+			Resource:    syncstate.ResourceHandoff,
+			Fingerprint: syncstate.Fingerprint(s.projectsDir, projectID, syncstate.ResourceHandoff),
+			Source:      "mcp",
+		})
+	}
 	return out, err
 }
 

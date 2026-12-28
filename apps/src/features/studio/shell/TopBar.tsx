@@ -20,6 +20,7 @@ import { kindLabel, techLabel, type Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
 import { useProjectsStore } from "@/store/projects-store";
 import { useStudioStore } from "@/store/studio-store";
+import { ProjectSyncStatus } from "./ProjectSyncStatus";
 
 const ToolchainsDialog = lazy(() =>
   import("./ToolchainsDialog").then((module) => ({ default: module.ToolchainsDialog })),
@@ -259,6 +260,7 @@ export function TopBar({
           <Wrench className="size-3.5" />
           <span className="hidden sm:inline">Tools</span>
         </Button>
+        <ProjectSyncStatus projectId={project.id} />
         <PublishActionButton publishState={publishState} onPublish={onPublish} viewApp={isApp(project) ? () => void handleViewApp() : undefined} />
         <ThemeToggle />
         <UserMenu />

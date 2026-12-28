@@ -5,7 +5,8 @@ import {
 } from "lucide-react";
 import { cancelIdeJobApi, getIdeJobApi, startIdeJobApi } from "@/adapters/ide-api";
 import { deleteIdeArtifactApi, listIdeArtifactsApi } from "@/adapters/ide-artifacts-api";
-import { subscribeProjectEvents } from "@/adapters/projects-api";
+import type { SyncApplyResult } from "@/domain/sync";
+import { subscribeProjectSync } from "@/lib/project-sync";
 import { CodeEditorSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,11 @@ import {
   type IdeArtifactViewerKind,
 } from "@/domain/artifacts";
 import { formatBytes, type IdeJobRecord } from "@/domain/ide";
+
+type ArtifactsLoadOutcome =
+  | { state: "applied" }
+  | { state: "skipped" }
+  | { state: "error"; message: string };
 
 const MediaPlayerViewer = lazy(() =>
   import("./MediaPlayerViewer").then((m) => ({ default: m.MediaPlayerViewer })),
@@ -73,33 +79,44 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
 
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef<{ projectId: string; promise: Promise<ArtifactsLoadOutcome> } | null>(null);
 
   const loadArtifacts = useCallback(
-    async (background = false, preserveError = false) => {
-      const seq = ++reqSeqRef.current;
-      abortRef.current?.abort();
-      const ac = new AbortController();
-      abortRef.current = ac;
+    (background = false, preserveError = false): Promise<ArtifactsLoadOutcome> => {
+      if (inFlightRef.current?.projectId === projectId) return inFlightRef.current.promise;
+      const run = async (): Promise<ArtifactsLoadOutcome> => {
+        const seq = ++reqSeqRef.current;
+        abortRef.current?.abort();
+        const ac = new AbortController();
+        abortRef.current = ac;
 
-      if (background) setRefreshing(true);
-      else setLoading(true);
-      if (!preserveError) setErrMsg("");
+        if (background) setRefreshing(true);
+        else setLoading(true);
+        if (!preserveError) setErrMsg("");
 
-      const res = await listIdeArtifactsApi(projectId, ac.signal);
-      if (ac.signal.aborted || seq !== reqSeqRef.current) return;
-      setLoading(false);
-      setRefreshing(false);
-      if (!res.ok) {
-        setErrMsg(res.message);
-        return;
-      }
-      setData(res.data);
-      setSelectedId((prev) => {
-        if (prev && res.data.artifacts.some((a) => a.id === prev)) return prev;
-        return res.data.artifacts[0]?.id ?? "";
+        const res = await listIdeArtifactsApi(projectId, ac.signal);
+        if (ac.signal.aborted || seq !== reqSeqRef.current) return { state: "skipped" };
+        setLoading(false);
+        setRefreshing(false);
+        if (!res.ok) {
+          setErrMsg(res.message);
+          return { state: "error", message: res.message };
+        }
+        setData(res.data);
+        setSelectedId((prev) => {
+          if (prev && res.data.artifacts.some((a) => a.id === prev)) return prev;
+          return res.data.artifacts[0]?.id ?? "";
+        });
+        const running = res.data.recentJobs.find((j) => j.status === "running");
+        if (running) setActiveJob(running);
+        return { state: "applied" };
+      };
+      const promise = run();
+      inFlightRef.current = { projectId, promise };
+      void promise.finally(() => {
+        if (inFlightRef.current?.promise === promise) inFlightRef.current = null;
       });
-      const running = res.data.recentJobs.find((j) => j.status === "running");
-      if (running) setActiveJob(running);
+      return promise;
     },
     [projectId],
   );
@@ -115,8 +132,10 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     };
   }, [loadArtifacts]);
 
+  const activeJobId = activeJob?.id ?? "";
+  const activeJobStatus = activeJob?.status ?? "";
   useEffect(() => {
-    if (!activeJob || activeJob.status !== "running") return;
+    if (!activeJobId || activeJobStatus !== "running") return;
     let timer: ReturnType<typeof setInterval> | null = null;
     let inFlight = false;
     const ac = new AbortController();
@@ -124,7 +143,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     const pollOnce = async () => {
       if (inFlight || (typeof document !== "undefined" && document.hidden)) return;
       inFlight = true;
-      const res = await getIdeJobApi(projectId, activeJob.id, 0, ac.signal);
+      const res = await getIdeJobApi(projectId, activeJobId, 0, ac.signal);
       inFlight = false;
       if (ac.signal.aborted) return;
       if (!res.ok) {
@@ -148,47 +167,60 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
       }
     };
 
-    const startPolling = () => {
+    const stopPolling = () => {
       if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const startPolling = () => {
+      stopPolling();
       timer = setInterval(() => void pollOnce(), 900);
     };
     const onVisibility = () => {
-      if (!document.hidden) void pollOnce();
+      if (typeof document !== "undefined" && document.hidden) {
+        stopPolling();
+        return;
+      }
+      startPolling();
+      void pollOnce();
     };
 
-    startPolling();
-    void pollOnce();
+    if (typeof document === "undefined" || !document.hidden) {
+      startPolling();
+      void pollOnce();
+    }
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       ac.abort();
-      if (timer) clearInterval(timer);
+      stopPolling();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [activeJob, projectId, loadArtifacts]);
+  }, [activeJobId, activeJobStatus, projectId, loadArtifacts]);
 
   useEffect(() => {
+    const refresh = async (): Promise<SyncApplyResult> => {
+      if (typeof document !== "undefined" && document.hidden) return "skipped";
+      const outcome = await loadArtifacts(true, true);
+      if (outcome.state === "error") throw new Error(outcome.message);
+      return outcome.state === "applied" ? "synced" : "skipped";
+    };
     const onVisibilityReconcile = () => {
-      if (!document.hidden && (!activeJob || activeJob.status !== "running")) {
-        void loadArtifacts(true, true);
-      }
+      if (!document.hidden) void refresh();
     };
     document.addEventListener("visibilitychange", onVisibilityReconcile);
-    const unsub = subscribeProjectEvents(projectId, {
-      onSourceUpdated: () => {
-        if (!document.hidden) void loadArtifacts(true, true);
+    const unsub = subscribeProjectSync(projectId, {
+      ownedResources: ["artifacts"],
+      onReconcile: refresh,
+      onSourceUpdated: refresh,
+      onResourceUpdated: (event) => {
+        const resource = (event as { resource?: unknown } | null | undefined)?.resource;
+        return resource === "artifacts" ? refresh() : "skipped";
       },
     });
-    const idleTimer = setInterval(() => {
-      if (!document.hidden && (!activeJob || activeJob.status !== "running")) {
-        void loadArtifacts(true, true);
-      }
-    }, 5000);
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityReconcile);
       unsub();
-      clearInterval(idleTimer);
     };
-  }, [activeJob, loadArtifacts, projectId]);
+  }, [loadArtifacts, projectId]);
 
   const handleRunTarget = async (targetName: string) => {
     setStartingTarget(targetName);

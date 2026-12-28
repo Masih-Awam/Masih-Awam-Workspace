@@ -14,7 +14,6 @@ import {
   DependencySummaryCard,
 } from "@/components/DependencyPresentation";
 import { PanelListSkeleton } from "@/components/PageSkeletons";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -27,10 +26,9 @@ import {
 import {
   SEVERITY_ORDER,
   auditMatchesSummary,
-  auditScopeLabel,
-  auditStatusCopy,
   countFindingsBySeverity,
   ecosystemLabel,
+  effectiveAuditStatus,
   filterDependencyNodes,
   filterFindingsBySeverity,
   issueRootState,
@@ -41,12 +39,15 @@ import {
   type DependencySeverityFilter,
   type DependencyScopeFilter,
 } from "@/domain/dependency-graph";
+import type { SyncApplyResult } from "@/domain/sync";
+import { subscribeProjectSync } from "@/lib/project-sync";
 import { cn } from "@/lib/utils";
 import { useDependencyStore } from "@/store/dependency-store";
 import { DependencyAuditDialog } from "./DependencyAuditDialog";
 import { HighCodeDependencyAuditStatus } from "./HighCodeDependencyAuditStatus";
 import { HighCodeDependencyRow } from "./HighCodeDependencyRow";
 import {
+  auditDetailText,
   findingsForCurrentSnapshot,
   placeholderAudit,
   rootHeading,
@@ -114,10 +115,39 @@ export function HighCodeDependenciesSidebar({
   const setExpandedId = useCallback((id: string | null) => setExpandedState({ scope: scopeKey, id }), [scopeKey]);
   const [consentOpen, setConsentOpen] = useState(false);
   const [severityFilter, setSeverityFilter] = useState<DependencySeverityFilter>("all");
+  const [expiryNow, setExpiryNow] = useState<number>(() => Date.now());
 
   useEffect(() => {
     void loadSummary(projectId, revision);
   }, [projectId, revision, rootId, loadSummary]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") return;
+      setExpiryNow(Date.now());
+      void loadSummary(projectId, revision, { force: true });
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [projectId, revision, loadSummary]);
+
+  useEffect(() => {
+    const reconcile = async (): Promise<SyncApplyResult> => {
+      if (typeof document !== "undefined" && document.hidden) return "skipped";
+      setExpiryNow(Date.now());
+      const outcome = await loadSummary(projectId, revision, { force: true });
+      if (outcome === "error") throw new Error(useDependencyStore.getState().summaryError || "Failed to load dependencies.");
+      return outcome === "applied" ? "synced" : "skipped";
+    };
+    return subscribeProjectSync(projectId, {
+      ownedResources: ["dependencies"],
+      onReconcile: reconcile,
+      onSourceUpdated: reconcile,
+      onResourceUpdated: (event) =>
+        event?.resource === "dependencies" ? reconcile() : "skipped",
+    });
+  }, [projectId, revision, loadSummary]);
 
   useEffect(() => {
     if (!expandedId) return;
@@ -183,7 +213,8 @@ export function HighCodeDependenciesSidebar({
     ? { ...(scopedAudit ?? placeholderAudit(projectId, revision, summary, rootId)), status: "scanning" }
     : scopedAudit;
 
-  const rawStatus = scanStarting ? "scanning" : auditForDisplay?.status ?? "not_scanned";
+  const currentNow = expiryNow;
+  const rawStatus = scanStarting ? "scanning" : effectiveAuditStatus(auditForDisplay, currentNow);
   const skipped = auditForDisplay?.skipped ?? auditForDisplay?.exclusions?.length ?? summary?.consentPreview?.excludedCount ?? 0;
   const auditComplete = auditForDisplay?.auditComplete ?? false;
   const incompleteCompleted = rawStatus === "completed" && (!auditComplete || skipped > 0);
@@ -191,7 +222,7 @@ export function HighCodeDependenciesSidebar({
   const expectedFindingCount = Math.max(auditForDisplay?.findingCount ?? 0, findings.length);
   const findingsPending = Boolean(auditForDisplay?.id && auditLoading && expectedFindingCount > findings.length);
   const unloadedFindings = !findingsPending && expectedFindingCount > 0 && findings.length === 0;
-  const staleAudit = auditForDisplay?.status === "stale" || staleRevision !== undefined;
+  const staleAudit = rawStatus === "stale" || staleRevision !== undefined;
   const effectiveStale = staleByRevision || staleAudit;
   const scanning = scanStarting || effectiveStatus === "scanning";
   const rootsEmpty = Boolean(summary && (roots.length === 0 || summary.coverage.completeness === "empty"));
@@ -205,31 +236,29 @@ export function HighCodeDependenciesSidebar({
     !effectiveStale &&
     !rootsEmpty;
   const showClean = coverageVerified && findings.length === 0;
-  const rawAuditCopy = auditStatusCopy(auditForDisplay);
-  const auditCopy = rawAuditCopy.tone === "success" && !showClean ? auditStatusCopy(null) : rawAuditCopy;
 
-  let summaryLabel: ReactNode = "Loading dependencies...";
+  let summaryLabel: ReactNode = "Loading...";
   let summaryIcon: ReactNode;
   let summaryTone: "destructive" | "success" | "warning" | "muted" = "muted";
   if (summary) {
     if (rootsEmpty) {
-      summaryLabel = "No dependencies detected";
+      summaryLabel = "No dependencies";
       summaryIcon = <ShieldAlert className="size-3.5 shrink-0" />;
-      summaryTone = "warning";
+      summaryTone = "muted";
     } else if (findings.length > 0) {
-      summaryLabel = `${findings.length} Vulnerabilit${findings.length === 1 ? "y" : "ies"}`;
+      summaryLabel = `${findings.length} vulnerabilit${findings.length === 1 ? "y" : "ies"}`;
       summaryIcon = <ShieldAlert className="size-3.5 shrink-0" />;
       summaryTone = "destructive";
     } else if (findingsPending) {
-      summaryLabel = "Loading audit findings...";
+      summaryLabel = "Loading findings...";
       summaryIcon = <Loader2 className="size-3.5 shrink-0 animate-spin" />;
       summaryTone = "warning";
     } else if (unloadedFindings) {
-      summaryLabel = "Audit findings unavailable";
+      summaryLabel = "Findings unavailable";
       summaryIcon = <ShieldAlert className="size-3.5 shrink-0" />;
       summaryTone = "warning";
     } else if (scanning) {
-      summaryLabel = "Scanning vulnerabilities...";
+      summaryLabel = "Scanning...";
       summaryIcon = <Loader2 className="size-3.5 shrink-0 animate-spin" />;
       summaryTone = "warning";
     } else if (effectiveStatus === "failed") {
@@ -237,12 +266,12 @@ export function HighCodeDependenciesSidebar({
       summaryIcon = <ShieldAlert className="size-3.5 shrink-0" />;
       summaryTone = "destructive";
     } else if (effectiveStale) {
-      summaryLabel = "Stale scan result";
-      summaryIcon = <ShieldAlert className="size-3.5 shrink-0" />;
+      summaryLabel = "Stale result";
+      summaryIcon = <TriangleAlert className="size-3.5 shrink-0" />;
       summaryTone = "warning";
     } else if (effectiveStatus === "partial") {
-      summaryLabel = "No findings in scanned subset";
-      summaryIcon = <ShieldAlert className="size-3.5 shrink-0" />;
+      summaryLabel = "Partial scan";
+      summaryIcon = <TriangleAlert className="size-3.5 shrink-0" />;
       summaryTone = "warning";
     } else if (showClean) {
       summaryLabel = "No known vulnerabilities";
@@ -255,52 +284,61 @@ export function HighCodeDependenciesSidebar({
     } else {
       summaryLabel = "Not scanned";
       summaryIcon = <ShieldAlert className="size-3.5 shrink-0" />;
-      summaryTone = "warning";
+      summaryTone = "muted";
     }
   } else if (!summaryLoading) {
-    summaryLabel = summaryError ? "Unavailable" : "Loading dependencies...";
+    summaryLabel = summaryError ? "Unavailable" : "Loading...";
     summaryTone = "muted";
   }
 
-  const auditDetail = (() => {
-    if (!summary) return "";
-    if (rootsEmpty) {
-      return `No supported project manifests were found in r${summary.revision}. This is not a clean audit result.`;
-    }
-    if (scanning) {
-      const requested = auditForDisplay?.queried || auditForDisplay?.eligible || summary.consentPreview?.eligible || 0;
-      return requested > 0
-        ? `Requested ${requested} eligible coordinate${requested === 1 ? "" : "s"}; waiting for bounded OSV response.`
-        : "Waiting for the approved OSV scan to start.";
-    }
-    if (findingsPending) return "Loading persisted audit findings...";
-    if (unloadedFindings) return "This audit reports findings that could not be loaded. Retry loading the audit before treating the result as inspected.";
-    if (effectiveStatus === "not_scanned") {
-      return "Public package coordinates are sent to OSV only after explicit confirmation.";
-    }
-    if (effectiveStatus === "failed") {
-      return auditForDisplay?.error?.detail || "The OSV scan did not complete.";
-    }
-    if (effectiveStatus === "partial") {
-      const succeeded = auditForDisplay?.succeeded ?? 0;
-      const queried = auditForDisplay?.queried ?? 0;
-      const excluded = skipped > 0 ? ` · ${skipped} excluded` : "";
-      return `${succeeded} of ${queried} coordinate${queried === 1 ? "" : "s"} checked${excluded}. This is not a whole-project clean result.${auditForDisplay?.error?.detail ? ` ${auditForDisplay.error.detail}` : ""}`;
-    }
-    if (effectiveStatus === "stale" || staleRevision !== undefined) return `Last known result for r${auditForDisplay?.revision ?? staleRevision ?? summary.revision}. Rescan to refresh.`;
-    if (effectiveStatus === "unsupported") return auditForDisplay?.error?.detail || "This project cannot be scanned.";
-    if (effectiveStatus === "completed" && auditForDisplay) {
-      const scope = auditScopeLabel({
-        revision: auditForDisplay.revision,
-        queried: auditForDisplay.queried,
-        skipped: auditForDisplay.skipped,
-        exclusions: auditForDisplay.exclusions ?? [],
-      });
-      const completedAt = auditForDisplay.completedAt ? ` · ${new Date(auditForDisplay.completedAt).toLocaleString()}` : "";
-      return `${scope}${completedAt}`;
-    }
-    return auditCopy.detail;
-  })();
+  const auditStateLabel = scanning
+    ? "Scanning..."
+    : effectiveStatus === "failed"
+      ? "Scan failed"
+      : effectiveStale
+        ? "Stale result"
+        : effectiveStatus === "partial"
+          ? "Partial scan"
+          : effectiveStatus === "unsupported"
+            ? "Unsupported"
+            : effectiveStatus === "completed"
+              ? findings.length > 0
+                ? `${findings.length} finding${findings.length === 1 ? "" : "s"}`
+                : "No known vulnerabilities"
+              : "Not scanned";
+
+  const auditRowLabel =
+    typeof summaryLabel === "string" && summaryLabel === auditStateLabel ? "Scan details" : auditStateLabel;
+
+  const auditDetail = summary
+    ? auditDetailText({
+        summary,
+        auditForDisplay,
+        rootsEmpty,
+        scanning,
+        findingsPending,
+        unloadedFindings,
+        effectiveStatus,
+        staleRevision,
+        skipped,
+      })
+    : "";
+
+  const auditExpiresAt = auditForDisplay?.expiresAt;
+  const auditExpiryStatus = auditForDisplay?.status;
+  useEffect(() => {
+    if (!auditExpiresAt) return;
+    if (auditExpiryStatus !== "completed" && auditExpiryStatus !== "partial" && auditExpiryStatus !== "failed") return;
+    const expiresMs = Date.parse(auditExpiresAt);
+    if (!Number.isFinite(expiresMs)) return;
+    const delay = expiresMs - Date.now();
+    if (delay <= 0 || delay > 2_147_483_647) return;
+    const timer = window.setTimeout(() => {
+      setExpiryNow(Date.now());
+      void loadSummary(projectId, revision, { force: true });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [auditExpiresAt, auditExpiryStatus, expiryNow, projectId, revision, loadSummary]);
 
   const consent = summary?.consentPreview;
   const scanDisabledReason = !summary
@@ -349,7 +387,7 @@ export function HighCodeDependenciesSidebar({
   };
 
   const onScanClick = retryCandidate && canRetrySameScope ? retryScan : openScanConsent;
-  const scanLabel = scanning ? "Scanning vulnerabilities..." : retryCandidate ? "Retry scan" : "Scan vulnerabilities";
+  const scanLabel = scanning ? "Scanning..." : retryCandidate ? "Retry scan" : "Scan for vulnerabilities";
 
   const availableRoots = rootsCatalog.length > 0 ? rootsCatalog : roots;
   const rootsForGroups = roots.filter((r) => !rootId || r.rootId === rootId);
@@ -445,6 +483,7 @@ export function HighCodeDependenciesSidebar({
   const excludedCount = auditForDisplay?.skipped ?? summary?.consentPreview?.excludedCount ?? exclusions.length;
   const showExclusions = Boolean(auditForDisplay && auditForDisplay.status !== "not_scanned" && excludedCount > 0);
   const compact = sidebarWidth < 240;
+  const showRootPath = availableRoots.length > 1 && rootId === "";
 
   const severityOptions: ReadonlyArray<{ value: DependencySeverityFilter; label: ReactNode }> = [
     { value: "all", label: <>All ({findings.length})</> },
@@ -464,50 +503,22 @@ export function HighCodeDependenciesSidebar({
         refreshLabel="Refresh dependency graph"
       />
 
-      <div className="flex shrink-0 flex-col gap-2.5 border-b border-border p-3">
+      <div className="flex shrink-0 flex-col gap-2 border-b border-border p-3">
         <DependencySummaryCard
           icon={summaryIcon}
           label={summaryLabel}
           tone={summaryTone}
-          wrapLabel
           metaLeft={summary ? `${summary.counts.direct} direct` : undefined}
-          metaRight={summary ? `${summary.counts.instances} total pkgs` : undefined}
+          metaRight={summary ? `${summary.counts.instances} package${summary.counts.instances === 1 ? "" : "s"}` : undefined}
+          warning={
+            summary && summary.counts.unresolved > 0 ? (
+              <span className="inline-flex items-center gap-1" title="Unresolved requirements are not treated as resolved.">
+                <TriangleAlert className="size-3 shrink-0" />
+                {summary.counts.unresolved} unresolved
+              </span>
+            ) : undefined
+          }
         />
-        {summary && summary.counts.unresolved > 0 ? (
-          <div role="status" className="flex items-center gap-1 px-0.5 text-[10px] text-warning">
-            <TriangleAlert className="size-3 shrink-0" />
-            <span>{summary.counts.unresolved} unresolved requirement{summary.counts.unresolved === 1 ? "" : "s"} not treated as resolved.</span>
-          </div>
-        ) : null}
-
-        <DependencySearchInput
-          value={query}
-          onChange={setQuery}
-          placeholder="Search library (package, version, root)..."
-          ariaLabel="Search packages"
-        />
-
-        <DependencySegmentedFilters<MainFilter>
-          ariaLabel="Filter dependencies"
-          value={mainFilter}
-          onChange={(next) => setFilter(next)}
-          options={[
-            { value: "all", label: "All" },
-            { value: "direct", label: "Direct" },
-            { value: "findings", label: `Findings (${findings.length})` },
-          ]}
-        />
-
-        {mainFilter === "findings" ? (
-          <DependencySegmentedFilters<DependencySeverityFilter>
-            ariaLabel="Filter findings by severity"
-            layout="wrap"
-            size="compact"
-            value={severityFilter}
-            onChange={setSeverityFilter}
-            options={severityOptions}
-          />
-        ) : null}
 
         {summary && (availableRoots.length > 1 || rootId !== "" || presentScopes.length > 1) ? (
           <div className={compact ? "flex flex-col gap-1.5" : "grid grid-cols-2 gap-1.5"}>
@@ -520,7 +531,7 @@ export function HighCodeDependenciesSidebar({
                   setExpandedId(null);
                 }}
               >
-                <SelectTrigger aria-label="Dependency root" className="h-6 w-full px-2 text-[11px]">
+                <SelectTrigger aria-label="Dependency root" className="h-7 w-full px-2 text-[11px]">
                   <SelectValue placeholder="All roots" />
                 </SelectTrigger>
                 <SelectContent>
@@ -535,7 +546,7 @@ export function HighCodeDependenciesSidebar({
             ) : null}
             {presentScopes.length > 1 ? (
               <Select value={scopeFilter} onValueChange={(v) => setScopeFilter(v as DependencyScopeFilter)}>
-                <SelectTrigger aria-label="Filter dependency scope" className="h-6 w-full px-2 text-[11px]">
+                <SelectTrigger aria-label="Filter dependency scope" className="h-7 w-full px-2 text-[11px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -554,7 +565,7 @@ export function HighCodeDependenciesSidebar({
         <Button
           type="button"
           size="sm"
-          variant="secondary"
+          variant={!scanning && (effectiveStatus === "not_scanned" || retryCandidate) ? "default" : "secondary"}
           className="h-7 w-full gap-1.5 text-xs"
           disabled={Boolean(scanDisabledReason)}
           title={scanDisabledReason || (canRetrySameScope ? "Retry scan (same approved scope)" : "Review public coordinates and scan with OSV")}
@@ -564,11 +575,48 @@ export function HighCodeDependenciesSidebar({
           {scanLabel}
         </Button>
 
-        {summary ? (
+        <DependencySearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search packages"
+          ariaLabel="Search packages"
+        />
+
+        <DependencySegmentedFilters<MainFilter>
+          ariaLabel="Filter dependencies"
+          value={mainFilter}
+          onChange={(next) => setFilter(next)}
+          options={[
+            { value: "all", label: "All" },
+            { value: "direct", label: "Direct" },
+            {
+              value: "findings",
+              label: (
+                <>
+                  Findings <span className="tabular-nums opacity-70">{findings.length}</span>
+                </>
+              ),
+              ariaLabel: `Findings (${findings.length})`,
+            },
+          ]}
+        />
+
+        {mainFilter === "findings" ? (
+          <DependencySegmentedFilters<DependencySeverityFilter>
+            ariaLabel="Filter findings by severity"
+            layout="wrap"
+            size="compact"
+            value={severityFilter}
+            onChange={setSeverityFilter}
+            options={severityOptions}
+          />
+        ) : null}
+
+        {summary && (auditForDisplay?.id || effectiveStale || auditError || scanning || findingsPending || effectiveStatus !== "not_scanned") ? (
           <HighCodeDependencyAuditStatus
             summary={summary}
             auditForDisplay={auditForDisplay}
-            auditCopy={auditCopy}
+            auditStateLabel={auditRowLabel}
             auditDetail={auditDetail}
             effectiveStale={effectiveStale}
             staleByRevision={staleByRevision}
@@ -577,7 +625,6 @@ export function HighCodeDependenciesSidebar({
             hasFindings={findings.length > 0}
             scanning={scanning}
             auditError={auditError}
-            scanError={scanError}
             showExclusions={showExclusions}
             excludedCount={excludedCount}
             exclusions={exclusions}
@@ -630,7 +677,7 @@ export function HighCodeDependenciesSidebar({
             <>
               {dirty ? (
                 <div role="status" className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded border border-warning/40 bg-warning/10 px-2 py-1 text-[10px] leading-snug text-warning">
-                  <span>Unsaved changes are not included. Save then refresh.</span>
+                  <span>Unsaved changes excluded</span>
                   {onSaveDirty ? (
                     <Button type="button" size="xs" variant="outline" className="h-5 px-1.5 text-[10px]" onClick={onSaveDirty}>
                       Save
@@ -640,7 +687,7 @@ export function HighCodeDependenciesSidebar({
               ) : null}
               {summaryError ? (
                 <div role="alert" className="mb-1.5 flex flex-wrap items-center justify-between gap-1 rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-[10px] text-destructive">
-                  <span>Refresh failed: {summaryError}</span>
+                  <span>Refresh failed</span>
                   <Button type="button" size="xs" variant="outline" className="h-5 px-1.5 text-[10px]" onClick={() => void refresh()}>
                     Retry
                   </Button>
@@ -649,8 +696,8 @@ export function HighCodeDependenciesSidebar({
 
               {roots.length === 0 ? (
                 <div className="space-y-1 px-2 py-4 text-center text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">No dependencies detected</p>
-                  <p>No supported project manifests were found in r{summary.revision}. This is not a clean audit result.</p>
+                  <p className="font-medium text-foreground">No dependencies</p>
+                  <p>No supported manifests in r{summary.revision}.</p>
                 </div>
               ) : (
                 <>
@@ -662,26 +709,17 @@ export function HighCodeDependenciesSidebar({
                       <div
                         key={root.rootId}
                         role="status"
+                        title={[text, hint, root.reason].filter(Boolean).join(" · ")}
                         className={cn(
-                          "mb-1.5 rounded border px-2 py-1 text-[10px] leading-snug",
+                          "mb-1 flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px]",
                           state === "empty"
                             ? "border-border bg-muted/20 text-muted-foreground"
                             : "border-warning/40 bg-warning/10 text-warning",
                         )}
                       >
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Boxes className="size-3 shrink-0" />
-                          <span className="font-mono break-all">{rootHeading(root)}</span>
-                          <Badge variant="outline" className="h-4 px-1 text-[9px] font-normal normal-case">
-                            {ecosystemLabel(root.ecosystem)}
-                          </Badge>
-                        </div>
-                        <p className="mt-0.5">
-                          {text}
-                          {root.completeness === "unsupported" && root.reason ? ` · ${root.reason}` : ""}
-                          {state === "error" && root.reason ? ` · ${root.reason}` : ""}
-                        </p>
-                        {hint ? <p className="mt-0.5 text-muted-foreground">{hint}</p> : null}
+                        <Boxes className="size-3 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate font-mono">{rootHeading(root)}</span>
+                        <span className="shrink-0">{text}</span>
                       </div>
                     );
                   })}
@@ -713,6 +751,7 @@ export function HighCodeDependenciesSidebar({
                         effectiveStatus={effectiveStatus}
                         effectiveStale={effectiveStale}
                         coverageVerified={coverageVerified}
+                        showRootPath={showRootPath}
                         compact={compact}
                       />
                     ))
@@ -720,12 +759,15 @@ export function HighCodeDependenciesSidebar({
 
                   {summary.coverage && (summary.coverage.truncated || summary.coverage.hiddenNodes > 0) ? (
                     <p className="px-2 py-1 text-[10px] text-muted-foreground">
-                      Showing {summary.nodes.length} of {summary.coverage.totalNodes} instances (bounded response).
+                      Showing {summary.nodes.length} of {summary.coverage.totalNodes}
                     </p>
                   ) : null}
                   {summary.evidence && summary.evidence.length > 0 ? (
-                    <p className="px-2 py-1 text-[10px] text-muted-foreground">
-                      {summary.evidence.length} agent-reported resolution record{summary.evidence.length === 1 ? "" : "s"} (AGENT_REPORTED, not TRUSTED_VERIFIED)
+                    <p
+                      className="px-2 py-1 text-[10px] text-muted-foreground"
+                      title="Agent-reported evidence; not TRUSTED_VERIFIED."
+                    >
+                      {summary.evidence.length} evidence record{summary.evidence.length === 1 ? "" : "s"}
                     </p>
                   ) : null}
                 </>

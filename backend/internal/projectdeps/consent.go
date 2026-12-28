@@ -346,9 +346,10 @@ func (s *Service) deleteProjectConsents(projectID string) {
 	}
 }
 
-func auditCacheKey(g Graph, rootID string, coords []PackageCoord, scopeResolved bool) string {
+func auditCacheKey(g Graph, rootID string, coords []PackageCoord, scopeResolved bool, scopeDigest string) string {
 	raw, _ := json.Marshal(coords)
-	return g.SnapshotID + "|" + strings.TrimSpace(rootID) + "|" + strconv.FormatBool(scopeResolved) + "|" + digestHex(raw)
+	return g.SnapshotID + "|" + strings.TrimSpace(rootID) + "|" + strconv.FormatBool(scopeResolved) + "|" +
+		evidenceIdentity(g) + "|" + scopeDigest + "|" + digestHex(raw)
 }
 
 // auditScopeResolved reports whether the selected audit scope is fully resolved, independent of unrelated roots.

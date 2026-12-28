@@ -1,5 +1,6 @@
 import {
   auditMatchesSummary,
+  auditScopeLabel,
   normalizeDependencyRootId,
   type DependencyAuditRecord,
   type DependencyAuditSummary,
@@ -62,11 +63,11 @@ export function rootHeading(root: DependencyRoot): string {
 }
 
 export function rootNoticeText(state: string | null): string | null {
-  if (state === "missing_lock") return "Lockfile missing · Declared dependencies only";
-  if (state === "missing_go_evidence") return "Resolution evidence required";
-  if (state === "unsupported") return "Unsupported ecosystem / lockfile format";
-  if (state === "error") return "Could not read this root";
-  if (state === "empty") return "No dependencies declared";
+  if (state === "missing_lock") return "Lockfile missing";
+  if (state === "missing_go_evidence") return "Evidence needed";
+  if (state === "unsupported") return "Unsupported";
+  if (state === "error") return "Unreadable";
+  if (state === "empty") return "Empty";
   return null;
 }
 
@@ -74,6 +75,52 @@ export function rootNoticeHint(state: string | null): string | null {
   if (state === "missing_lock") return "Resolve and commit the lockfile with your agent.";
   if (state === "missing_go_evidence") return "Ask your agent to collect the Go module graph for this revision.";
   return null;
+}
+
+export function auditDetailText(input: {
+  summary: DependencySummaryResponse;
+  auditForDisplay: DependencyAuditSummary | null;
+  rootsEmpty: boolean;
+  scanning: boolean;
+  findingsPending: boolean;
+  unloadedFindings: boolean;
+  effectiveStatus: string;
+  staleRevision?: number;
+  skipped: number;
+}): string {
+  const { summary, auditForDisplay, rootsEmpty, scanning, findingsPending, unloadedFindings, effectiveStatus, staleRevision, skipped } = input;
+  if (rootsEmpty) return `No supported manifests found in r${summary.revision}. Not audited.`;
+  if (scanning) {
+    const requested = auditForDisplay?.queried || auditForDisplay?.eligible || summary.consentPreview?.eligible || 0;
+    return requested > 0
+      ? `Checking ${requested} coordinate${requested === 1 ? "" : "s"}...`
+      : "Starting scan...";
+  }
+  if (findingsPending) return "Loading findings...";
+  if (unloadedFindings) return "Findings could not be loaded. Retry the scan.";
+  if (effectiveStatus === "not_scanned") return "No scan yet.";
+  if (effectiveStatus === "failed") return auditForDisplay?.error?.detail || "OSV scan failed.";
+  if (effectiveStatus === "partial") {
+    const succeeded = auditForDisplay?.succeeded ?? 0;
+    const queried = auditForDisplay?.queried ?? 0;
+    const excluded = skipped > 0 ? ` · ${skipped} excluded` : "";
+    return `${succeeded} of ${queried} checked${excluded}. Not a clean result.${auditForDisplay?.error?.detail ? ` ${auditForDisplay.error.detail}` : ""}`;
+  }
+  if (effectiveStatus === "stale" || staleRevision !== undefined) {
+    return `Last known result for r${auditForDisplay?.revision ?? staleRevision ?? summary.revision}. Rescan to refresh.`;
+  }
+  if (effectiveStatus === "unsupported") return auditForDisplay?.error?.detail || "Scanning is not supported for this project.";
+  if (effectiveStatus === "completed" && auditForDisplay) {
+    const scope = auditScopeLabel({
+      revision: auditForDisplay.revision,
+      queried: auditForDisplay.queried,
+      skipped: auditForDisplay.skipped,
+      exclusions: auditForDisplay.exclusions ?? [],
+    });
+    const completedAt = auditForDisplay.completedAt ? ` · ${new Date(auditForDisplay.completedAt).toLocaleString()}` : "";
+    return `${scope}${completedAt}`;
+  }
+  return auditForDisplay?.error?.detail || "No scan yet.";
 }
 
 export function placeholderAudit(

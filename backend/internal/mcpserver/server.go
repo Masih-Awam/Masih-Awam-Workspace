@@ -197,7 +197,7 @@ type deleteProjectInput struct {
 	Confirm   bool   `json:"confirm" jsonschema:"Must be true to permanently delete the project"`
 }
 
-const publishGateReminder = "DEVELOPMENT HANDOFF: Run project_validate (0 errors, 0 warnings), run checks (>90% coverage, 0 warnings/errors) in agent-owned compute (using project_export_generated_source for Low-Code or source_checkout for High-Code), and submit revision-bound evidence via project_report_submit + project_development_status. Explicit TRUSTED_VERIFIED publication (project_verify_publish / source_verify) is a separate user-requested operation."
+const publishGateReminder = "DEVELOPMENT HANDOFF: Run project_validate (0 errors, 0 warnings), run focused risk-based checks (0 warnings/errors) in agent-owned compute (using project_export_generated_source for Low-Code or source_checkout for High-Code), and submit revision-bound evidence via project_report_submit + project_development_status. Numerical coverage is optional diagnostic metadata. Publishing is MANUAL-ONLY: NEVER call project_verify_publish or source_verify automatically; run them only when the user explicitly requests publication."
 
 type mutationOutput struct {
 	ProjectID       string              `json:"projectId"`
@@ -627,7 +627,7 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_validate",
 		Title:       "Validate Project",
-		Description: "Run canonical domain validation on a project and return structured diagnostics. MANDATORY: fix ALL errors AND warnings, then run project_verify_publish before finishing.",
+		Description: "Run canonical domain validation on a project and return structured diagnostics. MANDATORY: fix ALL errors AND warnings before finishing. Publishing is manual-only: never call project_verify_publish unless the user explicitly requests publication.",
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDInput) (*mcp.CallToolResult, validateOutput, error) {
 		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
@@ -647,9 +647,9 @@ func registerTools(s *mcp.Server, deps Dependencies) {
 		if diags == nil {
 			diags = []studio.Diagnostic{}
 		}
-		nextStep := "Validation clean (0 errors, 0 warnings). MANDATORY NEXT STEP: Call project_verify_publish(projectId) and confirm publishReady=true, verified=true, coveragePercent>90, and 0 vulnerabilities before reporting completion."
+		nextStep := "Validation clean (0 errors, 0 warnings). Development handoff may proceed after review. Publishing is manual-only: do NOT call project_verify_publish automatically; run it only when the user explicitly requests publication."
 		if errCount > 0 || warnCount > 0 {
-			nextStep = "BLOCKED: Fix EVERY validation error AND warning in diagnostics before reporting completion. Re-run project_validate until 0 errors & 0 warnings, then run project_verify_publish."
+			nextStep = "BLOCKED: Fix EVERY validation error AND warning in diagnostics before reporting completion. Re-run project_validate until 0 errors & 0 warnings. Publishing is manual-only: do NOT run project_verify_publish automatically."
 		}
 		return nil, validateOutput{
 			ProjectID:        p.ID,

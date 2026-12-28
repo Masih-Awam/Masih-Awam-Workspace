@@ -12,6 +12,7 @@ import type {
   IdeTabState,
 } from "@/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
+import type { ProjectSyncHead, SourceSyncBatch, SyncApplyResult } from "@/domain/sync";
 
 export type IdeSidebarTab = "explorer" | "search" | "source-control" | "history" | "dependencies";
 export type IdeSseStatus = "disconnected" | "connected" | "error";
@@ -88,10 +89,12 @@ export interface IdeState {
   openRevisionDiff: (fromRevision: number, toRevision: number, filePath?: string) => Promise<void>;
   closeDiffView: () => void;
 
-  // Search & SSE
+  // Search & sync
   runSearch: (query: string) => Promise<void>;
-  handleSourceUpdated: (revision: number, changedPaths?: string[]) => Promise<void>;
-  reconcileRemote: () => Promise<void>;
+  applyProjectHead: (head: ProjectSyncHead | null, reason?: string) => Promise<SyncApplyResult>;
+  applySourceBatch: (batch: SourceSyncBatch) => Promise<SyncApplyResult>;
+  handleSourceUpdated: (revision: number, changedPaths?: string[]) => Promise<SyncApplyResult>;
+  reconcileRemote: (head?: ProjectSyncHead | null, reason?: string) => Promise<SyncApplyResult>;
 }
 
 export const INITIAL_IDE_DATA = {
@@ -118,18 +121,24 @@ export const INITIAL_IDE_DATA = {
   bannerMessage: null as string | null,
 };
 
-export async function fetchTreeAndHistory(projectId: string): Promise<{
+export async function fetchTreeAndHistory(
+  projectId: string,
+  includeHistory = true,
+): Promise<{
   tree?: IdeFileEntry[];
   treeDigest?: string;
+  revision?: number;
   history?: IdeRevisionMeta[];
 }> {
   const [treeRes, histRes] = await Promise.all([
     getSourceTreeApi(projectId),
-    getSourceHistoryApi(projectId),
+    includeHistory ? getSourceHistoryApi(projectId) : Promise.resolve(null),
   ]);
   return {
-    ...(treeRes.ok ? { tree: treeRes.data.files, treeDigest: treeRes.data.treeDigest } : {}),
-    ...(histRes.ok ? { history: histRes.data } : {}),
+    ...(treeRes.ok
+      ? { tree: treeRes.data.files, treeDigest: treeRes.data.treeDigest, revision: treeRes.data.revision }
+      : {}),
+    ...(histRes && histRes.ok ? { history: histRes.data } : {}),
   };
 }
 
@@ -137,8 +146,9 @@ export async function fetchRemoteConflictTabState(
   projectId: string,
   tab: IdeTabState,
   remoteRevision: number,
+  revision?: number,
 ): Promise<IdeTabState> {
-  const latestRes = await getSourceFileApi(projectId, tab.path);
+  const latestRes = await getSourceFileApi(projectId, tab.path, revision, undefined);
   const deletedRemotely = !latestRes.ok && latestRes.status === 404;
   return {
     ...tab,
