@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -273,28 +274,146 @@ func TestLoadConfigFromEnvDefaultIssuer(t *testing.T) {
 	})
 }
 
-func TestDiscoverRejectsIssuerMismatch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(DiscoveryDoc{
-			Issuer:                "https://evil.example/oidc",
-			AuthorizationEndpoint: "https://evil.example/oidc/auth",
-			TokenEndpoint:         "https://evil.example/oidc/token",
-			JWKSURI:               "https://evil.example/oidc/jwks",
-		})
-	}))
-	defer srv.Close()
-
-	client, err := NewClient(Config{
-		Issuer:       srv.URL + "/oidc",
-		ClientID:     "workspace",
-		RedirectURI:  "http://localhost:8787/api/v1/auth/callback",
-		PublicOrigin: "http://localhost:8787",
-	}, srv.Client())
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
+func TestDiscoverValidation(t *testing.T) {
+	newTestClient := func(t *testing.T, buildDoc func(baseURL string) DiscoveryDoc) (*Client, func()) {
+		t.Helper()
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(buildDoc(srv.URL))
+		}))
+		client, err := NewClient(Config{
+			Issuer:       srv.URL + "/oidc",
+			ClientID:     "workspace",
+			RedirectURI:  "http://localhost:8787/api/v1/auth/callback",
+			PublicOrigin: "http://localhost:8787",
+		}, srv.Client())
+		if err != nil {
+			srv.Close()
+			t.Fatalf("NewClient: %v", err)
+		}
+		return client, srv.Close
 	}
 
-	if _, err := client.Discover(context.Background()); err == nil {
-		t.Fatal("expected Discover to reject mismatched discovery issuer")
+	t.Run("exact issuer match succeeds", func(t *testing.T) {
+		client, closeSrv := newTestClient(t, func(baseURL string) DiscoveryDoc {
+			return DiscoveryDoc{
+				Issuer:                baseURL + "/oidc",
+				AuthorizationEndpoint: baseURL + "/oidc/auth",
+				TokenEndpoint:         baseURL + "/oidc/token",
+				JWKSURI:               baseURL + "/oidc/jwks",
+			}
+		})
+		defer closeSrv()
+
+		doc, err := client.Discover(context.Background())
+		if err != nil {
+			t.Fatalf("expected exact-match discovery to succeed, got %v", err)
+		}
+		if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
+			t.Fatalf("expected populated discovery endpoints, got %+v", doc)
+		}
+	})
+
+	negativeCases := []struct {
+		name     string
+		buildDoc func(baseURL string) DiscoveryDoc
+	}{
+		{
+			name: "missing or empty issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                "",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "trailing slash non-identical issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                baseURL + "/oidc/",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "whitespace padded non-identical issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                " " + baseURL + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "case variant non-identical issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                strings.ToUpper(baseURL) + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "different origin issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                "https://evil.example/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "missing authorization_endpoint",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:        baseURL + "/oidc",
+					TokenEndpoint: baseURL + "/oidc/token",
+					JWKSURI:       baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "missing token_endpoint",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                baseURL + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "missing jwks_uri",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                baseURL + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+				}
+			},
+		},
+	}
+
+	for _, tc := range negativeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			client, closeSrv := newTestClient(t, tc.buildDoc)
+			defer closeSrv()
+
+			_, err := client.Discover(context.Background())
+			if !errors.Is(err, ErrOIDCUnavailable) {
+				t.Fatalf("expected ErrOIDCUnavailable for %s, got %v", tc.name, err)
+			}
+		})
 	}
 }

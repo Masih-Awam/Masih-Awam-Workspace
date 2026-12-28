@@ -259,7 +259,8 @@ func (c *Client) Discover(ctx context.Context) (*DiscoveryDoc, error) {
 		return cached, nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.cfg.Issuer, "/")+"/.well-known/openid-configuration", nil)
+	issuerURL := strings.TrimRight(c.cfg.Issuer, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, issuerURL+"/.well-known/openid-configuration", nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrOIDCUnavailable, err)
 	}
@@ -276,10 +277,10 @@ func (c *Client) Discover(ctx context.Context) (*DiscoveryDoc, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
 		return nil, fmt.Errorf("%w: invalid discovery JSON", ErrOIDCUnavailable)
 	}
-	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
+	if doc.Issuer == "" || doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
 		return nil, fmt.Errorf("%w: incomplete discovery metadata", ErrOIDCUnavailable)
 	}
-	if doc.Issuer != "" && strings.TrimRight(doc.Issuer, "/") != c.cfg.Issuer {
+	if doc.Issuer != issuerURL {
 		return nil, fmt.Errorf("%w: discovery issuer mismatch", ErrOIDCUnavailable)
 	}
 
