@@ -64,6 +64,8 @@ type Store struct {
 	dir          string
 	bundled      map[string]Bundled
 	ConnectorEnv []string
+	renameFunc   func(oldpath, newpath string) error
+	saveFunc     func(m map[string]state) error
 }
 
 const maxConnectorProbeBytes = 64 << 10
@@ -188,6 +190,13 @@ func NewStore(stateDir string, bundled map[string]Bundled) (*Store, error) {
 	return s, nil
 }
 
+func (s *Store) renamePath(oldpath, newpath string) error {
+	if s.renameFunc != nil {
+		return s.renameFunc(oldpath, newpath)
+	}
+	return os.Rename(oldpath, newpath)
+}
+
 func (s *Store) statePath() string { return filepath.Join(s.dir, "connectors.json") }
 
 func (s *Store) binPath(engine string) string {
@@ -202,31 +211,73 @@ func (s *Store) reconcileFiles() {
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
-			if strings.HasPrefix(e.Name(), ".tmp-") || strings.HasPrefix(e.Name(), ".backup-") {
+			if strings.HasPrefix(e.Name(), ".tmp-") || strings.HasPrefix(e.Name(), ".backup-") || strings.HasPrefix(e.Name(), ".failed-") {
 				_ = os.Remove(filepath.Join(binRoot, e.Name()))
 			}
 			continue
 		}
-		engineDir := filepath.Join(binRoot, e.Name())
+		engine := e.Name()
+		engineDir := filepath.Join(binRoot, engine)
 		dirEntries, derr := os.ReadDir(engineDir)
 		if derr != nil {
 			continue
 		}
-		var backupPath string
+		var backups []string
+		var failedDirs []string
 		for _, de := range dirEntries {
 			if strings.HasPrefix(de.Name(), ".staging-") {
-				_ = os.RemoveAll(filepath.Join(engineDir, de.Name()))
+				_ = removeAllForce(filepath.Join(engineDir, de.Name()))
 			}
 			if strings.HasPrefix(de.Name(), ".backup-") {
-				backupPath = filepath.Join(engineDir, de.Name())
+				backups = append(backups, filepath.Join(engineDir, de.Name()))
+			}
+			if strings.HasPrefix(de.Name(), ".failed-") {
+				failedDirs = append(failedDirs, filepath.Join(engineDir, de.Name()))
 			}
 		}
-		dest := filepath.Join(engineDir, "connector")
-		if backupPath != "" {
-			if _, statErr := os.Stat(dest); statErr != nil {
-				_ = os.Rename(backupPath, dest)
-			} else {
-				_ = os.RemoveAll(backupPath)
+		if len(backups) == 0 {
+			for _, failed := range failedDirs {
+				_ = removeAllForce(failed)
+			}
+			continue
+		}
+		sort.Strings(backups)
+		m, damaged, loadErr := s.loadRaw()
+		if loadErr != nil {
+			continue // preserve backups when state cannot be read
+		}
+		dest := s.binPath(engine)
+		for _, backup := range backups {
+			destSHA, destErr := fileSHA256(dest)
+			destExists := destErr == nil
+			st, hasState := m[engine]
+			committed := !damaged && hasState && st.Installed != "" && st.SHA256 != "" && destExists && destSHA == st.SHA256
+			if committed {
+				if rmErr := removeAllForce(backup); rmErr == nil {
+					_ = syncDir(engineDir)
+				}
+				continue
+			}
+			// State was not durably committed or the active copy does not match it: restore healthy backup.
+			var failedPath string
+			if destExists {
+				failedPath = filepath.Join(engineDir, ".failed-"+engine+"-"+randHex(6))
+				if err := s.renamePath(dest, failedPath); err != nil {
+					continue
+				}
+			} else if destErr != nil && !errors.Is(destErr, os.ErrNotExist) {
+				continue
+			}
+			if err := s.renamePath(backup, dest); err != nil {
+				if failedPath != "" {
+					_ = s.renamePath(failedPath, dest)
+				}
+				// Backup remains intact at backup path for the next reconciliation attempt.
+				continue
+			}
+			_ = syncDir(engineDir)
+			if failedPath != "" {
+				_ = removeAllForce(failedPath)
 			}
 		}
 	}
@@ -259,6 +310,9 @@ func (s *Store) load() (map[string]state, error) {
 }
 
 func (s *Store) save(m map[string]state) error {
+	if s.saveFunc != nil {
+		return s.saveFunc(m)
+	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fmt.Errorf("state write failed: %v", err)
@@ -284,6 +338,9 @@ func (s *Store) save(m map[string]state) error {
 	}
 	if err := os.Rename(tmp, s.statePath()); err != nil {
 		_ = os.Remove(tmp)
+		return fmt.Errorf("state write failed: %v", err)
+	}
+	if err := syncDir(filepath.Dir(s.statePath())); err != nil {
 		return fmt.Errorf("state write failed: %v", err)
 	}
 	return nil

@@ -59,13 +59,14 @@ function OperationRow({
   const logs = useMemo(() => formatOperationLogs(op), [op]);
   const canRetry = !active && op.status !== "succeeded" && op.retryable;
 
+  const lastEventSequence = op.events?.reduce((max, event) => Math.max(max, event.sequence), 0) ?? 0;
+  const eventsIncomplete = !op.events || lastEventSequence < op.latestSequence;
   useEffect(() => {
-    if (!expanded) return;
-    if (op.events && op.events.length > 0) return;
+    if (!expanded || !eventsIncomplete) return;
     const ac = new AbortController();
     void pollOperation(op.id, ac.signal);
     return () => ac.abort();
-  }, [expanded, op.events, op.id, pollOperation]);
+  }, [eventsIncomplete, expanded, op.id, pollOperation]);
 
   useEffect(() => {
     const el = logRef.current;
@@ -78,7 +79,8 @@ function OperationRow({
   async function handleCopy() {
     setCopyError(null);
     let latest = useDependenciesStore.getState().operations[op.id] ?? op;
-    if (!latest.events?.length) {
+    const latestLastSequence = latest.events?.reduce((max, event) => Math.max(max, event.sequence), 0) ?? 0;
+    if (!latest.events?.length || latestLastSequence < latest.latestSequence) {
       await pollOperation(op.id);
       latest = useDependenciesStore.getState().operations[op.id] ?? latest;
     }

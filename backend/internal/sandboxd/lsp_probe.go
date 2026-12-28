@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -26,6 +27,8 @@ type lspProbeSpec struct {
 	Args              []string
 	Env               []string
 	WorkDir           string
+	TmpDir            string
+	ReadPaths         []string
 	Language          string
 	File              string
 	Content           string
@@ -96,7 +99,27 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	cmd := exec.CommandContext(probeCtx, spec.Command, spec.Args...)
 	cmd.Dir = workDir
 	cmd.Env = spec.Env
-	contain(cmd)
+	tmpDir := spec.TmpDir
+	if tmpDir == "" {
+		tmpDir = filepath.Join(workDir, ".probe-tmp")
+		if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+			return fmt.Errorf("%w: create probe tmp: %v", ErrToolchainVerify, err)
+		}
+	}
+	cleanupIso, isoErr := prepareIsolatedWorkloadWithOptions("lsp-health-probe", workDir, cmd, SandboxOptions{
+		ToolchainDir:   "",
+		TmpDir:         tmpDir,
+		ExtraReadPaths: append([]string(nil), spec.ReadPaths...),
+		IsolateNet:     true,
+		Limits:         toolchainInstallLimits(),
+	})
+	if isoErr != nil {
+		if errors.Is(isoErr, ErrToolchainIsolationRequired) {
+			return isoErr
+		}
+		return fmt.Errorf("%w: LSP health probe requires strict OS sandbox with network isolation: %v", ErrToolchainIsolationRequired, isoErr)
+	}
+	defer cleanupIso()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("%w: lsp stdin: %v", ErrToolchainVerify, err)

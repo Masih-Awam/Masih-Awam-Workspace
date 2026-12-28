@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"embed"
 	"html/template"
 	"io/fs"
@@ -456,6 +457,13 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	// Last, so the API above always wins over a file or a client-side route of the same name.
 	mountSPA(app, opt.WebDir, opt.WebFS)
 	app.Hooks().OnShutdown(func() error {
+		if closer, ok := opt.Sandbox.(interface{ Close(context.Context) error }); ok {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if closeErr := closer.Close(closeCtx); closeErr != nil {
+				slog.Warn("close sandbox dependency operations failed", "err", closeErr)
+			}
+		}
 		if execBroker != nil {
 			execBroker.Shutdown()
 		}

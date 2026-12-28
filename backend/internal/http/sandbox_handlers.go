@@ -128,7 +128,7 @@ func (s *server) connectorInstall(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	item, err := s.opt.Sandbox.Install(c.UserContext(), c.Params("engine"))
+	item, err := s.opt.Sandbox.Install(dependency.WithActor(c.UserContext(), user.ID), c.Params("engine"))
 	if err != nil {
 		return sandboxProblem(c, err)
 	}

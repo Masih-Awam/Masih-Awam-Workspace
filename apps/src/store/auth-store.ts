@@ -5,6 +5,8 @@ import type { User } from "@/domain/auth";
 import { useGitHubStore } from "./github-store";
 import { useMigrationsStore } from "./migrations-store";
 import { useProjectsStore } from "./projects-store";
+import { useDependenciesStore } from "./dependencies-store";
+import { useSettingsStore } from "./settings-store";
 
 export type SessionStatus = "unknown" | "authenticated" | "anonymous" | "unreachable";
 
@@ -27,6 +29,8 @@ function resetAccountCaches() {
   useGitHubStore.getState().invalidate();
   useProjectsStore.getState().reset();
   useMigrationsStore.getState().reset();
+  useDependenciesStore.getState().reset();
+  useSettingsStore.getState().closeSettings();
 }
 
 // Nothing here is persisted: the only credential is the HttpOnly cookie, which scripts cannot read.
@@ -49,6 +53,9 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           }
           set({ user: null, checked: true, sessionStatus: "anonymous" });
         } else {
+          if (prevUser) {
+            resetAccountCaches();
+          }
           set({ user: null, checked: true, sessionStatus: "unreachable" });
         }
       })

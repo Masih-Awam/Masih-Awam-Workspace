@@ -235,6 +235,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if actor := dependency.ActorFromContext(ctx); actor != "" {
+		req.Header.Set("X-Mawam-Dependency-Actor", actor)
+	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

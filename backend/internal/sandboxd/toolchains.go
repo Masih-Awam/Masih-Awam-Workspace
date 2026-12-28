@@ -117,6 +117,7 @@ type ToolchainStore struct {
 	saveStateFunc          func(m map[string]toolchainState) error
 	symlinkFunc            func(oldname, newname string) error
 	renameFunc             func(oldpath, newpath string) error
+	writeRevisionMetaFunc  func(dir, version string, profiles []string, revision string, verified bool, probeVersion, checkedAt string) error
 }
 
 // NewToolchainStore creates a toolchain state store under stateDir and reconciles any
@@ -224,6 +225,9 @@ func (s *ToolchainStore) save(m map[string]toolchainState) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
+	if err := syncDir(filepath.Dir(s.statePath())); err != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
+	}
 	return nil
 }
 
@@ -255,7 +259,9 @@ func (s *ToolchainStore) reconcileState() {
 	if err != nil {
 		return
 	}
-	s.reconcileStackBackups(m)
+	if s.reconcileStackBackups(m) {
+		_ = s.save(m)
+	}
 	activeLink := s.stackDir("nodejs")
 	linfo, lerr := os.Lstat(activeLink)
 	if lerr != nil {
@@ -298,7 +304,10 @@ func (s *ToolchainStore) reconcileState() {
 	if cur.Revision != "" && activeRevID != "" && activeRevID != cur.Revision {
 		committedDir := filepath.Join(s.nodeRevisionsDir(), cur.Revision)
 		if hasAllNodeCoreBinaries(committedDir) {
-			_ = s.restoreNodeActiveLink(cur.Revision)
+			if restoreErr := s.restoreNodeActiveLink(cur.Revision); restoreErr != nil {
+				// Preserve both revisions and the uncommitted active link so a later restart can retry restoration.
+				return
+			}
 			activeRevID = cur.Revision
 		} else {
 			_ = os.Remove(activeLink)
@@ -521,8 +530,7 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 	var activeRevID string
 	var prevNodeRevID string
 	var stagingForDir string
-	var undoActivate func() error
-	var finalizeActivate func()
+	var activation *stackActivation
 	if stack == "nodejs" {
 		if target, rerr := os.Readlink(s.stackDir("nodejs")); rerr == nil {
 			if strings.HasPrefix(filepath.Clean(target), "nodejs-revisions"+string(os.PathSeparator)) {
@@ -534,9 +542,6 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 	if installFn != nil {
 		if err := installFn(ctx, stack); err != nil {
 			return toolchain.Item{}, err
-		}
-		if !s.onDiskHealthy(stack, toolchainState{Installed: targetVer, Verified: true, ProbeVersion: targetVer}) && stack != "nodejs" {
-			// Test hook installers may not write metadata; preserve legacy behavior only when an explicit hook is present.
 		}
 	} else {
 		switch stack {
@@ -561,58 +566,60 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 		}
 	}
 
-	if stagingForDir != "" {
-		var actErr error
-		undoActivate, finalizeActivate, actErr = s.activateStackDir(stack, stagingForDir, activeRevID)
-		if actErr != nil {
-			return toolchain.Item{}, actErr
-		}
-	}
-	rollback := func() {
-		dependency.ReportPhase(ctx, dependency.PhaseRollback)
-		if undoActivate != nil {
-			if err := undoActivate(); err != nil {
-				dependency.ReportEvent(ctx, "error", "Rollback failed: "+err.Error())
-			}
-		} else if stack == "nodejs" {
-			_ = s.restoreNodeActiveLink(prevNodeRevID)
-		}
-	}
-
-	if s.afterSymlinkSwitchHook != nil {
-		if err := s.afterSymlinkSwitchHook(); err != nil {
-			rollback()
-			if finalizeActivate != nil {
-				finalizeActivate()
-			}
-			return toolchain.Item{}, err
-		}
-	}
-
 	actualVer := targetVer
-	if stack == "video" {
-		if v := readPackageVersion(filepath.Join(s.stackDir("video"), "node_modules", "remotion", "package.json")); v != "" {
+	if stagingForDir != "" && stack == "video" {
+		if v := readPackageVersion(filepath.Join(stagingForDir, "node_modules", "remotion", "package.json")); v != "" {
 			if v != targetVer {
-				rollback()
-				if finalizeActivate != nil {
-					finalizeActivate()
-				}
+				_ = removeAllForce(stagingForDir)
 				return toolchain.Item{}, fmt.Errorf("%w: video renderer version %s does not match target %s", ErrToolchainVerify, v, targetVer)
 			}
 			actualVer = v
 		}
 	}
+	if stagingForDir != "" {
+		var actErr error
+		activation, actErr = s.activateStackDir(stack, stagingForDir, activeRevID)
+		if actErr != nil {
+			_ = removeAllForce(stagingForDir)
+			return toolchain.Item{}, actErr
+		}
+	}
+	rollback := func() error {
+		dependency.ReportPhase(ctx, dependency.PhaseRollback)
+		var err error
+		if activation != nil {
+			err = activation.Restore()
+		} else if stack == "nodejs" {
+			err = s.restoreNodeActiveLink(prevNodeRevID)
+		}
+		if err != nil {
+			dependency.ReportEvent(ctx, "error", "Rollback failed: "+err.Error())
+		}
+		return err
+	}
+	fail := func(cause error) error {
+		if rbErr := rollback(); rbErr != nil {
+			return dependency.New(dependency.CodeRollbackFailed, dependency.PhaseRollback,
+				"Dependency activation failed and the previous healthy revision could not be restored; the healthy backup was preserved for recovery.",
+				"Restart the Workspace to reconcile the preserved backup, then inspect and Retry/Repair in Workspace Settings.",
+				false, errors.Join(cause, rbErr))
+		}
+		return cause
+	}
+
+	if s.afterSymlinkSwitchHook != nil {
+		if err := s.afterSymlinkSwitchHook(); err != nil {
+			return toolchain.Item{}, fail(err)
+		}
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339)
 	dependency.ReportPhase(ctx, dependency.PhasePersist)
 	s.mu.Lock()
 	m, err = s.load()
 	if err != nil {
 		s.mu.Unlock()
-		rollback()
-		if finalizeActivate != nil {
-			finalizeActivate()
-		}
-		return toolchain.Item{}, err
+		return toolchain.Item{}, fail(err)
 	}
 	m[stack] = toolchainState{
 		Installed:       actualVer,
@@ -626,24 +633,18 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 		PlatformArch:    goarch,
 	}
 	saveErr := s.save(m)
-	if saveErr == nil {
-		// Update active revision metadata on disk so startup reconciliation matches committed state.
-		_ = writeRevisionMeta(s.stackDir(stack), actualVer, normProfiles, activeRevID, true, actualVer, now)
-	}
 	item := toolchain.Item{}
 	if saveErr == nil {
 		item = s.itemFor(stack, spec, m[stack])
 	}
 	s.mu.Unlock()
 	if saveErr != nil {
-		rollback()
-		if finalizeActivate != nil {
-			finalizeActivate()
-		}
-		return toolchain.Item{}, saveErr
+		return toolchain.Item{}, fail(saveErr)
 	}
-	if finalizeActivate != nil {
-		finalizeActivate()
+	if activation != nil {
+		if finErr := activation.Finalize(); finErr != nil {
+			dependency.ReportEvent(ctx, "warn", "Committed activation retained a superseded backup for startup reconciliation: "+finErr.Error())
+		}
 	}
 	if stack == "nodejs" && activeRevID != "" {
 		s.cleanupSupersededNodeRevisions(activeRevID)

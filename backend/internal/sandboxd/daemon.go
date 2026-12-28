@@ -149,7 +149,7 @@ func (d *Daemon) install(w http.ResponseWriter, r *http.Request) {
 		writeDependencyError(w, mErr)
 		return
 	}
-	op, derr := m.SubmitAndWait(r.Context(), dependency.Request{Kind: dependency.KindConnector, TargetID: engine, Action: dependency.ActionInstall})
+	op, derr := m.SubmitAndWait(dependency.WithActor(r.Context(), dependencyActorFromRequest(r)), dependency.Request{Kind: dependency.KindConnector, TargetID: engine, Action: dependency.ActionInstall})
 	if derr != nil {
 		writeDependencyError(w, derr)
 		return
@@ -398,7 +398,7 @@ func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stack := r.PathValue("stack")
-	_, runErr := m.SubmitAndWait(r.Context(), dependency.Request{Kind: dependency.KindToolchain, TargetID: stack, Action: dependency.ActionInstall, Profiles: req.Profiles})
+	_, runErr := m.SubmitAndWait(dependency.WithActor(r.Context(), dependencyActorFromRequest(r)), dependency.Request{Kind: dependency.KindToolchain, TargetID: stack, Action: dependency.ActionInstall, Profiles: req.Profiles})
 	if runErr != nil {
 		if de := dependency.AsError(runErr); de != nil && de.Code == dependency.CodeUnknownTarget {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})

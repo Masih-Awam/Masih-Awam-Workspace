@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,6 +49,9 @@ type Manager struct {
 	logBytes  map[string]int
 	closed    bool
 	stateErr  error
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 // NewManager loads persisted operations, marks incomplete work interrupted and starts the scheduler.
@@ -64,6 +68,7 @@ func NewManager(stateDir string, validator Validator, runner Runner) (*Manager, 
 	_ = probe.Close()
 	_ = os.Remove(name)
 
+	rootCtx, rootCancel := context.WithCancel(context.Background())
 	m := &Manager{
 		stateDir:  stateDir,
 		statePath: filepath.Join(stateDir, "dependency-operations.json"),
@@ -73,6 +78,8 @@ func NewManager(stateDir string, validator Validator, runner Runner) (*Manager, 
 		active:    map[string]bool{},
 		waiters:   map[string][]chan struct{}{},
 		logBytes:  map[string]int{},
+		ctx:       rootCtx,
+		cancel:    rootCancel,
 	}
 	m.cond = sync.NewCond(&m.mu)
 	if err := m.load(); err != nil {
@@ -82,19 +89,61 @@ func NewManager(stateDir string, validator Validator, runner Runner) (*Manager, 
 	if err := m.saveLocked(); err != nil {
 		slog.Warn("persist reconciled dependency operations failed", "err", err)
 	}
+	m.wg.Add(1)
 	go m.dispatch()
 	return m, nil
 }
 
-// Close stops accepting work and unblocks dispatchers. Active operations are marked interrupted on the next process start.
-func (m *Manager) Close() {
+// Close cancels active/queued operations, terminates contained subprocesses through context
+// cancellation, drains workers, and durably marks interrupted operations while preserving
+// the last healthy dependency revision.
+func (m *Manager) Close(ctx context.Context) error {
 	if m == nil {
-		return
+		return nil
 	}
+	now := time.Now().UTC()
 	m.mu.Lock()
-	m.closed = true
+	if !m.closed {
+		m.closed = true
+		if m.cancel != nil {
+			m.cancel()
+		}
+		for _, id := range m.queue {
+			op := m.ops[id]
+			if op == nil || (op.Status != StatusQueued && op.Status != StatusRunning) {
+				continue
+			}
+			op.Status = StatusInterrupted
+			op.Phase = PhaseRollback
+			op.UpdatedAt = now
+			op.FinishedAt = &now
+			op.Retryable = true
+			op.Error = &ErrorInfo{
+				Code:        CodeInterrupted,
+				Phase:       PhaseRollback,
+				Message:     "The Workspace shut down before this operation started. The last healthy revision remains active.",
+				Remediation: "Review the operation log, then Retry or Repair from Workspace Settings.",
+				Retryable:   true,
+			}
+			m.appendEventLocked(op, "warn", "Queued operation interrupted by Workspace shutdown; last healthy revision preserved.")
+			m.finishWaitersLocked(id)
+		}
+		m.queue = nil
+		_ = m.saveLocked()
+	}
 	m.cond.Broadcast()
 	m.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type persistedOperations struct {
@@ -243,7 +292,7 @@ func randomID(nBytes int) string {
 
 func targetKey(op *Operation) string { return string(op.Kind) + ":" + op.TargetID }
 
-func (m *Manager) submitLocked(req Request, previous string) (*Operation, bool, *Error) {
+func (m *Manager) submitLocked(req Request, previous, actor string) (*Operation, bool, *Error) {
 	if m.closed {
 		return nil, false, New(CodeSandboxUnavailable, PhasePreflight, "Dependency operations are shutting down.", "Restart the Workspace and try again.", true, nil)
 	}
@@ -257,6 +306,9 @@ func (m *Manager) submitLocked(req Request, previous string) (*Operation, bool, 
 		}
 		if targetKey(op) != targetKey(&Operation{Kind: req.Kind, TargetID: req.TargetID}) {
 			continue
+		}
+		if actor != "" && op.ActorID != actor {
+			return nil, false, New(CodeOperationConflict, PhasePreflight, "Another signed-in workspace member has an operation active for this item.", "Wait for the active operation to complete before retrying.", true, nil)
 		}
 		if sameRequest(op, req) {
 			copyOp := cloneOperation(op)
@@ -280,6 +332,7 @@ func (m *Manager) submitLocked(req Request, previous string) (*Operation, bool, 
 		Phase:               PhasePreflight,
 		CreatedAt:           now,
 		UpdatedAt:           now,
+		ActorID:             actor,
 		PreviousOperationID: previous,
 	}
 	m.ops[op.ID] = op
@@ -321,11 +374,21 @@ func cloneOperation(op *Operation) Operation {
 	return copyOp
 }
 
+func actorArgument(actor []string) (string, bool) {
+	if len(actor) == 0 {
+		return "", false
+	}
+	value := strings.TrimSpace(actor[0])
+	return value, value != ""
+}
+
 // Submit validates a request against the reviewed catalog and queues or deduplicates it.
-func (m *Manager) Submit(req Request) (Operation, bool, *Error) {
+// When an actor is supplied, operations are bound to that actor for isolated reads/retries.
+func (m *Manager) Submit(req Request, actorArg ...string) (Operation, bool, *Error) {
 	if err := ValidateRequest(req); err != nil {
 		return Operation{}, false, err
 	}
+	actor, _ := actorArgument(actorArg)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Serialize validation under the manager lock: validators only read in-memory catalog metadata.
@@ -336,7 +399,7 @@ func (m *Manager) Submit(req Request) (Operation, bool, *Error) {
 	if derr != nil {
 		return Operation{}, false, derr
 	}
-	op, created, derr := m.submitLocked(normalized, "")
+	op, created, derr := m.submitLocked(normalized, "", actor)
 	if derr != nil {
 		return Operation{}, false, derr
 	}
@@ -351,14 +414,29 @@ func (m *Manager) Submit(req Request) (Operation, bool, *Error) {
 
 // SubmitAndWait preserves the existing synchronous install endpoints while using the shared operation lifecycle.
 func (m *Manager) SubmitAndWait(ctx context.Context, req Request) (Operation, *Error) {
-	op, _, derr := m.Submit(req)
+	actor := ActorFromContext(ctx)
+	var op Operation
+	var created bool
+	var derr *Error
+	if actor != "" {
+		op, created, derr = m.Submit(req, actor)
+	} else {
+		op, created, derr = m.Submit(req)
+	}
+	_ = created
 	if derr != nil {
 		return Operation{}, derr
 	}
 	done := m.waitChan(op.ID)
 	select {
 	case <-done:
-		final, getErr := m.Get(op.ID, 0, true)
+		var final Operation
+		var getErr *Error
+		if actor != "" {
+			final, getErr = m.Get(op.ID, 0, true, actor)
+		} else {
+			final, getErr = m.Get(op.ID, 0, true)
+		}
 		if getErr != nil {
 			return Operation{}, getErr
 		}
@@ -401,6 +479,7 @@ func (m *Manager) dispatch() {
 		}
 		if m.closed {
 			m.mu.Unlock()
+			m.wg.Done()
 			return
 		}
 		id := m.queue[0]
@@ -422,13 +501,21 @@ func (m *Manager) dispatch() {
 		req := Request{Kind: op.Kind, TargetID: op.TargetID, Action: op.Action, Profiles: append([]string(nil), op.RequestedProfiles...)}
 		m.mu.Unlock()
 
-		go m.runOne(op.ID, req)
+		m.wg.Add(1)
+		go func(id string, r Request) {
+			defer m.wg.Done()
+			m.runOne(id, r)
+		}(op.ID, req)
 	}
 }
 
 func (m *Manager) runOne(id string, req Request) {
 	timeout := operationTimeout
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	parent := m.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	rep := &managerReporter{m: m, id: id}
 	ctx = WithReporter(ctx, rep)
@@ -442,7 +529,20 @@ func (m *Manager) runOne(id string, req Request) {
 	m.mu.Lock()
 	op := m.ops[id]
 	if op != nil {
-		if derr == nil {
+		interruptedByShutdown := m.closed && derr != nil
+		if interruptedByShutdown {
+			op.Status = StatusInterrupted
+			op.Phase = PhaseRollback
+			op.Retryable = true
+			op.Error = &ErrorInfo{
+				Code:        CodeInterrupted,
+				Phase:       PhaseRollback,
+				Message:     "The Workspace shut down before this operation finished. The last healthy revision remains active.",
+				Remediation: "Review the operation log, then Retry or Repair from Workspace Settings.",
+				Retryable:   true,
+			}
+			m.appendEventLocked(op, "warn", "Operation interrupted by Workspace shutdown; last healthy revision preserved.")
+		} else if derr == nil {
 			op.Status = StatusSucceeded
 			op.Phase = PhaseComplete
 			op.ResolvedVersion = result.Version
@@ -567,10 +667,11 @@ func (m *Manager) appendEventLocked(op *Operation, level, message string) bool {
 }
 
 // List returns bounded operation summaries newest first, optionally filtered.
-func (m *Manager) List(kind Kind, targetID string, limit int) ([]Operation, *Error) {
+func (m *Manager) List(kind Kind, targetID string, limit int, actorArg ...string) ([]Operation, *Error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
+	actor, scoped := actorArgument(actorArg)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]Operation, 0, min(limit, len(m.order)))
@@ -585,17 +686,21 @@ func (m *Manager) List(kind Kind, targetID string, limit int) ([]Operation, *Err
 		if targetID != "" && op.TargetID != targetID {
 			continue
 		}
+		if scoped && op.ActorID != actor {
+			continue
+		}
 		out = append(out, cloneOperation(op).Summary())
 	}
 	return out, nil
 }
 
 // Get returns one operation with events after the requested sequence.
-func (m *Manager) Get(id string, after int64, includeEvents bool) (Operation, *Error) {
+func (m *Manager) Get(id string, after int64, includeEvents bool, actorArg ...string) (Operation, *Error) {
+	actor, scoped := actorArgument(actorArg)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	op := m.ops[id]
-	if op == nil {
+	if op == nil || (scoped && op.ActorID != actor) {
 		return Operation{}, New(CodeOperationNotFound, PhasePreflight, "Dependency operation not found.", "Refresh Workspace Settings to list recent operations.", false, nil)
 	}
 	copyOp := cloneOperation(op)
@@ -616,11 +721,12 @@ func (m *Manager) Get(id string, after int64, includeEvents bool) (Operation, *E
 }
 
 // Retry creates a new linked operation for the same normalized target/action/profiles when retryable.
-func (m *Manager) Retry(id string) (Operation, bool, *Error) {
+func (m *Manager) Retry(id string, actorArg ...string) (Operation, bool, *Error) {
+	actor, scoped := actorArgument(actorArg)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	op := m.ops[id]
-	if op == nil {
+	if op == nil || (scoped && op.ActorID != actor) {
 		return Operation{}, false, New(CodeOperationNotFound, PhasePreflight, "Dependency operation not found.", "Refresh Workspace Settings to list recent operations.", false, nil)
 	}
 	if op.Status == StatusQueued || op.Status == StatusRunning {
@@ -636,7 +742,11 @@ func (m *Manager) Retry(id string) (Operation, bool, *Error) {
 			return Operation{}, false, derr
 		}
 		req = normalized
-		newOp, created, derr := m.submitLocked(req, id)
+		owner := op.ActorID
+		if scoped {
+			owner = actor
+		}
+		newOp, created, derr := m.submitLocked(req, id, owner)
 		if derr != nil {
 			return Operation{}, false, derr
 		}
@@ -647,7 +757,11 @@ func (m *Manager) Retry(id string) (Operation, bool, *Error) {
 		}
 		return *newOp, created, nil
 	}
-	newOp, created, derr := m.submitLocked(req, id)
+	owner := op.ActorID
+	if scoped {
+		owner = actor
+	}
+	newOp, created, derr := m.submitLocked(req, id, owner)
 	if derr != nil {
 		return Operation{}, false, derr
 	}

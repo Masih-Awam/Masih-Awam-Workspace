@@ -3,6 +3,7 @@ package sandboxd
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -35,10 +36,10 @@ func TestReviewedManifestPinsAndTargets(t *testing.T) {
 			t.Fatalf("rust asset missing reviewed digest: %+v", asset)
 		}
 	}
-	if pin, err := chromeHeadlessShellPin("linux", "amd64"); err != nil || len(pin.SHA256) != 64 {
+	if pin, err := chromeHeadlessShellPin("linux", "amd64"); err != nil || len(pin.SHA256) != 64 || pin.MD5 == "" || pin.Generation == "" || pin.Size <= 0 {
 		t.Fatalf("chrome pin linux/amd64: %+v %v", pin, err)
 	}
-	if pin, err := chromeHeadlessShellPin("darwin", "amd64"); err != nil || len(pin.SHA256) != 64 {
+	if pin, err := chromeHeadlessShellPin("darwin", "amd64"); err != nil || len(pin.SHA256) != 64 || pin.MD5 == "" || pin.Generation == "" || pin.Size <= 0 {
 		t.Fatalf("chrome pin darwin/amd64: %+v %v", pin, err)
 	}
 	if _, err := chromeHeadlessShellPin("linux", "arm64"); !errors.Is(err, ErrTrustPinMissing) {
@@ -82,6 +83,8 @@ func TestLSPVersionNormalizationAndProbes(t *testing.T) {
 func TestMissingPrerequisitesAreExplicitAndNoHostFallback(t *testing.T) {
 	ts := mustTestToolchains(t, t.TempDir())
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("MAWAM_GO_BIN", filepath.Join(t.TempDir(), "missing", "bin", "go"))
+	t.Setenv("GOROOT", "")
 	if err := ts.installGoplsLSP(context.Background()); !errors.Is(err, ErrMissingPrerequisite) {
 		t.Fatalf("go-lsp without Go compiler: got %v, want ErrMissingPrerequisite", err)
 	}

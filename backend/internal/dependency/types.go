@@ -223,6 +223,7 @@ type Operation struct {
 	Error               *ErrorInfo `json:"error,omitempty"`
 	Retryable           bool       `json:"retryable"`
 	LatestSequence      int64      `json:"latestSequence"`
+	ActorID             string     `json:"actorId,omitempty"`
 	PreviousOperationID string     `json:"previousOperationId,omitempty"`
 	Events              []Event    `json:"events,omitempty"`
 	LogsTruncated       bool       `json:"logsTruncated,omitempty"`
@@ -251,6 +252,25 @@ type Reporter interface {
 	Phase(phase Phase)
 	Event(level, message string)
 	Progress(done, total int64)
+}
+
+type actorKey struct{}
+
+// WithActor binds the authenticated workspace actor to a request context.
+func WithActor(ctx context.Context, actorID string) context.Context {
+	if strings.TrimSpace(actorID) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, actorKey{}, strings.TrimSpace(actorID))
+}
+
+// ActorFromContext returns the authenticated actor bound to the context, if any.
+func ActorFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	actor, _ := ctx.Value(actorKey{}).(string)
+	return actor
 }
 
 type reporterKey struct{}

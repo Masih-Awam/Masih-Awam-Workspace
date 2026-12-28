@@ -156,7 +156,7 @@ func openapiSchemas() map[string]any {
 			"type":     "object",
 			"required": []string{"id", "kind", "targetId", "action", "status", "os", "arch", "createdAt", "updatedAt", "retryable", "latestSequence"},
 			"properties": oaMap{
-				"id": str, "kind": str, "targetId": str, "action": str, "status": str, "phase": str,
+				"id": str, "kind": str, "targetId": str, "action": str, "status": str, "phase": str, "actorId": str,
 				"requestedVersion": str, "resolvedVersion": str, "requestedProfiles": oaMap{"type": "array", "items": str},
 				"resolvedProfiles": oaMap{"type": "array", "items": str}, "os": str, "arch": str,
 				"createdAt": str, "startedAt": str, "updatedAt": str, "finishedAt": str,

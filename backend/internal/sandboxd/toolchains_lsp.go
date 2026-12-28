@@ -158,7 +158,7 @@ func (s *ToolchainStore) stageRustAnalyzerLSP(ctx context.Context, targetVer str
 		return "", "", err
 	}
 	revID := "rev-" + randHex(6)
-	if err := writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
+	if err := s.writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	committed = true
@@ -329,10 +329,33 @@ func parseRustAnalyzerVersion(output string) (string, bool) {
 	return m[1], true
 }
 
+func resolveRustSysroot(ctx context.Context) (string, error) {
+	rustc, err := exec.LookPath("rustc")
+	if err != nil {
+		return "", fmt.Errorf("%w: rustc not found; install a Rust toolchain with rust-src", ErrMissingPrerequisite)
+	}
+	out, err := boundedCommand(ctx, 10*time.Second, rustc, []string{"--print", "sysroot"}, rustHostSafeEnv(os.TempDir()), "")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return "", fmt.Errorf("%w: rustc --print sysroot failed", ErrMissingPrerequisite)
+	}
+	sysroot := strings.TrimSpace(out)
+	if info, err := os.Stat(filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library")); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%w: Rust rust-src component is missing from %s", ErrMissingPrerequisite, sysroot)
+	}
+	return sysroot, nil
+}
+
 func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
 	bin := filepath.Join(dir, "bin", "rust-analyzer")
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: rust-analyzer binary missing", ErrToolchainVerify)
+	}
+	if err := checkRustPrerequisites(ctx); err != nil {
+		return err
+	}
+	sysroot, err := resolveRustSysroot(ctx)
+	if err != nil {
+		return err
 	}
 	out, err := boundedCommand(ctx, 10*time.Second, bin, []string{"--version"}, rustHostSafeEnv(os.TempDir()), dir)
 	if err != nil {
@@ -342,14 +365,30 @@ func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
 	if !ok || got != strings.TrimPrefix(expected, "v") {
 		return fmt.Errorf("%w: rust-analyzer version %q does not match reviewed %s", ErrToolchainVerify, got, expected)
 	}
-	home, tmp, cleanup, err := prepareProbeDirs()
+	_, tmp, cleanup, err := prepareProbeDirs()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
 	defer cleanup()
-	env := uniqueEnv(append(rustHostSafeEnv(tmp), "HOME="+home))
+	probeHome := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(probeHome, 0o700); err != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
+	}
+	sysbin := filepath.Join(sysroot, "bin")
+	env := uniqueEnv([]string{
+		"PATH=" + sysbin + ":/usr/bin:/bin",
+		"HOME=" + probeHome,
+		"TMPDIR=" + tmp,
+		"TEMP=" + tmp,
+		"TMP=" + tmp,
+		"LANG=C.UTF-8",
+		"NO_COLOR=1",
+		"RUST_SRC_PATH=" + filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library"),
+	})
 	err = runLSPProbe(ctx, lspProbeSpec{
-		Command: bin, Args: nil, Env: env, Language: "rust", File: "main.rs",
+		Command: bin, Args: nil, Env: env, TmpDir: tmp,
+		ReadPaths: []string{dir, sysroot},
+		Language:  "rust", File: "main.rs",
 		Content: "fn main() {\n    let value: i32 = \"not a number\";\n    let _ = value;\n}\n",
 		Timeout: 30 * time.Second,
 	})

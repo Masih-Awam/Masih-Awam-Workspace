@@ -28,11 +28,13 @@ const (
 )
 
 type pinnedAsset struct {
-	Platform string
-	Name     string
-	URL      string
-	SHA256   string
-	Size     int64
+	Platform   string
+	Name       string
+	URL        string
+	SHA256     string
+	Size       int64
+	MD5        string
+	Generation string
 }
 
 // nodeArchivePins maps "<goos>/<goarch>/<ext>" to the reviewed official archive digest.
@@ -59,15 +61,19 @@ var rustAnalyzerAssets = map[string]pinnedAsset{
 var chromeHeadlessShellPins = map[string]pinnedAsset{
 	"linux/amd64": {
 		Platform: "linux64", Name: "chrome-headless-shell-linux64.zip",
-		URL:    "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.2/linux64/chrome-headless-shell-linux64.zip",
-		SHA256: "240e3389b065d5b2f7fe3487d7940f5e2f0c52a257d7338cf89f80a6664d407d",
-		Size:   131861562,
+		URL:        "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.2/linux64/chrome-headless-shell-linux64.zip",
+		SHA256:     "240e3389b065d5b2f7fe3487d7940f5e2f0c52a257d7338cf89f80a6664d407d",
+		Size:       131861562,
+		MD5:        "geyQLFPMrq78CipDYmfxcQ==",
+		Generation: "1793109695136853",
 	},
 	"darwin/amd64": {
 		Platform: "mac-x64", Name: "chrome-headless-shell-mac-x64.zip",
-		URL:    "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.2/mac-x64/chrome-headless-shell-mac-x64.zip",
-		SHA256: "fc75411f42e693cc8f380b840a3d29678c5dafd92a94945d0c6fb1a5d9697ec5",
-		Size:   112123268,
+		URL:        "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.2/mac-x64/chrome-headless-shell-mac-x64.zip",
+		SHA256:     "fc75411f42e693cc8f380b840a3d29678c5dafd92a94945d0c6fb1a5d9697ec5",
+		Size:       112123268,
+		MD5:        "sh+FpHIPioKhIfocZB3zPw==",
+		Generation: "1793117450280772",
 	},
 }
 

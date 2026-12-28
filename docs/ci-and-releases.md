@@ -55,6 +55,8 @@ The workflow preserves every actual validation job, release dependency, and arti
 
 Validation-only `dev` dispatches run the same checks and build/smoke jobs with version `0.0.0-dev`, but the publish job is skipped. Only a `main` dispatch can publish.
 
+Release security gates also verify reviewed upstream provenance (signed Node.js `SHASUMS256.txt`, Rust Analyzer published release digests, pinned Chrome for Testing size/hash/generation metadata, gopls `sum.golang.org`/mirrored module consistency and `govulncheck`, and npm lock audits). Native release build jobs run the packaged multicall connector/SQLite fixture on all three OS targets, assert truthful unsupported managed-toolchain capability on Windows, and run real AMD64 managed provisioning smoke for all five targets on Linux (requiring the isolated apt/dpkg Chromium sysroot) and Intel macOS.
+
 ### Review-First Merge & Release Gate Policy
 
 - **Merge gate:** merge to `main` requires a pull request and an independent `REVIEWER — APPROVED` comment for the exact head SHA after focused development verification. Mandatory pre-merge CI, a `dev` validation dispatch, duplicate full local suites, and required status checks are **not** part of the merge gate.

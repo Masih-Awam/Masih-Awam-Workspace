@@ -53,11 +53,13 @@ interface DependenciesState {
   pollOperation: (id: string, signal?: AbortSignal) => Promise<void>;
   clearActionError: () => void;
   skipConnectorUpdate: (engine: string) => Promise<void>;
+  reset: () => void;
 }
 
 let connectorsGen = 0;
 let toolchainsGen = 0;
 let operationsGen = 0;
+let sessionGen = 0;
 let inflightConnectors: Promise<void> | null = null;
 let inflightToolchains: Promise<void> | null = null;
 
@@ -70,12 +72,12 @@ function upsertOperation(
   const order = state.operationOrder.includes(incoming.id)
     ? state.operationOrder
     : [incoming.id, ...state.operationOrder];
-  // Summaries from the list endpoint have no events field. Do not advance the event cursor
-  // until a detail response actually carried events, or expanding history would skip logs.
-  const hasEventsPayload = Array.isArray(incoming.events);
+  // Advance the cursor only to a sequence actually delivered by the server response.
+  // List summaries (no events field) and merged cached events must never skip unseen lines.
+  const delivered = Array.isArray(incoming.events) ? incoming.events : [];
   const previousCursor = state.operationEventsCursor[incoming.id] ?? 0;
-  const nextCursor = hasEventsPayload
-    ? Math.max(previousCursor, merged.latestSequence, ...(merged.events ?? []).map((event) => event.sequence))
+  const nextCursor = delivered.length > 0
+    ? Math.max(previousCursor, ...delivered.map((event) => event.sequence))
     : previousCursor;
   return {
     operations: { ...state.operations, [incoming.id]: merged },
@@ -203,33 +205,45 @@ export const useDependenciesStore = create<DependenciesState>()((set, get) => ({
       return;
     }
     set((state) => {
-      let next = {
-        operations: { ...state.operations },
-        operationOrder: [...state.operationOrder],
-        operationEventsCursor: { ...state.operationEventsCursor },
-      };
+      const operations = { ...state.operations };
+      const operationEventsCursor = { ...state.operationEventsCursor };
+      const serverIds: string[] = [];
       for (const op of res.operations) {
-        const existing = next.operations[op.id];
-        // List summaries do not include events; preserve any detailed events already fetched.
-        const merged = existing?.events?.length
-          ? { ...op, events: existing.events, latestSequence: Math.max(op.latestSequence, existing.latestSequence) }
-          : op;
-        next = upsertOperation(next, merged);
-        if (existing && isActiveOperation(existing) && !isActiveOperation(op)) {
-          next.operations[op.id] = { ...merged, events: existing.events ?? merged.events };
-        }
+        const existing = operations[op.id];
+        const preservedEvents = existing?.events?.length
+          ? existing.events
+          : undefined;
+        operations[op.id] = {
+          ...op,
+          ...(preservedEvents
+            ? {
+                events: preservedEvents,
+                latestSequence: Math.max(op.latestSequence, existing?.latestSequence ?? 0),
+              }
+            : {}),
+        };
+        // Summary responses carry no events, so keep the delivered-sequence cursor unchanged.
+        if (!(op.id in operationEventsCursor)) operationEventsCursor[op.id] = 0;
+        if (!serverIds.includes(op.id)) serverIds.push(op.id);
       }
       // Keep newest first as returned by server while preserving newly started local operations.
-      const serverIds = res.operations.map((op) => op.id);
-      const rest = next.operationOrder.filter((id) => !serverIds.includes(id));
-      next.operationOrder = [...serverIds, ...rest].slice(0, 50);
-      return { ...next, operationsLoaded: true, operationsLoading: false, operationsError: null };
+      const rest = state.operationOrder.filter((id) => !serverIds.includes(id));
+      return {
+        operations,
+        operationEventsCursor,
+        operationOrder: [...serverIds, ...rest].slice(0, 50),
+        operationsLoaded: true,
+        operationsLoading: false,
+        operationsError: null,
+      };
     });
   },
 
   startOperation: async (req, signal) => {
+    const gen = sessionGen;
     set({ actionPending: true, actionError: null });
     const res = await startDependencyOperation(req, signal);
+    if (gen !== sessionGen) return res;
     if (res.ok) {
       set((state) => ({
         ...upsertOperation(state, res.operation),
@@ -245,8 +259,10 @@ export const useDependenciesStore = create<DependenciesState>()((set, get) => ({
   },
 
   retryOperation: async (id, signal) => {
+    const gen = sessionGen;
     set({ actionPending: true, actionError: null });
     const res = await retryDependencyOperation(id, signal);
+    if (gen !== sessionGen) return res;
     if (res.ok) {
       set((state) => ({
         ...upsertOperation(state, res.operation),
@@ -262,10 +278,12 @@ export const useDependenciesStore = create<DependenciesState>()((set, get) => ({
   },
 
   pollOperation: async (id, signal) => {
+    const gen = sessionGen;
     const state = get();
     const existing = state.operations[id];
     const cursor = state.operationEventsCursor[id] ?? 0;
     const res = await fetchDependencyOperation(id, cursor, signal);
+    if (gen !== sessionGen) return;
     if (!res.ok) {
       if (res.problem.code === "aborted") return;
       // Polling errors are separate from inventory errors and do not erase operation state.
@@ -291,6 +309,22 @@ export const useDependenciesStore = create<DependenciesState>()((set, get) => ({
     }
     await get().loadConnectors(undefined, false);
     set({ actionPending: false });
+  },
+
+  reset: () => {
+    connectorsGen++;
+    toolchainsGen++;
+    operationsGen++;
+    sessionGen++;
+    inflightConnectors = null;
+    inflightToolchains = null;
+    set({
+      connectors: [], connectorsStatus: "idle", connectorsError: null, connectorsRefreshing: false,
+      toolchains: [], toolchainsStatus: "idle", toolchainsError: null, toolchainsRefreshing: false,
+      operations: {}, operationOrder: [], operationEventsCursor: {},
+      operationsLoaded: false, operationsLoading: false, operationsError: null,
+      actionError: null, actionPending: false,
+    });
   },
 }));
 

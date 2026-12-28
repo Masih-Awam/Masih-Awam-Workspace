@@ -263,7 +263,7 @@ func openapiPathsCore() map[string]any {
 	p["/api/v1/dependencies/operations"] = oaMap{
 		"get": oaMap{
 			"tags":     []string{"Sandbox"},
-			"summary":  "List recent dependency operations",
+			"summary":  "List recent dependency operations private to the signed-in actor",
 			"security": sec,
 			"parameters": []oaMap{
 				oaQueryParam("kind", "Filter by connector or toolchain.", false, oaMap{"type": "string", "enum": []string{"connector", "toolchain"}}),
@@ -271,7 +271,7 @@ func openapiPathsCore() map[string]any {
 				oaQueryParam("limit", "Bounded number of operations to return (default 20, max 50).", false, oaMap{"type": "integer", "minimum": 1, "maximum": 50}),
 			},
 			"responses": oaMap{
-				"200": oaMap{"description": "Recent operation summaries, newest first.", "content": oaJSON(oaArrayRef("DependencyOperation"))},
+				"200": oaMap{"description": "Recent operation summaries owned by the signed-in actor, newest first; dependency inventory remains shared.", "content": oaJSON(oaArrayRef("DependencyOperation"))},
 				"401": oaProblem("Not signed in."),
 				"500": oaProblem("Internal error."),
 			},
@@ -301,7 +301,7 @@ func openapiPathsCore() map[string]any {
 	p["/api/v1/dependencies/operations/{id}"] = oaMap{
 		"get": oaMap{
 			"tags":     []string{"Sandbox"},
-			"summary":  "Get dependency operation status and incremental bounded events",
+			"summary":  "Get actor-owned dependency operation status and incremental bounded events",
 			"security": sec,
 			"parameters": []oaMap{
 				oaPathParam("id", "Opaque dependency operation ID."),
@@ -311,7 +311,7 @@ func openapiPathsCore() map[string]any {
 				"200": oaMap{"description": "Operation state, latest sequence and incremental events.", "content": oaJSON(oaRef("DependencyOperation"))},
 				"400": oaProblem("Invalid sequence cursor."),
 				"401": oaProblem("Not signed in."),
-				"404": oaProblem("Operation not found."),
+				"404": oaProblem("Operation not found or owned by another actor."),
 				"500": oaProblem("Internal error."),
 			},
 		},
@@ -319,7 +319,7 @@ func openapiPathsCore() map[string]any {
 	p["/api/v1/dependencies/operations/{id}/retry"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Sandbox"},
-			"summary":     "Retry a retryable dependency operation with the same normalized target/action/profiles",
+			"summary":     "Retry an actor-owned retryable dependency operation with the same normalized target/action/profiles",
 			"security":    sec,
 			"parameters":  []oaMap{oaPathParam("id", "Opaque dependency operation ID to retry.")},
 			"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
@@ -327,7 +327,7 @@ func openapiPathsCore() map[string]any {
 				"202": oaMap{"description": "Linked retry operation accepted.", "headers": oaMap{"Location": oaMap{"description": "New operation status URL.", "schema": oaMap{"type": "string"}}}, "content": oaJSON(oaRef("DependencyOperation"))},
 				"401": oaProblem("Not signed in."),
 				"403": oaProblem("Cross-origin request refused."),
-				"404": oaProblem("Operation not found."),
+				"404": oaProblem("Operation not found or owned by another actor."),
 				"409": oaProblem("Operation is still active or not retryable."),
 				"413": oaProblem("Request body too large."),
 				"415": oaProblem("JSON required."),

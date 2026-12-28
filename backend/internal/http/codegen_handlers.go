@@ -16,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/publish"
@@ -62,7 +63,7 @@ func (s *server) installToolchain(c *fiber.Ctx) error {
 			return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "Invalid toolchain install request body.")
 		}
 	}
-	item, err := s.opt.Sandbox.InstallToolchain(c.UserContext(), c.Params("stack"), req.Profiles...)
+	item, err := s.opt.Sandbox.InstallToolchain(dependency.WithActor(c.UserContext(), user.ID), c.Params("stack"), req.Profiles...)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}

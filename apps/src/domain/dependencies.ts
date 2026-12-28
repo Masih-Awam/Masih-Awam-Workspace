@@ -29,6 +29,7 @@ export interface DependencyOperation {
   kind: DependencyKind;
   targetId: string;
   action: DependencyAction;
+  actorId?: string;
   requestedVersion?: string;
   requestedProfiles?: string[];
   resolvedVersion?: string;
@@ -197,6 +198,7 @@ export function parseDependencyOperation(value: unknown): DependencyOperation | 
     kind: value.kind,
     targetId: value.targetId,
     action: value.action,
+    ...(typeof value.actorId === "string" ? { actorId: value.actorId } : {}),
     os: typeof value.os === "string" ? value.os : "",
     arch: typeof value.arch === "string" ? value.arch : "",
     status,

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -44,8 +43,8 @@ func (s *ToolchainStore) capabilityFor(stack, goos, goarch string) (bool, string
 			return false, "BLOCKED: reviewed SHA-256 pin missing for rust-analyzer " + rustAnalyzerReleaseTag + " " + asset.Platform
 		}
 	case "go-lsp":
-		if _, err := exec.LookPath("go"); err != nil {
-			return false, "BLOCKED: Go compiler prerequisite not found (requires Go " + minGoplsGoVersion + "+); install Go and Repair"
+		if findTrustedGoCandidate() == "" {
+			return false, "BLOCKED: verified Go compiler prerequisite not found (requires Go " + minGoplsGoVersion + "+; set MAWAM_GO_BIN to a verified GOROOT/bin/go and Repair)"
 		}
 		if len(goplsManifestGoMod) == 0 || len(goplsManifestGoSum) == 0 {
 			return false, "BLOCKED: reviewed gopls provisioning module is missing"

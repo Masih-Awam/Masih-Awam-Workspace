@@ -91,6 +91,13 @@ func run(ctx context.Context) error {
 	if _, err := daemon.Operations(); err != nil {
 		return fmt.Errorf("initialize dependency operations: %w", err)
 	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := daemon.CloseOperations(closeCtx); err != nil {
+			slog.Warn("close dependency operations failed", "err", err)
+		}
+	}()
 
 	srv := &http.Server{
 		Handler:           daemon.Handler(),

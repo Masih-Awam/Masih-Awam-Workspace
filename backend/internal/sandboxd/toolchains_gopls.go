@@ -14,32 +14,164 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 )
 
-func resolveTrustedGo(ctx context.Context) (string, string, string, error) {
-	goBin, err := exec.LookPath("go")
+func trustedGoCandidates() ([]string, bool) {
+	if explicit := strings.TrimSpace(os.Getenv("MAWAM_GO_BIN")); explicit != "" {
+		return []string{explicit}, true
+	}
+	var candidates []string
+	if root := strings.TrimSpace(os.Getenv("GOROOT")); root != "" {
+		candidates = append(candidates, filepath.Join(root, "bin", "go"))
+	}
+	for _, root := range []string{
+		"/usr/local/go",
+		"/usr/lib/go",
+		"/usr/lib64/go",
+		"/opt/homebrew/opt/go/libexec",
+		"/usr/local/opt/go/libexec",
+	} {
+		candidates = append(candidates, filepath.Join(root, "bin", "go"))
+	}
+	return uniqueStrings(candidates), false
+}
+
+func validateTrustedGoLocation(candidate string) (resolved, goroot, sum string, err error) {
+	if !filepath.IsAbs(candidate) {
+		return "", "", "", fmt.Errorf("%w: Go compiler prerequisite path must be absolute (MAWAM_GO_BIN)", ErrMissingPrerequisite)
+	}
+	resolved, err = filepath.EvalSymlinks(candidate)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: Go compiler prerequisite not found (requires Go %s+); install Go and retry", ErrMissingPrerequisite, minGoplsGoVersion)
+		return "", "", "", fmt.Errorf("%w: resolve Go compiler: %v", ErrMissingPrerequisite, err)
 	}
-	if resolved, evalErr := filepath.EvalSymlinks(goBin); evalErr == nil {
-		goBin = resolved
-	}
-	out, err := boundedCommand(ctx, 10*time.Second, goBin, []string{"version"}, []string{"PATH=" + filepath.Dir(goBin) + ":/usr/bin:/bin", "GOTOOLCHAIN=local", "LANG=C.UTF-8"}, "")
+	resolved, err = filepath.Abs(resolved)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: go version failed: %v", ErrMissingPrerequisite, err)
+		return "", "", "", fmt.Errorf("%w: resolve Go compiler path: %v", ErrMissingPrerequisite, err)
 	}
-	re := regexp.MustCompile(`go(\d+)\.(\d+)(?:\.(\d+))?`)
-	m := re.FindStringSubmatch(out)
-	if len(m) < 3 {
-		return "", "", "", fmt.Errorf("%w: cannot parse Go compiler version output", ErrMissingPrerequisite)
+	info, err := os.Stat(resolved)
+	if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		return "", "", "", fmt.Errorf("%w: Go compiler is not an executable regular file: %s", ErrMissingPrerequisite, resolved)
 	}
-	cmp, ok := compareNumericSemver(m[1]+"."+m[2], strings.Join(strings.SplitN(minGoplsGoVersion, ".", 3)[:2], "."))
+	if info.Mode().Perm()&0o022 != 0 {
+		return "", "", "", fmt.Errorf("%w: Go compiler executable must not be group/world writable: %s", ErrMissingPrerequisite, resolved)
+	}
+	base := filepath.Base(resolved)
+	if base != "go" && base != "go.exe" {
+		return "", "", "", fmt.Errorf("%w: unexpected Go compiler executable name %q", ErrMissingPrerequisite, base)
+	}
+	if filepath.Base(filepath.Dir(resolved)) != "bin" {
+		return "", "", "", fmt.Errorf("%w: Go compiler must reside in a GOROOT bin directory", ErrMissingPrerequisite)
+	}
+	goroot = filepath.Dir(filepath.Dir(resolved))
+	if info, statErr := os.Stat(filepath.Join(goroot, "src", "runtime")); statErr != nil || !info.IsDir() {
+		return "", "", "", fmt.Errorf("%w: Go compiler GOROOT is incomplete: %s", ErrMissingPrerequisite, goroot)
+	}
+	if gInfo, statErr := os.Stat(goroot); statErr != nil || gInfo.Mode().Perm()&0o022 != 0 {
+		return "", "", "", fmt.Errorf("%w: verified Go compiler GOROOT must not be group/world writable", ErrMissingPrerequisite)
+	}
+	canonicalBin := filepath.Join(goroot, "bin", base)
+	canonicalResolved, err := filepath.EvalSymlinks(canonicalBin)
+	if err != nil || filepath.Clean(canonicalResolved) != resolved {
+		return "", "", "", fmt.Errorf("%w: Go compiler path does not match its GOROOT/bin identity", ErrMissingPrerequisite)
+	}
+	sum, err = fileSHA256(resolved)
+	if err != nil || len(sum) != 64 {
+		return "", "", "", fmt.Errorf("%w: compute Go compiler identity: %v", ErrMissingPrerequisite, err)
+	}
+	if expected := strings.TrimSpace(os.Getenv("MAWAM_GO_BIN_SHA256")); expected != "" {
+		if !validSHA256Hex(expected) {
+			return "", "", "", fmt.Errorf("%w: MAWAM_GO_BIN_SHA256 must be a 64-char SHA-256 hex digest", ErrInvalidChecksumManifest)
+		}
+		if !strings.EqualFold(expected, sum) {
+			return "", "", "", fmt.Errorf("%w: Go compiler SHA-256 does not match MAWAM_GO_BIN_SHA256", ErrMissingPrerequisite)
+		}
+	}
+	return resolved, goroot, sum, nil
+}
+
+func findTrustedGoCandidate() string {
+	candidates, _ := trustedGoCandidates()
+	for _, candidate := range candidates {
+		if resolved, _, _, err := validateTrustedGoLocation(candidate); err == nil {
+			return resolved
+		}
+	}
+	return ""
+}
+
+func validateTrustedGo(ctx context.Context, candidate string) (string, string, string, string, error) {
+	resolved, goroot, sumBefore, err := validateTrustedGoLocation(candidate)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	env := []string{
+		"PATH=/usr/bin:/bin",
+		"GOROOT=" + goroot,
+		"GOTOOLCHAIN=local",
+		"GOWORK=off",
+		"GOPROXY=off",
+		"GOSUMDB=off",
+		"LANG=C.UTF-8",
+		"NO_COLOR=1",
+	}
+	out, err := boundedCommand(ctx, 10*time.Second, resolved, []string{"version"}, env, "")
+	if err != nil {
+		return "", "", "", "", fmt.Errorf("%w: go version failed: %v", ErrMissingPrerequisite, err)
+	}
+	fields := strings.Fields(strings.TrimSpace(out))
+	if len(fields) < 4 || fields[0] != "go" || fields[1] != "version" {
+		return "", "", "", "", fmt.Errorf("%w: unexpected Go compiler version output", ErrMissingPrerequisite)
+	}
+	re := regexp.MustCompile(`^go(\d+\.\d+(?:\.\d+)?)(?:[-+][^\s]+)?$`)
+	m := re.FindStringSubmatch(fields[2])
+	if len(m) < 2 {
+		return "", "", "", "", fmt.Errorf("%w: unexpected Go compiler version output", ErrMissingPrerequisite)
+	}
+	gotVersion := m[1]
+	parts := strings.Split(gotVersion, ".")
+	if len(parts) == 2 {
+		gotVersion += ".0"
+	}
+	cmp, ok := compareNumericSemver(gotVersion, minGoplsGoVersion)
 	if !ok || cmp < 0 {
-		return "", "", "", fmt.Errorf("%w: Go %s.%s is older than required Go %s for gopls %s", ErrMissingPrerequisite, m[1], m[2], minGoplsGoVersion, pinnedGoplsVersion)
+		return "", "", "", "", fmt.Errorf("%w: Go %s is older than required Go %s for gopls %s", ErrMissingPrerequisite, gotVersion, minGoplsGoVersion, pinnedGoplsVersion)
 	}
-	goroot, err := boundedCommand(ctx, 10*time.Second, goBin, []string{"env", "GOROOT"}, []string{"PATH=" + filepath.Dir(goBin) + ":/usr/bin:/bin", "GOTOOLCHAIN=local", "LANG=C.UTF-8"}, "")
-	if err != nil || strings.TrimSpace(goroot) == "" {
-		return "", "", "", fmt.Errorf("%w: go env GOROOT failed", ErrMissingPrerequisite)
+	gorootOut, err := boundedCommand(ctx, 10*time.Second, resolved, []string{"env", "GOROOT"}, env, "")
+	if err != nil || strings.TrimSpace(gorootOut) == "" {
+		return "", "", "", "", fmt.Errorf("%w: go env GOROOT failed", ErrMissingPrerequisite)
 	}
-	return goBin, strings.TrimSpace(goroot), out, nil
+	envGoroot, err := filepath.EvalSymlinks(strings.TrimSpace(gorootOut))
+	if err != nil {
+		envGoroot = filepath.Clean(strings.TrimSpace(gorootOut))
+	}
+	if filepath.Clean(envGoroot) != filepath.Clean(goroot) {
+		return "", "", "", "", fmt.Errorf("%w: Go compiler reports GOROOT %q, expected %q", ErrMissingPrerequisite, envGoroot, goroot)
+	}
+	sumAfter, err := fileSHA256(resolved)
+	if err != nil || sumAfter != sumBefore {
+		return "", "", "", "", fmt.Errorf("%w: Go compiler executable identity changed during verification", ErrMissingPrerequisite)
+	}
+	return resolved, goroot, out, sumBefore, nil
+}
+
+func resolveTrustedGo(ctx context.Context) (string, string, string, string, error) {
+	candidates, explicit := trustedGoCandidates()
+	if len(candidates) == 0 {
+		return "", "", "", "", fmt.Errorf("%w: verified Go compiler prerequisite not found (requires Go %s+); install Go or set MAWAM_GO_BIN", ErrMissingPrerequisite, minGoplsGoVersion)
+	}
+	var lastErr error
+	for _, candidate := range candidates {
+		bin, goroot, out, sum, err := validateTrustedGo(ctx, candidate)
+		if err == nil {
+			return bin, goroot, out, sum, nil
+		}
+		lastErr = err
+		if explicit {
+			break
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no verified Go compiler candidate found")
+	}
+	return "", "", "", "", lastErr
 }
 
 func goProvisionEnv(goBin, goroot, homeDir, tmpDir, gopath, gomodcache, gocache string, proxyOff bool) []string {
@@ -102,7 +234,7 @@ func (s *ToolchainStore) runIsolatedGo(ctx context.Context, goBin, goroot, stagi
 	var out limitedBuffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cleanup, err := applyProvisioningIsolation(stagingDir, filepath.Join(tmpRoot, "tmp"), "", []string{filepath.Dir(goBin), goroot}, cmd)
+	cleanup, err := applyProvisioningIsolation(stagingDir, filepath.Join(tmpRoot, "tmp"), "", []string{filepath.Dir(goBin), goroot}, !proxyOff, cmd)
 	if err != nil {
 		return "", err
 	}
@@ -119,11 +251,11 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 	if len(goplsManifestGoMod) == 0 || len(goplsManifestGoSum) == 0 {
 		return "", "", fmt.Errorf("%w: reviewed gopls provisioning module is missing", ErrTrustPinMissing)
 	}
-	goBin, goroot, goVersionOut, err := resolveTrustedGo(ctx)
+	goBin, goroot, goVersionOut, goHash, err := resolveTrustedGo(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	dependency.ReportEvent(ctx, "info", "Using verified Go compiler prerequisite: "+dependency.SanitizeText(goVersionOut))
+	dependency.ReportEvent(ctx, "info", fmt.Sprintf("Using verified Go compiler prerequisite %s (sha256 %s): %s", goBin, goHash, dependency.SanitizeText(goVersionOut)))
 	dependency.ReportPhase(ctx, dependency.PhaseSource)
 	dependency.ReportEvent(ctx, "info", fmt.Sprintf("Fetching verified gopls %s Go module graph through proxy.golang.org with sum.golang.org", pinnedGoplsVersion))
 	toolchainsRoot := filepath.Join(s.dir, "toolchains")
@@ -163,7 +295,7 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 			"Check sandbox HTTPS egress to proxy.golang.org and sum.golang.org, then retry.", true, fmt.Errorf("%w: %s", runErr, boundOutput(out)))
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseChecksum)
-	out, runErr = s.runIsolatedGo(ctx, goBin, goroot, stagingDir, tmpRoot, false, "mod", "verify")
+	out, runErr = s.runIsolatedGo(ctx, goBin, goroot, stagingDir, tmpRoot, true, "mod", "verify")
 	if runErr != nil {
 		dependency.ReportEvent(ctx, "error", "go mod verify failed: "+boundOutput(out))
 		return "", "", depErr(dependency.CodeChecksumMismatch, dependency.PhaseChecksum,
@@ -188,7 +320,7 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 	}
 	_ = removeAllForce(tmpRoot)
 	revID := "rev-" + randHex(6)
-	if err := writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
+	if err := s.writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	committed = true
@@ -224,11 +356,11 @@ func verifyGopls(ctx context.Context, dir, expected string) error {
 	if len(m) < 2 || m[1] != expected {
 		return fmt.Errorf("%w: gopls version %q does not match reviewed %s", ErrToolchainVerify, out, expected)
 	}
-	goBin, goroot, _, err := resolveTrustedGo(ctx)
+	goBin, goroot, _, _, err := resolveTrustedGo(ctx)
 	if err != nil {
 		return err
 	}
-	home, tmp, cleanup, err := prepareProbeDirs()
+	_, tmp, cleanup, err := prepareProbeDirs()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
@@ -237,14 +369,21 @@ func verifyGopls(ctx context.Context, dir, expected string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
-	env := goProvisionEnv(goBin, goroot, home, probeTemp, filepath.Join(probeTemp, "gopath"), filepath.Join(probeTemp, "gomodcache"), filepath.Join(probeTemp, "gocache"), true)
+	for _, sub := range []string{"home", "gopath", "gomodcache", "gocache"} {
+		if err := os.MkdirAll(filepath.Join(probeTemp, sub), 0o700); err != nil {
+			return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
+		}
+	}
+	env := goProvisionEnv(goBin, goroot, filepath.Join(probeTemp, "home"), probeTemp, filepath.Join(probeTemp, "gopath"), filepath.Join(probeTemp, "gomodcache"), filepath.Join(probeTemp, "gocache"), true)
 	probeErr := runLSPProbe(ctx, lspProbeSpec{
-		Command:  bin,
-		Args:     []string{"serve"},
-		Env:      env,
-		Language: "go",
-		File:     "main.go",
-		Content:  "package main\n\nfunc main() {\n\tvar value int = \"not a number\"\n\t_ = value\n}\n",
+		Command:   bin,
+		Args:      []string{"serve"},
+		Env:       env,
+		TmpDir:    probeTemp,
+		ReadPaths: []string{dir, goroot, filepath.Dir(goBin)},
+		Language:  "go",
+		File:      "main.go",
+		Content:   "package main\n\nfunc main() {\n\tvar value int = \"not a number\"\n\t_ = value\n}\n",
 		Extra: map[string]string{
 			"go.mod": "module example.com/mawam-probe\n\ngo 1.27.0\n",
 		},

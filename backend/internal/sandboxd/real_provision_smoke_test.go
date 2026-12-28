@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -16,6 +17,12 @@ import (
 func TestRealProvisionSmoke(t *testing.T) {
 	if os.Getenv("MAWAM_REAL_SMOKE") != "1" {
 		t.Skip("set MAWAM_REAL_SMOKE=1 to run real provisioning smoke on a supported platform")
+	}
+	if runtime.GOARCH != "amd64" {
+		t.Fatalf("real provisioning smoke is supported only on AMD64 release targets, got %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	if expected := os.Getenv("MAWAM_SMOKE_EXPECT_OS"); expected != "" && runtime.GOOS != expected {
+		t.Fatalf("real provisioning smoke expected OS %q, running on %q", expected, runtime.GOOS)
 	}
 	stack := os.Getenv("MAWAM_SMOKE_STACK")
 	if stack == "" {
@@ -46,6 +53,18 @@ func TestRealProvisionSmoke(t *testing.T) {
 	t.Logf("installed %s version=%s healthy=%v state=%s in %s", item.Stack, item.Installed, item.Healthy, item.State, time.Since(start))
 	if !item.Healthy || item.Installed == "" {
 		t.Fatalf("expected healthy installed item, got %+v", item)
+	}
+	if stack == "video" && runtime.GOOS == "linux" && os.Getenv("MAWAM_REQUIRE_LINUX_SYSROOT") == "1" {
+		sysrootLib := filepath.Join(stateDir, "toolchains", "video", "sysroot", "usr", "lib")
+		info, statErr := os.Stat(sysrootLib)
+		if statErr != nil || !info.IsDir() {
+			t.Fatalf("Linux video smoke requires the authenticated apt/dpkg sysroot, got %v", statErr)
+		}
+		entries, readErr := os.ReadDir(sysrootLib)
+		if readErr != nil || len(entries) == 0 {
+			t.Fatalf("Linux video smoke apt/dpkg sysroot is empty or unreadable: entries=%d err=%v", len(entries), readErr)
+		}
+		t.Log("verified isolated Linux apt/dpkg Chromium sysroot")
 	}
 	// Verify cached metadata after a fresh store (startup reconciliation) still reports healthy.
 	reloaded, err := NewToolchainStore(stateDir)

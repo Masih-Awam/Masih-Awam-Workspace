@@ -49,7 +49,7 @@ func (s *ToolchainStore) stageTypeScriptLSP(ctx context.Context, targetVer strin
 		return "", "", err
 	}
 	revID := "rev-" + randHex(6)
-	if err := writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
+	if err := s.writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	committed = true
@@ -63,6 +63,11 @@ func verifyTypeScriptLSP(ctx context.Context, dir, nodeStackDir, expected string
 	if err := packageVersionCheck(dir, "typescript", pinnedTSVersion); err != nil {
 		return err
 	}
+	// Resolve the atomic Node.js revision symlink so the sandbox read path uses the real
+	// revision directory and never tries to create bind mounts through a sandbox-only symlink.
+	if resolvedNodeStack, resolveErr := filepath.EvalSymlinks(nodeStackDir); resolveErr == nil {
+		nodeStackDir = resolvedNodeStack
+	}
 	nodeBin := filepath.Join(nodeStackDir, "runtime", "bin", "node")
 	cli := filepath.Join(dir, "node_modules", "typescript-language-server", "lib", "cli.mjs")
 	if info, err := os.Stat(cli); err != nil || info.IsDir() {
@@ -71,13 +76,17 @@ func verifyTypeScriptLSP(ctx context.Context, dir, nodeStackDir, expected string
 	if info, err := os.Stat(nodeBin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: managed Node.js binary missing", ErrToolchainVerify)
 	}
-	home, tmp, cleanup, err := prepareProbeDirs()
+	_, tmp, cleanup, err := prepareProbeDirs()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
 	defer cleanup()
+	probeHome := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(probeHome, 0o700); err != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
+	}
 	nodeBinDir := filepath.Dir(nodeBin)
-	env := newProbeEnv(home, tmp, nodeBinDir, "NO_COLOR=1", "NODE_OPTIONS=--max-old-space-size=512")
+	env := newProbeEnv(probeHome, tmp, nodeBinDir, "NO_COLOR=1", "NODE_OPTIONS=--max-old-space-size=512")
 	out, runErr := boundedCommand(ctx, 15*time.Second, nodeBin, []string{cli, "--version"}, env, dir)
 	if runErr != nil {
 		return fmt.Errorf("%w: typescript-language-server --version failed: %v (%s)", ErrToolchainVerify, runErr, dependency.SanitizeText(out))
@@ -88,12 +97,14 @@ func verifyTypeScriptLSP(ctx context.Context, dir, nodeStackDir, expected string
 	}
 	// Actual LSP initialize + TypeScript diagnostic + shutdown using the managed tsserver.
 	probeErr := runLSPProbe(ctx, lspProbeSpec{
-		Command:  nodeBin,
-		Args:     []string{cli, "--stdio"},
-		Env:      env,
-		Language: "typescript",
-		File:     "index.ts",
-		Content:  "const probeValue: number = \"not a number\";\nconst ok: string = probeValue;\n",
+		Command:   nodeBin,
+		Args:      []string{cli, "--stdio"},
+		Env:       env,
+		TmpDir:    tmp,
+		ReadPaths: []string{dir, nodeStackDir},
+		Language:  "typescript",
+		File:      "index.ts",
+		Content:   "const probeValue: number = \"not a number\";\nconst ok: string = probeValue;\n",
 		Extra: map[string]string{
 			"tsconfig.json": `{"compilerOptions":{"target":"ES2022","module":"ESNext","strict":true,"noEmit":true},"include":["index.ts"]}`,
 		},

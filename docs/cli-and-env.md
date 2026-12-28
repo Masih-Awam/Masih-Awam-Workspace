@@ -109,8 +109,12 @@ flowchart LR
 ```
 
 - Operations use authenticated session routes, same-origin JSON CSRF guard, and RFC 9457 typed Problem Details; legacy connector/toolchain endpoints remain compatible through the same service.
+- Operation history, logs and retries are private to the signed-in actor (`actorId`) while dependency inventory is shared; remote sandbox requests forward the actor scope internally and account switch/logout clears cached Operations/Settings state.
 - Logs/events are bounded (`64 KiB` per operation, last 20 terminal operations, 7 days), sanitized/redacted and visible without a terminal; `mawam logs -f` remains the daemon log stream.
-- Toolchain/LSP/video provisioning is supported on Linux AMD64 and Intel macOS AMD64 with strict OS isolation/prerequisites. Native Windows managed toolchains remain unsupported (builtin native connectors and CLI still work; use WSL2 or a configured remote sandbox).
+- Graceful workspace/daemon shutdown cancels active operations and contained subprocess groups, marks queued/active operations `interrupted` with retryable durable state, and reconciles interrupted rollbacks safely on restart.
+- Toolchain/LSP/video provisioning runs under strict OS isolation by default (offline verification/build and LSP health probes are network-isolated; no degraded fallback unless explicitly opted out). Go prerequisite resolution uses explicit `MAWAM_GO_BIN`/reviewed GOROOT paths, validates binary/GOROOT permissions and SHA-256 identity, and never trusts arbitrary `PATH`.
+- Provisioning is supported on Linux AMD64 and Intel macOS AMD64 with strict OS isolation/prerequisites. Native Windows managed toolchains remain unsupported (builtin native connectors and CLI still work; use WSL2 or a configured remote sandbox).
+- Manual CI dispatch (`ci.yml`) includes reviewed upstream provenance checks (Node signed checksums, Rust published digests, Chrome trust evidence, gopls module/checksum/advisory checks, npm lock audits), native packaged connector/SQLite smoke on every OS, and real all-five provisioning smoke on Linux/macOS AMD64 (including Linux apt/dpkg sysroot verification).
 - See [docs/dependency-provisioning.md](dependency-provisioning.md) for exact pins/provenance, platform boundaries, operation API, security controls, recovery and troubleshooting.
 
 ## Desktop Lifecycle & Ownership
@@ -138,7 +142,8 @@ By default, state lives under standard XDG directories (`~/.local/share/mawam`, 
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG SQLite DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD*` | `admin@masihawam.com` / unset | **Default (unset)**: interactive first-run setup in the Web UI (enter email and create password). **Preconfigured**: set `ADMIN_EMAIL` and `ADMIN_PASSWORD_FILE` (or `ADMIN_PASSWORD`) before first start (`*_FILE` takes precedence in server startup; conflicting sources are rejected in `reset-admin-password`). |
 | `SANDBOX_DRIVER` | `auto` | Force OS isolation driver (`auto`, `bwrap`, `landlock`, `seatbelt`, `basic`) |
-| `WORKLOAD_REQUIRE_OS_SANDBOX` | `false` | Require kernel/namespace sandbox (`bwrap`, Landlock, or `sandbox-exec`) |
+| `WORKLOAD_REQUIRE_OS_SANDBOX` | `true` | Require kernel/namespace sandbox (`bwrap`, Landlock, or `sandbox-exec`); set `false` only for explicit relaxed development mode |
+| `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Optional explicit verified Go compiler path (absolute GOROOT `bin/go`) and optional 64-char SHA-256 pin for gopls provisioning |
 | `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG project-dbs | Allowed project DB hosts and SQLite root |
 | `MAWAM_TASK_ID` | unset | Explicit governance task ID for `mawam mcp` (`stdio`) mutations (overridden by `--task-id`); attaches only `TaskID` without fabricating a user identity or granting owner-session privileges |
 

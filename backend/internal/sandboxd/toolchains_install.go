@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -173,24 +172,26 @@ func toolchainInstallLimits() WorkloadLimits {
 // isolation (where available) while preserving registry egress for npm downloads (MA-13).
 // When strict OS sandbox isolation is required, driver/policy failures are propagated immediately.
 func applyNpmInstallIsolation(workDir, cacheDir, runtimeDir string, cmd *exec.Cmd) (func(), error) {
-	return applyProvisioningIsolation(workDir, cacheDir, runtimeDir, trustedNpmCAReadPaths(), cmd)
+	return applyProvisioningIsolation(workDir, cacheDir, runtimeDir, trustedNpmCAReadPaths(), true, cmd)
 }
 
 // applyProvisioningIsolation applies process containment and OS isolation to a trusted installer
-// process (npm ci / Go module verification/build). Only this narrow installer path may reach its
-// allowlisted registry; generated projects and workloads keep their existing isolation policy.
-func applyProvisioningIsolation(workDir, cacheDir, toolchainDir string, extraRead []string, cmd *exec.Cmd) (func(), error) {
+// process. Online installs may reach only their reviewed registry client/egress path; offline
+// verification/build/probe stages use network-namespace denial. The effective default strict
+// policy (requireOSSandbox) fails closed with no fallback unless explicitly opted out by the
+// operator via the existing WORKLOAD_ALLOW_UNSAFE_BASIC/WORKLOAD_REQUIRE_OS_SANDBOX=false policy.
+func applyProvisioningIsolation(workDir, cacheDir, toolchainDir string, extraRead []string, online bool, cmd *exec.Cmd) (func(), error) {
 	contain(cmd)
 	caps := DetectCapabilities()
-	strictRequired := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true")
+	strictRequired := requireOSSandbox()
 	if strictRequired && !caps.StrictReady() {
-		return nil, fmt.Errorf("%w: WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec (active driver: %s)", ErrToolchainIsolationRequired, caps.ActiveDriver)
+		return nil, fmt.Errorf("%w: strict OS sandbox policy is active by default and requires bwrap, Linux Landlock, or macOS sandbox-exec (active driver: %s)", ErrToolchainIsolationRequired, caps.ActiveDriver)
 	}
 	cleanup, err := prepareIsolatedWorkloadWithOptions("toolchain-provisioning", workDir, cmd, SandboxOptions{
 		ToolchainDir:            toolchainDir,
 		TmpDir:                  cacheDir,
-		IsolateNet:              false,
-		AllowProvisioningEgress: true,
+		IsolateNet:              !online,
+		AllowProvisioningEgress: online,
 		ExtraReadPaths:          extraRead,
 		Limits:                  toolchainInstallLimits(),
 	})
@@ -198,7 +199,7 @@ func applyProvisioningIsolation(workDir, cacheDir, toolchainDir string, extraRea
 		if strictRequired || !caps.StrictReady() {
 			return nil, fmt.Errorf("%w: %w", ErrToolchainIsolationRequired, err)
 		}
-		slog.Warn("OS sandbox unavailable for toolchain provisioning command; falling back to process-group containment",
+		slog.Warn("OS sandbox unavailable for toolchain provisioning command under explicit relaxed policy; falling back to process-group containment",
 			"driver", caps.ActiveDriver,
 			"err", err,
 		)
@@ -453,7 +454,7 @@ func extractNodeArchive(ctx context.Context, archivePath, ext, runtimeDir string
 }
 
 func (s *ToolchainStore) activateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer string, profiles []string) (string, error) {
-	return atomicActivateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer, profiles, s.symlinkFunc, s.renameFunc)
+	return atomicActivateNodeRevisionWithWriter(toolchainsRoot, activeLink, stagingDir, targetVer, profiles, s.symlinkFunc, s.renameFunc, s.writeRevisionMeta)
 }
 
 // atomicActivateNodeRevision moves stagingDir into a versioned revision directory under
@@ -464,6 +465,16 @@ func atomicActivateNodeRevision(
 	profiles []string,
 	symlinkFn func(oldname, newname string) error,
 	renameFn func(oldpath, newpath string) error,
+) (string, error) {
+	return atomicActivateNodeRevisionWithWriter(toolchainsRoot, activeLink, stagingDir, targetVer, profiles, symlinkFn, renameFn, writeRevisionMetaAtomic)
+}
+
+func atomicActivateNodeRevisionWithWriter(
+	toolchainsRoot, activeLink, stagingDir, targetVer string,
+	profiles []string,
+	symlinkFn func(oldname, newname string) error,
+	renameFn func(oldpath, newpath string) error,
+	writeMeta func(dir, version string, profiles []string, revision string, verified bool, probeVersion, checkedAt string) error,
 ) (string, error) {
 	if symlinkFn == nil {
 		symlinkFn = os.Symlink
@@ -476,18 +487,10 @@ func atomicActivateNodeRevision(
 		return "", fmt.Errorf("create nodejs revisions dir: %w", err)
 	}
 	revID := fmt.Sprintf("rev-%d-%s", time.Now().UnixNano(), randHex(4))
-	metaBytes, err := json.MarshalIndent(nodeRevisionMeta{
-		Version:         targetVer,
-		Profiles:        profiles,
-		Revision:        revID,
-		Verified:        true,
-		ProbeVersion:    targetVer,
-		HealthCheckedAt: nowRFC3339(),
-	}, "", "  ")
-	if err != nil {
-		return "", err
+	if writeMeta == nil {
+		writeMeta = writeRevisionMetaAtomic
 	}
-	if err := os.WriteFile(filepath.Join(stagingDir, ".revision.json"), metaBytes, 0o644); err != nil {
+	if err := writeMeta(stagingDir, targetVer, profiles, revID, true, targetVer, nowRFC3339()); err != nil {
 		return "", fmt.Errorf("write revision metadata: %w", err)
 	}
 

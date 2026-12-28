@@ -171,32 +171,63 @@ func (s *Store) installExternalBundle(ctx context.Context, engine string, b Bund
 	dependency.ReportPhase(ctx, dependency.PhaseActivate)
 	hadExisting := false
 	if _, statErr := os.Lstat(dest); statErr == nil {
-		if err := os.Rename(dest, backup); err != nil {
+		if err := s.renamePath(dest, backup); err != nil {
 			return dependency.New(dependency.CodeStateWriteFailed, dependency.PhaseActivate, "Previous connector copy could not be preserved for rollback.", "Check state directory permissions and retry.", true, err)
 		}
 		hadExisting = true
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return dependency.New(dependency.CodeStateWriteFailed, dependency.PhaseActivate, "Installed connector state could not be inspected.", "Check state directory permissions and retry.", true, statErr)
 	}
-	if err := os.Rename(staging, dest); err != nil {
+	if err := s.renamePath(staging, dest); err != nil {
 		if hadExisting {
-			_ = os.Rename(backup, dest)
+			restoreErr := s.renamePath(backup, dest)
+			if restoreErr != nil {
+				return dependency.New(dependency.CodeRollbackFailed, dependency.PhaseRollback,
+					"Staged connector could not be activated and the previous healthy connector backup was preserved for recovery.",
+					"Restart the Workspace to reconcile the preserved backup, then Retry.", false, errors.Join(err, restoreErr))
+			}
 		}
 		return dependency.New(dependency.CodeStateWriteFailed, dependency.PhaseActivate, "Staged connector could not be activated atomically.", "Check state directory permissions and retry.", true, err)
 	}
-	rollback := func() {
+	_ = syncDir(dir)
+	rollback := func() error {
 		dependency.ReportPhase(ctx, dependency.PhaseRollback)
-		_ = os.Remove(dest)
-		if hadExisting {
-			_ = os.Rename(backup, dest)
+		var failedPath string
+		if _, statErr := os.Lstat(dest); statErr == nil {
+			failedPath = filepath.Join(dir, ".failed-"+engine+"-"+randHex(6))
+			if err := s.renamePath(dest, failedPath); err != nil {
+				return fmt.Errorf("preserve uncommitted connector copy: %w", err)
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return statErr
 		}
+		if hadExisting {
+			if err := s.renamePath(backup, dest); err != nil {
+				if failedPath != "" {
+					_ = s.renamePath(failedPath, dest)
+				}
+				return fmt.Errorf("restore previous healthy connector backup: %w", err)
+			}
+			_ = syncDir(dir)
+		}
+		if failedPath != "" {
+			_ = removeAllForce(failedPath)
+		}
+		return nil
 	}
 	dependency.ReportPhase(ctx, dependency.PhasePersist)
 	m[engine] = state{Installed: b.Version, SHA256: b.SHA256, HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)}
 	if err := s.save(m); err != nil {
-		rollback()
+		if rbErr := rollback(); rbErr != nil {
+			return dependency.New(dependency.CodeRollbackFailed, dependency.PhaseRollback,
+				"Connector metadata could not be persisted and the previous healthy connector could not be restored; its backup was preserved for recovery.",
+				"Restart the Workspace to reconcile the preserved backup, then inspect and Retry/Repair in Workspace Settings.", false, errors.Join(err, rbErr))
+		}
 		return dependency.New(dependency.CodeStateWriteFailed, dependency.PhasePersist, "Connector metadata could not be persisted; the previous healthy connector was restored.", "Fix permissions/free space on the Workspace state directory, then retry.", true, err)
 	}
 	if hadExisting {
-		_ = os.RemoveAll(backup)
+		// Commit is durable; a retained backup is harmless and startup reconciliation will remove it.
+		_ = removeAllForce(backup)
 	}
 	return nil
 }

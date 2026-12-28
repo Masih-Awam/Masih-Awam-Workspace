@@ -42,6 +42,20 @@ func (d *Daemon) Operations() (*dependency.Manager, error) {
 	return d.ops, nil
 }
 
+// CloseOperations cancels and drains the dependency operation manager on graceful shutdown.
+func (d *Daemon) CloseOperations(ctx context.Context) error {
+	if d == nil {
+		return nil
+	}
+	d.opsMu.Lock()
+	m := d.ops
+	d.opsMu.Unlock()
+	if m == nil {
+		return nil
+	}
+	return m.Close(ctx)
+}
+
 func (d *Daemon) validateDependencyRequest(req dependency.Request) (dependency.Request, string, *dependency.Error) {
 	switch req.Kind {
 	case dependency.KindConnector:
@@ -175,6 +189,19 @@ func (d *Daemon) runDependencyOperation(ctx context.Context, req dependency.Requ
 	}
 }
 
+func dependencyActorFromRequest(r *http.Request) string {
+	actor := strings.TrimSpace(r.Header.Get("X-Mawam-Dependency-Actor"))
+	if len(actor) > 128 {
+		return ""
+	}
+	for i := 0; i < len(actor); i++ {
+		if actor[i] < 0x20 || actor[i] == 0x7f {
+			return ""
+		}
+	}
+	return actor
+}
+
 func (d *Daemon) startOperation(w http.ResponseWriter, r *http.Request) {
 	m, err := d.Operations()
 	if err != nil {
@@ -186,7 +213,15 @@ func (d *Daemon) startOperation(w http.ResponseWriter, r *http.Request) {
 		writeDependencyError(w, dependency.New(dependency.CodeInvalidRequest, dependency.PhasePreflight, "Invalid dependency operation request body.", "Send kind, targetId, action and optional profiles.", false, err))
 		return
 	}
-	op, created, derr := m.Submit(req)
+	actor := dependencyActorFromRequest(r)
+	var op dependency.Operation
+	var created bool
+	var derr *dependency.Error
+	if actor != "" {
+		op, created, derr = m.Submit(req, actor)
+	} else {
+		op, created, derr = m.Submit(req)
+	}
 	if derr != nil {
 		writeDependencyError(w, derr)
 		return
@@ -210,7 +245,14 @@ func (d *Daemon) listOperations(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		_, _ = fmt.Sscan(raw, &limit)
 	}
-	items, derr := m.List(kind, targetID, limit)
+	actor := dependencyActorFromRequest(r)
+	var items []dependency.Operation
+	var derr *dependency.Error
+	if actor != "" {
+		items, derr = m.List(kind, targetID, limit, actor)
+	} else {
+		items, derr = m.List(kind, targetID, limit)
+	}
 	if derr != nil {
 		writeDependencyError(w, derr)
 		return
@@ -228,7 +270,14 @@ func (d *Daemon) getOperation(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("after"); raw != "" {
 		_, _ = fmt.Sscan(raw, &after)
 	}
-	op, derr := m.Get(r.PathValue("id"), after, true)
+	actor := dependencyActorFromRequest(r)
+	var op dependency.Operation
+	var derr *dependency.Error
+	if actor != "" {
+		op, derr = m.Get(r.PathValue("id"), after, true, actor)
+	} else {
+		op, derr = m.Get(r.PathValue("id"), after, true)
+	}
 	if derr != nil {
 		writeDependencyError(w, derr)
 		return
@@ -242,7 +291,15 @@ func (d *Daemon) retryOperation(w http.ResponseWriter, r *http.Request) {
 		writeDependencyError(w, err)
 		return
 	}
-	op, created, derr := m.Retry(r.PathValue("id"))
+	actor := dependencyActorFromRequest(r)
+	var op dependency.Operation
+	var created bool
+	var derr *dependency.Error
+	if actor != "" {
+		op, created, derr = m.Retry(r.PathValue("id"), actor)
+	} else {
+		op, created, derr = m.Retry(r.PathValue("id"))
+	}
 	if derr != nil {
 		writeDependencyError(w, derr)
 		return

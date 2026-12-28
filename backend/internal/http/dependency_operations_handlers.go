@@ -91,7 +91,8 @@ func writeDependencyProblem(c *fiber.Ctx, de *dependency.Error, operationID stri
 }
 
 func (s *server) startDependencyOperation(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
 	}
 	limit := uint64(64 << 10)
@@ -102,7 +103,7 @@ func (s *server) startDependencyOperation(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeDependencyProblem(c, dependency.New(dependency.CodeInvalidRequest, dependency.PhasePreflight, "Invalid dependency operation request body.", "Send kind, targetId, action and optional profiles.", false, err), "")
 	}
-	op, err := s.opt.Sandbox.StartDependencyOperation(c.UserContext(), req)
+	op, err := s.opt.Sandbox.StartDependencyOperation(dependency.WithActor(c.UserContext(), user.ID), req)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
@@ -111,7 +112,8 @@ func (s *server) startDependencyOperation(c *fiber.Ctx) error {
 }
 
 func (s *server) listDependencyOperations(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
 	}
 	kind := dependency.Kind(strings.TrimSpace(c.Query("kind")))
@@ -122,7 +124,7 @@ func (s *server) listDependencyOperations(c *fiber.Ctx) error {
 			limit = parsed
 		}
 	}
-	items, err := s.opt.Sandbox.ListDependencyOperations(c.UserContext(), kind, targetID, limit)
+	items, err := s.opt.Sandbox.ListDependencyOperations(dependency.WithActor(c.UserContext(), user.ID), kind, targetID, limit)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
@@ -130,7 +132,8 @@ func (s *server) listDependencyOperations(c *fiber.Ctx) error {
 }
 
 func (s *server) getDependencyOperation(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
 	}
 	var after int64
@@ -141,7 +144,7 @@ func (s *server) getDependencyOperation(c *fiber.Ctx) error {
 		}
 		after = parsed
 	}
-	op, err := s.opt.Sandbox.GetDependencyOperation(c.UserContext(), c.Params("id"), after)
+	op, err := s.opt.Sandbox.GetDependencyOperation(dependency.WithActor(c.UserContext(), user.ID), c.Params("id"), after)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
@@ -149,10 +152,11 @@ func (s *server) getDependencyOperation(c *fiber.Ctx) error {
 }
 
 func (s *server) retryDependencyOperation(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
 	}
-	op, err := s.opt.Sandbox.RetryDependencyOperation(c.UserContext(), c.Params("id"))
+	op, err := s.opt.Sandbox.RetryDependencyOperation(dependency.WithActor(c.UserContext(), user.ID), c.Params("id"))
 	if err != nil {
 		return sandboxProblem(c, err)
 	}

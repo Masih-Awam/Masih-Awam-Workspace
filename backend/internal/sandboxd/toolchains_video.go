@@ -152,7 +152,7 @@ func (s *ToolchainStore) stageVideoToolchain(ctx context.Context, targetVer stri
 		return "", "", err
 	}
 	revID := "rev-" + randHex(6)
-	if err := writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
+	if err := s.writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	committed = true
@@ -507,7 +507,17 @@ func (s *ToolchainStore) installVideoSysroot(ctx context.Context, sysrootDir str
 mkdir -p "$WORK/state/lists/partial" "$WORK/cache/archives/partial" "$WORK/debs" "$WORK/empty"
 APT_OPTS="-o Dir::Etc::Parts=$WORK/empty -o Dir::State=$WORK/state -o Dir::State::Lists=$WORK/state/lists -o Dir::Cache=$WORK/cache -o Dir::Cache::archives=$WORK/cache/archives -o Dir::State::status=/var/lib/dpkg/status -o APT::Get::AllowUnauthenticated=false"
 apt-get $APT_OPTS update -qq
-ROOT_PKGS="libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libasound2 libpango-1.0-0 libcairo2 libdbus-1-3 libexpat1 libfontconfig1 libglib2.0-0 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxext6 libxi6 libxrender1 libxss1 libxtst6 fonts-liberation"
+ROOT_CANDIDATES="libnss3 libnspr4 libatk1.0-0 libatk1.0-0t64 libatk-bridge2.0-0 libatk-bridge2.0-0t64 libcups2 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libasound2 libpango-1.0-0 libcairo2 libdbus-1-3 libexpat1 libfontconfig1 libglib2.0-0 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxext6 libxi6 libxrender1 libxss1 libxtst6 fonts-liberation"
+ROOT_PKGS=""
+for p in $ROOT_CANDIDATES; do
+  if apt-cache $APT_OPTS show "$p" >/dev/null 2>&1; then
+    ROOT_PKGS="$ROOT_PKGS $p"
+  fi
+done
+if [ -z "$ROOT_PKGS" ]; then
+  echo "no supported Chromium runtime package metadata found" >&2
+  exit 3
+fi
 ALL_PKGS=$(apt-cache $APT_OPTS depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $ROOT_PKGS \
   | awk '/^[a-zA-Z0-9]/ { print $1 } /Depends:/ { pkg=$NF; if (pkg !~ /^</ && pkg !~ /:/) print pkg }' \
   | sort -u)
@@ -521,11 +531,19 @@ for p in $ALL_PKGS; do
     fi
   fi
 done
-cd "$WORK/debs"
+if [ -z "$TO_DL" ]; then
+  # Host packages already satisfy the runtime, but still materialize an authenticated
+  # distro sysroot copy for deterministic release smoke verification.
+  for p in $ROOT_PKGS; do
+    TO_DL="$p"
+    break
+  done
+fi
 if [ -z "$TO_DL" ]; then
   echo "no packages selected for isolated sysroot" >&2
   exit 3
 fi
+cd "$WORK/debs"
 apt-get $APT_OPTS download $TO_DL >/dev/null
 count=0
 for deb in *.deb; do

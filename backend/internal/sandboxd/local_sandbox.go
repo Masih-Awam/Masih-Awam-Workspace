@@ -448,8 +448,16 @@ func (l *LocalSandbox) RecheckToolchains(ctx context.Context) ([]toolchain.Item,
 	return items, mapLocalErrorClassified(err)
 }
 
+// Close drains local dependency operations during graceful server shutdown.
+func (l *LocalSandbox) Close(ctx context.Context) error {
+	if l == nil || l.daemon == nil {
+		return nil
+	}
+	return l.daemon.CloseOperations(ctx)
+}
+
 // StartDependencyOperation submits a typed dependency operation through the shared sandbox lifecycle.
-func (l *LocalSandbox) StartDependencyOperation(_ context.Context, req dependency.Request) (dependency.Operation, error) {
+func (l *LocalSandbox) StartDependencyOperation(ctx context.Context, req dependency.Request) (dependency.Operation, error) {
 	if l == nil || l.daemon == nil {
 		return dependency.Operation{}, sandbox.ErrNotConfigured
 	}
@@ -457,14 +465,20 @@ func (l *LocalSandbox) StartDependencyOperation(_ context.Context, req dependenc
 	if err != nil {
 		return dependency.Operation{}, mapLocalErrorClassified(err)
 	}
-	op, _, derr := m.Submit(req)
+	var op dependency.Operation
+	var derr *dependency.Error
+	if actor := dependency.ActorFromContext(ctx); actor != "" {
+		op, _, derr = m.Submit(req, actor)
+	} else {
+		op, _, derr = m.Submit(req)
+	}
 	if derr != nil {
 		return dependency.Operation{}, derr
 	}
 	return op, nil
 }
 
-func (l *LocalSandbox) ListDependencyOperations(_ context.Context, kind dependency.Kind, targetID string, limit int) ([]dependency.Operation, error) {
+func (l *LocalSandbox) ListDependencyOperations(ctx context.Context, kind dependency.Kind, targetID string, limit int) ([]dependency.Operation, error) {
 	if l == nil || l.daemon == nil {
 		return nil, sandbox.ErrNotConfigured
 	}
@@ -472,14 +486,21 @@ func (l *LocalSandbox) ListDependencyOperations(_ context.Context, kind dependen
 	if err != nil {
 		return nil, mapLocalErrorClassified(err)
 	}
-	items, derr := m.List(kind, targetID, limit)
+	actor := dependency.ActorFromContext(ctx)
+	var items []dependency.Operation
+	var derr *dependency.Error
+	if actor != "" {
+		items, derr = m.List(kind, targetID, limit, actor)
+	} else {
+		items, derr = m.List(kind, targetID, limit)
+	}
 	if derr != nil {
 		return nil, derr
 	}
 	return items, nil
 }
 
-func (l *LocalSandbox) GetDependencyOperation(_ context.Context, id string, after int64) (dependency.Operation, error) {
+func (l *LocalSandbox) GetDependencyOperation(ctx context.Context, id string, after int64) (dependency.Operation, error) {
 	if l == nil || l.daemon == nil {
 		return dependency.Operation{}, sandbox.ErrNotConfigured
 	}
@@ -487,14 +508,20 @@ func (l *LocalSandbox) GetDependencyOperation(_ context.Context, id string, afte
 	if err != nil {
 		return dependency.Operation{}, mapLocalErrorClassified(err)
 	}
-	op, derr := m.Get(id, after, true)
+	var op dependency.Operation
+	var derr *dependency.Error
+	if actor := dependency.ActorFromContext(ctx); actor != "" {
+		op, derr = m.Get(id, after, true, actor)
+	} else {
+		op, derr = m.Get(id, after, true)
+	}
 	if derr != nil {
 		return dependency.Operation{}, derr
 	}
 	return op, nil
 }
 
-func (l *LocalSandbox) RetryDependencyOperation(_ context.Context, id string) (dependency.Operation, error) {
+func (l *LocalSandbox) RetryDependencyOperation(ctx context.Context, id string) (dependency.Operation, error) {
 	if l == nil || l.daemon == nil {
 		return dependency.Operation{}, sandbox.ErrNotConfigured
 	}
@@ -502,7 +529,13 @@ func (l *LocalSandbox) RetryDependencyOperation(_ context.Context, id string) (d
 	if err != nil {
 		return dependency.Operation{}, mapLocalErrorClassified(err)
 	}
-	op, _, derr := m.Retry(id)
+	var op dependency.Operation
+	var derr *dependency.Error
+	if actor := dependency.ActorFromContext(ctx); actor != "" {
+		op, _, derr = m.Retry(id, actor)
+	} else {
+		op, _, derr = m.Retry(id)
+	}
 	if derr != nil {
 		return dependency.Operation{}, derr
 	}

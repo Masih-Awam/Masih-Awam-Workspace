@@ -166,6 +166,22 @@ jobs:
       - name: Audit web dependencies
         working-directory: web
         run: npm ci --workspaces=false --ignore-scripts && npm audit --workspaces=false
+      - name: Audit reviewed toolchain dependency locks
+        run: |
+          (cd backend/internal/sandboxd/manifests/ts-lsp && npm audit --package-lock-only --omit=dev)
+          (cd backend/internal/sandboxd/manifests/video && npm audit --package-lock-only --omit=dev)
+      - name: Verify reviewed upstream dependency provenance
+        working-directory: backend
+        env:
+          MAWAM_VERIFY_UPSTREAM_PINS: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go test -count=1 -v ./internal/sandboxd -run '^TestReviewedUpstreamManifestProvenance$'
+      - name: Verify reviewed gopls module manifest and advisories
+        working-directory: backend/internal/sandboxd/manifests/gopls
+        run: |
+          go mod verify
+          go list -m all >/dev/null
+          go run golang.org/x/vuln/cmd/govulncheck@latest golang.org/x/tools/gopls
       - uses: actions/download-artifact@v8
         with:
           name: frontend-app-dist
@@ -466,6 +482,50 @@ jobs:
             -o "../dist-release/${{ matrix.asset }}" ./cmd/mawam
       - name: Smoke verify native binary
         run: node scripts/release/smoke.mjs --binary "dist-release/${{ matrix.asset }}" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --goos "${{ matrix.goos }}"
+      - name: Native packaged connector and SQLite protocol smoke
+        shell: bash
+        run: node scripts/release/dependency-smoke.mjs --binary "dist-release/${{ matrix.asset }}" --platform "${{ matrix.platform }}"
+      - name: Verify honest Windows managed-toolchain unsupported capability
+        if: matrix.platform == 'windows'
+        shell: bash
+        working-directory: backend
+        run: go test -count=1 -v ./internal/sandboxd -run '^TestManagedToolchainsUnsupportedOnWindows$'
+      - name: Real AMD64 managed dependency provisioning smoke
+        if: matrix.platform == 'linux' || matrix.platform == 'darwin'
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_REAL_SMOKE: "1"
+          MAWAM_SMOKE_EXPECT_OS: ${{ matrix.goos }}
+          MAWAM_REQUIRE_LINUX_SYSROOT: ${{ matrix.platform == 'linux' && '1' || '' }}
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+          if ! command -v cargo >/dev/null 2>&1; then
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          fi
+          rustup component add rust-src
+          if [ "${{ matrix.platform }}" = "linux" ] && ! command -v xz >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends xz-utils
+          fi
+          state="$RUNNER_TEMP/mawam-provision-smoke"
+          rm -rf "$state"
+          mkdir -p "$state"
+          go_bin="$(go env GOROOT)/bin/go"
+          export MAWAM_GO_BIN="$go_bin"
+          if command -v sha256sum >/dev/null 2>&1; then
+            export MAWAM_GO_BIN_SHA256="$(sha256sum "$go_bin" | awk '{print $1}')"
+          else
+            export MAWAM_GO_BIN_SHA256="$(shasum -a 256 "$go_bin" | awk '{print $1}')"
+          fi
+          for stack in nodejs ts-lsp rust-lsp go-lsp video; do
+            MAWAM_SMOKE_STATE="$state" MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 25m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
+          done
       - name: Install Linux desktop build and virtual-display dependencies
         if: matrix.goos == 'linux'
         run: |
