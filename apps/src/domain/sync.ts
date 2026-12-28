@@ -31,6 +31,7 @@ export interface ProjectSyncEvent {
   changedPaths?: string[];
   source?: string;
   resource?: string;
+  generation?: number;
   reset?: boolean;
   reason?: string;
   timestamp?: string;
@@ -64,6 +65,10 @@ export interface ProjectSyncEntry {
 
 export interface CatalogSyncEntry {
   transport: ProjectSyncTransport;
+  state?: SyncResourceState;
+  observedGeneration?: number;
+  appliedGeneration?: number;
+  error?: string;
   lastUpdatedAt?: number;
 }
 

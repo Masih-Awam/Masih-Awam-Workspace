@@ -148,6 +148,7 @@ export function StudioPage() {
         : Promise.resolve("skipped" as const);
     };
     return subscribeProjectSync(projectId, {
+      ownedResources: ["model"],
       onReconcile: reconcile,
       onProjectUpdated: reconcile,
       onResourceUpdated: (event) => {

@@ -52,29 +52,41 @@ export function ProjectsPage() {
   }, [status, load]);
 
   useEffect(() => {
-    let justConnected = false;
-    const reconcile = () => {
+    let connectedReconcile: Promise<"synced" | "skipped"> | null = null;
+    let inFlight: Promise<"synced"> | null = null;
+    const reconcile = (): Promise<"synced" | "skipped"> => {
       if (typeof document !== "undefined" && document.hidden) return Promise.resolve("skipped" as const);
+      if (inFlight) return inFlight;
       const store = useProjectsStore.getState();
       if (typeof store.reconcileCatalog !== "function") return Promise.resolve("skipped" as const);
-      return store.reconcileCatalog().then((result) => {
+      const promise = store.reconcileCatalog().then((result) => {
         if (!result.ok) throw new Error(result.message);
         return "synced" as const;
+      }).finally(() => {
+        if (inFlight === promise) inFlight = null;
       });
+      inFlight = promise;
+      return promise;
     };
     const unsub = subscribeCatalogSync({
       onConnected: () => {
-        justConnected = true;
-        return reconcile();
+        const promise = reconcile();
+        connectedReconcile = promise;
+        void promise.catch(() => {});
+        return promise;
       },
       onReconcile: (reason) => {
-        if (justConnected && (reason === "connected" || reason === "reconnected")) {
-          justConnected = false;
-          return "synced" as const;
+        if (
+          connectedReconcile &&
+          (reason === "connected" || reason === "reconnected" || reason === "reset")
+        ) {
+          const pending = connectedReconcile;
+          connectedReconcile = null;
+          return pending;
         }
         return reconcile();
       },
-      onUpdated: reconcile,
+      onUpdated: () => reconcile(),
     });
     const onVisibility = () => {
       if (!document.hidden) void reconcile().catch(() => {});

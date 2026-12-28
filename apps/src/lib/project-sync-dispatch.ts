@@ -3,7 +3,6 @@ import type {
   ProjectSyncHead,
   SourceSyncBatch,
   SyncApplyResult,
-  SyncResourceEntry,
 } from "@/domain/sync";
 import {
   setProjectSyncHead,
@@ -17,9 +16,12 @@ import {
 } from "./project-sync-events";
 import {
   isCurrent,
+  type ConsumerResourceOutcome,
+  type CoordinatedResourceState,
   type Outcome,
   type PendingSource,
   type ProjectSession,
+  type ProjectSyncCallbackKind,
   type ProjectSyncConnectedMeta,
   type ProjectSyncHandlers,
   type Subscriber,
@@ -42,21 +44,28 @@ function recordError(acc: Acc, error: unknown): void {
   if (!acc.error) acc.error = error instanceof Error ? error.message : String(error);
 }
 
-function recordResult(acc: Acc, result: SyncApplyResult | undefined): void {
-  if (result === "synced") {
-    acc.applied = true;
-    return;
-  }
-  if (result === "conflict") {
+function recordResult(acc: Acc, result: SyncApplyResult | undefined, outcome: Outcome): void {
+  if (outcome.state === "error") {
+    recordError(acc, new Error(outcome.error || "Sync handler returned an invalid result."));
+  } else if (outcome.state === "conflict") {
     acc.applied = true;
     acc.hasConflict = true;
-    return;
+  } else if (outcome.state === "synced") {
+    acc.applied = true;
+  } else if (result !== "skipped" && result !== undefined) {
+    recordError(acc, new Error("Sync handler returned an invalid result."));
   }
-  if (result === "skipped" || result === undefined) {
-    // Absent/void/skipped is not an applied success.
-    return;
-  }
-  recordError(acc, new Error("Sync handler returned an invalid result."));
+}
+
+function outcomeFromResult(result: SyncApplyResult | undefined): Outcome {
+  if (result === "synced") return { state: "synced" };
+  if (result === "conflict") return { state: "conflict" };
+  if (result === "skipped" || result === undefined) return { state: "skipped" };
+  return { state: "error", error: "Sync handler returned an invalid result." };
+}
+
+function outcomeFromError(error: unknown): Outcome {
+  return { state: "error", error: error instanceof Error ? error.message : String(error) };
 }
 
 function toOutcome(acc: Acc): Outcome {
@@ -66,22 +75,71 @@ function toOutcome(acc: Acc): Outcome {
   return { state: "skipped" };
 }
 
-function reasonToOutcome(acc: Acc): Outcome {
-  return toOutcome(acc);
+function getCoordinated(session: ProjectSession, resource: string): CoordinatedResourceState {
+  let state = session.resourceStates.get(resource);
+  if (!state) {
+    state = { token: 0, pending: false, outcomes: new Map() };
+    session.resourceStates.set(resource, state);
+  }
+  return state;
 }
 
-function snapshotResource(projectId: string, resource: string): SyncResourceEntry | undefined {
-  const value = useSyncStore.getState().projects[projectId]?.resources?.[resource];
-  return value ? { ...value } : undefined;
+export function currentResourceToken(session: ProjectSession, resource: string): number {
+  return session.resourceStates.get(resource)?.token ?? 0;
 }
 
-function restoreResource(projectId: string, resource: string, snapshot: SyncResourceEntry | undefined): void {
-  setProjectSyncResourceEntry(projectId, resource, snapshot);
+function publicResourceSnapshot(
+  projectId: string,
+  resource: string,
+): CoordinatedResourceState["previous"] {
+  const entry = useSyncStore.getState().projects[projectId]?.resources?.[resource];
+  if (entry?.state === "error" || entry?.state === "conflict") {
+    return { state: entry.state, ...(entry.error ? { error: entry.error } : {}) };
+  }
+  return undefined;
 }
 
-export function applyOutcome(session: ProjectSession, resource: string, outcome: Outcome): void {
+export function noteResourceInvalidation(
+  session: ProjectSession,
+  resource: string,
+  options: { pending?: boolean } = {},
+): void {
   if (!isCurrent(session)) return;
-  if (outcome.state === "skipped") return;
+  const state = getCoordinated(session, resource);
+  state.previous = publicResourceSnapshot(session.projectId, resource);
+  state.token += 1;
+  state.pending = options.pending !== false;
+  if (state.pending) {
+    setProjectSyncResource(session.projectId, resource, "pending");
+  }
+}
+
+function resourcesFor(handlers: ProjectSyncHandlers, kind: ProjectSyncCallbackKind): readonly string[] {
+  return handlers.resourcesByCallback?.[kind] ?? handlers.ownedResources ?? [];
+}
+
+function aggregateOutcomes(state: CoordinatedResourceState): Outcome | null {
+  let error: string | undefined;
+  let conflict = false;
+  let synced = false;
+  for (const [subscriber, outcome] of state.outcomes) {
+    if (!subscriber.active || outcome.token !== state.token) continue;
+    if (outcome.state === "error") {
+      if (error === undefined) error = outcome.error || "Sync handler failed.";
+    } else if (outcome.state === "conflict") {
+      conflict = true;
+    } else {
+      synced = true;
+    }
+  }
+  if (error !== undefined) return { state: "error", error };
+  if (conflict) return { state: "conflict" };
+  if (synced) return { state: "synced" };
+  return null;
+}
+
+function publishOutcome(session: ProjectSession, resource: string, outcome: Outcome): void {
+  if (!isCurrent(session) || outcome.state === "skipped") return;
   setProjectSyncResource(
     session.projectId,
     resource,
@@ -90,60 +148,133 @@ export function applyOutcome(session: ProjectSession, resource: string, outcome:
   );
 }
 
+function recordOutcome(
+  session: ProjectSession,
+  subscriber: Subscriber,
+  resource: string,
+  token: number,
+  outcome: Outcome,
+): boolean {
+  if (!isCurrent(session) || !subscriber.active || outcome.state === "skipped") return false;
+  const state = getCoordinated(session, resource);
+  if (token !== state.token) return false;
+  const entry: ConsumerResourceOutcome = {
+    token,
+    state: outcome.state,
+    ...(outcome.state === "error" ? { error: outcome.error || "Sync handler failed." } : {}),
+  };
+  state.outcomes.set(subscriber, entry);
+  return true;
+}
+
+function refreshOwnedResource(session: ProjectSession, resource: string, token: number): void {
+  if (!isCurrent(session)) return;
+  const state = getCoordinated(session, resource);
+  if (token !== state.token || state.pending) return;
+  const aggregate = aggregateOutcomes(state);
+  if (aggregate) publishOutcome(session, resource, aggregate);
+}
+
+function finalizeInvocationResource(session: ProjectSession, resource: string, token: number): void {
+  if (!isCurrent(session)) return;
+  const state = getCoordinated(session, resource);
+  if (token !== state.token) return;
+  state.pending = false;
+  const aggregate = aggregateOutcomes(state);
+  if (aggregate) {
+    publishOutcome(session, resource, aggregate);
+    return;
+  }
+  if (state.previous) {
+    publishOutcome(session, resource, state.previous);
+    return;
+  }
+  // No consumer applied: never infer success; keep the pending state visible.
+  if (!useSyncStore.getState().projects[session.projectId]?.resources?.[resource]) {
+    setProjectSyncResource(session.projectId, resource, "pending");
+  }
+}
+
+export function applyOutcome(session: ProjectSession, resource: string, outcome: Outcome): void {
+  publishOutcome(session, resource, outcome);
+}
+
+async function invokeSubscriber(
+  handlers: ProjectSyncHandlers,
+  call: (handlers: ProjectSyncHandlers) => SyncHandlerResult | undefined,
+): Promise<{ result: SyncApplyResult | undefined; outcome: Outcome }> {
+  try {
+    const result = await call(handlers);
+    return { result, outcome: outcomeFromResult(result) };
+  } catch (error) {
+    return { result: undefined, outcome: outcomeFromError(error) };
+  }
+}
+
 export async function invokeAll(
   session: ProjectSession,
   target: string,
+  kind: ProjectSyncCallbackKind,
   call: (handlers: ProjectSyncHandlers) => SyncHandlerResult | undefined,
+  tokenOverride?: number,
 ): Promise<Outcome> {
+  if (!isCurrent(session)) return { state: "skipped" };
+  const targetToken = tokenOverride ?? currentResourceToken(session, target);
+  if (targetToken !== currentResourceToken(session, target)) return { state: "skipped" };
+  const subscribers = [...session.subscribers].filter((subscriber) => subscriber.active);
+  const ownedTokens = new Map<string, number>();
+  for (const subscriber of subscribers) {
+    for (const resource of resourcesFor(subscriber.handlers, kind)) {
+      if (resource !== target && !ownedTokens.has(resource)) {
+        ownedTokens.set(resource, currentResourceToken(session, resource));
+      }
+    }
+  }
+
   const overall = newAcc();
-  const owned = new Map<string, Acc>();
-  for (const subscriber of [...session.subscribers]) {
+  const results: Array<{ subscriber: Subscriber; outcome: Outcome }> = [];
+  for (const subscriber of subscribers) {
+    const { result, outcome } = await invokeSubscriber(subscriber.handlers, call);
+    recordResult(overall, result, outcome);
+    results.push({ subscriber, outcome });
+  }
+  const overallOutcome = toOutcome(overall);
+  if (!isCurrent(session) || currentResourceToken(session, target) !== targetToken) {
+    return overallOutcome;
+  }
+
+  const appliedResources = new Set<string>();
+  for (const { subscriber, outcome } of results) {
     if (!subscriber.active) continue;
-    const handlers = subscriber.handlers;
-    let result: SyncApplyResult | undefined;
-    try {
-      result = await call(handlers);
-      recordResult(overall, result);
-    } catch (error) {
-      recordError(overall, error);
-      for (const resource of handlers.ownedResources ?? []) {
-        const acc = owned.get(resource) ?? newAcc();
-        recordError(acc, error);
-        owned.set(resource, acc);
-      }
-      continue;
-    }
-    if (result !== "skipped" && result !== undefined) {
-      for (const resource of handlers.ownedResources ?? []) {
-        const acc = owned.get(resource) ?? newAcc();
-        recordResult(acc, result);
-        owned.set(resource, acc);
+    recordOutcome(session, subscriber, target, targetToken, outcome);
+    for (const resource of resourcesFor(subscriber.handlers, kind)) {
+      if (resource === target) continue;
+      const token = ownedTokens.get(resource);
+      if (token === undefined || token !== currentResourceToken(session, resource)) continue;
+      if (recordOutcome(session, subscriber, resource, token, outcome)) {
+        appliedResources.add(resource);
       }
     }
   }
-  const outcome = toOutcome(overall);
-  if (!isCurrent(session)) return outcome;
-  applyOutcome(session, target, outcome);
-  for (const [resource, acc] of owned) {
-    if (resource === target) continue;
-    applyOutcome(session, resource, reasonToOutcome(acc));
+  finalizeInvocationResource(session, target, targetToken);
+  for (const resource of appliedResources) {
+    refreshOwnedResource(session, resource, ownedTokens.get(resource) ?? 0);
   }
-  return outcome;
+  return overallOutcome;
 }
 
 async function withPending(
   session: ProjectSession,
   resource: string,
+  token: number,
   task: () => Promise<Outcome>,
 ): Promise<Outcome> {
   if (!isCurrent(session)) return { state: "skipped" };
-  const snapshot = snapshotResource(session.projectId, resource);
+  const state = getCoordinated(session, resource);
+  if (token !== state.token) return { state: "skipped" };
+  state.pending = true;
   setProjectSyncResource(session.projectId, resource, "pending");
-  const outcome = await task();
-  if (outcome.state === "skipped" && isCurrent(session) && snapshot) {
-    restoreResource(session.projectId, resource, snapshot);
-  }
-  return outcome;
+  return task();
 }
 
 export function enqueueWork(session: ProjectSession, task: () => Promise<void>): Promise<void> {
@@ -171,8 +302,9 @@ function startReconcileRunner(session: ProjectSession): void {
           session.lastHead = job.head;
           setProjectSyncHead(session.projectId, job.head);
         }
-        await withPending(session, "base", () =>
-          invokeAll(session, "base", (handlers) => handlers.onReconcile?.(job.head, job.reason)),
+        const token = currentResourceToken(session, "base");
+        await withPending(session, "base", token, () =>
+          invokeAll(session, "base", "reconcile", (handlers) => handlers.onReconcile?.(job.head, job.reason), token),
         );
       }
     } finally {
@@ -196,17 +328,17 @@ export function scheduleHeadReconcile(
     reason: reason || previous?.reason || "reconcile",
     force: Boolean(options.force || previous?.force),
   };
+  noteResourceInvalidation(session, "base");
   startReconcileRunner(session);
 }
 
-function mergeConnectedResult(
-  current: SyncApplyResult | undefined,
-  next: SyncApplyResult | undefined,
-): SyncApplyResult | undefined {
-  if (current === "conflict" || next === "conflict") return "conflict";
-  if (current === "synced" || next === "synced") return "synced";
-  if (current === "skipped" || next === "skipped") return "skipped";
-  return undefined;
+function mergeOutcome(current: Outcome, next: Outcome): Outcome {
+  if (current.state === "error" || next.state === "error") {
+    return current.state === "error" ? current : next;
+  }
+  if (current.state === "conflict" || next.state === "conflict") return { state: "conflict" };
+  if (current.state === "synced" || next.state === "synced") return { state: "synced" };
+  return { state: "skipped" };
 }
 
 function startConnectedRunner(session: ProjectSession): void {
@@ -224,33 +356,32 @@ function startConnectedRunner(session: ProjectSession): void {
           : job.meta.reconnected
             ? "reconnected"
             : "connected";
-        await withPending(session, "base", () =>
-          invokeAll(session, "base", async (handlers) => {
-            let combined: SyncApplyResult | undefined;
+        const token = currentResourceToken(session, "base");
+        await withPending(session, "base", token, () =>
+          invokeAll(session, "base", "connected", async (handlers) => {
+            let combined: Outcome = { state: "skipped" };
             let firstError: unknown;
             if (handlers.onConnected) {
               try {
-                combined = mergeConnectedResult(
-                  combined,
-                  await handlers.onConnected(job.head, job.meta),
-                );
+                const result = await handlers.onConnected(job.head, job.meta);
+                combined = mergeOutcome(combined, outcomeFromResult(result));
               } catch (error) {
                 firstError = error;
               }
             }
             if (handlers.onReconcile) {
               try {
-                combined = mergeConnectedResult(
-                  combined,
-                  await handlers.onReconcile(job.head, reconcileReason),
-                );
+                const result = await handlers.onReconcile(job.head, reconcileReason);
+                combined = mergeOutcome(combined, outcomeFromResult(result));
               } catch (error) {
                 if (firstError === undefined) firstError = error;
               }
             }
             if (firstError !== undefined) throw firstError;
-            return combined ?? "skipped";
-          }),
+            if (combined.state === "error") throw new Error(combined.error);
+            // invokeAll handles string results; preserve conflict/skipped/synced.
+            return combined.state === "conflict" ? "conflict" : combined.state === "synced" ? "synced" : "skipped";
+          }, token),
         );
       }
     } finally {
@@ -267,10 +398,19 @@ export function scheduleConnected(
 ): void {
   if (!isCurrent(session)) return;
   session.pendingConnected = { head, meta };
+  noteResourceInvalidation(session, "base");
   if (!session.connectedQueued) startConnectedRunner(session);
   else if (session.pendingReconcile && session.pendingReconcile.head) {
     startReconcileRunner(session);
   }
+}
+
+function refreshLateResource(session: ProjectSession, resource: string, token: number): void {
+  if (!isCurrent(session)) return;
+  const state = getCoordinated(session, resource);
+  if (token !== state.token || state.pending) return;
+  const aggregate = aggregateOutcomes(state);
+  if (aggregate) publishOutcome(session, resource, aggregate);
 }
 
 export async function reconcileLateSubscriber(
@@ -279,36 +419,51 @@ export async function reconcileLateSubscriber(
   head: ProjectSyncHead,
 ): Promise<void> {
   if (!subscriber.active || !isCurrent(session)) return;
-  const overall = newAcc();
-  const owned = new Map<string, Acc>();
+  const baseToken = currentResourceToken(session, "base");
+  const ownedTokens = new Map<string, number>();
+  for (const resource of resourcesFor(subscriber.handlers, "reconcile")) {
+    if (resource !== "base") ownedTokens.set(resource, currentResourceToken(session, resource));
+  }
+  let outcome: Outcome;
   try {
     const result = await subscriber.handlers.onReconcile?.(head, "subscribed");
-    recordResult(overall, result);
-    if (result !== "skipped" && result !== undefined) {
-      for (const resource of subscriber.handlers.ownedResources ?? []) {
-        const acc = owned.get(resource) ?? newAcc();
-        recordResult(acc, result);
-        owned.set(resource, acc);
-      }
-    }
+    outcome = outcomeFromResult(result);
   } catch (error) {
-    recordError(overall, error);
-    for (const resource of subscriber.handlers.ownedResources ?? []) {
-      const acc = owned.get(resource) ?? newAcc();
-      recordError(acc, error);
-      owned.set(resource, acc);
-    }
+    outcome = outcomeFromError(error);
   }
-  if (!isCurrent(session)) return;
-  const outcome = toOutcome(overall);
-  if (outcome.state !== "skipped") applyOutcome(session, "base", outcome);
-  for (const [resource, acc] of owned) {
-    const ownedOutcome = reasonToOutcome(acc);
-    if (ownedOutcome.state !== "skipped") applyOutcome(session, resource, ownedOutcome);
+  if (!isCurrent(session) || !subscriber.active) return;
+  if (currentResourceToken(session, "base") !== baseToken) return;
+  if (recordOutcome(session, subscriber, "base", baseToken, outcome)) {
+    // Late subscriber success must not clear another active consumer's error/conflict.
+    refreshLateResource(session, "base", baseToken);
+  }
+  for (const [resource, token] of ownedTokens) {
+    if (token !== currentResourceToken(session, resource)) continue;
+    if (recordOutcome(session, subscriber, resource, token, outcome)) {
+      refreshLateResource(session, resource, token);
+    }
   }
 }
 
-function dispatchSourceBatch(session: ProjectSession, pending: PendingSource): void {
+export function removeSubscriberOutcomes(session: ProjectSession, subscriber: Subscriber): void {
+  if (!isCurrent(session)) return;
+  const affected: string[] = [];
+  for (const [resource, state] of session.resourceStates) {
+    if (state.outcomes.delete(subscriber)) affected.push(resource);
+  }
+  for (const resource of affected) {
+    const state = getCoordinated(session, resource);
+    const aggregate = aggregateOutcomes(state);
+    if (!state.pending && aggregate) {
+      publishOutcome(session, resource, aggregate);
+    } else if (!state.pending && !aggregate) {
+      setProjectSyncResourceEntry(session.projectId, resource, undefined);
+      state.previous = undefined;
+    }
+  }
+}
+
+function dispatchSourceBatch(session: ProjectSession, pending: PendingSource, token: number): void {
   const batch: SourceSyncBatch = {
     projectId: session.projectId,
     revision: pending.revision,
@@ -318,20 +473,20 @@ function dispatchSourceBatch(session: ProjectSession, pending: PendingSource): v
   };
   void enqueueWork(session, async () => {
     if (!isCurrent(session)) return;
-    await withPending(session, "source", () =>
-      invokeAll(session, "source", (handlers) => handlers.onSourceUpdated?.(batch)),
+    await withPending(session, "source", token, () =>
+      invokeAll(session, "source", "sourceUpdated", (handlers) => handlers.onSourceUpdated?.(batch), token),
     );
   });
 }
 
-function dispatchProjectUpdated(session: ProjectSession, event: ProjectSyncEvent): void {
+function dispatchProjectUpdated(session: ProjectSession, event: ProjectSyncEvent, token: number): void {
   const head = buildEventHead(session.lastHead, session.projectId, event);
   if (head.version > (session.lastHead?.version ?? 0)) session.lastHead = head;
   void enqueueWork(session, async () => {
     if (!isCurrent(session)) return;
     const latestHead = buildEventHead(session.lastHead, session.projectId, event);
-    await withPending(session, "model", () =>
-      invokeAll(session, "model", (handlers) => handlers.onProjectUpdated?.(event, latestHead)),
+    await withPending(session, "model", token, () =>
+      invokeAll(session, "model", "projectUpdated", (handlers) => handlers.onProjectUpdated?.(event, latestHead), token),
     );
   });
 }
@@ -345,7 +500,8 @@ export function scheduleSourceTimer(session: ProjectSession): void {
     if (!session.active || !session.pendingSource) return;
     const pending = session.pendingSource;
     session.pendingSource = null;
-    dispatchSourceBatch(session, pending);
+    const token = currentResourceToken(session, "source");
+    dispatchSourceBatch(session, pending, token);
     if (session.pendingSource) scheduleSourceTimer(session);
   }, debounceDelay(session.pendingSource.firstAt));
 }
@@ -359,7 +515,8 @@ export function scheduleProjectTimer(session: ProjectSession): void {
     if (!session.active || !session.pendingProject) return;
     const event = session.pendingProject;
     session.pendingProject = null;
-    dispatchProjectUpdated(session, event);
+    const token = currentResourceToken(session, "model");
+    dispatchProjectUpdated(session, event, token);
     if (session.pendingProject) scheduleProjectTimer(session);
   }, debounceDelay(session.projectFirstAt));
 }
@@ -372,19 +529,21 @@ export function scheduleResourceTimer(session: ProjectSession): void {
   session.resourceTimer = setTimeout(() => {
     session.resourceTimer = null;
     if (!session.active || session.pendingResources.size === 0) return;
-    const entries = [...session.pendingResources.entries()];
+    const entries = [...session.pendingResources.entries()].map(
+      ([resource, item]) => [resource, item, currentResourceToken(session, resource)] as const,
+    );
     session.pendingResources.clear();
     void enqueueWork(session, async () => {
-      for (const [resource, item] of entries) {
+      for (const [resource, item, token] of entries) {
         if (!isCurrent(session)) return;
         const hasConsumer = session.subscribers.some((subscriber) => {
           if (!subscriber.active || typeof subscriber.handlers.onResourceUpdated !== "function") return false;
-          const owned = subscriber.handlers.ownedResources;
+          const owned = subscriber.handlers.resourcesByCallback?.resourceUpdated ?? subscriber.handlers.ownedResources;
           return !owned || owned.length === 0 || owned.includes(resource);
         });
         if (!hasConsumer) continue;
-        await withPending(session, resource, () =>
-          invokeAll(session, resource, (handlers) => handlers.onResourceUpdated?.(item.event)),
+        await withPending(session, resource, token, () =>
+          invokeAll(session, resource, "resourceUpdated", (handlers) => handlers.onResourceUpdated?.(item.event), token),
         );
       }
     });

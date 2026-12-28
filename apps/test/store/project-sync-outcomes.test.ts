@@ -248,6 +248,207 @@ describe("truthful project sync outcomes", () => {
     });
     resolveLate!();
     await flush();
+    // The unrelated/other active consumer's error remains until that consumer succeeds or unmounts.
+    expect(useSyncStore.getState().projects.owned.resources.dependencies).toEqual({
+      state: "error",
+      error: "second dependencies failure",
+    });
+    unsub();
+    await flush();
     expect(useSyncStore.getState().projects.owned.resources.dependencies).toEqual({ state: "synced" });
+  });
+
+  it("retains newer pending across two deferred source/resource updates and ignores stale failures", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const sourceDeferred: Array<{ resolve: (value: "synced") => void; reject: (error: Error) => void }> = [];
+    const sourceBatches: number[] = [];
+    const onSourceUpdated = vi.fn((batch: { revision: number }) => {
+      sourceBatches.push(batch.revision);
+      return new Promise<"synced">((resolve, reject) => {
+        sourceDeferred.push({ resolve, reject });
+      });
+    });
+    const resourceDeferred: Array<{ resolve: (value: "synced") => void }> = [];
+    const onResourceUpdated = vi.fn((_event: { resource?: string }) =>
+      new Promise<"synced">((resolve) => {
+        resourceDeferred.push({ resolve });
+      }),
+    );
+    const unsub = subscribeProjectSync("updates", {
+      onReconcile: () => "synced",
+      onSourceUpdated,
+      ownedResources: ["dependencies"],
+      onResourceUpdated,
+    });
+    cleanups.push(unsub);
+    const source = FakeEventSource.instances[0];
+    source.emit("connected", head("updates"));
+    await flush();
+
+    source.emit("source.updated", { revision: 2, changedPaths: ["a.ts"], treeDigest: "d2" });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    expect(sourceBatches).toEqual([2]);
+    source.emit("source.updated", { revision: 3, changedPaths: ["b.ts"], treeDigest: "d3" });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    expect(sourceDeferred).toHaveLength(1);
+    expect(useSyncStore.getState().projects.updates.resources.source).toEqual({ state: "pending" });
+    sourceDeferred[0].reject(new Error("stale source failure"));
+    await flush(60);
+    expect(sourceBatches).toEqual([2, 3]);
+    expect(useSyncStore.getState().projects.updates.resources.source).toEqual({ state: "pending" });
+    sourceDeferred[1].resolve("synced");
+    await flush(60);
+    expect(useSyncStore.getState().projects.updates.resources.source).toEqual({ state: "synced" });
+
+    source.emit("resource.updated", { resource: "dependencies", fingerprint: "fp-1" });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    source.emit("resource.updated", { resource: "dependencies", fingerprint: "fp-2" });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    expect(resourceDeferred).toHaveLength(1);
+    expect(useSyncStore.getState().projects.updates.resources.dependencies).toEqual({ state: "pending" });
+    resourceDeferred[0].resolve("synced");
+    await flush(60);
+    expect(resourceDeferred).toHaveLength(2);
+    expect(useSyncStore.getState().projects.updates.resources.dependencies).toEqual({ state: "pending" });
+    resourceDeferred[1].resolve("synced");
+    await flush(60);
+    expect(useSyncStore.getState().projects.updates.resources.dependencies).toEqual({ state: "synced" });
+  });
+
+  it("does not let an unrelated late subscriber clear base/source failures", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const failed = subscribeProjectSync("late-fail", {
+      onReconcile: () => Promise.reject(new Error("base failed")),
+      onSourceUpdated: () => Promise.reject(new Error("source failed")),
+    });
+    cleanups.push(failed);
+    const source = FakeEventSource.instances[0];
+    source.emit("connected", head("late-fail"));
+    await flush();
+    source.emit("source.updated", { revision: 2, changedPaths: ["x.ts"] });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    expect(useSyncStore.getState().projects["late-fail"].resources.base).toEqual({
+      state: "error",
+      error: "base failed",
+    });
+    expect(useSyncStore.getState().projects["late-fail"].resources.source).toEqual({
+      state: "error",
+      error: "source failed",
+    });
+
+    const late = subscribeProjectSync("late-fail", { onReconcile: () => "synced" });
+    cleanups.push(late);
+    await flush(60);
+    expect(useSyncStore.getState().projects["late-fail"].resources.base).toEqual({
+      state: "error",
+      error: "base failed",
+    });
+    expect(useSyncStore.getState().projects["late-fail"].resources.source).toEqual({
+      state: "error",
+      error: "source failed",
+    });
+  });
+
+  it("clears source and model errors only through a successful scoped same-head reconcile retry", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(head("same-head"))));
+    let failSource = true;
+    let failModel = true;
+    const unsub = subscribeProjectSync("same-head", {
+      ownedResources: ["source", "model"],
+      resourcesByCallback: {
+        reconcile: ["source", "model"],
+        sourceUpdated: ["source"],
+        projectUpdated: ["model"],
+      },
+      onReconcile: () => "synced",
+      onSourceUpdated: () => {
+        if (failSource) return Promise.reject(new Error("source read failed"));
+        return "synced";
+      },
+      onProjectUpdated: () => {
+        if (failModel) return Promise.reject(new Error("model read failed"));
+        return "synced";
+      },
+    });
+    cleanups.push(unsub);
+    const source = FakeEventSource.instances[0];
+    source.emit("connected", head("same-head"));
+    await flush();
+    source.emit("source.updated", { revision: 2, changedPaths: ["README.md"] });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    source.emit("project.updated", { version: 2 });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    expect(useSyncStore.getState().projects["same-head"].resources.source).toEqual({
+      state: "error",
+      error: "source read failed",
+    });
+    expect(useSyncStore.getState().projects["same-head"].resources.model).toEqual({
+      state: "error",
+      error: "model read failed",
+    });
+
+    failSource = false;
+    failModel = false;
+    requestProjectSyncReconcile("same-head", "manual");
+    await flush(80);
+    expect(useSyncStore.getState().projects["same-head"].resources).toMatchObject({
+      base: { state: "synced" },
+      source: { state: "synced" },
+      model: { state: "synced" },
+    });
+    expect(projectSyncPresentation(useSyncStore.getState().projects, "same-head").label).toBe("Up to date");
+  });
+
+  it("drops a failed optional consumer's contribution on unmount and clears on remount", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const required = subscribeProjectSync("optional", { onReconcile: () => "synced" });
+    cleanups.push(required);
+    let failOptional = true;
+    const optional = subscribeProjectSync("optional", {
+      ownedResources: ["dependencies"],
+      onReconcile: () => "synced",
+      onResourceUpdated: () => {
+        if (failOptional) return Promise.reject(new Error("optional panel failed"));
+        return "synced";
+      },
+    });
+    cleanups.push(optional);
+    const source = FakeEventSource.instances[0];
+    source.emit("connected", head("optional"));
+    await flush();
+    source.emit("resource.updated", { resource: "dependencies", fingerprint: "fp-1" });
+    await vi.advanceTimersByTimeAsync(120);
+    await flush();
+    expect(useSyncStore.getState().projects.optional.resources.dependencies).toEqual({
+      state: "error",
+      error: "optional panel failed",
+    });
+
+    optional();
+    await flush();
+    expect(useSyncStore.getState().projects.optional.resources.dependencies).toBeUndefined();
+    expect(projectSyncPresentation(useSyncStore.getState().projects, "optional").label).toBe("Up to date");
+
+    failOptional = false;
+    const remounted = subscribeProjectSync("optional", {
+      ownedResources: ["dependencies"],
+      onReconcile: () => "synced",
+      onResourceUpdated: () => "synced",
+    });
+    cleanups.push(remounted);
+    await flush(60);
+    expect(useSyncStore.getState().projects.optional.resources.dependencies).toEqual({ state: "synced" });
   });
 });

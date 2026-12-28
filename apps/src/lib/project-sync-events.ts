@@ -56,6 +56,7 @@ export function parseEvent(type: string, event: Event, projectId: string): Proje
   const eventId = readEventId(event);
   const version = nonNegInt(data.version);
   const revision = nonNegInt(data.revision);
+  const generation = nonNegInt(data.generation);
   const changedPaths = Array.isArray(data.changedPaths)
     ? data.changedPaths.filter((item): item is string => typeof item === "string")
     : undefined;
@@ -77,6 +78,7 @@ export function parseEvent(type: string, event: Event, projectId: string): Proje
     ...(changedPaths ? { changedPaths } : {}),
     ...(typeof data.source === "string" ? { source: data.source } : {}),
     ...(typeof data.resource === "string" ? { resource: data.resource } : {}),
+    ...(generation !== undefined ? { generation } : {}),
     ...(typeof data.reset === "boolean" ? { reset: data.reset } : {}),
     ...(typeof data.reason === "string" ? { reason: data.reason } : {}),
     ...(typeof data.timestamp === "string" ? { timestamp: data.timestamp } : {}),

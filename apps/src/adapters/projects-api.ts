@@ -2,7 +2,9 @@ import type { Project } from "@/domain/project";
 import type { ProjectSyncHead } from "@/domain/sync";
 import { parseProject, parseProjects, projectFailureMessage, type ProjectValidationIssue } from "@/domain/projects-api";
 
-export type ProjectsResult = { ok: true; projects: Project[] } | { ok: false; message: string };
+export type ProjectsResult =
+  | { ok: true; projects: Project[] }
+  | { ok: false; message: string; status?: number; unauthorized?: boolean };
 export type ProjectHeadResult =
   | { ok: true; head: ProjectSyncHead }
   | { ok: false; message: string; status?: number; unauthorized?: boolean };
@@ -96,12 +98,18 @@ async function readErrorInfo(response: Response): Promise<{ code: string; curren
   }
 }
 
-export async function fetchProjects(): Promise<ProjectsResult> {
+export async function fetchProjects(signal?: AbortSignal): Promise<ProjectsResult> {
   try {
-    const response = await fetch("/api/v1/projects", { cache: "no-store" });
+    const init: RequestInit = signal ? { cache: "no-store", signal } : { cache: "no-store" };
+    const response = await fetch("/api/v1/projects", init);
     if (!response.ok) {
       const { code, issues } = await readErrorInfo(response);
-      return { ok: false, message: projectFailureMessage(response.status, code, issues) };
+      return {
+        ok: false,
+        message: projectFailureMessage(response.status, code, issues),
+        status: response.status,
+        ...(response.status === 401 || response.status === 403 ? { unauthorized: true } : {}),
+      };
     }
     return { ok: true, projects: parseProjects(await response.json()) };
   } catch {

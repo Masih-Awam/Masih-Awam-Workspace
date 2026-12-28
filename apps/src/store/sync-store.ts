@@ -135,6 +135,7 @@ export function useCatalogSyncStatus(): ProjectSyncPresentation {
 
 export function catalogPresentation(catalog: CatalogSyncEntry | undefined): ProjectSyncPresentation {
   const transport: ProjectSyncTransport = catalog?.transport ?? "idle";
+  const state = catalog?.state ?? "pending";
   if (transport === "unauthorized") {
     return {
       key: "catalog:unauthorized",
@@ -143,12 +144,20 @@ export function catalogPresentation(catalog: CatalogSyncEntry | undefined): Proj
       detail: "Signed out. Sign in again to resume catalog updates.",
     };
   }
-  if (transport === "error") {
+  if (state === "conflict") {
+    return {
+      key: "catalog:conflict",
+      label: "Conflict",
+      tone: "destructive",
+      detail: "Catalog updates conflict with local changes.",
+    };
+  }
+  if (transport === "error" || state === "error") {
     return {
       key: "catalog:error",
       label: "Sync failed",
       tone: "destructive",
-      detail: "Catalog updates failed. Retry to reconnect.",
+      detail: catalog?.error || "Catalog updates failed. Retry to reconnect.",
     };
   }
   if (transport === "reconnecting") {
@@ -159,20 +168,31 @@ export function catalogPresentation(catalog: CatalogSyncEntry | undefined): Proj
       detail: "Catalog updates were interrupted. Retrying...",
     };
   }
-  if (transport === "connected") {
+  if (transport !== "connected") {
     return {
-      key: "catalog:up-to-date",
-      label: "Up to date",
-      tone: "success",
-      detail: catalog?.lastUpdatedAt
-        ? `Catalog is live. Last updated ${new Date(catalog.lastUpdatedAt).toISOString()}.`
-        : "Catalog is live.",
+      key: "catalog:syncing",
+      label: "Syncing...",
+      tone: "warning",
+      detail: "Waiting for the catalog sync connection and applied catalog state.",
+    };
+  }
+  const observed = catalog?.observedGeneration;
+  const applied = catalog?.appliedGeneration;
+  const generationMismatch = observed !== undefined && applied !== observed;
+  if (state === "pending" || generationMismatch) {
+    return {
+      key: "catalog:syncing",
+      label: "Syncing...",
+      tone: "warning",
+      detail: "Applying catalog updates...",
     };
   }
   return {
-    key: "catalog:syncing",
-    label: "Syncing...",
-    tone: "warning",
-    detail: "Waiting for the catalog sync connection.",
+    key: "catalog:up-to-date",
+    label: "Up to date",
+    tone: "success",
+    detail: catalog?.lastUpdatedAt
+      ? `Catalog is live. Last updated ${new Date(catalog.lastUpdatedAt).toISOString()}.`
+      : "Catalog is live.",
   };
 }

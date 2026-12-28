@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ProjectIdePage } from "../../src/features/ide/ProjectIdePage";
+import { requestProjectSyncReconcile } from "../../src/lib/project-sync";
 import { useIdeStore } from "../../src/store/ide-store";
 import { useProjectsStore } from "../../src/store/projects-store";
 import { resetSyncStore, useSyncStore } from "../../src/store/sync-store";
@@ -249,6 +250,100 @@ describe("ProjectIdePage project sync wiring", () => {
     await waitFor(() => {
       expect(useSyncStore.getState().projects["hc-1"].resources.model).toEqual({ state: "synced" });
     });
+    expect(useProjectsStore.getState().projects.find((item) => item.id === "hc-1")?.version).toBe(2);
+  });
+
+  it("clears source and model errors through a broad same-head retry", async () => {
+    let serverRevision = 1;
+    let treeFails = false;
+    let modelFails = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/projects/hc-1/head") {
+        return jsonResponse({
+          projectId: "hc-1",
+          version: 2,
+          revision: 2,
+          treeDigest: "d2",
+          cursor: "e1:2",
+          epoch: "e1",
+        });
+      }
+      if (url.pathname === "/api/v1/projects/hc-1/files/tree") {
+        if (treeFails) return jsonResponse({ code: "unavailable", detail: "tree failed" }, 503);
+        return jsonResponse({
+          projectId: "hc-1",
+          revision: serverRevision,
+          treeDigest: `d${serverRevision}`,
+          fileCount: 1,
+          totalBytes: 10,
+          files: [{ path: "README.md", size: 10, sha256: `sha-${serverRevision}` }],
+        });
+      }
+      if (url.pathname === "/api/v1/projects/hc-1/files/content") {
+        return jsonResponse({
+          path: "README.md",
+          content: `# Remote r${serverRevision}`,
+          binary: false,
+          truncated: false,
+          size: 10,
+          sha256: `sha-${serverRevision}`,
+          revision: serverRevision,
+        });
+      }
+      if (url.pathname === "/api/v1/projects/hc-1/files/history") {
+        return jsonResponse({ projectId: "hc-1", revisions: [] });
+      }
+      if (url.pathname === "/api/v1/projects/hc-1") {
+        if (modelFails) return jsonResponse({ code: "unavailable", detail: "model failed" }, 503);
+        return jsonResponse({ ...project, name: "Remote Model", version: 2, updatedAt: 2000, elements: [] });
+      }
+      return jsonResponse({ code: "not_found", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/projects/hc-1/code"]}>
+        <Routes>
+          <Route path="/projects/:projectId/code" element={<ProjectIdePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(useIdeStore.getState().openTabs[0]?.content).toBe("# Remote r1"));
+    FakeEventSource.instances[0].emit("connected", {
+      projectId: "hc-1",
+      version: 1,
+      revision: 1,
+      treeDigest: "d1",
+      cursor: "e1:1",
+      epoch: "e1",
+    });
+    await waitFor(() => expect(useSyncStore.getState().projects["hc-1"].transport).toBe("connected"));
+
+    treeFails = true;
+    FakeEventSource.instances[0].emit("source.updated", { revision: 2, treeDigest: "d2", changedPaths: ["README.md"] });
+    await waitFor(() => expect(useSyncStore.getState().projects["hc-1"].resources.source?.state).toBe("error"));
+
+    treeFails = false;
+    serverRevision = 2;
+    modelFails = true;
+    FakeEventSource.instances[0].emit("project.updated", { version: 2 });
+    await waitFor(() => expect(useSyncStore.getState().projects["hc-1"].resources.model?.state).toBe("error"));
+    expect(useSyncStore.getState().projects["hc-1"].resources.source?.state).toBe("error");
+
+    modelFails = false;
+    await act(async () => {
+      requestProjectSyncReconcile("hc-1", "manual");
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(useSyncStore.getState().projects["hc-1"].resources).toMatchObject({
+        base: { state: "synced" },
+        source: { state: "synced" },
+        model: { state: "synced" },
+      });
+    });
+    expect(useIdeStore.getState().revision).toBe(2);
     expect(useProjectsStore.getState().projects.find((item) => item.id === "hc-1")?.version).toBe(2);
   });
 });

@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   handlers: null as CatalogHandlers | null,
   unsubscribe: vi.fn(),
   reconcileCatalog: vi.fn(async () => ({ ok: true as const, projects: [] })),
+  requestCatalogSyncReconcile: vi.fn(),
   mockProjectsStore: Object.assign(vi.fn(), { getState: vi.fn() }),
   runtimeApi: { listRuntimeStatusesApi: vi.fn(async () => []), stopRuntimeApi: vi.fn() },
 }));
@@ -25,6 +26,7 @@ vi.mock("@/lib/project-sync", () => ({
   }),
   subscribeProjectSync: vi.fn(() => () => {}),
   requestProjectSyncReconcile: vi.fn(),
+  requestCatalogSyncReconcile: h.requestCatalogSyncReconcile,
 }));
 vi.mock("@/store/projects-store", () => ({ useProjectsStore: h.mockProjectsStore }));
 vi.mock("@/store/migrations-store", () => ({
@@ -118,8 +120,18 @@ describe("ProjectsPage catalog sync", () => {
     render(<CatalogSyncStatus />);
     expect(screen.getByText("Sync: Sync failed")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry catalog sync" }));
-    expect(h.reconcileCatalog).toHaveBeenCalledTimes(1);
+    expect(h.requestCatalogSyncReconcile).toHaveBeenCalledWith("manual");
     setCatalogSync({ transport: "connected" });
     expect(screen.getByText("Sync: Sync failed")).toBeInTheDocument();
+  });
+
+  it("shows pending application instead of overlaying stale catalogError while retrying", () => {
+    state = makeState("Catalog unavailable.");
+    h.mockProjectsStore.mockImplementation((selector: (value: unknown) => unknown) => selector(state));
+    h.mockProjectsStore.getState.mockReturnValue(state);
+    setCatalogSync({ transport: "connected", state: "pending", observedGeneration: 2 });
+    render(<CatalogSyncStatus />);
+    expect(screen.getByText("Sync: Syncing...")).toBeInTheDocument();
+    expect(screen.queryByText("Sync: Sync failed")).not.toBeInTheDocument();
   });
 });

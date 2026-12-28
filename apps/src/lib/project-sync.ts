@@ -4,7 +4,7 @@ import {
   setProjectSyncResource,
   setProjectSyncTransport,
 } from "@/store/sync-store";
-import { subscribeCatalogSync } from "./catalog-sync";
+import { requestCatalogSyncReconcile, subscribeCatalogSync } from "./catalog-sync";
 import {
   scheduleConnected,
   scheduleHeadReconcile,
@@ -13,6 +13,8 @@ import {
   scheduleSourceTimer,
   enqueueWork,
   reconcileLateSubscriber,
+  noteResourceInvalidation,
+  removeSubscriberOutcomes,
 } from "./project-sync-dispatch";
 import {
   buildEventHead,
@@ -40,7 +42,7 @@ import {
   type ProjectSyncHandlers,
 } from "./project-sync-types";
 
-export { subscribeCatalogSync };
+export { subscribeCatalogSync, requestCatalogSyncReconcile };
 export type {
   CatalogSyncHandlers,
   ProjectSyncConnectedMeta,
@@ -128,7 +130,6 @@ function attachSource(session: ProjectSession, source: EventSource): void {
     session.transport = "connected";
     setProjectSyncTransport(session.projectId, "connected");
     setProjectSyncHead(session.projectId, head);
-    setProjectSyncResource(session.projectId, "base", "pending");
     armWatchdog(session);
     armSafety(session);
     scheduleConnected(session, head, { reset, reconnected });
@@ -148,7 +149,7 @@ function attachSource(session: ProjectSession, source: EventSource): void {
       version: Math.max(session.lastHead?.version ?? 0, parsed.version),
     };
     setProjectSyncHead(session.projectId, { version: session.lastHead.version });
-    setProjectSyncResource(session.projectId, "model", "pending");
+    noteResourceInvalidation(session, "model");
     scheduleProjectTimer(session);
   };
   const onSourceUpdated = (event: Event) => {
@@ -190,7 +191,7 @@ function attachSource(session: ProjectSession, source: EventSource): void {
     if (gap || !parsed.changedPaths || parsed.changedPaths.length === 0) pending.broad = true;
     for (const path of parsed.changedPaths ?? []) pending.changedPaths.add(path);
     session.pendingSource = pending;
-    setProjectSyncResource(session.projectId, "source", "pending");
+    noteResourceInvalidation(session, "source");
     scheduleSourceTimer(session);
   };
   const onResourceUpdated = (event: Event) => {
@@ -218,7 +219,7 @@ function attachSource(session: ProjectSession, source: EventSource): void {
       event: parsed,
       firstAt: existing?.firstAt ?? Date.now(),
     });
-    setProjectSyncResource(session.projectId, resource, "pending");
+    noteResourceInvalidation(session, resource);
     scheduleResourceTimer(session);
   };
   const onResyncRequired = (event: Event) => {
@@ -445,6 +446,7 @@ function createSession(projectId: string): ProjectSession {
     projectFirstAt: 0,
     projectTimer: null,
     pendingResources: new Map(),
+    resourceStates: new Map(),
     resourceFirstAt: 0,
     resourceTimer: null,
     pendingReconcile: null,
@@ -497,6 +499,7 @@ export function subscribeProjectSync(projectId: string, handlers: ProjectSyncHan
     if (disposed) return;
     disposed = true;
     subscriber.active = false;
+    removeSubscriberOutcomes(session, subscriber);
     const index = session.subscribers.indexOf(subscriber);
     if (index >= 0) session.subscribers.splice(index, 1);
     if (session.subscribers.length === 0) teardownSession(session);

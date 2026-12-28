@@ -35,6 +35,7 @@ import { useGitHubStore } from "@/store/github-store";
 import { useIdeStore } from "@/store/ide-store";
 import { useDependencyStore } from "@/store/dependency-store";
 import { useProjectsStore } from "@/store/projects-store";
+import { useSyncStore } from "@/store/sync-store";
 import { IdeFooter } from "./IdeFooter";
 import {
   GitHubConflictResolver,
@@ -174,9 +175,24 @@ export function ProjectIdePage() {
       }, 350);
     };
     const unsub = subscribeProjectSync(activeProjectId, {
-      onReconcile: (head, reason) => {
+      ownedResources: ["source", "model"],
+      resourcesByCallback: {
+        reconcile: ["source", "model"],
+        sourceUpdated: ["source"],
+        projectUpdated: ["model"],
+      },
+      onReconcile: async (head, reason) => {
         if (mode !== "highcode") return "skipped";
-        return applyProjectHead(head, reason);
+        const sourceOutcome = await applyProjectHead(head, reason);
+        if (sourceOutcome !== "synced") return sourceOutcome;
+        const modelState = useSyncStore.getState().projects[activeProjectId]?.resources?.model;
+        const modelNeedsRetry = modelState?.state === "pending" || modelState?.state === "error" ||
+          modelState?.state === "conflict" || Boolean(useProjectsStore.getState().remoteError?.[activeProjectId]);
+        if (modelNeedsRetry) {
+          const modelOutcome = await useProjectsStore.getState().reconcileRemoteProject(activeProjectId);
+          if (modelOutcome === "conflict") return "conflict";
+        }
+        return "synced";
       },
       onProjectUpdated: async (event) => {
         if (typeof event.version !== "number") return "skipped";

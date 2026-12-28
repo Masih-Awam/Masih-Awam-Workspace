@@ -55,7 +55,20 @@
       "delayedFetch": 1,
       "failedFetch": 1,
       "retry": 1
-    }
+    },
+    "catalog:initialCatalogReady": true,
+    "catalog:singleCatalogEventSourceInitially": true,
+    "catalog:delayedFetchShowsSyncingNotUpToDate": true,
+    "catalog:delayedFetchDoesNotShowUnappliedProject": true,
+    "catalog:delayedFetchAppliedOnce": true,
+    "catalog:failedFetchShowsSyncFailedNotUpToDate": true,
+    "catalog:failedFetchBoundedOneRead": true,
+    "catalog:failedFetchRetryControlVisible": true,
+    "catalog:sameGenerationRetryAppliedOnce": true,
+    "catalog:signedOutStatusShown": true,
+    "catalog:authFailureNoReconnectLoop": true,
+    "catalog:authProbeBounded": true,
+    "catalog:noPageReloadPreservedMarker": true
   },
   "failed": [],
   "timings": {
@@ -183,7 +196,12 @@
     "dependenciesAfterEvidenceStdio": "docs/assets/issue-77/dependencies-after-evidence-stdio.png",
     "dependenciesLazyRemount": "docs/assets/issue-77/dependencies-lazy-remount.png",
     "dependenciesFetchFailed": "docs/assets/issue-77/dependencies-fetch-failed.png",
-    "dependenciesAfterRetry": "docs/assets/issue-77/dependencies-after-retry.png"
+    "dependenciesAfterRetry": "docs/assets/issue-77/dependencies-after-retry.png",
+    "catalogStatusInitial": "docs/assets/issue-77/catalog-status-initial.png",
+    "catalogStatusPending": "docs/assets/issue-77/catalog-status-pending.png",
+    "catalogStatusFailed": "docs/assets/issue-77/catalog-status-failed.png",
+    "catalogStatusRecovered": "docs/assets/issue-77/catalog-status-recovered.png",
+    "catalogStatusSignedOut": "docs/assets/issue-77/catalog-status-signed-out.png"
   },
   "notes": [],
   "limitations": [
@@ -193,5 +211,39 @@
     "Agent-owned isolated fixture: built Go backend + built SPA, copied fixture auth session, fresh canonical projects dir, real HTTP MCP client and a separate stdio mawam mcp process.",
     "The report mutation step has no dedicated visible report panel in the SPA; it verifies durable head fingerprint change plus no unnecessary sidebar refetch while the dependency consumer is mounted.",
     "Timings are local same-origin measurements, not guarantees for arbitrary networks or large projects."
-  ]
+  ],
+  "catalogOutcome": {
+    "ok": true,
+    "checks": {
+      "initialCatalogReady": true,
+      "singleCatalogEventSourceInitially": true,
+      "delayedFetchShowsSyncingNotUpToDate": true,
+      "delayedFetchDoesNotShowUnappliedProject": true,
+      "delayedFetchAppliedOnce": true,
+      "failedFetchShowsSyncFailedNotUpToDate": true,
+      "failedFetchBoundedOneRead": true,
+      "failedFetchRetryControlVisible": true,
+      "sameGenerationRetryAppliedOnce": true,
+      "signedOutStatusShown": true,
+      "authFailureNoReconnectLoop": true,
+      "authProbeBounded": true,
+      "noPageReloadPreservedMarker": true
+    },
+    "timings": {
+      "delayedFetchReleaseToAppliedMs": 373,
+      "sameGenerationRetryToAppliedMs": 158
+    },
+    "counts": {
+      "initialCatalogEventSources": 1,
+      "delayedFetchGets": 1,
+      "failedFetchGets": 1,
+      "retryGets": 1,
+      "authFailureNewEventSources": 0,
+      "authFailureCatalogProbeGets": 1
+    },
+    "limitations": [
+      "Agent-owned isolated fixture: built Go backend + built SPA, fixture auth session, real headless Chromium, and CDP request interception for delayed/failed catalog reads.",
+      "Timings are local same-origin measurements."
+    ]
+  }
 }

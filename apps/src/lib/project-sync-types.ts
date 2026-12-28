@@ -13,9 +13,18 @@ export interface ProjectSyncConnectedMeta {
 
 export type SyncHandlerResult = SyncApplyResult | Promise<SyncApplyResult>;
 
+export type ProjectSyncCallbackKind =
+  | "connected"
+  | "reconcile"
+  | "projectUpdated"
+  | "sourceUpdated"
+  | "resourceUpdated";
+
 export interface ProjectSyncHandlers {
   /** Independent resources this subscriber applies during reconciliation. */
   ownedResources?: readonly string[];
+  /** Optional per-callback resource overrides; defaults to ownedResources. */
+  resourcesByCallback?: Partial<Record<ProjectSyncCallbackKind, readonly string[]>>;
   onConnected?: (head: ProjectSyncHead, meta: ProjectSyncConnectedMeta) => SyncHandlerResult;
   onReconcile?: (head: ProjectSyncHead | null, reason: string) => SyncHandlerResult;
   onProjectUpdated?: (event: ProjectSyncEvent, head: ProjectSyncHead) => SyncHandlerResult;
@@ -33,6 +42,19 @@ export interface CatalogSyncHandlers {
 export interface Subscriber {
   handlers: ProjectSyncHandlers;
   active: boolean;
+}
+
+export interface ConsumerResourceOutcome {
+  token: number;
+  state: "synced" | "conflict" | "error";
+  error?: string;
+}
+
+export interface CoordinatedResourceState {
+  token: number;
+  pending: boolean;
+  outcomes: Map<Subscriber, ConsumerResourceOutcome>;
+  previous?: { state: "synced" | "conflict" | "error"; error?: string };
 }
 
 export interface PendingSource {
@@ -98,6 +120,7 @@ export interface ProjectSession {
   projectFirstAt: number;
   projectTimer: ReturnType<typeof setTimeout> | null;
   pendingResources: Map<string, PendingResource>;
+  resourceStates: Map<string, CoordinatedResourceState>;
   resourceFirstAt: number;
   resourceTimer: ReturnType<typeof setTimeout> | null;
   pendingReconcile: PendingReconcile | null;
