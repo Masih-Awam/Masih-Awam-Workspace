@@ -1,0 +1,49 @@
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding: 28px 0 34px;
+  color: var(--muted);
+  font-size: 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid #ffffff13;
+  border-color: #ffffff13;
+}
+
+.footer .brand {
+  gap: 16px;
+}
+
+.footer .brand b {
+  font-size: 14px;
+  font-weight: 650;
+  display: block;
+}
+
+.footer .brand small {
+  font-size: 11px;
+  color: #c3d0c9;
+  display: block;
+}
+
+.footer .mark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 9px;
+}
+
+.footer a:hover {
+  color: var(--mint);
+}
+
+@media (max-width: 650px) {
+  .footer {
+    font-size: 11px;
+  }
+
+  .footer .brand {
+    gap: 8px;
+  }
+}

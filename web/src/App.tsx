@@ -1,49 +1,71 @@
 import { Suspense, lazy } from "react";
-import { Navbar } from "@/components/Navbar";
 import { HeroSection } from "@/components/HeroSection";
+import {
+  DownloadSkeleton,
+  FaqSkeleton,
+  FooterSkeleton,
+  JourneySkeleton,
+} from "@/components/SectionSkeletons";
 import { ViewportSection } from "@/components/ViewportSection";
 
-const BentoSection = lazy(() =>
-  import("@/components/BentoSection").then((m) => ({ default: m.BentoSection })),
+const JourneySection = lazy(() =>
+  import("@/components/JourneySection").then((module) => ({
+    default: module.JourneySection,
+  })),
 );
-const WalkthroughSection = lazy(() =>
-  import("@/components/WalkthroughSection").then((m) => ({ default: m.WalkthroughSection })),
+const DownloadSection = lazy(() =>
+  import("@/components/DownloadSection").then((module) => ({
+    default: module.DownloadSection,
+  })),
 );
-const DeepDiveSection = lazy(() =>
-  import("@/components/DeepDiveSection").then((m) => ({ default: m.DeepDiveSection })),
-);
-const ClosingSection = lazy(() =>
-  import("@/components/ClosingSection").then((m) => ({ default: m.ClosingSection })),
+const FaqSection = lazy(() =>
+  import("@/components/FaqSection").then((module) => ({
+    default: module.FaqSection,
+  })),
 );
 const Footer = lazy(() =>
-  import("@/components/Footer").then((m) => ({ default: m.Footer })),
+  import("@/components/Footer").then((module) => ({
+    default: module.Footer,
+  })),
 );
-const DevAgentation = import.meta.env.MODE === "development"
-  ? lazy(() => import("agentation").then((m) => ({ default: m.Agentation })))
-  : null;
+const DevAgentation =
+  import.meta.env.MODE === "development"
+    ? lazy(() =>
+        import("agentation").then((module) => ({
+          default: module.Agentation,
+        })),
+      )
+    : null;
 
 export default function App() {
   return (
     <>
-      <Navbar />
       <main>
         <HeroSection />
-        <ViewportSection anchorId="overview" minHeightClass="min-h-[640px]">
-          <BentoSection />
-        </ViewportSection>
-        <ViewportSection anchorId="walkthrough" minHeightClass="min-h-[560px]">
-          <WalkthroughSection />
-        </ViewportSection>
-        <ViewportSection anchorId="details" minHeightClass="min-h-[480px]">
-          <DeepDiveSection />
-        </ViewportSection>
-        <ViewportSection anchorId="install" minHeightClass="min-h-[360px]">
-          <ClosingSection />
-        </ViewportSection>
+        <div className="below">
+          <ViewportSection
+            anchorId="features"
+            renderFallback={(id) => <JourneySkeleton id={id} />}
+          >
+            <JourneySection />
+          </ViewportSection>
+          <ViewportSection
+            anchorId="download"
+            renderFallback={(id) => <DownloadSkeleton id={id} />}
+          >
+            <DownloadSection />
+          </ViewportSection>
+          <ViewportSection
+            anchorId="faq"
+            renderFallback={(id) => <FaqSkeleton id={id} />}
+          >
+            <FaqSection />
+          </ViewportSection>
+          <ViewportSection renderFallback={() => <FooterSkeleton />}>
+            <Footer />
+          </ViewportSection>
+        </div>
       </main>
-      <ViewportSection minHeightClass="min-h-[160px]">
-        <Footer />
-      </ViewportSection>
       {DevAgentation && (
         <Suspense fallback={null}>
           <DevAgentation />

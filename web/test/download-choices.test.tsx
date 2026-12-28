@@ -1,61 +1,284 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DownloadChoices } from "@/components/DownloadChoices";
-import { DOWNLOAD_PLATFORMS, GITHUB_LATEST_RELEASE_API, GITHUB_RELEASES_URL } from "@/data/site";
+import { GITHUB_RELEASES_URL, GITHUB_URL } from "@/data/site";
+import { resetReleaseStore } from "@/lib/release";
+import {
+  ALL_RELEASE_ASSETS,
+  canonicalRelease,
+  mockFetchJson,
+  V010_ASSETS,
+} from "./helpers";
 
-function releaseBody(assets: string[], tag = "v0.1.1") {
-  return { tag_name: tag, assets: assets.map((name) => ({ name })) };
+const originalPlatform = navigator.platform;
+
+function setPlatform(value: string) {
+  Object.defineProperty(navigator, "platform", {
+    configurable: true,
+    value,
+  });
 }
 
-describe("DownloadChoices", () => {
+async function waitForVersion(tag: string) {
+  await waitFor(() => {
+    expect(document.querySelector(".version")?.textContent).toBe(tag);
+  });
+}
+
+describe("DownloadChoices unified OS download UX", () => {
+  beforeEach(() => {
+    resetReleaseStore();
+    setPlatform("");
+  });
+
   afterEach(() => {
-    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    resetReleaseStore();
+    setPlatform(originalPlatform);
   });
 
-  it("shows honest desktop-unavailable fallback and CLI links when latest release has only CLI assets", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(releaseBody(["mawam_linux_amd64", "mawam_darwin_amd64", "mawam_windows_amd64.exe", "checksums.txt"], "v0.1.0")), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
+  it("shows a stable content-shaped skeleton and no fabricated version while loading", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<DownloadChoices />);
-    expect(screen.getByText(/Checking GitHub Releases/i)).toBeInTheDocument();
-    await screen.findByText(/Latest: v0.1.0/i);
-    expect(screen.getAllByText(/Desktop package is not in v0.1.0 yet/i)).toHaveLength(3);
-    expect(screen.getAllByRole("link", { name: /Check GitHub Releases/i })[0]).toHaveAttribute("href", GITHUB_RELEASES_URL);
-    expect(screen.queryByRole("link", { name: /Desktop installer/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Portable CLI \(\.exe\)/i })).toHaveAttribute(
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Checking the latest GitHub release",
+    );
+    expect(document.querySelector(".version-skeleton")).toBeInTheDocument();
+    expect(document.querySelector(".skeleton-button")).toBeInTheDocument();
+    expect(screen.queryByText(/v0\.\d+\.\d+/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Download for/i })).toBeNull();
+  });
+
+  it("uses the existing CLI asset and honest browser-launch note for v0.1.0-only releases", async () => {
+    mockFetchJson(canonicalRelease(V010_ASSETS, "v0.1.0"));
+    render(<DownloadChoices />);
+    await waitForVersion("v0.1.0");
+
+    const download = screen.getByRole("link", { name: /Download for Linux/i });
+    expect(download).toHaveAttribute(
       "href",
-      expect.stringContaining("/releases/latest/download/mawam_windows_amd64.exe"),
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam_linux_amd64`,
     );
-    expect(screen.getByText(/sha256sum -c checksums\.txt/)).toBeInTheDocument();
-  });
-
-  it("shows Desktop and CLI latest plus exact-version links when desktop assets are published", async () => {
-    const assets = [...DOWNLOAD_PLATFORMS.flatMap((p) => [p.desktopAsset, p.cliAsset]), "checksums.txt"];
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(releaseBody(assets, "v0.1.1")), { status: 200 }),
-    );
-    render(<DownloadChoices />);
-    await screen.findByText(/Latest: v0\.1\.1/i);
-    const desktop = screen.getByRole("link", { name: /Desktop AppImage/i });
-    expect(desktop).toHaveAttribute("href", expect.stringContaining("/releases/latest/download/mawam_linux_amd64.AppImage"));
-    expect(screen.getAllByRole("link", { name: /Exact v0\.1\.1/i }).length).toBeGreaterThanOrEqual(3);
-    expect(screen.getByRole("link", { name: /Desktop installer/i })).toHaveAttribute(
+    expect(download).toHaveAttribute("target", "_blank");
+    expect(download).toHaveAttribute("rel", "noopener noreferrer");
+    expect(
+      screen.getByText(
+        /Check system requirements with mawam doctor\. This release opens Workspace in your browser\. Verify SHA-256 before running\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /SHA-256 checksums/i }),
+    ).toHaveAttribute(
       "href",
-      expect.stringContaining("/releases/latest/download/mawam_windows_amd64_setup.exe"),
+      `${GITHUB_URL}/releases/download/v0.1.0/checksums.txt`,
     );
-    expect(screen.getByText(/Intel macOS x64 \(AMD64\)/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /View release on GitHub/i }),
+    ).toHaveAttribute("href", `${GITHUB_URL}/releases/tag/v0.1.0`);
+    expect(
+      screen.queryByRole("link", { name: /AppImage|installer|\.dmg/i }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Desktop|CLI product/i }),
+    ).toBeNull();
   });
 
-  it("falls back to GitHub Releases without dead desktop links when release lookup fails", async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error("rate limited"));
+  it("defaults to the detected OS and switches between Windows, Linux, and Intel macOS", async () => {
+    setPlatform("Win32");
+    resetReleaseStore();
+    mockFetchJson(canonicalRelease(V010_ASSETS, "v0.1.0"));
     render(<DownloadChoices />);
-    await screen.findByRole("alert");
-    expect(screen.getByRole("alert").textContent).toContain("rate limited");
-    expect(screen.queryByRole("link", { name: /Desktop AppImage/i })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: /Open GitHub Releases/i })[0]).toHaveAttribute("href", GITHUB_RELEASES_URL);
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith(GITHUB_LATEST_RELEASE_API, expect.objectContaining({ signal: expect.any(AbortSignal) })));
+    await waitForVersion("v0.1.0");
+
+    expect(
+      screen.getByRole("button", { name: "Windows x64" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("link", { name: /Download for Windows/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam_windows_amd64.exe`,
+    );
+    expect(screen.getByText(/Use WSL2 for isolated builds/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Intel macOS" }));
+    expect(
+      screen.getByRole("link", { name: /Download for macOS/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam_darwin_amd64`,
+    );
+    expect(screen.getByText(/Intel Macs only/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Linux x64" }));
+    expect(
+      screen.getByRole("link", { name: /Download for Linux/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam_linux_amd64`,
+    );
+  });
+
+  it("prefers version-pinned native desktop packages when the release contains them", async () => {
+    mockFetchJson(canonicalRelease(ALL_RELEASE_ASSETS, "v0.2.0"));
+    render(<DownloadChoices />);
+    await waitForVersion("v0.2.0");
+
+    expect(
+      screen.getByRole("link", { name: /Download for Linux/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.2.0/mawam_linux_amd64.AppImage`,
+    );
+    expect(
+      screen.getByText(
+        /Linux x64\. See the installation guide for system requirements\. Verify SHA-256 before running\./,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Windows x64" }));
+    expect(
+      screen.getByRole("link", { name: /Download for Windows/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.2.0/mawam_windows_amd64_setup.exe`,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Intel macOS" }));
+    expect(
+      screen.getByRole("link", { name: /Download for macOS/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.2.0/mawam_darwin_amd64.dmg`,
+    );
+
+    expect(
+      screen.getByRole("link", { name: /SHA-256 checksums/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.2.0/checksums.txt`,
+    );
+    expect(
+      screen.getByRole("link", { name: /View release on GitHub/i }),
+    ).toHaveAttribute("href", `${GITHUB_URL}/releases/tag/v0.2.0`);
+    expect(screen.getAllByRole("link", { name: /Download for/i })).toHaveLength(1);
+  });
+
+  it("does not show dead download links when an OS has no verified asset", async () => {
+    mockFetchJson(
+      canonicalRelease(
+        ["mawam_linux_amd64.AppImage", "checksums.txt"],
+        "v0.3.0",
+      ),
+    );
+    render(<DownloadChoices />);
+    await waitForVersion("v0.3.0");
+
+    expect(
+      screen.getByRole("link", { name: /Download for Linux/i }),
+    ).toHaveAttribute(
+      "href",
+      `${GITHUB_URL}/releases/download/v0.3.0/mawam_linux_amd64.AppImage`,
+    );
+    expect(
+      screen.getByText(
+        /Linux x64\. See the installation guide for system requirements\./,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Windows x64" }));
+    expect(screen.getByRole("button", { name: "Not available" })).toBeDisabled();
+    expect(screen.queryByRole("link", { name: /Download for Windows/i })).toBeNull();
+    expect(
+      screen.getByText("Check GitHub Releases for available assets."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an explicit GitHub Releases fallback for malformed or untrusted metadata", async () => {
+    mockFetchJson({
+      tag_name: "v9.9.9",
+      draft: false,
+      prerelease: false,
+      assets: [
+        {
+          name: "mawam_linux_amd64",
+          browser_download_url: "https://evil.example/mawam_linux_amd64",
+        },
+      ],
+    });
+    render(<DownloadChoices />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/no verified Workspace assets/i);
+    expect(document.querySelector(".version")?.textContent).toBe(
+      "Version unavailable",
+    );
+    expect(screen.queryByText(/v9\.9\.9/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Not available" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("link", { name: /Open GitHub Releases/i }),
+    ).toHaveAttribute("href", GITHUB_RELEASES_URL);
+    expect(screen.queryByRole("link", { name: /Download for/i })).toBeNull();
+    expect(
+      document.querySelector('a[href*="evil.example"]'),
+    ).not.toBeInTheDocument();
+  });
+
+  it("supports a failed lookup fallback and retry recovery", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("rate limited"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(canonicalRelease(V010_ASSETS)), {
+          status: 200,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DownloadChoices />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/rate limited/i);
+    expect(document.querySelector(".version")?.textContent).toBe(
+      "Version unavailable",
+    );
+    expect(
+      screen.getByRole("link", { name: /Open GitHub Releases/i }),
+    ).toHaveAttribute("href", GITHUB_RELEASES_URL);
+    expect(
+      screen.getByRole("link", { name: /SHA-256 checksums/i }),
+    ).toHaveAttribute("href", GITHUB_RELEASES_URL);
+
+    fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
+    await waitForVersion("v0.1.0");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back when the release request times out", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          }),
+      ),
+    );
+    render(<DownloadChoices />);
+
+    await act(async () => {
+      vi.advanceTimersByTime(4500);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/timed out/i);
+    expect(document.querySelector(".version")?.textContent).toBe(
+      "Version unavailable",
+    );
   });
 });

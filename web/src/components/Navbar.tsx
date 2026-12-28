@@ -1,42 +1,46 @@
-import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
-import { GITHUB_URL, INSTALL_ANCHOR, NAV_LINKS } from "@/data/site";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/icons";
+import { GITHUB_URL, NAV_LINKS } from "@/data/site";
 
 export function Navbar() {
   return (
-    <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-canvas/85 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6 lg:px-10">
-        <div className="flex items-center gap-10">
-          <Logo />
-          <nav
-            aria-label="Primary navigation"
-            className="hidden items-center gap-7 text-[13px] text-muted md:flex"
-          >
-            {NAV_LINKS.map((l) => (
-              <a
-                key={l.href}
-                href={l.href}
-                className="transition-colors hover:text-ink"
-              >
-                {l.label}
-              </a>
-            ))}
-          </nav>
-        </div>
-
-        <div className="flex items-center gap-4">
-          <a
-            href={GITHUB_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[13px] text-muted transition-colors hover:text-ink"
-          >
-            GitHub
+    <header className="nav wrap">
+      <Logo />
+      <nav className="navlinks" aria-label="Main navigation">
+        {NAV_LINKS.map((link) =>
+          link.external ? (
+            <a
+              key={link.label}
+              href={link.href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {link.label}
+            </a>
+          ) : (
+            <a key={link.label} href={link.href}>
+              {link.label}
+            </a>
+          ),
+        )}
+      </nav>
+      <div className="navright">
+        <a
+          className="iconbtn"
+          href={GITHUB_URL}
+          aria-label="GitHub"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Icon name="github" />
+        </a>
+        <Button asChild className="nav-cta">
+          <a href="#download">
+            <Icon name="download" />
+            Get Workspace
           </a>
-          <Button asChild size="sm">
-            <a href={INSTALL_ANCHOR}>Get started</a>
-          </Button>
-        </div>
+        </Button>
       </div>
     </header>
   );
