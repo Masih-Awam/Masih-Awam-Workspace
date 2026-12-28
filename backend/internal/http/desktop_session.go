@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -16,82 +17,104 @@ type desktopInstanceCreds struct {
 	Generation string `json:"generation"`
 }
 
-type desktopSessionState struct {
+type desktopSessionRecord struct {
 	Generation  string
 	SessionHash string
 	UserID      string
 	ExpiresAt   time.Time
+	// Revoked records are permanent tombstones for the lifetime of the server
+	// process; a revoked instance/generation can never be reactivated.
+	Revoked bool
 }
 
-// desktopSessionRegistry tracks the live desktop session generation for each
-// desktop instance. A fresh login rotates generation and session hash, making
-// pending GitHub handoffs from an older session unusable.
+// desktopSessionRegistry is the authoritative generation/revocation registry
+// for desktop sessions. Activation checks the current generation and tombstone
+// state atomically; a missing entry is not accepted for existing sessions.
 type desktopSessionRegistry struct {
 	mu    sync.Mutex
-	items map[string]desktopSessionState
+	items map[string]desktopSessionRecord
 	now   func() time.Time
 }
 
 func newDesktopSessionRegistry() *desktopSessionRegistry {
-	return &desktopSessionRegistry{items: make(map[string]desktopSessionState), now: func() time.Time { return time.Now().UTC() }}
+	return &desktopSessionRegistry{items: make(map[string]desktopSessionRecord), now: func() time.Time { return time.Now().UTC() }}
 }
 
-func (r *desktopSessionRegistry) activate(instanceID, sessionHash, userID string, expiresAt time.Time) (string, error) {
+func (r *desktopSessionRegistry) activate(instanceID, expectedGeneration, sessionHash, userID string, expiresAt time.Time) (string, bool, error) {
+	if instanceID == "" || expectedGeneration == "" || sessionHash == "" || userID == "" {
+		return "", false, nil
+	}
 	generation, err := launch.RandomHex(24)
 	if err != nil {
-		return "", err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !expiresAt.After(r.now()) {
-		expiresAt = r.now().Add(ssoSessionMaxAge * time.Second)
-	}
-	r.items[instanceID] = desktopSessionState{
-		Generation:  generation,
-		SessionHash: sessionHash,
-		UserID:      userID,
-		ExpiresAt:   expiresAt,
-	}
-	return generation, nil
-}
-
-// bindOrRefresh validates an already-live session cookie for an instance that
-// has no registry entry yet (for example a persisted WebView session). It never
-// replaces a different active generation/hash.
-func (r *desktopSessionRegistry) bindOrRefresh(instanceID, generation, sessionHash, userID string, expiresAt time.Time) bool {
-	if instanceID == "" || generation == "" || sessionHash == "" || userID == "" {
-		return false
+		return "", false, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	state, ok := r.items[instanceID]
-	if ok {
-		if !now.Before(state.ExpiresAt) {
-			delete(r.items, instanceID)
-			return false
+	record, exists := r.items[instanceID]
+	if exists {
+		if record.Revoked {
+			return "", false, nil
 		}
-		if !constantTimeStringEqual(state.Generation, generation) ||
-			!constantTimeStringEqual(state.SessionHash, sessionHash) ||
-			!constantTimeStringEqual(state.UserID, userID) {
-			return false
+		if record.Generation != "" && record.Generation != expectedGeneration {
+			// The browser presented a stale generation after a newer login.
+			return "", false, nil
 		}
-		if expiresAt.After(state.ExpiresAt) && expiresAt.After(now) {
-			state.ExpiresAt = expiresAt
-			r.items[instanceID] = state
-		}
-		return true
 	}
 	if !expiresAt.After(now) {
 		expiresAt = now.Add(ssoSessionMaxAge * time.Second)
 	}
-	r.items[instanceID] = desktopSessionState{
+	r.items[instanceID] = desktopSessionRecord{
 		Generation:  generation,
 		SessionHash: sessionHash,
 		UserID:      userID,
 		ExpiresAt:   expiresAt,
 	}
-	return true
+	return generation, true, nil
+}
+
+// canActivate checks whether the presented desktop instance generation may
+// complete a login. It refuses revoked instances and stale generations.
+func (r *desktopSessionRegistry) canActivate(instanceID, generation string) bool {
+	if instanceID == "" || generation == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	record, exists := r.items[instanceID]
+	if !exists {
+		return true
+	}
+	if record.Revoked {
+		return false
+	}
+	return record.Generation == "" || record.Generation == generation
+}
+
+func (r *desktopSessionRegistry) needsFreshInstance(creds desktopInstanceCreds) bool {
+	if creds.InstanceID == "" || creds.Generation == "" {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	record, exists := r.items[creds.InstanceID]
+	if !exists {
+		return false
+	}
+	if record.Revoked {
+		return true
+	}
+	return record.Generation != "" && record.Generation != creds.Generation
+}
+
+func (r *desktopSessionRegistry) isRevoked(instanceID string) bool {
+	if instanceID == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	record, exists := r.items[instanceID]
+	return exists && record.Revoked
 }
 
 func (r *desktopSessionRegistry) isActive(instanceID, generation, sessionHash, userID string) bool {
@@ -100,37 +123,30 @@ func (r *desktopSessionRegistry) isActive(instanceID, generation, sessionHash, u
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	state, ok := r.items[instanceID]
-	if !ok {
+	record, exists := r.items[instanceID]
+	if !exists || record.Revoked {
 		return false
 	}
-	if !r.now().Before(state.ExpiresAt) {
-		delete(r.items, instanceID)
+	if !r.now().Before(record.ExpiresAt) {
 		return false
 	}
-	return constantTimeStringEqual(state.Generation, generation) &&
-		constantTimeStringEqual(state.SessionHash, sessionHash) &&
-		constantTimeStringEqual(state.UserID, userID)
+	return subtle.ConstantTimeCompare([]byte(record.Generation), []byte(generation)) == 1 &&
+		subtle.ConstantTimeCompare([]byte(record.SessionHash), []byte(sessionHash)) == 1 &&
+		subtle.ConstantTimeCompare([]byte(record.UserID), []byte(userID)) == 1
 }
 
+// revoke leaves a permanent tombstone; late polls or stale cookies can never
+// reactivate the logged-out instance/generation.
 func (r *desktopSessionRegistry) revoke(instanceID string) {
 	if instanceID == "" {
 		return
 	}
 	r.mu.Lock()
-	delete(r.items, instanceID)
-	r.mu.Unlock()
-}
-
-func constantTimeStringEqual(a, b string) bool {
-	if len(a) != len(b) {
-		return false
+	defer r.mu.Unlock()
+	r.items[instanceID] = desktopSessionRecord{
+		ExpiresAt: r.now(),
+		Revoked:   true,
 	}
-	var diff byte
-	for i := 0; i < len(a); i++ {
-		diff |= a[i] ^ b[i]
-	}
-	return diff == 0
 }
 
 func (s *server) desktopInstance(c *fiber.Ctx) (desktopInstanceCreds, bool) {
@@ -202,7 +218,7 @@ func (s *server) clearDesktopInstanceCookie(c *fiber.Ctx) {
 }
 
 func (s *server) ensureDesktopInstance(c *fiber.Ctx) (desktopInstanceCreds, error) {
-	if creds, ok := s.desktopInstance(c); ok {
+	if creds, ok := s.desktopInstance(c); ok && !s.desktopSessions.needsFreshInstance(creds) {
 		return creds, nil
 	}
 	instanceID, err := launch.RandomHex(24)

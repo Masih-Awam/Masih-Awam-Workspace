@@ -7,6 +7,7 @@ package main
 #include <stdlib.h>
 int mawamInstallPolicy(void *nsWindow, const char *originC);
 int mawamPolicyReady(void);
+int mawamPolicyReadyForOrigin(const char *originC);
 void mawamInjectBridgeIfTrusted(void *nsWindow, const char *bridgeJsC);
 */
 import "C"
@@ -46,6 +47,21 @@ func registerNativeNavigationEvents(window *application.WebviewWindow, state *de
 	})
 }
 
+func verifyNativeSecurity(window *application.WebviewWindow, state *desktopState) error {
+	if window == nil || state == nil {
+		return errors.New("desktop window state unavailable")
+	}
+	var verifyErr error
+	application.InvokeSync(func() {
+		originC := C.CString(state.origin)
+		defer C.free(unsafe.Pointer(originC))
+		if C.mawamPolicyReadyForOrigin(originC) != 1 {
+			verifyErr = errors.New("macOS WebKit navigation and popup policy is not active for this origin")
+		}
+	})
+	return verifyErr
+}
+
 func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopState) error {
 	if window == nil || state == nil {
 		return errors.New("desktop window state unavailable")
@@ -54,6 +70,12 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 	application.InvokeSync(func() {
 		if C.mawamPolicyReady() != 1 {
 			injectErr = errors.New("macOS WebKit policy is not installed")
+			return
+		}
+		originC := C.CString(state.origin)
+		defer C.free(unsafe.Pointer(originC))
+		if C.mawamPolicyReadyForOrigin(originC) != 1 {
+			injectErr = errors.New("macOS WebKit policy does not cover this origin")
 			return
 		}
 		nativeWindow := window.NativeWindow()

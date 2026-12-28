@@ -20,12 +20,10 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -476,19 +474,19 @@ func TestDesktopGitHubOAuthHandoff(t *testing.T) {
 	provider := githubsvc.NewTestClient(ghCfg, ghSrv.URL, ghSrv.URL, nil)
 	ghService := githubsvc.NewService(ghCfg, provider, repo, projStore, srcSvc, dir, keys.GitHubSealKey())
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(desktopIssuer))
-	app := httpapi.New(svc, httpapi.Options{LoginLimit: 1000, Projects: projStore, Events: bus, ProjectsDir: dir, GitHub: ghService})
-
-	hash, _ := security.HashPassword("DesktopPass!2026")
-	user := &domain.User{ID: "u-desktop-gh", Email: "gh@example.com", Name: "GH", PasswordHash: hash}
-	if err := repo.CreateUser(context.Background(), user); err != nil {
-		t.Fatal(err)
-	}
-	rawSess, _, err := svc.CreateSession(context.Background(), user.ID)
+	nexus := newFakeNexus(t)
+	rp, err := oidcclient.NewClient(oidcclient.Config{
+		Issuer:       nexus.url + "/oidc",
+		ClientID:     "workspace",
+		RedirectURI:  desktopIssuer + "/api/v1/auth/callback",
+		PublicOrigin: desktopIssuer,
+	}, nexusHTTPClient())
 	if err != nil {
 		t.Fatal(err)
 	}
-	desktopJar := cookieJar{"mawam_session": rawSess, "mawam_sso_session": ""}
-	delete(desktopJar, "mawam_sso_session")
+	app := httpapi.New(svc, httpapi.Options{LoginLimit: 1000, Projects: projStore, Events: bus, ProjectsDir: dir, GitHub: ghService, OIDCRP: rp})
+	desktopJar := cookieJar{}
+	completeDesktopLogin(t, app, nexus, desktopJar)
 
 	startResp := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/github/desktop/start", `{"returnTo":"/projects"}`, map[string]string{"Origin": desktopIssuer})
 	if startResp.StatusCode != http.StatusOK {
@@ -501,7 +499,7 @@ func TestDesktopGitHubOAuthHandoff(t *testing.T) {
 		t.Fatalf("unexpected github desktop start: %+v", startBody)
 	}
 	if desktopJar["mawam_desktop_instance"] == "" {
-		t.Fatal("github desktop start must bind to a desktop instance cookie")
+		t.Fatal("github desktop start must use the authenticated desktop instance")
 	}
 
 	browserJar := cookieJar{}
@@ -524,8 +522,9 @@ func TestDesktopGitHubOAuthHandoff(t *testing.T) {
 		}
 	}
 
-	// Wrong desktop instance cannot read the result.
-	wrongJar := cookieJar{"mawam_session": rawSess}
+	// A second authenticated desktop instance cannot read the result.
+	wrongJar := cookieJar{}
+	completeDesktopLogin(t, app, nexus, wrongJar)
 	wrong := requestApp(t, app, wrongJar, http.MethodPost, "/api/v1/github/desktop/status", `{"handoffId":"`+handoffID+`"}`, map[string]string{"Origin": desktopIssuer})
 	if wrong.StatusCode != http.StatusForbidden {
 		t.Fatalf("wrong-instance github status = %d", wrong.StatusCode)

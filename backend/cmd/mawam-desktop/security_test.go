@@ -31,6 +31,19 @@ func TestDesktopBridgeScriptRequiresTrustedOriginAndIsolatedChannel(t *testing.T
 	if !strings.Contains(defaultScript, `if (location.origin !== origin) return;`) {
 		t.Fatal("default bridge script must guard document origin")
 	}
+	if !strings.Contains(defaultScript, `if (location.pathname === "/api/v1/desktop/bootstrap") return;`) {
+		t.Fatal("bridge script must refuse to run on the inert bootstrap page")
+	}
+}
+
+func TestBuildBootstrapURLUsesInertSameOriginRoute(t *testing.T) {
+	got, err := buildBootstrapURL("http://localhost:8787/?ignored=1")
+	if err != nil || got != "http://localhost:8787/api/v1/desktop/bootstrap" {
+		t.Fatalf("buildBootstrapURL = %q, %v", got, err)
+	}
+	if _, err := buildBootstrapURL("not a url"); err == nil {
+		t.Fatal("invalid runtime origin must fail")
+	}
 }
 
 func TestBuildWindowURLPreservesLoopbackOriginAndDesktopMarker(t *testing.T) {

@@ -134,18 +134,18 @@ func TestDesktopGitHubManagerCommitCancelLinearization(t *testing.T) {
 	if _, ok := m.beginCommit(item.ID, "instance-a", "gen-1", "sess-1", "user-a", func() bool { return true }); !ok {
 		t.Fatal("beginCommit should succeed for active pending handoff")
 	}
-	// Cancellation during the exchange must win immediately and prevent commit.
+	// Cancellation during the exchange wins immediately and prevents the persistence gate.
 	if _, allowed := m.cancel(item.ID, "instance-a", "gen-1", "sess-1", "user-a"); !allowed {
 		t.Fatal("cancel during committing should be allowed")
 	}
-	if m.commitAllowed(item.ID, func() bool { return true }) {
-		t.Fatal("cancelled in-flight handoff must not commit")
+	if _, ok := m.preparePersistence(item.ID, "instance-a", "gen-1", "sess-1", "user-a", func() bool { return true }); ok {
+		t.Fatal("cancelled in-flight handoff must not pass persistence gate")
 	}
 	if status, _, matched := m.consume(item.ID, "instance-a", "gen-1", "sess-1", "user-a"); !matched || status != "cancelled" {
 		t.Fatalf("consume cancelled handoff = %q matched=%v", status, matched)
 	}
 
-	// Logout/session invalidation before commit also prevents commit even if status was not explicitly cancelled.
+	// Logout/session invalidation before persistence also fails closed.
 	item2, err := m.create(desktopGitHubHandoff{
 		InstanceID: "instance-a", InstanceGeneration: "gen-1", TxID: "tx-2",
 		UserID: "user-a", SessionHash: "sess-1", Bearer: "bearer",
@@ -156,8 +156,8 @@ func TestDesktopGitHubManagerCommitCancelLinearization(t *testing.T) {
 	if _, ok := m.beginCommit(item2.ID, "instance-a", "gen-1", "sess-1", "user-a", func() bool { return true }); !ok {
 		t.Fatal("beginCommit item2 failed")
 	}
-	if m.commitAllowed(item2.ID, func() bool { return false }) {
-		t.Fatal("handoff whose live session disappeared must not commit")
+	if _, ok := m.preparePersistence(item2.ID, "instance-a", "gen-1", "sess-1", "user-a", func() bool { return false }); ok {
+		t.Fatal("handoff whose live session disappeared must not pass persistence gate")
 	}
 	if status, _, _ := m.consume(item2.ID, "instance-a", "gen-1", "sess-1", "user-a"); status != "cancelled" {
 		t.Fatalf("inactive session handoff status = %q", status)
@@ -173,8 +173,11 @@ func TestDesktopGitHubManagerCommitCancelLinearization(t *testing.T) {
 	if _, ok := m.beginCommit(item3.ID, "instance-a", "gen-1", "sess-1", "user-a", func() bool { return true }); !ok {
 		t.Fatal("beginCommit item3 failed")
 	}
-	if !m.commitAllowed(item3.ID, func() bool { return true }) {
-		t.Fatal("active in-flight handoff should commit")
+	if _, ok := m.preparePersistence(item3.ID, "instance-a", "gen-1", "sess-1", "user-a", func() bool { return true }); !ok {
+		t.Fatal("active in-flight handoff should pass persistence gate")
+	}
+	if !m.markCompleted(item3.ID) {
+		t.Fatal("active in-flight handoff should complete")
 	}
 	if status, _, matched := m.consume(item3.ID, "instance-a", "gen-1", "sess-1", "user-a"); !matched || status != "complete" {
 		t.Fatalf("consume completed handoff = %q matched=%v", status, matched)

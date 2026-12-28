@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -26,27 +27,75 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
-func newDesktopGitHubAuthEnv(t *testing.T, nexus *fakeNexus) (*fiber.App, *atomic.Int32) {
-	t.Helper()
-	app, tokenCalls, _, _ := newDesktopGitHubAuthEnvWithTokenGate(t, nexus)
-	return app, tokenCalls
+type githubTokenBlock struct {
+	started     chan struct{}
+	release     chan struct{}
+	startedOnce sync.Once
+	releaseOnce sync.Once
 }
 
-func newDesktopGitHubAuthEnvWithTokenGate(t *testing.T, nexus *fakeNexus) (*fiber.App, *atomic.Int32, chan struct{}, chan struct{}) {
+type desktopGitHubAtomicEnv struct {
+	app        *fiber.App
+	tokenCalls *atomic.Int32
+	repo       *store.Repo
+	sqlDB      *sql.DB
+	ghService  *githubsvc.Service
+
+	mu           sync.Mutex
+	blocks       map[string]*githubTokenBlock
+	profileBlock map[string]*githubTokenBlock
+}
+
+func (e *desktopGitHubAtomicEnv) blockToken(code string) (started <-chan struct{}, release func()) {
+	block := &githubTokenBlock{started: make(chan struct{}), release: make(chan struct{})}
+	e.mu.Lock()
+	e.blocks[code] = block
+	e.mu.Unlock()
+	return block.started, func() {
+		block.releaseOnce.Do(func() { close(block.release) })
+	}
+}
+
+func (e *desktopGitHubAtomicEnv) blockProfile(code string) (started <-chan struct{}, release func()) {
+	block := &githubTokenBlock{started: make(chan struct{}), release: make(chan struct{})}
+	e.mu.Lock()
+	e.profileBlock[code] = block
+	e.mu.Unlock()
+	return block.started, func() {
+		block.releaseOnce.Do(func() { close(block.release) })
+	}
+}
+
+func newDesktopGitHubAtomicEnv(t *testing.T, nexus *fakeNexus) *desktopGitHubAtomicEnv {
 	t.Helper()
-	var tokenCalls atomic.Int32
-	tokenStarted := make(chan struct{})
-	tokenRelease := make(chan struct{})
-	var gate sync.Once
+	env := &desktopGitHubAtomicEnv{
+		tokenCalls:   &atomic.Int32{},
+		blocks:       make(map[string]*githubTokenBlock),
+		profileBlock: make(map[string]*githubTokenBlock),
+	}
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/login/oauth/access_token":
-			tokenCalls.Add(1)
-			gate.Do(func() { close(tokenStarted) })
-			<-tokenRelease
-			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_secret", "expires_in": 3600})
+			env.tokenCalls.Add(1)
+			code := r.FormValue("code")
+			env.mu.Lock()
+			block := env.blocks[code]
+			env.mu.Unlock()
+			if block != nil {
+				block.startedOnce.Do(func() { close(block.started) })
+				<-block.release
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_" + code, "expires_in": 3600})
 		case "/user":
+			code := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer gho_")
+			env.mu.Lock()
+			block := env.profileBlock[code]
+			env.mu.Unlock()
+			if block != nil {
+				block.startedOnce.Do(func() { close(block.started) })
+				<-block.release
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 4242, "login": "desktop-gh", "name": "Desktop GH"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -59,15 +108,17 @@ func newDesktopGitHubAuthEnvWithTokenGate(t *testing.T, nexus *fakeNexus) (*fibe
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
 	if err := store.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	repo := store.NewRepo(db)
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	env.repo = repo
+	env.sqlDB = sqlDB
 	keys, err := oidc.LoadKeys(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +143,7 @@ func newDesktopGitHubAuthEnvWithTokenGate(t *testing.T, nexus *fakeNexus) (*fibe
 	provider := githubsvc.NewTestClient(ghCfg, ghSrv.URL, ghSrv.URL, nil)
 	ghService := githubsvc.NewService(ghCfg, provider, repo, projStore, srcSvc, dir, keys.GitHubSealKey())
 	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(desktopIssuer))
-	app := httpapi.New(svc, httpapi.Options{
+	env.app = httpapi.New(svc, httpapi.Options{
 		LoginLimit:  1000,
 		OIDCRP:      rp,
 		Projects:    projStore,
@@ -100,7 +151,8 @@ func newDesktopGitHubAuthEnvWithTokenGate(t *testing.T, nexus *fakeNexus) (*fibe
 		ProjectsDir: dir,
 		GitHub:      ghService,
 	})
-	return app, &tokenCalls, tokenStarted, tokenRelease
+	env.ghService = ghService
+	return env
 }
 
 func completeDesktopLogin(t *testing.T, app *fiber.App, nexus *fakeNexus, desktopJar cookieJar) {
@@ -199,9 +251,42 @@ func TestDesktopLogoutBeforeCallbackCancelsAndHidesLogoutURL(t *testing.T) {
 	}
 }
 
+func runDesktopGitHubCallback(t *testing.T, app *fiber.App, browserJar cookieJar, code, state string) (int, string) {
+	t.Helper()
+	resp, body, err := desktopRequestNoFatal(
+		app,
+		browserJar,
+		http.MethodGet,
+		"/api/v1/github/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state),
+		"",
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp == nil {
+		t.Fatal("github callback returned no response")
+	}
+	return resp.StatusCode, body
+}
+
+func completeDesktopGitHubFlow(t *testing.T, env *desktopGitHubAtomicEnv, desktopJar cookieJar, code string) {
+	t.Helper()
+	handoffID, state, browserJar := startDesktopGitHubHandoff(t, env.app, desktopJar)
+	status, body := runDesktopGitHubCallback(t, env.app, browserJar, code, state)
+	if status != http.StatusOK || !strings.Contains(body, "GitHub connected") {
+		t.Fatalf("github callback = %d %s", status, body)
+	}
+	poll := requestApp(t, env.app, desktopJar, http.MethodPost, "/api/v1/github/desktop/status", `{"handoffId":"`+handoffID+`"}`, map[string]string{"Origin": desktopIssuer})
+	if poll.StatusCode != http.StatusOK || decodeJSON(t, readBody(poll))["status"] != "complete" {
+		t.Fatalf("github desktop status did not complete")
+	}
+}
+
 func TestDesktopGitHubCancelAndNewSessionGeneration(t *testing.T) {
 	nexus := newFakeNexus(t)
-	app, tokenCalls := newDesktopGitHubAuthEnv(t, nexus)
+	env := newDesktopGitHubAtomicEnv(t, nexus)
+	app, tokenCalls := env.app, env.tokenCalls
 	desktopJar := cookieJar{}
 	completeDesktopLogin(t, app, nexus, desktopJar)
 
@@ -269,63 +354,62 @@ func desktopRequestNoFatal(app *fiber.App, jar cookieJar, method, path, body str
 	return resp, string(raw), err
 }
 
+func startBlockedGitHubCallback(t *testing.T, app *fiber.App, browserJar cookieJar, code, state string, started <-chan struct{}, release func()) <-chan string {
+	t.Helper()
+	result := make(chan string, 1)
+	go func() {
+		_, body, err := desktopRequestNoFatal(
+			app,
+			browserJar,
+			http.MethodGet,
+			"/api/v1/github/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state),
+			"",
+			nil,
+		)
+		if err != nil {
+			result <- "error:" + err.Error()
+			return
+		}
+		result <- body
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatal("GitHub token exchange did not start")
+	}
+	return result
+}
+
 func TestDesktopGitHubCancellationDuringExchangeLeavesNoConnection(t *testing.T) {
 	for _, mode := range []string{"cancel", "logout"} {
 		t.Run(mode, func(t *testing.T) {
 			nexus := newFakeNexus(t)
-			app, tokenCalls, tokenStarted, tokenRelease := newDesktopGitHubAuthEnvWithTokenGate(t, nexus)
+			env := newDesktopGitHubAtomicEnv(t, nexus)
+			app, tokenCalls := env.app, env.tokenCalls
 			desktopJar := cookieJar{}
 			completeDesktopLogin(t, app, nexus, desktopJar)
 			handoffID, state, browserJar := startDesktopGitHubHandoff(t, app, desktopJar)
-
-			type cbResult struct {
-				status int
-				body   string
-				err    error
-			}
-			cbDone := make(chan cbResult, 1)
-			go func() {
-				resp, body, err := desktopRequestNoFatal(
-					app,
-					browserJar,
-					http.MethodGet,
-					"/api/v1/github/callback?code=gh-code&state="+url.QueryEscape(state),
-					"",
-					nil,
-				)
-				if resp == nil {
-					cbDone <- cbResult{err: err}
-					return
-				}
-				cbDone <- cbResult{status: resp.StatusCode, body: body, err: err}
-			}()
-			select {
-			case <-tokenStarted:
-			case <-time.After(5 * time.Second):
-				close(tokenRelease)
-				t.Fatal("GitHub token exchange did not start")
-			}
+			started, release := env.blockToken("gh-code")
+			cbDone := startBlockedGitHubCallback(t, app, browserJar, "gh-code", state, started, release)
 
 			if mode == "cancel" {
 				cancel := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/github/desktop/cancel", `{"handoffId":"`+handoffID+`"}`, map[string]string{"Origin": desktopIssuer})
 				if cancel.StatusCode != http.StatusOK || decodeJSON(t, readBody(cancel))["status"] != "cancelled" {
-					close(tokenRelease)
+					release()
 					t.Fatal("concurrent cancel was not accepted")
 				}
 			} else {
 				logout := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/logout", `{}`, map[string]string{"Origin": desktopIssuer})
 				if logout.StatusCode != http.StatusOK || decodeJSON(t, readBody(logout))["desktop"] != true {
-					close(tokenRelease)
+					release()
 					t.Fatal("concurrent desktop logout failed")
 				}
 			}
-			close(tokenRelease)
-			result := <-cbDone
-			if result.err != nil {
-				t.Fatal(result.err)
-			}
-			if result.status == http.StatusOK && strings.Contains(result.body, "GitHub connected") {
-				t.Fatalf("cancelled/logged-out callback reported success: %s", result.body)
+			release()
+			body := <-cbDone
+			if strings.Contains(body, "GitHub connected") {
+				t.Fatalf("cancelled/logged-out callback reported success: %s", body)
 			}
 			if tokenCalls.Load() != 1 {
 				t.Fatalf("token exchange calls = %d, want 1", tokenCalls.Load())
@@ -338,5 +422,165 @@ func TestDesktopGitHubCancellationDuringExchangeLeavesNoConnection(t *testing.T)
 				t.Fatalf("cancelled/logged-out handoff left GitHub connection (status %d)", status.StatusCode)
 			}
 		})
+	}
+}
+
+func TestDesktopGitHubExistingConnectionPreservedOnCancelledReconnect(t *testing.T) {
+	nexus := newFakeNexus(t)
+	env := newDesktopGitHubAtomicEnv(t, nexus)
+	app := env.app
+	desktopJar := cookieJar{}
+	completeDesktopLogin(t, app, nexus, desktopJar)
+	completeDesktopGitHubFlow(t, env, desktopJar, "gh-seed")
+	existing, err := env.repo.GetGitHubConnection(context.Background(), "desktop-user-7")
+	if err != nil {
+		t.Fatalf("seed GitHub connection: %v", err)
+	}
+
+	handoffID, state, browserJar := startDesktopGitHubHandoff(t, app, desktopJar)
+	started, release := env.blockToken("gh-reconnect")
+	cbDone := startBlockedGitHubCallback(t, app, browserJar, "gh-reconnect", state, started, release)
+	cancel := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/github/desktop/cancel", `{"handoffId":"`+handoffID+`"}`, map[string]string{"Origin": desktopIssuer})
+	if cancel.StatusCode != http.StatusOK {
+		release()
+		t.Fatalf("cancel reconnect = %d", cancel.StatusCode)
+	}
+	release()
+	if body := <-cbDone; strings.Contains(body, "GitHub connected") {
+		t.Fatalf("cancelled reconnect reported success: %s", body)
+	}
+	status := requestApp(t, app, desktopJar, http.MethodGet, "/api/v1/github/status", "", nil)
+	if status.StatusCode != http.StatusOK || !strings.Contains(readAll(t, status), `"connected":true`) {
+		t.Fatal("cancelled reconnect disconnected the pre-existing GitHub connection")
+	}
+	current, err := env.repo.GetGitHubConnection(context.Background(), "desktop-user-7")
+	if err != nil {
+		t.Fatalf("read preserved connection: %v", err)
+	}
+	if current.EncryptedAccessToken != existing.EncryptedAccessToken ||
+		current.EncryptedRefreshToken != existing.EncryptedRefreshToken ||
+		current.UpdatedAt != existing.UpdatedAt ||
+		current.GitHubUserID != existing.GitHubUserID {
+		t.Fatalf("cancelled reconnect modified the existing connection")
+	}
+}
+
+func TestDesktopGitHubCompetingFlowsKeepSuccessfulConnection(t *testing.T) {
+	nexus := newFakeNexus(t)
+	env := newDesktopGitHubAtomicEnv(t, nexus)
+	app := env.app
+	desktopJar := cookieJar{}
+	completeDesktopLogin(t, app, nexus, desktopJar)
+
+	handoffA, stateA, browserA := startDesktopGitHubHandoff(t, app, desktopJar)
+	handoffB, stateB, browserB := startDesktopGitHubHandoff(t, app, desktopJar)
+	startedA, releaseA := env.blockToken("gh-flow-a")
+	cbA := startBlockedGitHubCallback(t, app, browserA, "gh-flow-a", stateA, startedA, releaseA)
+
+	statusB, bodyB := runDesktopGitHubCallback(t, app, browserB, "gh-flow-b", stateB)
+	if statusB != http.StatusOK || !strings.Contains(bodyB, "GitHub connected") {
+		releaseA()
+		t.Fatalf("competing successful flow B = %d %s", statusB, bodyB)
+	}
+	pollB := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/github/desktop/status", `{"handoffId":"`+handoffB+`"}`, map[string]string{"Origin": desktopIssuer})
+	if pollB.StatusCode != http.StatusOK || decodeJSON(t, readBody(pollB))["status"] != "complete" {
+		releaseA()
+		t.Fatal("competing flow B did not complete")
+	}
+	connB, err := env.repo.GetGitHubConnection(context.Background(), "desktop-user-7")
+	if err != nil {
+		releaseA()
+		t.Fatalf("read flow B connection: %v", err)
+	}
+
+	cancelA := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/github/desktop/cancel", `{"handoffId":"`+handoffA+`"}`, map[string]string{"Origin": desktopIssuer})
+	if cancelA.StatusCode != http.StatusOK {
+		releaseA()
+		t.Fatalf("cancel flow A = %d", cancelA.StatusCode)
+	}
+	releaseA()
+	if bodyA := <-cbA; strings.Contains(bodyA, "GitHub connected") {
+		t.Fatalf("cancelled flow A reported success: %s", bodyA)
+	}
+	current, err := env.repo.GetGitHubConnection(context.Background(), "desktop-user-7")
+	if err != nil {
+		t.Fatalf("read competition result connection: %v", err)
+	}
+	if current.EncryptedAccessToken != connB.EncryptedAccessToken ||
+		current.EncryptedRefreshToken != connB.EncryptedRefreshToken ||
+		current.UpdatedAt != connB.UpdatedAt ||
+		current.GitHubUserID != connB.GitHubUserID {
+		t.Fatalf("cancelled competing flow A overwrote or removed successful flow B")
+	}
+}
+
+func TestDesktopGitHubCancellationAtPersistenceBoundaryPreservesConnection(t *testing.T) {
+	nexus := newFakeNexus(t)
+	env := newDesktopGitHubAtomicEnv(t, nexus)
+	app := env.app
+	desktopJar := cookieJar{}
+	completeDesktopLogin(t, app, nexus, desktopJar)
+	completeDesktopGitHubFlow(t, env, desktopJar, "gh-existing")
+	existing, err := env.repo.GetGitHubConnection(context.Background(), "desktop-user-7")
+	if err != nil {
+		t.Fatalf("seed existing GitHub connection: %v", err)
+	}
+
+	handoffID, state, browserJar := startDesktopGitHubHandoff(t, app, desktopJar)
+	// Block in GetAuthenticatedUser: token exchange has completed and the
+	// callback is immediately before its serialized persistence gate.
+	started, release := env.blockProfile("gh-boundary")
+	cbDone := startBlockedGitHubCallback(t, app, browserJar, "gh-boundary", state, started, release)
+	cancel := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/github/desktop/cancel", `{"handoffId":"`+handoffID+`"}`, map[string]string{"Origin": desktopIssuer})
+	if cancel.StatusCode != http.StatusOK || decodeJSON(t, readBody(cancel))["status"] != "cancelled" {
+		release()
+		t.Fatalf("cancel at persistence boundary = %d", cancel.StatusCode)
+	}
+	release()
+	if body := <-cbDone; strings.Contains(body, "GitHub connected") {
+		t.Fatalf("cancelled pre-persistence callback reported success: %s", body)
+	}
+	current, err := env.repo.GetGitHubConnection(context.Background(), "desktop-user-7")
+	if err != nil {
+		t.Fatalf("read preserved existing connection: %v", err)
+	}
+	if current.EncryptedAccessToken != existing.EncryptedAccessToken ||
+		current.EncryptedRefreshToken != existing.EncryptedRefreshToken ||
+		current.UpdatedAt != existing.UpdatedAt ||
+		current.GitHubUserID != existing.GitHubUserID {
+		t.Fatalf("cancellation at persistence boundary modified the existing connection")
+	}
+	if tokenCalls := env.tokenCalls.Load(); tokenCalls != 2 {
+		t.Fatalf("token exchange calls = %d, want seeded flow + boundary attempt", tokenCalls)
+	}
+}
+
+func TestDesktopGitHubPersistenceFailureLeavesNoConnection(t *testing.T) {
+	nexus := newFakeNexus(t)
+	env := newDesktopGitHubAtomicEnv(t, nexus)
+	app := env.app
+	desktopJar := cookieJar{}
+	completeDesktopLogin(t, app, nexus, desktopJar)
+
+	handoffID, state, browserJar := startDesktopGitHubHandoff(t, app, desktopJar)
+	started, release := env.blockToken("gh-fail")
+	cbDone := startBlockedGitHubCallback(t, app, browserJar, "gh-fail", state, started, release)
+	if _, err := env.sqlDB.Exec(`CREATE TRIGGER fail_gh_insert BEFORE INSERT ON git_hub_connections BEGIN SELECT RAISE(ABORT, 'forced persistence failure'); END;`); err != nil {
+		release()
+		t.Fatalf("install persistence failure trigger: %v", err)
+	}
+	release()
+	body := <-cbDone
+	if strings.Contains(body, "GitHub connected") {
+		t.Fatalf("failed persistence callback reported success: %s", body)
+	}
+	poll := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/github/desktop/status", `{"handoffId":"`+handoffID+`"}`, map[string]string{"Origin": desktopIssuer})
+	pollBody := decodeJSON(t, readBody(poll))
+	if pollBody["status"] != "error" || pollBody["error"] != "oauth_failed" {
+		t.Fatalf("failed persistence handoff status = %+v", pollBody)
+	}
+	status := requestApp(t, app, desktopJar, http.MethodGet, "/api/v1/github/status", "", nil)
+	if status.StatusCode != http.StatusOK || strings.Contains(readAll(t, status), `"connected":true`) {
+		t.Fatalf("persistence failure left a GitHub connection (status %d)", status.StatusCode)
 	}
 }

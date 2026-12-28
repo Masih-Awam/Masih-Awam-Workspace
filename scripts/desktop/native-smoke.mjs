@@ -465,8 +465,26 @@ function securityFixtureScript({ reportPort, appPort }) {
   function report(name, data) {
     return fetch(reportBase + "/report?name=" + encodeURIComponent(name) + "&data=" + encodeURIComponent(String(data))).catch(() => {});
   }
-  const results = { origin: location.origin, bridge: false, fileInput: false, fileSelectionProgrammatic: false, downloadAttr: false, preview: "not-run", popupReturned: null };
+  const results = { origin: location.origin, bridge: false, fileInput: false, fileSelectionProgrammatic: false, downloadAttr: false, preview: "not-run", popupReturned: null, earlyRedirectStayed: false, earlyNavStayed: false, earlyPopupBlocked: false };
   (async function () {
+    // This is the very first Studio document after the inert bootstrap page.
+    // Attempting external redirect, top-level navigation and a native popup
+    // synchronously here proves native policy was active before Studio loaded.
+    results.earlyRedirectAttempted = true;
+    location.href = "/api/v1/auth/login";
+    await sleep(350);
+    results.earlyRedirectStayed = location.origin === expectedOrigin;
+    if (!results.earlyRedirectStayed) { await report("early_left", location.href); return; }
+    try {
+      const opened = nativeOpen ? nativeOpen(untrusted + "/untrusted-popup-early") : null;
+      results.earlyPopupBlocked = opened === null || opened === undefined;
+    } catch (e) {
+      results.earlyPopupBlocked = false;
+    }
+    location.href = untrusted + "/untrusted-top-early";
+    await sleep(350);
+    results.earlyNavStayed = location.origin === expectedOrigin;
+    if (!results.earlyNavStayed) { await report("early_left", location.href); return; }
     for (let i = 0; i < 80; i += 1) {
       if (window.__mawamDesktop && typeof window.__mawamDesktop.openExternal === "function") break;
       await sleep(50);
@@ -649,6 +667,9 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
       untrustedTopLevelNavigationBlocked: names.has("nav_stayed") && !reportServer.untrustedHits.includes("/untrusted-top"),
       externalRedirectBlocked: names.has("before_redirect") && !reportServer.untrustedHits.includes("/provider-authorize") && !reportServer.untrustedHits.includes("/provider-token"),
       previewDidNotOpenExternalBrowser: !browserLog.includes("example.invalid") && !browserLog.includes("untrusted-popup"),
+      earlyRedirectBlockedOnFirstStudioDocument: phase1.earlyRedirectStayed === true && !reportServer.untrustedHits.includes("/provider-authorize") && !names.has("early_left"),
+      earlyTopNavigationBlockedOnFirstStudioDocument: phase1.earlyNavStayed === true && !reportServer.untrustedHits.includes("/untrusted-top-early") && !names.has("early_left"),
+      earlyNativePopupBlockedOnFirstStudioDocument: phase1.earlyPopupBlocked === true && !reportServer.untrustedHits.includes("/untrusted-popup-early"),
       noUntrustedOriginLoaded: reportServer.untrustedHits.length === 0 && !names.has("untrusted_loaded"),
     };
     const failures = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);

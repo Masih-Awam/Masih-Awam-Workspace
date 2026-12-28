@@ -102,6 +102,15 @@ int mawamPolicyReady(void) {
     return mawamPolicyInstalled;
 }
 
+int mawamPolicyReadyForOrigin(const char *originC) {
+    if (originC == NULL) return 0;
+    NSString *origin = [NSString stringWithUTF8String:originC];
+    if (origin == nil) return 0;
+    @synchronized([NSAppleEventManager class]) {
+        return mawamPolicyInstalled == 1 && mawamTrustedOrigin != nil && [mawamTrustedOrigin isEqualToString:origin];
+    }
+}
+
 void mawamInjectBridgeIfTrusted(void *nsWindow, const char *bridgeJsC) {
     if (nsWindow == NULL || bridgeJsC == NULL) return;
     NSWindow *window = (NSWindow *)nsWindow;

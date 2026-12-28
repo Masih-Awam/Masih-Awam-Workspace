@@ -112,15 +112,19 @@ func (s *server) ssoAuthFailure(c *fiber.Ctx, desktopTxID, code string) error {
 	return c.Redirect("/login?auth_error="+url.QueryEscape(code), fiber.StatusSeeOther)
 }
 
-func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession) (string, error) {
+func (s *server) sealSSOSessionCookie(sess *oidcclient.AuthSession) (sealed, sessionHash string, err error) {
 	rawSess, err := json.Marshal(sess)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	sealed, err := s.oidcRP.Seal(rawSess)
+	sealed, err = s.oidcRP.Seal(rawSess)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
+	return sealed, githubsvc.HashSessionToken(sealed), nil
+}
+
+func (s *server) setSSOSessionCookieValue(c *fiber.Ctx, sealed string) {
 	c.Cookie(&fiber.Cookie{
 		Name:     ssoSessionCookie,
 		Value:    sealed,
@@ -130,12 +134,22 @@ func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession)
 		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
 		SameSite: s.sessionCookieSameSite(),
 	})
-	return githubsvc.HashSessionToken(sealed), nil
+}
+
+func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession) (string, error) {
+	sealed, sessionHash, err := s.sealSSOSessionCookie(sess)
+	if err != nil {
+		return "", err
+	}
+	s.setSSOSessionCookieValue(c, sealed)
+	return sessionHash, nil
 }
 
 func (s *server) apiLogout(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
+	s.desktopAuthTxMu.Lock()
+	defer s.desktopAuthTxMu.Unlock()
 	desktopCreds, hasDesktopInstance := s.desktopInstance(c)
 	desktopRequest := hasDesktopInstance || c.Cookies(desktopInstanceCookie) != ""
 	sessHash := s.activeSessionHash(c)

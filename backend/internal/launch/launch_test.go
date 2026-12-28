@@ -334,6 +334,11 @@ func TestTrustedWebViewNavigationPolicyHelpers(t *testing.T) {
 	if IsTrustedSubframeURL(origin, "https://evil.example/") || IsTrustedSubframeURL(origin, "javascript:alert(1)") {
 		t.Fatal("untrusted subframe URL allowed")
 	}
+	if !IsDesktopBootstrapURL("http://localhost:8787"+DesktopBootstrapPath) ||
+		IsDesktopBootstrapURL("http://localhost:8787/") ||
+		IsDesktopBootstrapURL("http://localhost:8787/api/v1/desktop/bootstrap-other") {
+		t.Fatal("desktop bootstrap path matching is too broad or too narrow")
+	}
 }
 
 func TestBridgeMessageOriginPolicyRejectsPreviewAndForeignFrames(t *testing.T) {

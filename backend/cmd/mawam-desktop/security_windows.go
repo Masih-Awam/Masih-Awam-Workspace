@@ -196,6 +196,40 @@ func registerNativeNavigationEvents(window *application.WebviewWindow, state *de
 	})
 }
 
+func verifyNativeSecurity(window *application.WebviewWindow, state *desktopState) error {
+	if window == nil || state == nil {
+		return errors.New("desktop window state unavailable")
+	}
+	var verifyErr error
+	application.InvokeSync(func() {
+		chromium, err := windowsChromium(window)
+		if err != nil {
+			verifyErr = err
+			return
+		}
+		policyField := chromium.Elem().FieldByName("NavigationPolicy")
+		if !policyField.IsValid() || policyField.Type() != reflect.TypeOf((func(string) bool)(nil)) || policyField.IsNil() {
+			verifyErr = errors.New("pinned Wails WebView2 navigation policy hook is not active")
+			return
+		}
+		webviewField := chromium.Elem().FieldByName("webview")
+		if !webviewField.IsValid() || webviewField.Kind() != reflect.Pointer || webviewField.IsNil() {
+			verifyErr = errors.New("Wails WebView2 core is not ready for policy verification")
+			return
+		}
+		webview := reflect.NewAt(webviewField.Type(), unsafe.Pointer(webviewField.UnsafeAddr())).Elem().Pointer()
+		windowsSecurityMu.Lock()
+		active := windowsPolicySet && windowsWebViewAddr != 0 && windowsWebViewAddr == webview
+		windowsSecurityMu.Unlock()
+		if !active {
+			verifyErr = errors.New("WebView2 navigation and popup policy is not active")
+			return
+		}
+		runtime.KeepAlive(window)
+	})
+	return verifyErr
+}
+
 func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopState) error {
 	if window == nil || state == nil {
 		return errors.New("desktop window state unavailable")
@@ -232,6 +266,7 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 			done <- fmt.Errorf("current document origin %q is not trusted", origin)
 			return
 		}
+		// The script itself also refuses the inert desktop bootstrap path.
 		window.ExecJS(desktopBridgeScript(state.bridgeNonce, state.origin, ""))
 		done <- nil
 	}

@@ -72,11 +72,13 @@ type desktopState struct {
 	startedByUs bool
 	origin      string
 	bridgeNonce string
+	studioURL   string
 
-	securityMu      sync.Mutex
-	nativeInstalled bool
-	securityErr     error
-	cleanupOnce     sync.Once
+	securityMu       sync.Mutex
+	bootstrapClaimed bool
+	nativeInstalled  bool
+	securityErr      error
+	cleanupOnce      sync.Once
 }
 
 func (s *desktopState) cleanup() {
@@ -87,6 +89,18 @@ func (s *desktopState) cleanup() {
 			}
 		}
 	})
+}
+
+// claimBootstrapInstallation ensures exactly one inert bootstrap load may
+// trigger native policy installation and the transition to the Studio URL.
+func (s *desktopState) claimBootstrapInstallation() bool {
+	s.securityMu.Lock()
+	defer s.securityMu.Unlock()
+	if s.bootstrapClaimed {
+		return false
+	}
+	s.bootstrapClaimed = true
+	return true
 }
 
 func (s *desktopState) markNativeSecurityReady() {
@@ -158,6 +172,17 @@ func buildWindowURL(base string) (string, error) {
 	q := u.Query()
 	q.Set("mawam_desktop", "1")
 	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func buildBootstrapURL(base string) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("invalid runtime origin %q", base)
+	}
+	u.Path = launch.DesktopBootstrapPath
+	u.RawQuery = ""
+	u.Fragment = ""
 	return u.String(), nil
 }
 
@@ -260,12 +285,18 @@ func run() error {
 		return fmt.Errorf("verified runtime origin %q does not match configured desktop origin %q", res.Instance.Issuer, origin)
 	}
 	state.origin = attachedOrigin
-	windowURL, err := buildWindowURL(res.Instance.Issuer)
+	studioURL, err := buildWindowURL(res.Instance.Issuer)
 	if err != nil {
 		state.cleanup()
 		return err
 	}
-	window := createMainWindow(app, state, windowURL, res.Instance)
+	bootstrapURL, err := buildBootstrapURL(res.Instance.Issuer)
+	if err != nil {
+		state.cleanup()
+		return err
+	}
+	state.studioURL = studioURL
+	window := createMainWindow(app, state, bootstrapURL, res.Instance)
 	if window == nil {
 		state.cleanup()
 		return errors.New("failed to create desktop window")

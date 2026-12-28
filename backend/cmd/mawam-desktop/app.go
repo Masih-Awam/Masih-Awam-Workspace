@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/launch"
@@ -153,6 +152,7 @@ func desktopBridgeScript(nonce, origin, channel string) string {
   if (window.top !== window) return;
   var origin = ` + quotedOrigin + `;
   if (location.origin !== origin) return;
+  if (location.pathname === ` + jsString(launch.DesktopBootstrapPath) + `) return;
   if (window.__mawamDesktop) return;
   try { window.name = "mawam-desktop"; } catch (e) {}
   var nonce = ` + quotedNonce + `;
@@ -218,34 +218,35 @@ func jsString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(s) + `"`
 }
 
-func onWindowSecurityReady(window *application.WebviewWindow, state *desktopState, app *application.App) {
-	if window == nil || state == nil {
-		return
-	}
-	if err := installNativeSecurity(window, state, app); err != nil {
-		failWindowSecurity(window, state, fmt.Errorf("install native WebView security: %w", err))
-		return
-	}
-	state.markNativeSecurityReady()
-	if err := nativeVerifyAndInject(window, state); err != nil {
-		// A still-loading document will be injected by the native load-finished hook.
-		slog.Debug("desktop bridge injection deferred", "err", err)
-	}
-	if focusRequested.Swap(false) {
-		focusMainWindow()
-	}
-}
-
 func onWindowNavigationFinished(window *application.WebviewWindow, state *desktopState, app *application.App) {
-	if window == nil || state == nil {
+	if window == nil || state == nil || state.failure() != nil {
 		return
 	}
 	if !state.nativeSecurityReady() {
+		if !state.claimBootstrapInstallation() {
+			return
+		}
+		// The initial document is the inert bootstrap page. Never inject the
+		// privileged bridge there; install and verify the native policy first,
+		// then transition to the real Studio URL.
 		if err := installNativeSecurity(window, state, app); err != nil {
 			failWindowSecurity(window, state, fmt.Errorf("install native WebView security: %w", err))
 			return
 		}
+		if err := verifyNativeSecurity(window, state); err != nil {
+			failWindowSecurity(window, state, fmt.Errorf("verify native WebView security: %w", err))
+			return
+		}
+		if state.studioURL == "" || !launch.IsTrustedMainFrameURL(state.origin, state.studioURL) {
+			failWindowSecurity(window, state, fmt.Errorf("refusing to load invalid Studio URL %q", state.studioURL))
+			return
+		}
 		state.markNativeSecurityReady()
+		window.SetURL(state.studioURL)
+		if focusRequested.Swap(false) {
+			focusMainWindow()
+		}
+		return
 	}
 	if err := nativeVerifyAndInject(window, state); err != nil {
 		slog.Debug("desktop bridge injection skipped for untrusted or loading frame", "err", err)
@@ -295,9 +296,6 @@ func createMainWindow(app *application.App, state *desktopState, windowURL strin
 	if window == nil {
 		return nil
 	}
-	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
-		onWindowSecurityReady(window, state, app)
-	})
 	registerNativeNavigationEvents(window, state, app)
 	return window
 }

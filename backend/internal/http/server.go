@@ -115,6 +115,10 @@ type server struct {
 	desktopAuth     *desktopAuthManager
 	desktopGitHub   *desktopGitHubManager
 	desktopSessions *desktopSessionRegistry
+	// desktopAuthTxMu serializes desktop login completion/logout and the final
+	// GitHub handoff generation/cancellation check + credential persistence.
+	desktopAuthTxMu          sync.Mutex
+	testDesktopAfterConsumed func()
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
@@ -312,6 +316,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/auth/desktop/authorize", s.desktopAuthAuthorize)
 	v1.Post("/auth/desktop/status", s.sameOriginJSON, s.desktopAuthStatus)
 	v1.Post("/auth/desktop/cancel", s.sameOriginJSON, s.desktopAuthCancel)
+	app.Get(launch.DesktopBootstrapPath, s.desktopBootstrap)
 	v1.Get("/auth/me", s.apiMe)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)

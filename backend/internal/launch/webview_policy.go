@@ -5,6 +5,21 @@ import (
 	"strings"
 )
 
+// DesktopBootstrapPath is the inert same-origin document loaded into the
+// native window before any native navigation policy is installed. It contains
+// no project code, scripts, remote resources, or privileged desktop bridge.
+const DesktopBootstrapPath = "/api/v1/desktop/bootstrap"
+
+// IsDesktopBootstrapURL reports whether raw is the inert desktop bootstrap URL
+// document (independent of query string).
+func IsDesktopBootstrapURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return false
+	}
+	return u.Path == DesktopBootstrapPath
+}
+
 func normalizedOrigin(raw string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {

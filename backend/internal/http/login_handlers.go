@@ -40,18 +40,44 @@ func (s *server) sameOriginJSON(c *fiber.Ctx) error {
 // to its user, or domain.ErrNotFound when there is no live session.
 func (s *server) currentUser(c *fiber.Ctx) (*domain.User, error) {
 	if sess, ok := s.readSSOSession(c); ok {
-		return &domain.User{
+		user := &domain.User{
 			ID:    sess.User.Sub,
 			Email: sess.User.Email,
 			Name:  sess.User.Name,
-		}, nil
+		}
+		if err := s.validateDesktopSessionUser(c, user.ID); err != nil {
+			return nil, err
+		}
+		return user, nil
 	}
 	ctx := c.UserContext()
 	sess, err := s.svc.SessionFor(ctx, c.Cookies(sessionCookie))
 	if err != nil {
 		return nil, err
 	}
-	return s.svc.UserByID(ctx, sess.UserID)
+	user, err := s.svc.UserByID(ctx, sess.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.validateDesktopSessionUser(c, user.ID); err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// validateDesktopSessionUser ties desktop-cookie authenticated requests to the
+// authoritative live generation. Web requests without a desktop cookie keep
+// their existing semantics unchanged.
+func (s *server) validateDesktopSessionUser(c *fiber.Ctx, userID string) error {
+	creds, ok := s.desktopInstance(c)
+	if !ok {
+		return nil
+	}
+	sessHash := s.activeSessionHash(c)
+	if !s.desktopSessions.isActive(creds.InstanceID, creds.Generation, sessHash, userID) {
+		return domain.ErrNotFound
+	}
+	return nil
 }
 
 // apiMe tells the app who the session cookie belongs to. It is how the app learns it is signed in.

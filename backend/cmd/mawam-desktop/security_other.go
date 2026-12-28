@@ -15,6 +15,10 @@ func installNativeSecurity(window *application.WebviewWindow, state *desktopStat
 func registerNativeNavigationEvents(window *application.WebviewWindow, state *desktopState, app *application.App) {
 }
 
+func verifyNativeSecurity(window *application.WebviewWindow, state *desktopState) error {
+	return errors.New("native desktop WebView security is unsupported on this platform")
+}
+
 func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopState) error {
 	return errors.New("native desktop WebView security is unsupported on this platform")
 }

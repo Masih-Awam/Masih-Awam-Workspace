@@ -237,6 +237,8 @@ func (s *server) desktopAuthStart(c *fiber.Ctx) error {
 			return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "Invalid sign-in request body.")
 		}
 	}
+	s.desktopAuthTxMu.Lock()
+	defer s.desktopAuthTxMu.Unlock()
 	creds, err := s.ensureDesktopInstance(c)
 	if err != nil {
 		return writeProblem(c, fiber.StatusInternalServerError, "desktop_auth_unavailable", "Could not start desktop sign-in.")
@@ -290,29 +292,39 @@ func (s *server) desktopAuthStatus(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil || len(body.TransactionID) != 64 {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "A desktop sign-in transaction is required.")
 	}
+	s.desktopAuthTxMu.Lock()
+	defer s.desktopAuthTxMu.Unlock()
 	creds, ok := s.desktopInstance(c)
 	if !ok {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
+	}
+	if !s.desktopSessions.canActivate(creds.InstanceID, creds.Generation) {
+		return writeProblem(c, fiber.StatusForbidden, "desktop_session_invalid", "This desktop session generation is expired or was signed out.")
 	}
 	status, code, sess, matched := s.desktopAuth.consume(body.TransactionID, creds.InstanceID, creds.Generation)
 	if !matched {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_mismatch", "This sign-in transaction belongs to another desktop instance.")
 	}
 	if status == "complete" && sess != nil {
-		sessHash, err := s.setSSOSessionCookie(c, sess)
+		if s.testDesktopAfterConsumed != nil {
+			s.testDesktopAfterConsumed()
+		}
+		sealed, sessHash, err := s.sealSSOSessionCookie(sess)
 		if err != nil {
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
 		}
-		generation, err := s.desktopSessions.activate(creds.InstanceID, sessHash, sess.User.Sub, sess.ExpiresAt)
+		generation, activated, err := s.desktopSessions.activate(creds.InstanceID, creds.Generation, sessHash, sess.User.Sub, sess.ExpiresAt)
 		if err != nil {
-			s.clearCookie(c, ssoSessionCookie, "/")
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
+		}
+		if !activated {
+			return writeProblem(c, fiber.StatusForbidden, "desktop_session_invalid", "This desktop session generation is expired or was signed out.")
 		}
 		if err := s.setDesktopInstanceCookie(c, desktopInstanceCreds{InstanceID: creds.InstanceID, Generation: generation}); err != nil {
-			s.clearCookie(c, ssoSessionCookie, "/")
 			s.desktopSessions.revoke(creds.InstanceID)
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
 		}
+		s.setSSOSessionCookieValue(c, sealed)
 		s.desktopAuth.cancelInstance(creds.InstanceID, "")
 		return c.JSON(fiber.Map{"status": "complete"})
 	}
@@ -330,6 +342,8 @@ func (s *server) desktopAuthCancel(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil || len(body.TransactionID) != 64 {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "A desktop sign-in transaction is required.")
 	}
+	s.desktopAuthTxMu.Lock()
+	defer s.desktopAuthTxMu.Unlock()
 	creds, ok := s.desktopInstance(c)
 	if !ok {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")

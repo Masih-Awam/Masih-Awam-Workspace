@@ -142,6 +142,7 @@ func openapiPathsCore() map[string]any {
 	p["/api/v1/auth/desktop/authorize"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "System-browser OIDC authorization entry for a desktop transaction", "parameters": []oaMap{oaQueryParam("tx", "Desktop transaction id.", true, oaMap{"type": "string"})}, "responses": oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorization."), "400": oaHTML("Expired or unknown transaction.")}}}
 	p["/api/v1/auth/desktop/status"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Poll/consume desktop sign-in proof for the initiating desktop instance", "requestBody": desktopBody, "responses": desktopJSON}}
 	p["/api/v1/auth/desktop/cancel"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Cancel a desktop sign-in transaction", "requestBody": desktopBody, "responses": desktopJSON}}
+	p["/api/v1/desktop/bootstrap"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "Inert same-origin desktop bootstrap page loaded before native WebView policy installation", "responses": oaMap{"200": oaHTML("Static inert HTML bootstrap page with no scripts, remote code, or privileged bridge.")}}}
 	meOp := oaMap{
 		"tags":      []string{"Session"},
 		"summary":   "Current signed-in user",

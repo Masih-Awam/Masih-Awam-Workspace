@@ -14,10 +14,22 @@ extern GtkWidget* mawamLinuxCreateWindow(WebKitWebView*, WebKitNavigationAction*
 extern void mawamLinuxLoadChanged(WebKitWebView*, WebKitLoadEvent, uintptr_t);
 extern void mawamLinuxBridgeMessage(WebKitUserContentManager*, WebKitJavascriptResult*, uintptr_t);
 
-static void mawam_attach_policy(void* instance, uintptr_t data) {
-    g_signal_connect(instance, "decide-policy", G_CALLBACK(mawamLinuxDecidePolicy), (gpointer)data);
-    g_signal_connect(instance, "create", G_CALLBACK(mawamLinuxCreateWindow), (gpointer)data);
-    g_signal_connect(instance, "load-changed", G_CALLBACK(mawamLinuxLoadChanged), (gpointer)data);
+static gulong mawam_policy_decide_handler = 0;
+static gulong mawam_policy_create_handler = 0;
+static gulong mawam_policy_load_handler = 0;
+
+static gboolean mawam_attach_policy(void* instance, uintptr_t data) {
+    mawam_policy_decide_handler = g_signal_connect(instance, "decide-policy", G_CALLBACK(mawamLinuxDecidePolicy), (gpointer)data);
+    mawam_policy_create_handler = g_signal_connect(instance, "create", G_CALLBACK(mawamLinuxCreateWindow), (gpointer)data);
+    mawam_policy_load_handler = g_signal_connect(instance, "load-changed", G_CALLBACK(mawamLinuxLoadChanged), (gpointer)data);
+    return mawam_policy_decide_handler != 0 && mawam_policy_create_handler != 0 && mawam_policy_load_handler != 0;
+}
+
+static gboolean mawam_policy_ready(WebKitWebView* wv) {
+    return wv != NULL &&
+        mawam_policy_decide_handler != 0 && g_signal_handler_is_connected(wv, mawam_policy_decide_handler) &&
+        mawam_policy_create_handler != 0 && g_signal_handler_is_connected(wv, mawam_policy_create_handler) &&
+        mawam_policy_load_handler != 0 && g_signal_handler_is_connected(wv, mawam_policy_load_handler);
 }
 
 static void mawam_connect_message(void* instance, const char* signal, uintptr_t data) {
@@ -170,18 +182,40 @@ func installLinuxSecurityOnMain(window *application.WebviewWindow, state *deskto
 		linuxSecurityMu.Unlock()
 		return errors.New("register desktop bridge message handler failed")
 	}
-	C.mawam_attach_policy(unsafe.Pointer(wv), 0)
-	if C.webkit_web_view_is_loading(wv) == 0 {
-		if err := injectLinuxBridge(ctx); err != nil {
-			slog.Debug("initial Linux bridge injection deferred", "err", err)
-		}
+	if C.mawam_attach_policy(unsafe.Pointer(wv), 0) == 0 {
+		linuxSecurityMu.Lock()
+		linuxSecurity = nil
+		linuxSecurityMu.Unlock()
+		return errors.New("attach WebKitGTK navigation policy handlers failed")
 	}
 	return nil
 }
 
+func verifyNativeSecurity(window *application.WebviewWindow, state *desktopState) error {
+	if window == nil || state == nil {
+		return errors.New("desktop window state unavailable")
+	}
+	var verifyErr error
+	application.InvokeSync(func() {
+		ctx := currentLinuxSecurity()
+		if ctx == nil || ctx.app == nil || ctx.wv == nil {
+			verifyErr = errors.New("WebKitGTK navigation policy is not installed")
+			return
+		}
+		if ctx.origin != state.origin || ctx.nonce != state.bridgeNonce {
+			verifyErr = errors.New("WebKitGTK security context does not match this window")
+			return
+		}
+		if C.mawam_policy_ready(ctx.wv) == 0 {
+			verifyErr = errors.New("WebKitGTK policy handlers are not connected")
+		}
+	})
+	return verifyErr
+}
+
 func registerNativeNavigationEvents(window *application.WebviewWindow, state *desktopState, app *application.App) {
-	// Initial load: install policy + inject after the first trusted page finishes.
-	// Later navigations are additionally handled by the native WebKitGTK load-changed signal.
+	// The inert bootstrap finish installs and verifies native policy before the
+	// Studio URL is loaded; later finishes only inject the bridge after origin checks.
 	window.OnWindowEvent(events.Linux.WindowLoadFinished, func(_ *application.WindowEvent) {
 		onWindowNavigationFinished(window, state, app)
 	})
@@ -219,8 +253,11 @@ func injectLinuxBridge(ctx *linuxSecurityContext) error {
 		return errors.New("current document URI unavailable")
 	}
 	uri := C.GoString(uriPtr)
-	if !launch.IsTrustedMainFrameURL(ctx.origin, uri) {
-		return fmt.Errorf("current document origin %q is not trusted", uri)
+	if !launch.IsTrustedMainFrameURL(ctx.origin, uri) || launch.IsDesktopBootstrapURL(uri) {
+		return fmt.Errorf("current document %q is not a trusted Studio document", uri)
+	}
+	if C.mawam_policy_ready(ctx.wv) == 0 {
+		return errors.New("WebKitGTK navigation policy is not active")
 	}
 	script := desktopBridgeScript(ctx.nonce, ctx.origin, ctx.channel)
 	cscript := C.CString(script)
@@ -309,7 +346,11 @@ func mawamLinuxBridgeMessage(manager *C.WebKitUserContentManager, result *C.WebK
 		return
 	}
 	uriPtr := C.webkit_web_view_get_uri(ctx.wv)
-	if uriPtr == nil || !launch.IsTrustedMainFrameURL(ctx.origin, C.GoString(uriPtr)) {
+	if uriPtr == nil {
+		return
+	}
+	uri := C.GoString(uriPtr)
+	if !launch.IsTrustedMainFrameURL(ctx.origin, uri) || launch.IsDesktopBootstrapURL(uri) {
 		slog.Warn("rejected Linux desktop bridge message from untrusted document")
 		return
 	}

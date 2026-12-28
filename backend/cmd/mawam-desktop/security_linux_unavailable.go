@@ -15,6 +15,10 @@ func installNativeSecurity(window *application.WebviewWindow, state *desktopStat
 func registerNativeNavigationEvents(window *application.WebviewWindow, state *desktopState, app *application.App) {
 }
 
+func verifyNativeSecurity(window *application.WebviewWindow, state *desktopState) error {
+	return errors.New("Linux native WebView security unavailable")
+}
+
 func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopState) error {
 	return errors.New("Linux native WebView security unavailable")
 }
