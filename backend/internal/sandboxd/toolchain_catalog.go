@@ -66,6 +66,12 @@ func (s *ToolchainStore) capabilityFor(stack, goos, goarch string) (bool, string
 }
 
 func (s *ToolchainStore) onDiskHealthy(stack string, st toolchainState) bool {
+	return s.onDiskHealthyInDir(stack, st, s.stackDir(stack))
+}
+
+// onDiskHealthyInDir applies the bounded per-stack integrity checks to a specific candidate
+// directory (active target or retained backup) without executing probes or fetching network.
+func (s *ToolchainStore) onDiskHealthyInDir(stack string, st toolchainState, dir string) bool {
 	if st.Installed == "" || !st.Verified || st.ProbeVersion == "" || st.ProbeVersion != st.Installed {
 		return false
 	}
@@ -78,9 +84,8 @@ func (s *ToolchainStore) onDiskHealthy(stack string, st toolchainState) bool {
 	}
 	switch stack {
 	case "nodejs":
-		return hasAllNodeCoreBinaries(s.stackDir("nodejs"))
+		return hasAllNodeCoreBinaries(dir)
 	case "video":
-		dir := s.stackDir("video")
 		if _, err := os.Stat(filepath.Join(s.stackDir("nodejs"), "runtime", "bin", "node")); err != nil {
 			return false
 		}
@@ -109,7 +114,6 @@ func (s *ToolchainStore) onDiskHealthy(stack string, st toolchainState) bool {
 		}
 		return true
 	case "ts-lsp":
-		dir := s.stackDir("ts-lsp")
 		for _, rel := range []string{
 			filepath.Join("node_modules", "typescript-language-server", "lib", "cli.mjs"),
 			filepath.Join("node_modules", "typescript", "package.json"),
@@ -121,10 +125,10 @@ func (s *ToolchainStore) onDiskHealthy(stack string, st toolchainState) bool {
 		return readPackageVersion(filepath.Join(dir, "node_modules", "typescript-language-server", "package.json")) == pinnedTSLSPVersion &&
 			readPackageVersion(filepath.Join(dir, "node_modules", "typescript", "package.json")) == pinnedTSVersion
 	case "rust-lsp":
-		info, err := os.Stat(filepath.Join(s.stackDir("rust-lsp"), "bin", "rust-analyzer"))
+		info, err := os.Stat(filepath.Join(dir, "bin", "rust-analyzer"))
 		return err == nil && !info.IsDir()
 	case "go-lsp":
-		info, err := os.Stat(filepath.Join(s.stackDir("go-lsp"), "bin", "gopls"))
+		info, err := os.Stat(filepath.Join(dir, "bin", "gopls"))
 		return err == nil && !info.IsDir()
 	}
 	return false

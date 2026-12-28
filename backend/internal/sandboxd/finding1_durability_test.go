@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
@@ -19,6 +20,11 @@ func r74SeedStackDir(t *testing.T, dir, marker, version, revision string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for _, bin := range []string{"gopls", "rust-analyzer"} {
+		if err := os.WriteFile(filepath.Join(dir, "bin", bin), []byte("#!/bin/sh\n# "+marker+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "marker.txt"), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
@@ -455,4 +461,310 @@ func TestNodeMetadataWriteFailurePreservesActiveRevisionAndCleansStaging(t *test
 		t.Fatalf("active Node.js revision changed after metadata failure: current=%q want=%q err=%v", current, oldTarget, err)
 	}
 	r74AssertNoToolchainTransientDirs(t, filepath.Join(stateDir, "toolchains"))
+}
+
+func TestToolchainReconcileValidatesActiveIntegrityBeforeDeletingBackup(t *testing.T) {
+	t.Run("missing_active_executable_recovers_healthy_backup", func(t *testing.T) {
+		stateDir := t.TempDir()
+		root := filepath.Join(stateDir, "toolchains")
+		target := filepath.Join(root, "go-lsp")
+		// Committed metadata matches the active revision, but its gopls executable is missing.
+		r74SeedStackDir(t, target, "broken-active", "0.26.0", "rev-new")
+		if err := os.Remove(filepath.Join(target, "bin", "gopls")); err != nil {
+			t.Fatal(err)
+		}
+		backup := filepath.Join(root, ".backup-go-lsp-old")
+		r74SeedStackDir(t, backup, "healthy-old", "0.25.0", "rev-old")
+		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
+			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+		})
+
+		restarted, err := NewToolchainStore(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(target, "marker.txt")); err != nil || string(b) != "healthy-old" {
+			t.Fatalf("missing executable active revision had healthy backup discarded or not restored: %q err=%v", string(b), err)
+		}
+		if info, err := os.Stat(filepath.Join(target, "bin", "gopls")); err != nil || info.IsDir() {
+			t.Fatalf("restored backup executable missing: %v", err)
+		}
+		if _, err := os.Stat(backup); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("restored backup path should be consumed, got %v", err)
+		}
+		m, err := restarted.load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m["go-lsp"].Installed != "0.25.0" || m["go-lsp"].Revision != "rev-old" || !m["go-lsp"].Verified {
+			t.Fatalf("state was not updated to restored healthy backup: %+v", m["go-lsp"])
+		}
+		items, err := restarted.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var goplsItem *toolchain.Item
+		for i := range items {
+			if items[i].Stack == "go-lsp" {
+				goplsItem = &items[i]
+			}
+		}
+		if goplsItem == nil || !goplsItem.Healthy || goplsItem.State != "ready" {
+			t.Fatalf("restored revision should report healthy/ready: %+v", items)
+		}
+		r74AssertNoToolchainTransientDirs(t, root)
+	})
+
+	t.Run("unhealthy_backup_is_preserved_and_inventory_is_repairable", func(t *testing.T) {
+		stateDir := t.TempDir()
+		root := filepath.Join(stateDir, "toolchains")
+		target := filepath.Join(root, "go-lsp")
+		r74SeedStackDir(t, target, "broken-active", "0.26.0", "rev-new")
+		if err := os.Remove(filepath.Join(target, "bin", "gopls")); err != nil {
+			t.Fatal(err)
+		}
+		backup := filepath.Join(root, ".backup-go-lsp-broken")
+		if err := os.MkdirAll(backup, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(backup, "marker.txt"), []byte("broken-backup"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeRevisionMetaAtomic(backup, "0.25.0", nil, "rev-old", true, "0.25.0", "2026-12-28T00:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
+			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+		})
+
+		restarted, err := NewToolchainStore(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(backup); err != nil {
+			t.Fatalf("unverified/unhealthy backup was deleted: %v", err)
+		}
+		m, err := restarted.load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m["go-lsp"].Verified {
+			t.Fatalf("state must be marked unverified when neither active nor backup health can be established: %+v", m["go-lsp"])
+		}
+		items, err := restarted.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var goplsItem *toolchain.Item
+		for i := range items {
+			if items[i].Stack == "go-lsp" {
+				goplsItem = &items[i]
+			}
+		}
+		if goplsItem == nil || goplsItem.Healthy || goplsItem.State != "unhealthy" || !goplsItem.Repairable {
+			t.Fatalf("inventory should report repairable unhealthy state without deleting backup: %+v", items)
+		}
+	})
+}
+
+func TestSyncDirDistinguishesUnsupportedErrorsFromIOFailure(t *testing.T) {
+	if isUnsupportedDirSyncError(syscall.EIO) {
+		t.Fatal("actual directory fsync I/O failure must not be suppressed as unsupported")
+	}
+	if !isUnsupportedDirSyncError(syscall.EINVAL) || !isUnsupportedDirSyncError(syscall.ENOTSUP) {
+		t.Fatal("unsupported directory fsync errors should be recognized")
+	}
+	if err := syncDirDefault(t.TempDir()); err != nil {
+		t.Fatalf("directory fsync on a normal temp directory failed: %v", err)
+	}
+}
+
+func TestToolchainStateSyncFailureRetainsActivationBackup(t *testing.T) {
+	stateDir := t.TempDir()
+	store, err := NewToolchainStore(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(stateDir, "toolchains")
+	target := filepath.Join(root, "go-lsp")
+	r74SeedStackDir(t, target, "old-healthy", "0.25.0", "rev-old")
+	r74WriteToolchainState(t, stateDir, map[string]toolchainState{
+		"go-lsp": {Installed: "0.25.0", Verified: true, ProbeVersion: "0.25.0", Revision: "rev-old"},
+	})
+	staging := filepath.Join(root, ".staging-go-lsp-sync")
+	r74SeedStackDir(t, staging, "new-active", "0.26.0", "rev-new")
+	act, err := store.activateStackDir("go-lsp", staging, "rev-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(act.backup); err != nil {
+		t.Fatalf("activation backup missing before state commit: %v", err)
+	}
+	origSync := syncDirFunc
+	t.Cleanup(func() { syncDirFunc = origSync })
+	syncDirFunc = func(path string) error {
+		if filepath.Clean(path) == filepath.Clean(stateDir) {
+			return errors.New("injected directory fsync I/O failure")
+		}
+		return origSync(path)
+	}
+	m, err := store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m["go-lsp"] = toolchainState{Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"}
+	if err := store.save(m); !errors.Is(err, errStateCommitUncertain) {
+		t.Fatalf("expected post-rename state commit uncertainty, got %v", err)
+	}
+	if _, err := os.Stat(act.backup); err != nil {
+		t.Fatalf("activation backup was removed despite uncertain commit durability: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(act.backup, "marker.txt")); err != nil || string(b) != "old-healthy" {
+		t.Fatalf("activation backup content damaged: %q err=%v", string(b), err)
+	}
+	if b, err := os.ReadFile(filepath.Join(target, "marker.txt")); err != nil || string(b) != "new-active" {
+		t.Fatalf("renamed active revision should remain in place pending reconciliation: %q err=%v", string(b), err)
+	}
+	loaded, err := store.load()
+	if err != nil || loaded["go-lsp"].Revision != "rev-new" {
+		t.Fatalf("state file rename should have taken effect for in-process reconciliation: %+v err=%v", loaded["go-lsp"], err)
+	}
+
+	// With fsync working again, startup reconciliation verifies the active files and retires the backup.
+	syncDirFunc = origSync
+	restarted, err := NewToolchainStore(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(restarted.stackDir("go-lsp"), "marker.txt")); err != nil || string(b) != "new-active" {
+		t.Fatalf("committed healthy active revision changed after restart reconciliation: %q err=%v", string(b), err)
+	}
+	r74AssertNoToolchainTransientDirs(t, root)
+}
+
+func TestNodeInstallSyncFailureKeepsPreviousRevisionWithoutRollback(t *testing.T) {
+	ctx := context.Background()
+	tarBytes, sumHex := buildFakeNodeTarGz(t, nodeJSVersion, defaultFakeToolVersions(nodeJSVersion), "")
+	stateDir := t.TempDir()
+	store := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+	if _, err := store.InstallWithProfiles(ctx, "nodejs", []string{toolchain.ProfileBackend}); err != nil {
+		t.Fatalf("initial install: %v", err)
+	}
+	oldTarget, err := os.Readlink(store.stackDir("nodejs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRev := filepath.Base(oldTarget)
+	origSync := syncDirFunc
+	t.Cleanup(func() { syncDirFunc = origSync })
+	syncDirFunc = func(path string) error {
+		if filepath.Clean(path) == filepath.Clean(stateDir) {
+			return errors.New("injected directory fsync I/O failure")
+		}
+		return origSync(path)
+	}
+	if _, err := store.InstallWithProfiles(ctx, "nodejs", []string{toolchain.ProfileFrontend}); !errors.Is(err, errStateCommitUncertain) {
+		t.Fatalf("expected state commit uncertainty on dir fsync failure, got %v", err)
+	}
+	newTarget, err := os.Readlink(store.stackDir("nodejs"))
+	if err != nil || newTarget == oldTarget {
+		t.Fatalf("post-rename active revision must not be blindly rolled back after uncertainty: old=%q new=%q err=%v", oldTarget, newTarget, err)
+	}
+	if _, err := os.Stat(filepath.Join(store.nodeRevisionsDir(), oldRev, "runtime", "bin", "node")); err != nil {
+		t.Fatalf("previous healthy Node.js revision was not retained: %v", err)
+	}
+	m, err := store.load()
+	if err != nil || m["nodejs"].Revision != filepath.Base(newTarget) {
+		t.Fatalf("state file should reflect renamed metadata while backup revision is retained: %+v err=%v", m["nodejs"], err)
+	}
+
+	syncDirFunc = origSync
+	restarted := newTestNodeToolchainStore(t, stateDir, nodeJSVersion, tarBytes, sumHex)
+	if cur, err := os.Readlink(restarted.stackDir("nodejs")); err != nil || cur != newTarget {
+		t.Fatalf("healthy committed active revision should remain active after reconciliation: cur=%q want=%q err=%v", cur, newTarget, err)
+	}
+	revs, err := os.ReadDir(restarted.nodeRevisionsDir())
+	if err != nil || len(revs) != 1 || revs[0].Name() != filepath.Base(newTarget) {
+		t.Fatalf("superseded backup revision should be retired only after healthy commit verification: %v err=%v", revs, err)
+	}
+}
+
+func TestExternalConnectorSyncFailureRetainsBackupAndDoesNotRollback(t *testing.T) {
+	ctx := context.Background()
+	bundle, stateDir := t.TempDir(), t.TempDir()
+	bundledV1 := r74WriteConnectorVersion(t, bundle, "1.0.0")
+	store, err := NewStore(stateDir, bundledV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.InstallAction(ctx, "sqlite", dependency.ActionInstall); err != nil {
+		t.Fatalf("initial connector install: %v", err)
+	}
+	bundledV2 := r74WriteConnectorVersion(t, bundle, "1.1.0")
+	store2, err := NewStore(stateDir, bundledV2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origSync := syncDirFunc
+	t.Cleanup(func() { syncDirFunc = origSync })
+	syncDirFunc = func(path string) error {
+		if filepath.Clean(path) == filepath.Clean(stateDir) {
+			return errors.New("injected directory fsync I/O failure")
+		}
+		return origSync(path)
+	}
+	_, err = store2.InstallAction(ctx, "sqlite", dependency.ActionUpdate)
+	de := dependency.AsError(err)
+	if de == nil || de.Code != dependency.CodeStateWriteFailed || !errors.Is(err, errStateCommitUncertain) {
+		t.Fatalf("expected state_write_failed with commit uncertainty, got %v", err)
+	}
+	active, err := os.ReadFile(store2.binPath("sqlite"))
+	if err != nil || !strings.Contains(string(active), "1.1.0") {
+		t.Fatalf("renamed active connector must not be blindly rolled back after uncertainty: %q err=%v", string(active), err)
+	}
+	engineDir := filepath.Join(stateDir, "bin", "sqlite")
+	entries, err := os.ReadDir(engineDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var backupName string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".backup-") {
+			backupName = e.Name()
+		}
+	}
+	if backupName == "" {
+		t.Fatal("previous healthy connector backup was not retained after commit uncertainty")
+	}
+	backupBytes, err := os.ReadFile(filepath.Join(engineDir, backupName))
+	if err != nil || !strings.Contains(string(backupBytes), "1.0.0") {
+		t.Fatalf("retained connector backup content damaged: %q err=%v", string(backupBytes), err)
+	}
+	loaded, _, err := store2.loadRaw()
+	if err != nil || loaded["sqlite"].Installed != "1.1.0" {
+		t.Fatalf("state file should reflect renamed metadata while backup is retained: %+v err=%v", loaded, err)
+	}
+
+	syncDirFunc = origSync
+	restarted, err := NewStore(stateDir, bundledV2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err = os.ReadFile(restarted.binPath("sqlite"))
+	if err != nil || !strings.Contains(string(active), "1.1.0") {
+		t.Fatalf("healthy committed active connector should remain after reconciliation: %q err=%v", string(active), err)
+	}
+	items, err := restarted.List()
+	if err != nil || len(items) != 1 || items[0].Installed != "1.1.0" || !items[0].Healthy {
+		t.Fatalf("restarted connector inventory mismatch: %+v err=%v", items, err)
+	}
+	entries, err = os.ReadDir(engineDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".backup-") || strings.HasPrefix(e.Name(), ".failed-") {
+			t.Fatalf("committed healthy connector backup was not retired after reconciliation: %s", e.Name())
+		}
+	}
 }

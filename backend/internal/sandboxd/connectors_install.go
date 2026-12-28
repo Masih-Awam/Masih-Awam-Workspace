@@ -132,6 +132,11 @@ func (s *Store) installBuiltinVerified(ctx context.Context, engine string, b Bun
 	m[engine] = state{Installed: b.Version, SHA256: b.SHA256, Builtin: true, Args: append([]string(nil), b.Args...), HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)}
 	dependency.ReportPhase(ctx, dependency.PhasePersist)
 	if err := s.save(m); err != nil {
+		if errors.Is(err, errStateCommitUncertain) {
+			return dependency.New(dependency.CodeStateWriteFailed, dependency.PhasePersist,
+				"Connector metadata was written but commit durability could not be confirmed.",
+				"Check state-directory storage health, then Restart the Workspace and verify the connector before Retry/Repair.", true, err)
+		}
 		return dependency.New(dependency.CodeStateWriteFailed, dependency.PhasePersist, "Connector metadata could not be persisted; previous state remains intact.", "Fix permissions/free space on the Workspace state directory, then retry.", true, err)
 	}
 	return nil
@@ -189,7 +194,12 @@ func (s *Store) installExternalBundle(ctx context.Context, engine string, b Bund
 		}
 		return dependency.New(dependency.CodeStateWriteFailed, dependency.PhaseActivate, "Staged connector could not be activated atomically.", "Check state directory permissions and retry.", true, err)
 	}
-	_ = syncDir(dir)
+	if err := syncDir(dir); err != nil {
+		dependency.ReportEvent(ctx, "error", "Connector activation directory durability could not be confirmed; the previous healthy connector backup was retained for restart reconciliation.")
+		return dependency.New(dependency.CodeStateWriteFailed, dependency.PhaseActivate,
+			"Connector activation directory sync failed; the previous healthy connector backup was retained for recovery.",
+			"Check state-directory storage health, then Restart the Workspace to reconcile the retained backup before Retry/Repair.", true, err)
+	}
 	rollback := func() error {
 		dependency.ReportPhase(ctx, dependency.PhaseRollback)
 		var failedPath string
@@ -218,6 +228,12 @@ func (s *Store) installExternalBundle(ctx context.Context, engine string, b Bund
 	dependency.ReportPhase(ctx, dependency.PhasePersist)
 	m[engine] = state{Installed: b.Version, SHA256: b.SHA256, HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)}
 	if err := s.save(m); err != nil {
+		if errors.Is(err, errStateCommitUncertain) {
+			dependency.ReportEvent(ctx, "error", "Connector metadata was renamed but commit durability could not be confirmed; the previous healthy connector backup was retained for startup reconciliation.")
+			return dependency.New(dependency.CodeStateWriteFailed, dependency.PhasePersist,
+				"Connector metadata was written but commit durability could not be confirmed; the previous healthy connector backup was retained for recovery.",
+				"Check state-directory storage health, then Restart the Workspace to reconcile the retained backup before Retry/Repair.", true, err)
+		}
 		if rbErr := rollback(); rbErr != nil {
 			return dependency.New(dependency.CodeRollbackFailed, dependency.PhaseRollback,
 				"Connector metadata could not be persisted and the previous healthy connector could not be restored; its backup was preserved for recovery.",

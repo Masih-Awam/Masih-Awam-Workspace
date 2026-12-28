@@ -226,7 +226,7 @@ func (s *ToolchainStore) save(m map[string]toolchainState) error {
 		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	if err := syncDir(filepath.Dir(s.statePath())); err != nil {
-		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
+		return fmt.Errorf("%w: %w", ErrToolchainStateWrite, errors.Join(errStateCommitUncertain, err))
 	}
 	return nil
 }
@@ -639,6 +639,10 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 	}
 	s.mu.Unlock()
 	if saveErr != nil {
+		if errors.Is(saveErr, errStateCommitUncertain) {
+			dependency.ReportEvent(ctx, "error", "Toolchain state metadata was renamed but commit durability could not be confirmed; the previous healthy revision backup was retained for startup reconciliation.")
+			return toolchain.Item{}, saveErr
+		}
 		return toolchain.Item{}, fail(saveErr)
 	}
 	if activation != nil {

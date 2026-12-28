@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -20,17 +22,41 @@ type stackRevisionMeta struct {
 	HealthCheckedAt string   `json:"healthCheckedAt,omitempty"`
 }
 
-func syncDir(path string) error {
+// errStateCommitUncertain marks a state metadata rename that happened on disk but whose
+// parent-directory fsync failed. Callers must keep the previous healthy backup and must not
+// blindly roll back an activation that may already match the renamed state file.
+var errStateCommitUncertain = errors.New("state metadata renamed but directory durability could not be confirmed")
+
+// syncDirFunc is injectable so focused failure tests can simulate a supported filesystem
+// returning an actual directory fsync I/O error after the state rename.
+var syncDirFunc = syncDirDefault
+
+func syncDir(path string) error { return syncDirFunc(path) }
+
+func syncDirDefault(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
 	if err := f.Sync(); err != nil {
-		// Directory fsync is not supported on some platforms/filesystems; file data is already synced.
-		return nil
+		if isUnsupportedDirSyncError(err) {
+			// Directory fsync is not supported on this platform/filesystem; file data is already synced.
+			return nil
+		}
+		return err
 	}
 	return nil
+}
+
+func isUnsupportedDirSyncError(err error) bool {
+	if runtime.GOOS == "windows" {
+		// Windows does not provide POSIX directory fsync semantics; file data is flushed separately.
+		return true
+	}
+	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) ||
+		errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, os.ErrInvalid)
 }
 
 func writeRevisionMetaAtomic(dir, version string, profiles []string, revision string, verified bool, probeVersion, checkedAt string) error {
@@ -137,7 +163,11 @@ func (s *ToolchainStore) activateStackDir(stack, stagingDir, _ string) (*stackAc
 		}
 		return nil, fmt.Errorf("activate %s toolchain: %w", stack, err)
 	}
-	_ = syncDir(root)
+	if err := syncDir(root); err != nil {
+		// Rename happened but directory durability is uncertain; leave the healthy backup in place
+		// for startup reconciliation instead of consuming it.
+		return nil, fmt.Errorf("sync %s toolchain activation directory: %w", stack, err)
+	}
 	return act, nil
 }
 
@@ -228,8 +258,9 @@ func (s *ToolchainStore) restoreNodeActiveLink(previousRevID string) error {
 }
 
 // reconcileStackBackups deterministically restores the last committed healthy backup when a swap
-// was interrupted before state commit, preserves backups on failed restoration, and removes a
-// backup only when the active revision has verified metadata matching committed state.
+// was interrupted before state commit, preserves backups when health cannot be established, and
+// removes a backup only when the committed active revision's actual files pass per-stack health
+// validation (bounded file/version checks, no probe execution).
 func (s *ToolchainStore) reconcileStackBackups(m map[string]toolchainState) bool {
 	root := filepath.Join(s.dir, "toolchains")
 	changed := false
@@ -256,17 +287,28 @@ func (s *ToolchainStore) reconcileStackBackups(m map[string]toolchainState) bool
 		backupPath := filepath.Join(root, name)
 		target := s.stackDir(stack)
 		st := m[stack]
-		stateRev := st.Revision
 		activeMeta, activeOK := readRevisionMeta(target)
-		committed := stateRev != "" && activeOK && activeMeta.Revision == stateRev && activeMeta.Verified &&
-			st.Verified && st.Installed == activeMeta.Version && st.ProbeVersion == activeMeta.ProbeVersion
-		if committed {
-			// Active revision is committed and verified: backup is no longer required.
+		activeCommitted := activeOK && revisionMatchesState(st, activeMeta) && s.onDiskHealthyInDir(stack, st, target)
+		if activeCommitted {
+			// Active revision is committed, metadata-verified and actually intact: retire the backup.
 			_ = removeAllForce(backupPath)
 			_ = syncDir(root)
 			continue
 		}
-		// State not committed or active incomplete: restore the last healthy backup without deleting it.
+
+		// Active is missing, metadata-mismatched or fails integrity checks. Only restore a backup
+		// whose own revision metadata is verified and whose actual files pass per-stack health.
+		backupMeta, backupOK := readRevisionMeta(backupPath)
+		candidate, backupHealthy := s.verifiedBackupCandidate(stack, st, backupMeta, backupOK, backupPath)
+		if !backupHealthy {
+			// Preserve the backup and surface repairable inventory instead of deleting the only copy.
+			if st.Verified {
+				st.Verified = false
+				m[stack] = st
+				changed = true
+			}
+			continue
+		}
 		var failedPath string
 		if _, statErr := os.Lstat(target); statErr == nil {
 			failedPath = filepath.Join(root, ".failed-"+stack+"-"+randHex(6))
@@ -287,17 +329,8 @@ func (s *ToolchainStore) reconcileStackBackups(m map[string]toolchainState) bool
 		if failedPath != "" {
 			_ = removeAllForce(failedPath)
 		}
-		if meta, ok := readRevisionMeta(target); ok {
-			st := m[stack]
-			st.Installed = meta.Version
-			st.ProbeVersion = meta.ProbeVersion
-			st.Verified = meta.Verified
-			st.HealthCheckedAt = meta.HealthCheckedAt
-			st.Revision = meta.Revision
-			st.Profiles = meta.Profiles
-			m[stack] = st
-			changed = true
-		}
+		m[stack] = candidate
+		changed = true
 	}
 	// Stale .failed-* directories are always uncommitted attempts; never treat them as a
 	// healthy revision, and clean them once backup reconciliation has preserved/restored health.
@@ -309,6 +342,29 @@ func (s *ToolchainStore) reconcileStackBackups(m map[string]toolchainState) bool
 		}
 	}
 	return changed
+}
+
+func revisionMatchesState(st toolchainState, meta stackRevisionMeta) bool {
+	return meta.Verified && st.Revision != "" && st.Verified && st.Installed != "" &&
+		st.ProbeVersion == st.Installed && meta.Revision == st.Revision &&
+		meta.Version == st.Installed && meta.ProbeVersion == st.ProbeVersion
+}
+
+func (s *ToolchainStore) verifiedBackupCandidate(stack string, base toolchainState, meta stackRevisionMeta, metaOK bool, backupPath string) (toolchainState, bool) {
+	if !metaOK || meta.Revision == "" || !meta.Verified || meta.Version == "" || meta.ProbeVersion != meta.Version {
+		return toolchainState{}, false
+	}
+	candidate := base
+	candidate.Installed = meta.Version
+	candidate.ProbeVersion = meta.ProbeVersion
+	candidate.Verified = meta.Verified
+	candidate.Revision = meta.Revision
+	candidate.HealthCheckedAt = meta.HealthCheckedAt
+	candidate.Profiles = append([]string(nil), meta.Profiles...)
+	if !s.onDiskHealthyInDir(stack, candidate, backupPath) {
+		return toolchainState{}, false
+	}
+	return candidate, true
 }
 
 // nowRFC3339 is a small helper kept here so installers and tests share one UTC timestamp format.

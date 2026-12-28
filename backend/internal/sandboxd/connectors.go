@@ -341,7 +341,7 @@ func (s *Store) save(m map[string]state) error {
 		return fmt.Errorf("state write failed: %v", err)
 	}
 	if err := syncDir(filepath.Dir(s.statePath())); err != nil {
-		return fmt.Errorf("state write failed: %v", err)
+		return fmt.Errorf("state write failed: %w", errors.Join(errStateCommitUncertain, err))
 	}
 	return nil
 }
