@@ -113,7 +113,8 @@ describe("dependency graph domain", () => {
 
   it("reports truthful audit state copy and keeps last known findings while scanning or after failure", () => {
     const base = {
-      id: "aud", projectId: "p", revision: 3, treeDigest: "d", snapshotId: "s", provider: "OSV",
+      id: "aud", projectId: "p", revision: 3, treeDigest: "d", snapshotId: "s",
+      rootId: "", scope: "all_eligible", scopeDigest: "digest-test", provider: "OSV",
       status: "completed", queried: 2, succeeded: 2, skipped: 0, failed: 0, eligible: 2,
       findingCount: 0, affectedInstances: 0, distinctAdvisories: 0, auditComplete: true,
     };
@@ -128,6 +129,14 @@ describe("dependency graph domain", () => {
       counts: { instances: 0, uniqueCoordinates: 0, direct: 0, unresolved: 0, findings: 0, distinctAdvisories: 0, roots: 0 },
       coverage: { completeness: "resolved", truncated: false, hiddenNodes: 0, hiddenEdges: 0, totalNodes: 0, totalEdges: 0, page: 1, pageSize: 200, hasMore: false },
       evidence: [],
+      consentPreview: {
+        eligible: 2,
+        coordinates: [],
+        exclusions: [],
+        excludedCount: 0,
+        scopeDigest: "digest-test",
+        destination: "api.osv.dev",
+      },
     };
     const previous = finding("GHSA-1", "high");
     const failed = findingsForCurrentSnapshot(

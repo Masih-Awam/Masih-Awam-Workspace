@@ -108,12 +108,12 @@ func (s *server) serveHighCodeDependencies(c *fiber.Ctx, p *domain.Project) erro
 		return writeProblem(c, fiber.StatusServiceUnavailable, "source_not_configured", "Dependency service is not configured on this server.")
 	}
 	revision := parseRevisionQuery(c)
+	rootID := strings.TrimSpace(c.Query("rootId"))
 	g, err := svc.Build(c.UserContext(), p.ID, p.AuthoringMode, revision)
 	if err != nil {
 		return projectDepsServiceError(c, err)
 	}
-	svc.AttachAudit(&g)
-	rootID := strings.TrimSpace(c.Query("rootId"))
+	svc.AttachAuditForRoot(&g, rootID)
 	filter := strings.TrimSpace(c.Query("filter"))
 	query := strings.TrimSpace(c.Query("q"))
 	cursor, _ := strconv.Atoi(c.Query("cursor"))
@@ -139,12 +139,11 @@ func (s *server) getProjectDependenciesGraph(c *fiber.Ctx) error {
 		return err
 	}
 	revision := parseRevisionQuery(c)
+	rootID := strings.TrimSpace(c.Query("rootId"))
 	g, err := svc.Build(c.UserContext(), p.ID, p.AuthoringMode, revision)
 	if err != nil {
 		return projectDepsServiceError(c, err)
 	}
-	svc.AttachAudit(&g)
-	rootID := strings.TrimSpace(c.Query("rootId"))
 	nodeID := strings.TrimSpace(c.Query("nodeId"))
 	depth, _ := strconv.Atoi(c.Query("depth"))
 	page, _ := strconv.Atoi(c.Query("cursor"))
@@ -154,6 +153,7 @@ func (s *server) getProjectDependenciesGraph(c *fiber.Ctx) error {
 	if rootID != "" && !hasRootID(g, rootID) {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_root", "Unknown dependency root identifier.")
 	}
+	svc.AttachAuditForRoot(&g, rootID)
 	consent := projectdeps.ConsentPreview(g, rootID)
 	paged := projectdeps.GraphPage(g, rootID, nodeID, depth, page)
 	resp := projectDepsResponse{Graph: paged, List: []projectdeps.NodeSummary{}, Consent: &consent}

@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/select";
 import {
   SEVERITY_ORDER,
+  auditMatchesSummary,
   auditScopeLabel,
   auditStatusCopy,
   countFindingsBySeverity,
@@ -37,7 +38,6 @@ import {
   severityLabel,
   type DependencyAuditSummary,
   type DependencyNode,
-  type DependencyRoot,
   type DependencySeverityFilter,
   type DependencyScopeFilter,
 } from "@/domain/dependency-graph";
@@ -46,7 +46,13 @@ import { useDependencyStore } from "@/store/dependency-store";
 import { DependencyAuditDialog } from "./DependencyAuditDialog";
 import { HighCodeDependencyAuditStatus } from "./HighCodeDependencyAuditStatus";
 import { HighCodeDependencyRow } from "./HighCodeDependencyRow";
-import { findingsForCurrentSnapshot } from "./helpers";
+import {
+  findingsForCurrentSnapshot,
+  placeholderAudit,
+  rootHeading,
+  rootNoticeHint,
+  rootNoticeText,
+} from "./helpers";
 
 interface Props {
   projectId: string;
@@ -58,46 +64,6 @@ interface Props {
 }
 
 type MainFilter = "all" | "direct" | "findings";
-
-function rootHeading(root: DependencyRoot): string {
-  return root.manifestPath || root.rootId;
-}
-
-function rootNoticeText(state: string | null): string | null {
-  if (state === "missing_lock") return "Lockfile missing · Declared dependencies only";
-  if (state === "missing_go_evidence") return "Resolution evidence required";
-  if (state === "unsupported") return "Unsupported ecosystem / lockfile format";
-  if (state === "error") return "Could not read this root";
-  if (state === "empty") return "No dependencies declared";
-  return null;
-}
-
-function rootNoticeHint(state: string | null): string | null {
-  if (state === "missing_lock") return "Resolve and commit the lockfile with your agent.";
-  if (state === "missing_go_evidence") return "Ask your agent to collect the Go module graph for this revision.";
-  return null;
-}
-
-function placeholderAudit(projectId: string, revision: number, summary: ReturnType<typeof useDependencyStore.getState>["summary"]): DependencyAuditSummary {
-  return {
-    id: "",
-    projectId,
-    revision: summary?.revision ?? revision,
-    treeDigest: summary?.treeDigest ?? "",
-    snapshotId: summary?.snapshotId ?? "",
-    provider: "OSV",
-    status: "not_scanned",
-    queried: 0,
-    succeeded: 0,
-    skipped: 0,
-    failed: 0,
-    eligible: summary?.consentPreview?.eligible ?? 0,
-    findingCount: 0,
-    affectedInstances: 0,
-    distinctAdvisories: 0,
-    auditComplete: false,
-  };
-}
 
 export function HighCodeDependenciesSidebar({
   projectId,
@@ -187,8 +153,8 @@ export function HighCodeDependenciesSidebar({
   const nodesById = useMemo(() => new Map((summary?.nodes ?? []).map((n) => [n.instanceId, n])), [summary?.nodes]);
   const rootsById = useMemo(() => new Map(roots.map((r) => [r.rootId, r])), [roots]);
   const { findings, isLastKnown, staleRevision } = useMemo(
-    () => findingsForCurrentSnapshot(summary, audit, lastKnownAudit),
-    [summary, audit, lastKnownAudit],
+    () => findingsForCurrentSnapshot(summary, audit, lastKnownAudit, rootId),
+    [summary, audit, lastKnownAudit, rootId],
   );
   const severityCounts = useMemo(() => countFindingsBySeverity(findings), [findings]);
   const activeSeverity: DependencySeverityFilter = filter === "findings" ? severityFilter : "all";
@@ -207,9 +173,15 @@ export function HighCodeDependenciesSidebar({
   const mainFilter: MainFilter =
     filter === "direct" ? "direct" : filter === "findings" ? "findings" : "all";
 
+  const scopedAudit: DependencyAuditSummary | null =
+    audit && auditMatchesSummary(audit, summary, rootId)
+      ? audit
+      : summary?.audit && auditMatchesSummary(summary.audit, summary, rootId)
+        ? summary.audit
+        : null;
   const auditForDisplay: DependencyAuditSummary | null = scanStarting
-    ? { ...(audit ?? summary?.audit ?? placeholderAudit(projectId, revision, summary)), status: "scanning" }
-    : audit ?? summary?.audit ?? null;
+    ? { ...(scopedAudit ?? placeholderAudit(projectId, revision, summary, rootId)), status: "scanning" }
+    : scopedAudit;
 
   const rawStatus = scanStarting ? "scanning" : auditForDisplay?.status ?? "not_scanned";
   const skipped = auditForDisplay?.skipped ?? auditForDisplay?.exclusions?.length ?? summary?.consentPreview?.excludedCount ?? 0;
@@ -217,21 +189,24 @@ export function HighCodeDependenciesSidebar({
   const incompleteCompleted = rawStatus === "completed" && (!auditComplete || skipped > 0);
   const effectiveStatus = incompleteCompleted ? "partial" : rawStatus;
   const expectedFindingCount = Math.max(auditForDisplay?.findingCount ?? 0, findings.length);
-  const findingsPending = Boolean(summary?.audit?.id && auditLoading && expectedFindingCount > findings.length);
+  const findingsPending = Boolean(auditForDisplay?.id && auditLoading && expectedFindingCount > findings.length);
   const unloadedFindings = !findingsPending && expectedFindingCount > 0 && findings.length === 0;
   const staleAudit = auditForDisplay?.status === "stale" || staleRevision !== undefined;
   const effectiveStale = staleByRevision || staleAudit;
   const scanning = scanStarting || effectiveStatus === "scanning";
-  const showClean =
+  const rootsEmpty = Boolean(summary && (roots.length === 0 || summary.coverage.completeness === "empty"));
+  const coverageVerified =
+    Boolean(summary && auditForDisplay && auditMatchesSummary(auditForDisplay, summary, rootId)) &&
     effectiveStatus === "completed" &&
     auditComplete &&
-    findings.length === 0 &&
     skipped === 0 &&
     !findingsPending &&
     !unloadedFindings &&
-    !effectiveStale;
-  const auditCopy = auditStatusCopy(auditForDisplay);
-  const rootsEmpty = Boolean(summary && (roots.length === 0 || summary.coverage.completeness === "empty"));
+    !effectiveStale &&
+    !rootsEmpty;
+  const showClean = coverageVerified && findings.length === 0;
+  const rawAuditCopy = auditStatusCopy(auditForDisplay);
+  const auditCopy = rawAuditCopy.tone === "success" && !showClean ? auditStatusCopy(null) : rawAuditCopy;
 
   let summaryLabel: ReactNode = "Loading dependencies...";
   let summaryIcon: ReactNode;
@@ -736,7 +711,8 @@ export function HighCodeDependenciesSidebar({
                         unloadedFindings={unloadedFindings}
                         isLastKnown={isLastKnown}
                         effectiveStatus={effectiveStatus}
-                        auditComplete={auditComplete}
+                        effectiveStale={effectiveStale}
+                        coverageVerified={coverageVerified}
                         compact={compact}
                       />
                     ))

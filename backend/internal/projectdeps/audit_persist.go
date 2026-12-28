@@ -95,13 +95,24 @@ func (s *Service) loadAllAudits(projectID string) []AuditRecord {
 	return out
 }
 
-// AttachAudit attaches the latest audit summary for the graph's exact revision when available.
+// AttachAudit attaches the latest audit summary for the graph's exact all-roots scope when available.
 func (s *Service) AttachAudit(g *Graph) {
+	s.AttachAuditForRoot(g, "")
+}
+
+// AttachAuditForRoot attaches the latest audit summary only when its persisted scope metadata
+// exactly matches the graph snapshot and the requested rootID (empty selects all roots).
+func (s *Service) AttachAuditForRoot(g *Graph, rootID string) {
 	if g == nil {
 		return
 	}
-	if rec := s.LatestAudit(g.ProjectID, g.Revision, g.TreeDigest); rec != nil {
-		sum := rec.AuditSummary
-		g.Audit = &sum
+	rootID = strings.TrimSpace(rootID)
+	g.Audit = nil
+	scopeDigest := auditScopeDigestForRoot(*g, rootID)
+	rec := s.LatestAuditForScope(g.ProjectID, g.Revision, g.TreeDigest, g.SnapshotID, rootID, scopeDigest)
+	if rec == nil {
+		return
 	}
+	sum := rec.AuditSummary
+	g.Audit = &sum
 }

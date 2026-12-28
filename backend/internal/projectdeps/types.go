@@ -237,6 +237,9 @@ type AuditSummary struct {
 	Revision           int64            `json:"revision"`
 	TreeDigest         string           `json:"treeDigest"`
 	SnapshotID         string           `json:"snapshotId"`
+	RootID             string           `json:"rootId,omitempty"`
+	Scope              string           `json:"scope,omitempty"`
+	ScopeDigest        string           `json:"scopeDigest,omitempty"`
 	Provider           string           `json:"provider"`
 	Status             string           `json:"status"`
 	StartedAt          string           `json:"startedAt,omitempty"`

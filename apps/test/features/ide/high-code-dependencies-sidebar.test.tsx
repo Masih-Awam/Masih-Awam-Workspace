@@ -79,7 +79,16 @@ function failedRecord(overrides: Partial<DependencyAuditRecord> = {}): Dependenc
 
 describe("High-Code dependencies sidebar audit lifecycle", () => {
   it("opens consent, pages the audit preview, posts bound consent then audit without coordinates and shows scanning progress", async () => {
-    const summary = makeSummary();
+    const summary = makeSummary({
+      consentPreview: {
+        eligible: 55,
+        coordinates: [{ ecosystem: "npm", name: "pkg-0", version: "1.0.0" }],
+        exclusions: [{ ecosystem: "go", name: "private", version: "", reason: "unresolved version" }],
+        excludedCount: 4,
+        scopeDigest: "digest-55",
+        destination: "api.osv.dev",
+      },
+    });
     const scanning: DependencyAuditRecord = makeAuditRecord({
       id: "aud-scan",
       status: "scanning",
@@ -92,6 +101,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       affectedInstances: 0,
       distinctAdvisories: 0,
       auditComplete: false,
+      scopeDigest: "digest-55",
       exclusions: [{ ecosystem: "go", name: "private", version: "", reason: "unresolved version" }],
       findings: [],
     });
@@ -154,7 +164,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
   });
 
   it("retries a failed scan against the same approved scope without reopening consent, preserving labeled last-known findings and exclusions", async () => {
-    const failed = failedRecord();
+    const failed = failedRecord({ scopeDigest: "digest-10" });
     const lastKnown = makeAuditRecord({
       id: "aud-previous",
       status: "partial",
@@ -167,6 +177,7 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       affectedInstances: 1,
       distinctAdvisories: 2,
       auditComplete: false,
+      scopeDigest: "digest-10",
       error: undefined,
       findings: makeFindings().filter((f) => f.package.name === "lodash"),
     });
@@ -174,6 +185,14 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
     const summary = makeSummary({
       audit: auditSummaryOf(failed),
       counts: { ...makeSummary().counts, findings: 0 },
+      consentPreview: {
+        eligible: 10,
+        coordinates: [{ ecosystem: "npm", name: "lodash", version: "4.17.20" }],
+        exclusions: [{ ecosystem: "npm", name: "private-tool", version: "1.0.0", reason: "local path source" }],
+        excludedCount: 1,
+        scopeDigest: "digest-10",
+        destination: "api.osv.dev",
+      },
     });
     const { calls } = installDependencyFetch({
       summary,
@@ -226,8 +245,18 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
   });
 
   it("returns to the consent dialog for a failed scan retry when no approved scope is available", async () => {
-    const failed = failedRecord();
-    const summary = makeSummary({ audit: auditSummaryOf(failed) });
+    const failed = failedRecord({ scopeDigest: "digest-55" });
+    const summary = makeSummary({
+      audit: auditSummaryOf(failed),
+      consentPreview: {
+        eligible: 55,
+        coordinates: [{ ecosystem: "npm", name: "pkg-0", version: "1.0.0" }],
+        exclusions: [{ ecosystem: "go", name: "private", version: "", reason: "unresolved version" }],
+        excludedCount: 4,
+        scopeDigest: "digest-55",
+        destination: "api.osv.dev",
+      },
+    });
     const { calls } = installDependencyFetch({
       summary,
       audit: failed,
@@ -491,6 +520,9 @@ describe("High-Code dependencies sidebar audit lifecycle", () => {
       auditComplete: true,
       exclusions: [],
       findings: [],
+      rootId: "",
+      scope: "all_eligible",
+      scopeDigest: "digest-1",
     });
     const cleanSummary = makeSummary({
       nodes: makeSummary().nodes.filter((n) => n.category === "root" || n.instanceId === IDS.lodash),

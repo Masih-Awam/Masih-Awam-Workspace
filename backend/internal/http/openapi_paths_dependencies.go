@@ -15,7 +15,7 @@ func openapiPathsDependencies() map[string]any {
 		"get": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Inspect project dependency graph and vulnerability audit summary",
-			"description": "Low-Code preserves the legacy DependencyAuditReport shape. High-Code returns the revision-bound normalized graph summary, bounded list preview, consent preview and latest audit metadata without any network scan.",
+			"description": "Low-Code preserves the legacy DependencyAuditReport shape. High-Code returns the revision-bound normalized graph summary, bounded list preview, consent preview and latest audit metadata without any network scan. Attached audit metadata is returned only when its persisted scope identity (rootId, scope and scopeDigest) exactly matches the resolved graph snapshot and requested optional rootId; legacy records without scope metadata are not attached.",
 			"security":    sec,
 			"parameters": []oaMap{
 				projParam,
@@ -36,7 +36,7 @@ func openapiPathsDependencies() map[string]any {
 		"get": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Read bounded High-Code dependency graph page or focused neighborhood",
-			"description": "Read-only from the immutable committed source revision; never scans OSV or mutates source. Responses are capped to interactive node/edge limits with coverage counters and cursor pagination.",
+			"description": "Read-only from the immutable committed source revision; never scans OSV or mutates source. Responses are capped to interactive node/edge limits with coverage counters and cursor pagination. Audit metadata is attached only when its persisted rootId/scope/scopeDigest exactly matches the requested trimmed rootId and graph snapshot.",
 			"security":    sec,
 			"parameters": []oaMap{
 				projParam,

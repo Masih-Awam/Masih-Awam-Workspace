@@ -40,7 +40,8 @@ interface Props {
   unloadedFindings: boolean;
   isLastKnown: boolean;
   effectiveStatus: string;
-  auditComplete: boolean;
+  effectiveStale: boolean;
+  coverageVerified: boolean;
   compact?: boolean;
 }
 
@@ -73,7 +74,8 @@ export function HighCodeDependencyRow({
   unloadedFindings,
   isLastKnown,
   effectiveStatus,
-  auditComplete,
+  effectiveStale,
+  coverageVerified,
   compact = false,
 }: Props) {
   const explain = useDependencyStore((s) => s.explain);
@@ -243,14 +245,14 @@ export function HighCodeDependencyRow({
                 ? "Audit findings could not be loaded; this instance is not confirmed clean."
                 : isLastKnown
                   ? "No retained finding for this instance; scan failed, so this is not a clean result."
-                  : effectiveStatus === "completed" && auditComplete
+                  : coverageVerified
                     ? "No known vulnerabilities in the scanned scope."
-                    : effectiveStatus === "partial"
-                      ? "No findings in the scanned subset; this is not a clean result."
-                      : effectiveStatus === "failed"
-                        ? "Scan failed; this instance has not been confirmed clean."
-                        : effectiveStatus === "stale"
-                          ? "Stale scan result; rescan to confirm."
+                    : effectiveStale || effectiveStatus === "stale"
+                      ? "Stale scan result; rescan to confirm."
+                      : effectiveStatus === "partial"
+                        ? "No findings in the scanned subset; this is not a clean result."
+                        : effectiveStatus === "failed"
+                          ? "Scan failed; this instance has not been confirmed clean."
                           : "Not scanned."}
         </p>
       )}

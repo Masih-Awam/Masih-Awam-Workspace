@@ -140,6 +140,9 @@ export interface DependencyAuditSummary {
   revision: number;
   treeDigest: string;
   snapshotId: string;
+  rootId?: string;
+  scope?: string;
+  scopeDigest?: string;
   provider: string;
   status: "not_scanned" | "scanning" | "completed" | "partial" | "failed" | "cancelled" | "stale" | "unsupported" | string;
   startedAt?: string;
@@ -239,6 +242,63 @@ export interface DependencySummaryResponse extends DependencyGraphData {
   listHasMore?: boolean;
   listNextCursor?: string;
   consentPreview?: DependencyConsentPreview;
+}
+
+export interface DependencyAuditScopeExpectation {
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  snapshotId: string;
+  rootId?: string;
+  scopeDigest?: string;
+}
+
+type AuditScopeFields = Pick<
+  DependencyAuditSummary,
+  "projectId" | "revision" | "treeDigest" | "snapshotId" | "rootId" | "scope" | "scopeDigest"
+>;
+
+export function normalizeDependencyRootId(rootId: string | null | undefined): string {
+  return (rootId ?? "").trim();
+}
+
+export function auditMatchesScope(
+  audit: AuditScopeFields | null | undefined,
+  expected: DependencyAuditScopeExpectation,
+): boolean {
+  if (!audit) return false;
+  const auditDigest = audit.scopeDigest ?? "";
+  const expectedDigest = expected.scopeDigest ?? "";
+  return (
+    audit.projectId.length > 0 &&
+    audit.projectId === expected.projectId &&
+    audit.revision === expected.revision &&
+    audit.treeDigest.length > 0 &&
+    audit.treeDigest === expected.treeDigest &&
+    audit.snapshotId.length > 0 &&
+    audit.snapshotId === expected.snapshotId &&
+    normalizeDependencyRootId(audit.rootId) === normalizeDependencyRootId(expected.rootId) &&
+    audit.scope === "all_eligible" &&
+    auditDigest.length > 0 &&
+    expectedDigest.length > 0 &&
+    auditDigest === expectedDigest
+  );
+}
+
+export function auditMatchesSummary(
+  audit: AuditScopeFields | null | undefined,
+  summary: Pick<DependencySummaryResponse, "projectId" | "revision" | "treeDigest" | "snapshotId" | "consentPreview"> | null | undefined,
+  selectedRootId?: string | null,
+): boolean {
+  if (!audit || !summary) return false;
+  return auditMatchesScope(audit, {
+    projectId: summary.projectId,
+    revision: summary.revision,
+    treeDigest: summary.treeDigest,
+    snapshotId: summary.snapshotId,
+    rootId: selectedRootId ?? "",
+    scopeDigest: summary.consentPreview?.scopeDigest,
+  });
 }
 
 export interface DependencyPath {

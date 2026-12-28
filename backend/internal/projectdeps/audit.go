@@ -74,6 +74,51 @@ func (st *auditStore) get(id string) (AuditRecord, bool) {
 	return cloneAuditRecord(*rec), true
 }
 
+type auditScopeIdentity struct {
+	projectID   string
+	revision    int64
+	treeDigest  string
+	snapshotID  string
+	rootID      string
+	scopeDigest string
+}
+
+func (id auditScopeIdentity) valid() bool {
+	return id.projectID != "" && id.treeDigest != "" && id.snapshotID != "" && id.scopeDigest != "" && id.rootID == strings.TrimSpace(id.rootID)
+}
+
+func (id auditScopeIdentity) matches(rec *AuditRecord) bool {
+	if rec == nil || !id.valid() {
+		return false
+	}
+	if rec.ProjectID != id.projectID || rec.Revision != id.revision {
+		return false
+	}
+	if rec.TreeDigest == "" || rec.TreeDigest != id.treeDigest {
+		return false
+	}
+	if rec.SnapshotID == "" || rec.SnapshotID != id.snapshotID {
+		return false
+	}
+	if strings.TrimSpace(rec.RootID) != id.rootID {
+		return false
+	}
+	if rec.Scope != AuditConsentScopeAllEligible {
+		return false
+	}
+	return rec.ScopeDigest != "" && rec.ScopeDigest == id.scopeDigest
+}
+
+func auditRecordNewer(candidate, current *AuditRecord) bool {
+	if current == nil {
+		return true
+	}
+	if candidate.StartedAt != current.StartedAt {
+		return candidate.StartedAt > current.StartedAt
+	}
+	return candidate.ID > current.ID
+}
+
 func (st *auditStore) latestForRevision(projectID string, rev int64, digest string) *AuditRecord {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -86,7 +131,24 @@ func (st *auditStore) latestForRevision(projectID string, rev int64, digest stri
 		if rec.Status == "scanning" {
 			continue
 		}
-		if latest == nil || rec.StartedAt > latest.StartedAt || rec.ID > latest.ID {
+		if auditRecordNewer(rec, latest) {
+			cp := cloneAuditRecord(*rec)
+			latest = &cp
+		}
+	}
+	return latest
+}
+
+func (st *auditStore) latestForScope(id auditScopeIdentity) *AuditRecord {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var latest *AuditRecord
+	for _, auditID := range st.order {
+		rec := st.byID[auditID]
+		if !id.matches(rec) || rec.Status == "scanning" {
+			continue
+		}
+		if auditRecordNewer(rec, latest) {
 			cp := cloneAuditRecord(*rec)
 			latest = &cp
 		}
@@ -147,6 +209,7 @@ func newAuditID() string {
 // ConsentPreview computes counts and a bounded first page for summary metadata without any network call.
 // The confirm dialog uses PreviewAuditConsent for the complete paginated disclosure preview.
 func ConsentPreview(g Graph, rootID string) AuditConsent {
+	rootID = strings.TrimSpace(rootID)
 	coords, _, exclusions := collectAuditCoordinates(g, rootID, nil)
 	eligible := len(coords)
 	scopeDigest := auditConsentScopeDigest(consentSnapshotKey(g, rootID), coords)
@@ -174,6 +237,7 @@ func ConsentPreview(g Graph, rootID string) AuditConsent {
 
 // collectAuditCoordinates returns deduped eligible public coordinates, their node instances, and exclusions.
 func collectAuditCoordinates(g Graph, rootID string, filter []PackageCoord) ([]PackageCoord, map[string][]string, []AuditExclusion) {
+	rootID = strings.TrimSpace(rootID)
 	eligibleByKey := map[string]PackageCoord{}
 	instances := map[string][]string{}
 	var exclusions []AuditExclusion
@@ -273,8 +337,13 @@ func (s *Service) StartAudit(ctx context.Context, actorID, projectID, authoringM
 		return AuditRecord{}, &Error{Code: "no_eligible_coordinates", Detail: "No resolved public registry coordinates are eligible for an OSV scan.", Status: 422}
 	}
 	now := s.Now()
-	scopeResolved := auditScopeResolved(g, consent.RootID)
-	cacheKey := auditCacheKey(g, consent.RootID, coords, scopeResolved)
+	rootID := strings.TrimSpace(consent.RootID)
+	scopeDigest := auditScopeDigestForRoot(g, rootID)
+	if scopeDigest != consent.ScopeDigest {
+		return AuditRecord{}, &Error{Code: "consent_scope_changed", Detail: "The approved public coordinate scope changed; review the current scope and approve again.", Status: 409}
+	}
+	scopeResolved := auditScopeResolved(g, rootID)
+	cacheKey := auditCacheKey(g, rootID, coords, scopeResolved)
 	s.scanMu.Lock()
 	if activeID, ok := s.activeAudits[cacheKey]; ok {
 		if rec, found := s.auditStore.get(activeID); found && rec.Status == "scanning" {
@@ -307,7 +376,8 @@ func (s *Service) StartAudit(ctx context.Context, actorID, projectID, authoringM
 	record := AuditRecord{
 		AuditSummary: AuditSummary{
 			ID: id, ProjectID: projectID, Revision: g.Revision, TreeDigest: g.TreeDigest,
-			SnapshotID: g.SnapshotID, Provider: "OSV", Status: "scanning",
+			SnapshotID: g.SnapshotID, RootID: rootID, Scope: AuditConsentScopeAllEligible, ScopeDigest: scopeDigest,
+			Provider: "OSV", Status: "scanning",
 			StartedAt: nowRFC3339(now), ExpiresAt: nowRFC3339(now.Add(s.auditTTL)),
 			Queried: len(coords), Eligible: len(coords), Exclusions: exclusions,
 			Skipped: len(exclusions),
@@ -387,7 +457,7 @@ func (s *Service) LatestAudit(projectID string, revision int64, treeDigest strin
 		if rec.Revision != revision || (treeDigest != "" && rec.TreeDigest != treeDigest) || rec.Status == "scanning" {
 			continue
 		}
-		if latest == nil || rec.StartedAt > latest.StartedAt || (rec.StartedAt == latest.StartedAt && rec.ID > latest.ID) {
+		if auditRecordNewer(&rec, latest) {
 			cp := cloneAuditRecord(rec)
 			latest = &cp
 		}
@@ -396,5 +466,35 @@ func (s *Service) LatestAudit(projectID string, revision int64, treeDigest strin
 		return nil
 	}
 	expired := s.applyAuditExpiry(*latest, now)
+	return &expired
+}
+
+// LatestAuditForScope returns the newest terminal audit whose persisted scope identity exactly matches
+// the requested project, revision, tree digest, snapshot, trimmed root and computed all_eligible scope digest.
+// Legacy records without scope metadata never match.
+func (s *Service) LatestAuditForScope(projectID string, revision int64, treeDigest, snapshotID, rootID, scopeDigest string) *AuditRecord {
+	id := auditScopeIdentity{
+		projectID: projectID, revision: revision, treeDigest: treeDigest,
+		snapshotID: snapshotID, rootID: strings.TrimSpace(rootID), scopeDigest: scopeDigest,
+	}
+	if !id.valid() {
+		return nil
+	}
+	latest := s.auditStore.latestForScope(id)
+	recs := s.loadAllAudits(projectID)
+	for i := range recs {
+		rec := &recs[i]
+		if !id.matches(rec) || rec.Status == "scanning" {
+			continue
+		}
+		if auditRecordNewer(rec, latest) {
+			cp := cloneAuditRecord(*rec)
+			latest = &cp
+		}
+	}
+	if latest == nil {
+		return nil
+	}
+	expired := s.applyAuditExpiry(*latest, s.Now())
 	return &expired
 }

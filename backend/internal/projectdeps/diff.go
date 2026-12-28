@@ -8,6 +8,7 @@ import (
 
 // Diff compares dependency graphs between two explicit immutable revisions.
 func (s *Service) Diff(ctx context.Context, projectID, authoringMode string, fromRevision, toRevision int64, rootID string) (RevisionDiff, error) {
+	rootID = strings.TrimSpace(rootID)
 	if fromRevision <= 0 || toRevision <= 0 {
 		return RevisionDiff{}, &Error{Code: "invalid_request", Detail: "fromRevision and toRevision are required.", Status: 400}
 	}
@@ -34,6 +35,9 @@ func (s *Service) Diff(ctx context.Context, projectID, authoringMode string, fro
 	if err != nil {
 		return RevisionDiff{}, err
 	}
+	// Scope digests bind the full revision graph, evidence and selected root as approved at consent time.
+	fromScopeDigest := auditScopeDigestForRoot(from, rootID)
+	toScopeDigest := auditScopeDigestForRoot(to, rootID)
 	if rootID != "" {
 		from = filterByRoot(from, rootID)
 		to = filterByRoot(to, rootID)
@@ -165,9 +169,9 @@ func (s *Service) Diff(ctx context.Context, projectID, authoringMode string, fro
 	sortEdgeChanges(out.EdgesAdded)
 	sortEdgeChanges(out.EdgesRemoved)
 
-	// Advisory comparison only when both revisions have completed audits for their exact graphs.
-	fromAudit := s.auditStore.latestForRevision(projectID, from.Revision, from.TreeDigest)
-	toAudit := s.auditStore.latestForRevision(projectID, to.Revision, to.TreeDigest)
+	// Advisory comparison only when both revisions have completed audits for their exact graph and requested scope.
+	fromAudit := s.LatestAuditForScope(projectID, from.Revision, from.TreeDigest, from.SnapshotID, rootID, fromScopeDigest)
+	toAudit := s.LatestAuditForScope(projectID, to.Revision, to.TreeDigest, to.SnapshotID, rootID, toScopeDigest)
 	if fromAudit == nil || toAudit == nil {
 		out.AdvisoryNote = "Advisory comparison unavailable: scan both revisions explicitly to compare findings."
 	} else if !fromAudit.AuditComplete || !toAudit.AuditComplete || fromAudit.Status != "completed" || toAudit.Status != "completed" {

@@ -74,6 +74,7 @@ func (s *Service) PreviewAuditConsent(ctx context.Context, projectID, authoringM
 	if page < 1 {
 		return AuditPreview{}, &Error{Code: "invalid_cursor", Detail: "Preview page must be a positive integer.", Status: 400}
 	}
+	rootID = strings.TrimSpace(rootID)
 	g, err := s.Build(ctx, projectID, authoringMode, revision)
 	if err != nil {
 		return AuditPreview{}, err
@@ -127,15 +128,16 @@ func (s *Service) CreateAuditConsent(ctx context.Context, actorID, projectID, au
 	if strings.TrimSpace(req.Scope) != AuditConsentScopeAllEligible {
 		return AuditConsentRecord{}, &Error{Code: "invalid_scope", Detail: "Only the explicit all_eligible reviewed scope is supported.", Status: 422}
 	}
+	rootID := strings.TrimSpace(req.RootID)
 	g, err := s.Build(ctx, projectID, authoringMode, req.Revision)
 	if err != nil {
 		return AuditConsentRecord{}, err
 	}
-	coords, _, _ := collectAuditCoordinates(g, req.RootID, nil)
+	coords, _, _ := collectAuditCoordinates(g, rootID, nil)
 	if len(coords) == 0 {
 		return AuditConsentRecord{}, &Error{Code: "no_eligible_coordinates", Detail: "No resolved public registry coordinates are eligible for an OSV scan.", Status: 422}
 	}
-	snapshotKey := consentSnapshotKey(g, req.RootID)
+	snapshotKey := consentSnapshotKey(g, rootID)
 	scopeDigest := auditConsentScopeDigest(snapshotKey, coords)
 	if req.EligibleCount != len(coords) || strings.TrimSpace(req.ScopeDigest) != scopeDigest {
 		return AuditConsentRecord{}, &Error{
@@ -148,7 +150,7 @@ func (s *Service) CreateAuditConsent(ctx context.Context, actorID, projectID, au
 	id := newConsentID()
 	rec := AuditConsentRecord{
 		ID: id, ProjectID: projectID, Revision: g.Revision, TreeDigest: g.TreeDigest,
-		SnapshotID: g.SnapshotID, RootID: req.RootID, Scope: AuditConsentScopeAllEligible,
+		SnapshotID: g.SnapshotID, RootID: rootID, Scope: AuditConsentScopeAllEligible,
 		EligibleCount: len(coords), ScopeDigest: scopeDigest,
 		CreatedAt: nowRFC3339(now), ExpiresAt: nowRFC3339(now.Add(auditConsentTTL)),
 		actorID: actorID, snapshotKey: snapshotKey,
@@ -247,9 +249,10 @@ func (s *Service) requireAuditConsent(actorID, projectID string, req AuditReques
 	if req.Revision != 0 && req.Revision != copyRec.Revision {
 		return AuditConsentRecord{}, &Error{Code: "consent_scope_changed", Detail: "The requested revision differs from the approved disclosure snapshot.", Status: 409}
 	}
-	if strings.TrimSpace(req.RootID) != copyRec.RootID {
+	if strings.TrimSpace(req.RootID) != strings.TrimSpace(copyRec.RootID) {
 		return AuditConsentRecord{}, &Error{Code: "consent_scope_changed", Detail: "The requested root differs from the approved disclosure scope.", Status: 409}
 	}
+	copyRec.RootID = strings.TrimSpace(copyRec.RootID)
 	return copyRec, nil
 }
 
@@ -257,11 +260,12 @@ func (s *Service) validateConsentScope(rec AuditConsentRecord, g Graph) ([]Packa
 	if g.ProjectID != rec.ProjectID || g.Revision != rec.Revision || g.TreeDigest != rec.TreeDigest || g.SnapshotID != rec.SnapshotID {
 		return nil, nil, nil, &Error{Code: "consent_scope_changed", Detail: "The source snapshot changed after disclosure approval; review the current scope and approve again.", Status: 409}
 	}
-	snapshotKey := consentSnapshotKey(g, rec.RootID)
+	rootID := strings.TrimSpace(rec.RootID)
+	snapshotKey := consentSnapshotKey(g, rootID)
 	if snapshotKey != rec.snapshotKey {
 		return nil, nil, nil, &Error{Code: "consent_scope_changed", Detail: "Resolution evidence or scope changed after disclosure approval; review the current scope and approve again.", Status: 409}
 	}
-	coords, instances, exclusions := collectAuditCoordinates(g, rec.RootID, nil)
+	coords, instances, exclusions := collectAuditCoordinates(g, rootID, nil)
 	scopeDigest := auditConsentScopeDigest(snapshotKey, coords)
 	if scopeDigest != rec.ScopeDigest || len(coords) != rec.EligibleCount || !sameCoordinates(coords, rec.coordinates) {
 		return nil, nil, nil, &Error{Code: "consent_scope_changed", Detail: "The approved public coordinate scope changed; review the current scope and approve again.", Status: 409}
@@ -286,6 +290,13 @@ func consentSnapshotKey(g Graph, rootID string) string {
 		g.ProjectID, g.SnapshotID, formatRevision(g.Revision), g.TreeDigest,
 		evidenceIdentity(g), strings.TrimSpace(rootID),
 	}, "|")
+}
+
+// auditScopeDigestForRoot computes the exact all_eligible scope digest from the actual graph and selected root.
+func auditScopeDigestForRoot(g Graph, rootID string) string {
+	rootID = strings.TrimSpace(rootID)
+	coords, _, _ := collectAuditCoordinates(g, rootID, nil)
+	return auditConsentScopeDigest(consentSnapshotKey(g, rootID), coords)
 }
 
 func evidenceIdentity(g Graph) string {

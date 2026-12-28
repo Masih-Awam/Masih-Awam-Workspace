@@ -7,16 +7,17 @@ import {
   getDependencySummaryApi,
   startDependencyAuditApi,
 } from "@/adapters/dependencies-graph-api";
-import type {
-  DependencyAuditPreview,
-  DependencyAuditRecord,
-  DependencyAuditScopeApproval,
-  DependencyAuditSummary,
-  DependencyExplain,
-  DependencyFilter,
-  DependencyScopeFilter,
-  DependencyRoot,
-  DependencySummaryResponse,
+import {
+  auditMatchesSummary,
+  type DependencyAuditPreview,
+  type DependencyAuditRecord,
+  type DependencyAuditScopeApproval,
+  type DependencyAuditSummary,
+  type DependencyExplain,
+  type DependencyFilter,
+  type DependencyScopeFilter,
+  type DependencyRoot,
+  type DependencySummaryResponse,
 } from "@/domain/dependency-graph";
 
 export interface DependencyState {
@@ -162,6 +163,25 @@ function retainLastKnown(previous: DependencyAuditRecord | null, record: Depende
     : null;
 }
 
+function auditInCurrentScope(
+  record: DependencyAuditRecord | DependencyAuditSummary | null | undefined,
+  summary: DependencySummaryResponse | null | undefined,
+  rootId: string,
+): boolean {
+  if (!record) return false;
+  return Boolean(summary && auditMatchesSummary(record, summary, rootId));
+}
+
+function retainIfInScope(
+  record: DependencyAuditRecord | null,
+  summary: DependencySummaryResponse | null | undefined,
+  rootId: string,
+): DependencyAuditRecord | null {
+  if (!record) return null;
+  if (!summary) return record;
+  return auditMatchesSummary(record, summary, rootId) ? record : null;
+}
+
 export const useDependencyStore = create<DependencyState>((set, get) => {
   const schedulePoll = (projectId: string, auditId: string, seq: number): void => {
     clearAuditPoll();
@@ -215,11 +235,22 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
           retry = attempts < MAX_AUDIT_POLL_ATTEMPTS;
         } else {
           const record = normalizeAuditRecord(res.data);
+          const current = get();
+          if (current.summary && !auditInCurrentScope(record, current.summary, current.rootId)) {
+            stop();
+            set((state) => ({
+              audit: null,
+              auditLoading: false,
+              auditError: "Audit record does not match the current dependency scope.",
+              lastKnownAudit: retainIfInScope(state.lastKnownAudit, state.summary, state.rootId),
+            }));
+            return;
+          }
           set((state) => ({
             audit: record,
             auditLoading: false,
             auditError: null,
-            lastKnownAudit: retainLastKnown(state.lastKnownAudit, record),
+            lastKnownAudit: retainLastKnown(retainIfInScope(state.lastKnownAudit, state.summary, state.rootId), record),
           }));
           if (record.status === "scanning") {
             if (attempts >= MAX_AUDIT_POLL_ATTEMPTS) {
@@ -289,6 +320,12 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       explainCtrl?.abort();
       explainCtrl = null;
       explainSeq++;
+      summaryCtrl?.abort();
+      summaryCtrl = null;
+      summarySeq++;
+      auditCtrl?.abort();
+      auditCtrl = null;
+      auditSeq++;
       clearAuditPoll();
       set({
         rootId,
@@ -298,6 +335,10 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         explainError: null,
         explainLoading: false,
         selectedNodeId: null,
+        audit: null,
+        lastKnownAudit: null,
+        auditLoading: false,
+        auditError: null,
         auditPreview: null,
         auditPreviewPage: 1,
         auditPreviewLoading: false,
@@ -363,7 +404,7 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         { revision, rootId: effectiveRootId || undefined },
         ctrl.signal,
       );
-      if (seq !== summarySeq || get().projectId !== projectId) return;
+      if (seq !== summarySeq || get().projectId !== projectId || get().rootId !== effectiveRootId) return;
       if (!res.ok) {
         if (res.code === "aborted") return;
         set({ summaryLoading: false, summaryRefreshing: false, summaryError: res.message });
@@ -373,18 +414,17 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       const nextSummary = res.data;
       const previousAudit = get().audit;
       const summaryAudit = nextSummary.audit;
-      let auditRecord: DependencyAuditRecord | null = null;
-      if (summaryAudit?.id) {
-        const reusable =
-          previousAudit &&
-          previousAudit.id === summaryAudit.id &&
-          (previousAudit.projectId ?? projectId) === projectId &&
-          (previousAudit.revision ?? nextSummary.revision) === nextSummary.revision &&
-          (previousAudit.treeDigest ?? nextSummary.treeDigest) === nextSummary.treeDigest
-            ? previousAudit
-            : null;
-        auditRecord = reusable ?? provisionalAudit(summaryAudit);
-      }
+      const acceptedSummaryAudit =
+        summaryAudit?.id && auditMatchesSummary(summaryAudit, nextSummary, effectiveRootId)
+          ? summaryAudit
+          : null;
+      const reusable =
+        acceptedSummaryAudit && previousAudit &&
+        previousAudit.id === acceptedSummaryAudit.id &&
+        auditMatchesSummary(previousAudit, nextSummary, effectiveRootId)
+          ? previousAudit
+          : null;
+      const auditRecord = acceptedSummaryAudit ? reusable ?? provisionalAudit(acceptedSummaryAudit) : null;
       set((state) => ({
         summary: nextSummary,
         rootsCatalog:
@@ -399,10 +439,11 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         summaryError: null,
         audit: auditRecord,
         auditError: null,
-        auditLoading: Boolean(summaryAudit?.id),
+        auditLoading: Boolean(acceptedSummaryAudit?.id),
+        lastKnownAudit: retainIfInScope(state.lastKnownAudit, nextSummary, effectiveRootId),
       }));
-      if (summaryAudit?.id) {
-        await get().loadAudit(projectId, summaryAudit.id);
+      if (acceptedSummaryAudit?.id) {
+        await get().loadAudit(projectId, acceptedSummaryAudit.id);
       } else {
         auditSeq++;
         auditCtrl?.abort();
@@ -420,9 +461,14 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       auditCtrl = ctrl;
       set((state) => {
         const sameProject = state.projectId === projectId;
-        const existing = sameProject && state.audit?.id === auditId ? state.audit : null;
+        const inScope = (record: DependencyAuditRecord | DependencyAuditSummary | null | undefined) =>
+          !state.summary || auditInCurrentScope(record, state.summary, state.rootId);
+        const existing = sameProject && state.audit?.id === auditId && inScope(state.audit) ? state.audit : null;
+        const summaryAudit = state.summary?.audit;
         const provisional =
-          sameProject && state.summary?.audit?.id === auditId ? provisionalAudit(state.summary.audit) : null;
+          sameProject && summaryAudit?.id === auditId && inScope(summaryAudit)
+            ? provisionalAudit(summaryAudit)
+            : null;
         return {
           auditLoading: true,
           auditError: null,
@@ -440,11 +486,21 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         return;
       }
       const record = normalizeAuditRecord(res.data);
+      const current = get();
+      if (current.summary && !auditInCurrentScope(record, current.summary, current.rootId)) {
+        set((state) => ({
+          audit: null,
+          auditLoading: false,
+          auditError: "Audit record does not match the current dependency scope.",
+          lastKnownAudit: retainIfInScope(state.lastKnownAudit, state.summary, state.rootId),
+        }));
+        return;
+      }
       set((state) => ({
         audit: record,
         auditLoading: false,
         auditError: null,
-        lastKnownAudit: retainLastKnown(state.lastKnownAudit, record),
+        lastKnownAudit: retainLastKnown(retainIfInScope(state.lastKnownAudit, state.summary, state.rootId), record),
       }));
       if (record.status === "scanning") {
         schedulePoll(projectId, auditId, seq);
@@ -492,6 +548,8 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       const seq = ++auditSeq;
       auditCtrl?.abort();
       clearAuditPoll();
+      const scopeMatches = (record: DependencyAuditRecord | null | undefined): boolean =>
+        Boolean(record && (!state.summary || auditInCurrentScope(record, state.summary, rootId)));
       set({
         scanStarting: true,
         scanError: null,
@@ -501,9 +559,10 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
           snapshot.status !== "scanning" &&
           snapshot.findings.length > 0 &&
           snapshot.revision === revision &&
-          (snapshot.projectId ?? projectId) === projectId
+          (snapshot.projectId ?? projectId) === projectId &&
+          scopeMatches(snapshot)
             ? snapshot
-            : state.lastKnownAudit,
+            : retainIfInScope(state.lastKnownAudit, state.summary, rootId),
       });
       const ctrl = new AbortController();
       auditCtrl = ctrl;

@@ -64,6 +64,14 @@ function makeSummary(overrides: Partial<DependencySummaryResponse> = {}): Depend
       hasMore: false,
     },
     evidence: [],
+    consentPreview: {
+      eligible: 1,
+      coordinates: [{ ecosystem: "npm", name: "lodash", version: "4.17.20" }],
+      exclusions: [],
+      excludedCount: 0,
+      scopeDigest: "digest-3",
+      destination: "api.osv.dev",
+    },
     ...overrides,
   };
 }
@@ -75,6 +83,9 @@ function makeAuditRecord(overrides: Partial<DependencyAuditRecord> = {}): Depend
     revision: 3,
     treeDigest: "tree-3",
     snapshotId: "snap-1",
+    rootId: "",
+    scope: "all_eligible",
+    scopeDigest: "digest-3",
     provider: "OSV",
     status: "completed",
     queried: 1,
@@ -98,6 +109,9 @@ function toAuditSummary(record: DependencyAuditRecord): DependencyAuditSummary {
     revision: record.revision,
     treeDigest: record.treeDigest,
     snapshotId: record.snapshotId,
+    rootId: record.rootId,
+    scope: record.scope,
+    scopeDigest: record.scopeDigest,
     provider: record.provider,
     status: record.status,
     queried: record.queried,
@@ -184,7 +198,11 @@ describe("dependency graph API adapter and store lifecycle", () => {
   });
 
   it("restores persisted audit findings via GET /audits/:id after reset and project switch", async () => {
-    const restoredAudit = makeAuditRecord();
+    const restoredAudit = makeAuditRecord({
+      projectId: "p2",
+      revision: 4,
+      treeDigest: "tree-4",
+    });
     const restoredSummary = makeSummary({
       projectId: "p2",
       revision: 4,
