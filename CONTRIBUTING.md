@@ -14,15 +14,17 @@ flowchart TD
     H --> R["Independent REVIEWER — APPROVED for exact SHA"]
     R -- Changes requested --> D
     R -- Approved --> P["Open/reopen release PR dev -> main; merge with review protection"]
-    P --> W["Owner-authorized manual main workflow_dispatch (only if requested)"]
-    W --> G{"All checks and six AMD64 assets pass?"}
+    P --> W{"Owner explicitly authorizes manual main workflow_dispatch?"}
+    W -- No --> S["Stop: no dispatch or release"]
+    W -- Yes --> G{"All checks and six AMD64 assets pass?"}
     G -- No --> X1["No tag or release"]
     G -- Yes --> Rel["Publish next patch release"]
     C -- External --> E["Fork/branch from dev: feat|fix|docs/<issue>-slug"]
     E --> F["Focused verification; push branch; open PR to dev with Closes #issue"]
     F --> H2["CONTRIBUTOR handoff + formal PR approval + independent REVIEWER — APPROVED"]
     H2 --> M["Merge into dev; delete merged branch"]
-    M --> Rel
+    M --> I["Stays on dev for integration / owner review; no automatic release"]
+    I --> S
 ```
 
 | Role | Branch / PR | Verification during development | Merge requirement |

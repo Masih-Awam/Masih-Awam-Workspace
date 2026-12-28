@@ -15,10 +15,13 @@ flowchart LR
   CanonHC --> Sync
   CanonLC --> Dev["Focused development checks in agent-owned compute"]
   CanonHC --> Dev
-  Dev --> Pub["Explicit user-requested publication / verification"]
+  Dev --> Review["Review / merge completes without mandatory publication"]
+  User["Explicit user request (separate optional lane)"] -. "only on request" .-> Pub["Project publication / verification"]
   Pub --> Run["OS sandbox runtime / preview (explicit only)"]
   Sync --> Visible["Visible Studio / IDE panels update without reload"]
 ```
+
+Focused development and review finish without a publication step; project publication/verification is optional and runs only when the user explicitly requests it.
 
 | Mode | Canonical authority | Authoring surface | Code / runtime output |
 | --- | --- | --- | --- |

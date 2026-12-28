@@ -46,16 +46,9 @@ GitHub release `v0.1.0` is the latest published release and contains **three sta
 
 Prerequisites: 64-bit Linux or Intel macOS for managed sandboxes (Windows CLI runs natively, but managed toolchains/sandboxing need WSL2 or a remote sandbox).
 
-```bash
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
-sha256sum -c checksums.txt
-chmod +x mawam_linux_amd64
-./mawam_linux_amd64 doctor
-./mawam_linux_amd64 start --open
-```
+Use the canonical fail-closed recipe in [Verify a downloaded release asset](docs/cli-and-env.md#verify-a-downloaded-release-asset) before `chmod` or executing any binary. Set `VERSION=v0.1.0` and `ASSET=mawam_linux_amd64` on Linux (or `mawam_darwin_amd64` on Intel macOS; Windows uses the PowerShell equivalent for `mawam_windows_amd64.exe`). The recipe downloads the asset and `checksums.txt` from the same pinned release tag (avoiding `/latest/` redirect races), verifies **only the downloaded filename** against its single unambiguous manifest entry, fails closed on missing/duplicate/invalid/mismatched entries, and only then marks it executable and runs `doctor`/`start --open`. The checksum comparison detects corruption/truncation, not independent publisher authentication.
 
-Windows uses `mawam_windows_amd64.exe`; Intel macOS uses `mawam_darwin_amd64`. Verify exact asset names with `gh release view` and see [docs/cli-and-env.md](docs/cli-and-env.md#installation) for OS-specific notes, Go install (`go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest`), and the staged npm wrapper.
+Verify exact asset names with `gh release view` and see [docs/cli-and-env.md](docs/cli-and-env.md#installation) for OS-specific notes, Go install (`go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest`), and the staged npm wrapper.
 
 **Desktop package (conditional)**: once a release includes desktop assets, install the matching `mawam_<os>_amd64` desktop package from that release page and launch it, or use `mawam desktop` with the installed `mawam-desktop`. Details and prerequisites are in [docs/desktop.md](docs/desktop.md).
 
@@ -106,14 +99,32 @@ flowchart LR
 
 ## Commands
 
+### Build / run from source
+
 | Scope | Command | Purpose |
 | --- | --- | --- |
-| Root | `npm run build` | Build SPA, sync embedded Web UI/skills (requires `apps/dist`), compile `./bin/mawam` |
+| Root | `npm run build` | Setup build: build SPA, sync embedded Web UI/skills (requires `apps/dist`), compile `./bin/mawam` |
 | Root | `npm run dev` | Run Go `mawam serve` from source on port 3000 |
-| `apps/` | `npm run lint` / `npm test` | ESLint (`--max-warnings 0`) / Vitest suite in `apps/test/` |
-| `cli/` | `npm test` | Native CLI launcher + release helper tests |
-| `backend/` | `go test ./...` (focused) | Run only targeted Go packages during development; full gates only on explicit owner request |
-| `web/` | `npm run dev` | Landing/docs marketing site |
+| Web | `npm --prefix web run dev` | Landing/docs marketing site |
+
+### Focused development test examples (targeted checks only during edits)
+
+| Scope | Command | Purpose |
+| --- | --- | --- |
+| Backend | `cd backend && go test ./internal/mcpserver -run 'TestMCPToolsAndResourcesEndToEnd' -count=1` | Targeted Go package + `-run` test example (not a full suite) |
+| Apps | `cd apps && npm test -- test/domain/theme-presets.test.ts` | Targeted Vitest file example (not a full suite) |
+
+### Explicit owner-requested full gates only (not mandatory pre-merge)
+
+Run only when the owner explicitly requests full local verification (or inside the owner-authorized manual CI workflow). Bare `npm test` at the root, `npm --prefix apps test`, `npm --prefix web test`, and `npm --prefix cli test` run full suites.
+
+| Scope | Command |
+| --- | --- |
+| `apps/` | `npm --prefix apps audit`, `npm --prefix apps run lint` (`--max-warnings 0`), `npm --prefix apps run build`, `npm --prefix apps test` (full Vitest suite) |
+| `web/` if changed | `npm --prefix web audit`, `npm --prefix web run lint`, `npm --prefix web run build`, `npm --prefix web test` (full suite) |
+| `cli/` | `npm --prefix cli test` (full CLI suite) |
+| Root | `npm test` (full apps + CLI workspace suites) |
+| `backend/` | `cd backend && gofmt -l .` (must be empty), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...` (full race suite) |
 
 ## Repository Layout
 

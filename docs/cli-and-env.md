@@ -17,25 +17,82 @@ flowchart LR
 
 The current workflow's release contract is **six AMD64 assets plus a real SHA-256 `checksums.txt`**: the three raw CLI executables (`mawam_linux_amd64`, `mawam_windows_amd64.exe`, `mawam_darwin_amd64`) and three desktop packages (`mawam_linux_amd64.AppImage`, `mawam_windows_amd64_setup.exe`, `mawam_darwin_amd64.dmg`). **Current availability (validated 2026-12-29):** the only published release, `v0.1.0`, contains the three CLI executables + `checksums.txt` and **no desktop packages**. New workflow releases require all six when produced.
 
-```bash
-# Latest stable release — standalone CLI (available now; headless, CGO_ENABLED=0)
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
-sha256sum -c checksums.txt
-chmod +x mawam_linux_amd64
-./mawam_linux_amd64 doctor
-./mawam_linux_amd64 start --open
+#### Verify a downloaded release asset
 
-# Exact published version example (v0.1.0 has CLI assets only)
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/checksums.txt
+Pin both downloads to the **same published release tag** (for example `VERSION=v0.1.0`; do not mix `/latest/` asset URLs with a separately resolved manifest). Select the single asset for your platform; the release `checksums.txt` covers every asset, so verify only the file you downloaded against its one unambiguous entry. Do not download other platforms merely to run a whole-manifest `-c` check on a partial download set.
+
+| Platform | `ASSET` | Verification tool |
+| --- | --- | --- |
+| Linux AMD64 | `mawam_linux_amd64` | `sha256sum` (POSIX recipe below) |
+| Intel macOS AMD64 | `mawam_darwin_amd64` | `shasum -a 256` (same POSIX recipe) |
+| Windows AMD64 | `mawam_windows_amd64.exe` (or a desktop package when published) | PowerShell `Get-FileHash` recipe below |
+
+The POSIX recipe fails closed if the entry is missing, duplicated/invalid, or mismatched, and keeps verification before `chmod`/execution. Set `ASSET=mawam_linux_amd64` on Linux or `ASSET=mawam_darwin_amd64` on Intel macOS:
+
+```bash
+set -eu
+VERSION=v0.1.0
+ASSET=mawam_linux_amd64
+BASE="https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$VERSION"
+curl -fL -o "$ASSET" "$BASE/$ASSET"
+curl -fL -o checksums.txt "$BASE/checksums.txt"
+
+verify_asset() {
+  asset="$1"
+  expected="$(awk -v f="$asset" '{ n=$2; sub(/^\*/, "", n); sub(/\r$/, "", n); if (n == f) print tolower($1) }' checksums.txt)"
+  [ "$(printf '%s\n' "$expected" | grep -c . || true)" -eq 1 ] || {
+    echo "checksums.txt must contain exactly one entry for $asset" >&2
+    return 1
+  }
+  printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' || {
+    echo "invalid sha256 entry for $asset" >&2
+    return 1
+  }
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$asset" | awk '{print $1}')"
+  else
+    actual="$(shasum -a 256 "$asset" | awk '{print $1}')"
+  fi
+  [ "$actual" = "$expected" ] || {
+    echo "sha256 mismatch for $asset" >&2
+    return 1
+  }
+}
+
+verify_asset "$ASSET"
+chmod +x "$ASSET"
+./"$ASSET" doctor
+./"$ASSET" start --open
 ```
 
-**Desktop packages (conditional):** once a release includes them, download the named package from that release page and verify it against `checksums.txt`; verify availability first with `gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`. Linux installer/run steps are in [desktop.md](desktop.md#install-update-uninstall).
+Windows AMD64 PowerShell equivalent (`$ErrorActionPreference = "Stop"` aborts on missing/mismatch before execution):
 
-- **Windows:** run `mawam_windows_amd64_setup.exe` for the per-user native desktop app (requires WebView2 Evergreen Runtime; installer detects and offers remediation), or run the raw `mawam_windows_amd64.exe` CLI (verify with `Get-FileHash -Algorithm SHA256`). The bundled CLI is at `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe`; PATH is not silently modified. The CLI/GUI run natively, but Windows is **not** a native Workspace project sandbox — native sandbox Node.js provisioning and OS-level isolation require Linux or macOS (WSL2 recommended; GUI launch does not require WSL2).
-- **macOS:** open `mawam_darwin_amd64.dmg` and copy `Masih Awam Workspace.app` to Applications (Intel macOS 12+ only; unsigned — right-click Open). Bundled CLI: `"/Applications/Masih Awam Workspace.app/Contents/MacOS/mawam"`. Raw CLI remains `mawam_darwin_amd64`.
-- **Linux:** `mawam_linux_amd64.AppImage` is executable with desktop entry/icon and bundles GTK3/WebKitGTK 4.1 plus the CLI (`./mawam_linux_amd64.AppImage cli ...`). If FUSE is unavailable use `APPIMAGE_EXTRACT_AND_RUN=1` or `--appimage-extract`; baseline is x86-64 glibc Linux with GTK3/WebKitGTK 4.1, not every distro.
+```powershell
+$ErrorActionPreference = "Stop"
+$Version = "v0.1.0"
+$Asset = "mawam_windows_amd64.exe"
+$Base = "https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$Version"
+Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Asset
+Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile checksums.txt
+$entries = @(Get-Content checksums.txt | ForEach-Object {
+  $parts = $_ -split "\s+", 2
+  if ($parts.Count -eq 2 -and (($parts[1] -replace '^\*', '').Trim()) -eq $Asset) { $parts[0].ToLowerInvariant() }
+})
+if ($entries.Count -ne 1 -or $entries[0] -notmatch '^[0-9a-f]{64}$') {
+  throw "checksums.txt must contain exactly one valid sha256 entry for $Asset"
+}
+$actual = (Get-FileHash -Algorithm SHA256 -Path $Asset).Hash.ToLowerInvariant()
+if ($actual -ne $entries[0]) { throw "sha256 mismatch for $Asset" }
+& ".\$Asset" version
+```
+
+Comparing against a checksum manifest fetched from the same release origin detects corruption/truncation, **not independent publisher authentication**. For an independent trust boundary, use the staged npm wrapper's bundled metadata or another trusted channel you already control.
+
+Use the recipe with the appropriate `ASSET` for the current published release (`v0.1.0` has CLI assets only), or for a future release that includes desktop packages (verify availability first with `gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`).
+
+- **Windows:** when published, `mawam_windows_amd64_setup.exe` installs the per-user native desktop app (requires WebView2 Evergreen Runtime; installer detects and offers remediation); the raw `mawam_windows_amd64.exe` CLI is verified with the PowerShell recipe above. The bundled CLI is at `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe`; PATH is not silently modified. The CLI/GUI run natively, but Windows is **not** a native Workspace project sandbox — native sandbox Node.js provisioning and OS-level isolation require Linux or macOS (WSL2 recommended; GUI launch does not require WSL2).
+- **macOS:** when published, `mawam_darwin_amd64.dmg` installs `Masih Awam Workspace.app` (Intel macOS 12+ only; unsigned — right-click Open). The raw CLI `mawam_darwin_amd64` is verified with the POSIX recipe (`ASSET=mawam_darwin_amd64`; falls back to `shasum -a 256`). Bundled app CLI: `"/Applications/Masih Awam Workspace.app/Contents/MacOS/mawam"`.
+- **Linux:** when published, `mawam_linux_amd64.AppImage` is executable with desktop entry/icon and bundles GTK3/WebKitGTK 4.1 plus the CLI (`./mawam_linux_amd64.AppImage cli ...`; verify its asset name with the same recipe before running). If FUSE is unavailable use `APPIMAGE_EXTRACT_AND_RUN=1` or `--appimage-extract`; baseline is x86-64 glibc Linux with GTK3/WebKitGTK 4.1, not every distro.
 - **No ARM64 release claims:** ARM64 builds/emulation, signing/notarization, extra DEB/RPM/MSI packages, auto-update, and npm registry publication are out of scope.
 - See [docs/desktop.md](desktop.md) for desktop lifecycle/ownership, external-browser auth handoff, security boundaries, install/update/uninstall and troubleshooting.
 

@@ -99,26 +99,9 @@ Releases publish exactly **six AMD64 assets plus `checksums.txt`** with the same
 | Linux x64 | `mawam_linux_amd64` | `mawam_linux_amd64.AppImage` (GTK3/WebKitGTK 4.1, desktop entry/icon, bundled CLI via `AppImage cli ...`) |
 | Intel macOS x64 | `mawam_darwin_amd64` | `mawam_darwin_amd64.dmg` containing `Masih Awam Workspace.app` with bundled `Contents/MacOS/mawam` |
 
-Download latest (recommended for stable) or an exact version:
+Download one asset and `checksums.txt` from the **same pinned release tag** (avoid mixing `/latest/` redirects), then verify only the downloaded filename against its single unambiguous manifest entry using the canonical fail-closed recipe in [docs/cli-and-env.md](cli-and-env.md#verify-a-downloaded-release-asset). The recipe covers Linux `sha256sum`, Intel macOS `shasum -a 256`, and Windows PowerShell `Get-FileHash`; it verifies before `chmod`/execution, does not download other platforms just to run a whole-manifest check, and fails closed on missing, duplicate, invalid, or mismatched entries.
 
-```bash
-# Latest published release (v0.1.0: CLI assets + checksums.txt; desktop packages not yet published)
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
-
-# Exact version example (v0.1.0 is the current real tag)
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/checksums.txt
-
-sha256sum -c checksums.txt   # macOS: shasum -a 256 -c checksums.txt
-chmod +x mawam_linux_amd64
-./mawam_linux_amd64 version
-./mawam_linux_amd64 doctor --json
-./mawam_linux_amd64 start --open
-
-# Only after a release includes desktop packages (verify assets with gh release view first):
-# curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/<version>/mawam_linux_amd64.AppImage
-```
+For the current published `v0.1.0` release, select `ASSET=mawam_linux_amd64` on Linux, `mawam_darwin_amd64` on Intel macOS, or `mawam_windows_amd64.exe` on Windows; desktop packages follow the same recipe with their published asset name once a release includes them (verify availability with `gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`). Comparing against a manifest from the same release origin detects corruption/truncation, **not independent publisher authentication**.
 
 - **Windows:** setup installs a Start Menu desktop launcher and bundled `mawam.exe` (explicit path documented; PATH is not silently changed); uninstall preserves user data. Unsigned (SmartScreen warning). WebView2 Evergreen Runtime is required and the installer detects it with an actionable remediation link. Native Windows is **not** a native Workspace project sandbox: use WSL2 for sandbox workloads (GUI launch does not require WSL2).
 - **macOS:** Intel x64 only (`darwin/amd64`), macOS 12+, unsigned (Gatekeeper right-click Open). Apple Silicon/ARM64 is out of scope.
@@ -153,13 +136,13 @@ sequenceDiagram
 - **Publication finalization & reconciliation:** a failed upload is reported as an unpublished draft. A `PATCH` error after the request was sent is reconciled by re-reading the release: if still draft it stays safely unpublished; if already public, the release/assets/tag/latest are verified and a valid public release is reported as reconciled without republishing. A verification failure after a successful public `PATCH` is explicitly reported as **public** (never as a draft); a rerun resolves the same run-marker version and verifies the existing public release without incrementing the version, overwriting the tag, or moving `latest` backward.
 - **Failed checks/builds:** no tag, draft release, or version increment is created.
 - **Token permissions:** top-level `contents: read`; only `Publish AMD64 Desktop + CLI Release` grants `contents: write`. There is no `statuses: write` permission or commit-status reporter.
-- **Checksums:** `checksums.txt` contains real lowercase SHA-256 digests of all six assets; placeholders and all-zero digests are rejected by the release helpers and CLI installer (CLI installer metadata keeps the raw three-asset trust boundary).
+- **Checksums:** `checksums.txt` contains real lowercase SHA-256 digests of every released asset (six in the current contract; three CLI assets in historical `v0.1.0`); placeholders and all-zero digests are rejected by the release helpers and CLI installer (CLI installer metadata keeps the raw three-asset trust boundary).
 
 ## Installer Trust Boundary & npm Wrapper
 
 - `cli/bin/install.mjs` derives `CLI_VERSION` from `cli/package.json` (no hard-coded version drift) and maps only Linux/macOS/Windows **AMD64 (x64)** release assets.
 - `cli/release-checksums.json` ships empty until a real staged package is built with actual SHA-256 digests for a specific version; it contains no placeholder or ARM64 entries.
-- Downloaded binaries are verified only against trusted bundled metadata or explicitly provided caller checksums — never against an unauthenticated remote `checksums.txt` fetched from the same release origin. Placeholder/zero digests are always rejected.
+- **CLI installer/npm wrapper trust boundary:** automated installer verification uses trusted bundled metadata or explicitly provided caller checksums — never the release-origin `checksums.txt` fetched alongside the binary. The manual download recipe above performs a corruption check only, not independent publisher authentication. Placeholder/zero digests are always rejected.
 - No npm registry publication or registry credentials are automated. If a future authorized step stages an npm wrapper package, it must inject the release version and actual bundled manifest in staging and verify installation before distribution.
 
 ## Branch Protection & Merge/Release Flow

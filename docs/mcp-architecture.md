@@ -1,6 +1,6 @@
 # MCP & Agent Skills Architecture
 
-## 1. Overview & Standalone Boundary
+## 1. Overview & Runtime/Auth Boundary
 
 Masih Awam Workspace uses a **dual-surface model-driven architecture**:
 
@@ -10,7 +10,7 @@ Masih Awam Workspace uses a **dual-surface model-driven architecture**:
 Both surfaces use the shared Go domain engine (`backend/internal/studio/`) for Low-Code models and the canonical source service for High-Code projects. Not every Studio runtime or interactive debugging feature is exposed over MCP; see Section 5 for the transport-separated parity matrix and documented gaps.
 
 > [!IMPORTANT]
-> **Standalone (Zero Nexus Coupling):** All MCP transports, authentication (local CLI / OIDC), project storage, codegen, migrations, and OS sandboxing run inside `Masih-Awam-Workspace` with zero runtime or auth dependency on `Masih-Awam-Nexus`.
+> **Standalone engine vs configured SSO:** The canonical domain engine, local stdio MCP (`mawam mcp`), project/source storage, codegen, migrations, and OS sandboxing run inside `Masih-Awam-Workspace` without calling `Masih-Awam-Nexus` at request time. Local stdio uses the local OS-user trust boundary and has no authenticated user identity. Browser/Desktop sign-in uses the configured upstream Nexus OIDC provider (`OIDC_ISSUER`, default `https://masihawam.com/oidc`); after that SSO/PKCE sign-in, HTTP MCP accepts a Workspace-issued 24-hour Bearer token (or the sealed session cookie). There is no anonymous/local-password Nexus-less auth fallback.
 
 ## 2. System Topology
 
@@ -22,9 +22,14 @@ flowchart TB
     Skill -. "progressive disclosure" .-> Client
   end
 
-  subgraph Mawam["Single Go Binary: mawam (Standalone, No Nexus)"]
-    Stdio["mawam mcp (stdio transport)\nValidation & codegen only"]
-    HTTP["POST/GET/DELETE /mcp (Streamable HTTP)\nBearer/session auth · full publish verifier when wired"]
+  subgraph External["Configured upstream identity (browser/desktop sign-in only)"]
+    IdP["Nexus OIDC provider (OIDC_ISSUER)\nAuthorization code + PKCE S256"]
+  end
+
+  subgraph Mawam["Single Go Binary: mawam (standalone engine + local stdio; HTTP sessions after configured Nexus SSO)"]
+    Stdio["mawam mcp (stdio transport)\nLocal OS-user boundary · validation & codegen only"]
+    HTTP["POST/GET/DELETE /mcp (Streamable HTTP)\nWorkspace Bearer/session auth · publish verifier when wired"]
+    Auth["Auth BFF (/api/v1/auth/*)\nNexus SSO callback → sealed session / token minting"]
     MCPCore["MCP Server Layer (modelcontextprotocol/go-sdk)\nRegistered resources + semantic tools (Section 4)"]
     Studio["Studio Domain Engine (backend/internal/studio/)\nIR Mutators + Validators + Auto-Layout + OCC"]
     Existing["Go Backend Services (server.go)\nCodegen | Sandbox Verifier | Assets | Dependency Audit"]
@@ -37,12 +42,15 @@ flowchart TB
   end
 
   Client -- "JSON-RPC 2.0" --> Stdio
-  Client -- "JSON-RPC 2.0" --> HTTP
+  Client -- "JSON-RPC 2.0 + Bearer/session" --> HTTP
+  Canvas -- "browser/desktop sign-in (PKCE S256)" --> IdP
+  IdP -- "authorization code / callback" --> Auth
+  Auth -- "sealed HttpOnly session / Workspace Bearer token" --> Canvas
+  Canvas -- "REST /api/v1/projects + SSE" --> Studio
   Stdio --> MCPCore
   HTTP --> MCPCore
   MCPCore --> Studio
   MCPCore --> Existing
-  Canvas -- "REST /api/v1/projects + SSE" --> Studio
   Studio --> Store
   Store --> SSE
   SSE -- "connected / project.updated / source.updated / resource.updated / catalog.updated / heads / resync_required" --> Canvas
@@ -54,8 +62,8 @@ flowchart TB
 | --- | --- | --- |
 | **Target Clients** | Local CLI/IDE agents (Claude Code, Cursor, Gemini CLI, Antigravity) | Remote/cloud agents & multi-client Studio sessions |
 | **Wire Format** | Newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (`stderr` for logs) | Single `/mcp` endpoint (`POST` JSON / request-scoped SSE, `GET` SSE notifications) |
-| **Authentication** | Implicit local OS-user trust boundary; `--task-id` / `MAWAM_TASK_ID` attaches `TaskID` only | 24-hour encrypted Workspace Bearer token (`mawam_mcp_*`, optional `AllowedProjects`) or authenticated same-origin session cookie; DCR/PRM OAuth discovery endpoints are not enabled |
-| **Identity Provider** | No authenticated user identity; governance mutations require explicit task/evidence admission | Workspace `AuthScope` (user/credential/project scope, delegation depth); built-in OIDC provider endpoints exist for configured external clients but `/mcp` does not advertise OAuth PRM discovery |
+| **Authentication** | Implicit local OS-user trust boundary; `--task-id` / `MAWAM_TASK_ID` attaches `TaskID` only; no IdP call | 24-hour encrypted Workspace Bearer token (`mawam_mcp_*`, optional `AllowedProjects`) or authenticated same-origin session cookie; DCR/PRM OAuth discovery endpoints are not enabled |
+| **Identity Provider** | No authenticated user identity and no configured IdP dependency; governance mutations require explicit task/evidence admission | Workspace `AuthScope` (user/credential/project scope, delegation depth). Browser/desktop sign-in first authenticates through the configured upstream Nexus OIDC provider (`OIDC_ISSUER`); individual `/mcp` requests use the resulting Workspace session/Bearer credential without an IdP call. Built-in OIDC provider endpoints exist for configured external clients, but `/mcp` does not advertise OAuth PRM discovery |
 | **Sandbox Verifier** | None (`project_verify_publish` returns `codegen_only`, never `verified=true`) | Wired to `server.runMCPPublish` (validation/codegen + sandbox build, lint, critical tests with meaningful assertions, browser checks; numerical coverage optional diagnostic) |
 | **Cancellation** | `notifications/cancelled` | HTTP response stream close |
 
