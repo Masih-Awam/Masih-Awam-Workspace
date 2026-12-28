@@ -226,6 +226,10 @@ func (s *ToolchainStore) itemFor(stack string, spec ToolchainSpec, st toolchainS
 	}
 	disk := s.onDiskHealthy(stack, st)
 	if !disk {
+		item.Installed = st.Installed
+		item.InstalledVersion = st.Installed
+		item.Profiles = append([]string(nil), st.Profiles...)
+		item.HealthCheckedAt = st.HealthCheckedAt
 		item.State = "unhealthy"
 		item.Healthy = false
 		item.Installable = false

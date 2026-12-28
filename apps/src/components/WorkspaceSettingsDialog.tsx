@@ -195,39 +195,42 @@ export function WorkspaceSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="sm:max-w-2xl overflow-hidden">
-        <DialogHeader className="min-w-0">
-          <DialogTitle className="text-base">Workspace Settings</DialogTitle>
-          <DialogDescription>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+        <DialogHeader className="shrink-0 space-y-1.5 border-b border-border/60 px-6 py-5 pr-14">
+          <DialogTitle className="text-lg font-semibold tracking-tight">Workspace Settings</DialogTitle>
+          <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
             Manage workspace connections, dependencies and security.
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as WorkspaceSettingsTab)} className="min-w-0">
-          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-5">
-            <TabsTrigger value="agent" className="gap-1.5 text-xs">
-              <Bot className="size-3.5" />
-              Agent &amp; MCP
-            </TabsTrigger>
-            <TabsTrigger value="github" className="gap-1.5 text-xs">
-              <GitBranch className="size-3.5" />
-              GitHub
-            </TabsTrigger>
-            <TabsTrigger value="databases" className="gap-1.5 text-xs">
-              <Database className="size-3.5" />
-              Databases
-            </TabsTrigger>
-            <TabsTrigger value="toolchains" className="gap-1.5 text-xs">
-              <Wrench className="size-3.5" />
-              Toolchains &amp; LSP
-            </TabsTrigger>
-            <TabsTrigger value="security" className="gap-1.5 text-xs">
-              <ShieldCheck className="size-3.5" />
-              Security
-            </TabsTrigger>
-          </TabsList>
+        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as WorkspaceSettingsTab)} className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 border-b border-border/60 bg-muted/20 px-6 py-3">
+            <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-xl border border-border/70 bg-background/40 p-1 sm:grid-cols-5">
+              <TabsTrigger value="agent" className="h-8 gap-1.5 rounded-lg px-2 text-[11px] font-medium sm:text-xs">
+                <Bot className="size-3.5" />
+                Agent &amp; MCP
+              </TabsTrigger>
+              <TabsTrigger value="github" className="h-8 gap-1.5 rounded-lg px-2 text-[11px] font-medium sm:text-xs">
+                <GitBranch className="size-3.5" />
+                GitHub
+              </TabsTrigger>
+              <TabsTrigger value="databases" className="h-8 gap-1.5 rounded-lg px-2 text-[11px] font-medium sm:text-xs">
+                <Database className="size-3.5" />
+                Databases
+              </TabsTrigger>
+              <TabsTrigger value="toolchains" className="h-8 gap-1.5 rounded-lg px-2 text-[11px] font-medium sm:text-xs">
+                <Wrench className="size-3.5" />
+                Toolchains &amp; LSP
+              </TabsTrigger>
+              <TabsTrigger value="security" className="h-8 gap-1.5 rounded-lg px-2 text-[11px] font-medium sm:text-xs">
+                <ShieldCheck className="size-3.5" />
+                Security
+              </TabsTrigger>
+            </TabsList>
+          </div>
 
-          <TabsContent value="agent" className="mt-3">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <TabsContent value="agent" className="mt-0">
             <div ref={dialogBodyRef} className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -336,25 +339,25 @@ export function WorkspaceSettingsDialog({
             </div>
           </TabsContent>
 
-          <TabsContent value="github" className="mt-3">
+          <TabsContent value="github" className="mt-0">
             <Suspense fallback={<PanelListSkeleton rows={3} label="Loading GitHub settings..." />}>
               <WorkspaceGitHubTab />
             </Suspense>
           </TabsContent>
 
-          <TabsContent value="databases" className="mt-3">
+          <TabsContent value="databases" className="mt-0">
             <Suspense fallback={<PanelListSkeleton rows={4} label="Loading databases..." />}>
               <WorkspaceDatabasesTab itemId={itemId} />
             </Suspense>
           </TabsContent>
 
-          <TabsContent value="toolchains" className="mt-3">
+          <TabsContent value="toolchains" className="mt-0">
             <Suspense fallback={<PanelListSkeleton rows={5} label="Loading toolchains..." />}>
               <WorkspaceToolchainsTab itemId={itemId} requestedProfiles={requestedProfiles} />
             </Suspense>
           </TabsContent>
 
-          <TabsContent value="security" className="mt-3">
+          <TabsContent value="security" className="mt-0">
             <div className="space-y-4">
               {user && (
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
@@ -379,6 +382,7 @@ export function WorkspaceSettingsDialog({
               </div>
             </div>
           </TabsContent>
+          </div>
         </Tabs>
       </DialogContent>
     </Dialog>

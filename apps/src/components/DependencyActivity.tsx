@@ -249,6 +249,7 @@ export function DependencyActivity({
   const loadOperations = useDependenciesStore((s) => s.loadOperations);
   const pollOperation = useDependenciesStore((s) => s.pollOperation);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const autoExpandedRef = useRef<Set<string>>(new Set());
 
   const operations = useMemo(() => {
     const state = { operations: operationsMap, operationOrder };
@@ -260,6 +261,19 @@ export function DependencyActivity({
     [operations],
   );
   const activeKey = activeIds.join(",");
+
+  useEffect(() => {
+    if (!activeKey) return;
+    const ids = activeKey.split(",");
+    const fresh = ids.filter((id) => !autoExpandedRef.current.has(id));
+    if (fresh.length === 0) return;
+    for (const id of fresh) autoExpandedRef.current.add(id);
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      for (const id of fresh) next.add(id);
+      return next;
+    });
+  }, [activeKey]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -295,18 +309,18 @@ export function DependencyActivity({
     });
 
   return (
-    <section aria-label="Installation Activity" className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <div>
+    <section aria-label="Installation Activity" className="space-y-3 rounded-xl border border-border/80 bg-card/60 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-0.5">
           <h3 className="text-xs font-semibold text-foreground">Installation Activity</h3>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
             Server-owned operations persist across reloads and modal close.
           </p>
         </div>
         <Button
           type="button"
           size="xs"
-          variant="ghost"
+          variant="outline"
           disabled={operationsLoading}
           onClick={() => {
             const ac = new AbortController();
@@ -332,13 +346,13 @@ export function DependencyActivity({
       )}
 
       {operations.length === 0 && !operationsError ? (
-        <div className="rounded-md border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+        <div className="rounded-lg border border-dashed border-border/80 bg-background/30 px-3 py-2.5 text-xs text-muted-foreground">
           {operationsLoaded || operationsLoading
             ? "No installation activity recorded for this tab yet."
             : "Loading installation activity..."}
         </div>
       ) : (
-        <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+        <div className="space-y-2">
           {operations.map((op) => (
             <OperationRow
               key={op.id}
