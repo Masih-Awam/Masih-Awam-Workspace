@@ -261,6 +261,10 @@ export function DependencyActivity({
     [operations],
   );
   const activeKey = activeIds.join(",");
+  const latestOperation = useMemo(
+    () => operations.find(isActiveOperation) ?? operations[0],
+    [operations],
+  );
 
   useEffect(() => {
     if (!activeKey) return;
@@ -314,7 +318,7 @@ export function DependencyActivity({
         <div className="space-y-0.5">
           <h3 className="text-xs font-semibold text-foreground">Installation Activity</h3>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Server-owned operations persist across reloads and modal close.
+            Showing the latest operation only. Earlier history is hidden.
           </p>
         </div>
         <Button
@@ -351,19 +355,17 @@ export function DependencyActivity({
             ? "No installation activity recorded for this tab yet."
             : "Loading installation activity..."}
         </div>
-      ) : (
+      ) : latestOperation ? (
         <div className="space-y-2">
-          {operations.map((op) => (
-            <OperationRow
-              key={op.id}
-              op={op}
-              itemName={itemNames[op.targetId] ?? op.targetId}
-              expanded={expanded.has(op.id)}
-              onToggle={() => toggle(op.id)}
-            />
-          ))}
+          <OperationRow
+            key={latestOperation.id}
+            op={latestOperation}
+            itemName={itemNames[latestOperation.targetId] ?? latestOperation.targetId}
+            expanded={expanded.has(latestOperation.id)}
+            onToggle={() => toggle(latestOperation.id)}
+          />
         </div>
-      )}
+      ) : null}
     </section>
   );
 }
