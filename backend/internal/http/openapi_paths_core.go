@@ -656,25 +656,6 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"204": oaMap{"description": "Cleared."}},
 		},
 	}
-	p["/api/v1/projects/{project}/dependencies"] = oaMap{
-		"get": oaMap{
-			"tags":       []string{"Projects"},
-			"summary":    "Inspect project dependency graph and vulnerability audit",
-			"security":   sec,
-			"parameters": []oaMap{projParam},
-			"responses":  oaMap{"200": oaMap{"description": "Dependency graph and audit report.", "content": oaJSON(oaMap{"type": "object"})}},
-		},
-	}
-	p["/api/v1/projects/{project}/dependencies/overrides"] = oaMap{
-		"put": oaMap{
-			"tags":        []string{"Projects"},
-			"summary":     "Update project dependency version overrides",
-			"security":    sec,
-			"parameters":  []oaMap{projParam},
-			"requestBody": oaMap{"required": true, "content": oaJSON(oaMap{"type": "object"})},
-			"responses":   oaMap{"200": oaMap{"description": "Updated dependency overrides.", "content": oaJSON(oaMap{"type": "object"})}},
-		},
-	}
 
 	return p
 }

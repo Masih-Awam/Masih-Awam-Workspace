@@ -54,7 +54,7 @@ type rawNpmAuditV2 struct {
 // AuditNodeJS builds a project-scoped dependency graph from the toolchain lockfile and runs npm audit.
 func AuditNodeJS(ctx context.Context, toolchainDir string, pkgJSONRaw string) toolchain.DependencyAuditReport {
 	report := toolchain.DependencyAuditReport{
-		OK:              true,
+		OK:              false,
 		AuditedAt:       time.Now().UTC().Format(time.RFC3339),
 		Vulnerabilities: []toolchain.DependencyVulnerability{},
 		Graph:           []toolchain.DependencyNode{},
@@ -118,9 +118,6 @@ func AuditNodeJS(ctx context.Context, toolchainDir string, pkgJSONRaw string) to
 			continue
 		}
 		ver := lp.Version
-		if ov, hasOv := pkg.Overrides[cur]; hasOv && strings.TrimSpace(ov) != "" {
-			ver = strings.TrimSpace(ov)
-		}
 		versionMap[cur] = ver
 
 		var children []string
@@ -142,7 +139,11 @@ func AuditNodeJS(ctx context.Context, toolchainDir string, pkgJSONRaw string) to
 
 	// Run npm audit --json if npm binary is available in the toolchain
 	npmBin := filepath.Join(toolchainDir, "runtime", "bin", "npm")
-	if _, statErr := os.Stat(npmBin); statErr == nil && len(visited) > 0 {
+	if _, statErr := os.Stat(npmBin); statErr != nil {
+		report.Error = "npm is not available in the toolchain; vulnerability audit did not run."
+	} else if len(visited) == 0 {
+		report.Error = "No resolved packages were found in the toolchain lockfile; audit did not run."
+	} else {
 		runNpmAudit(ctx, toolchainDir, npmBin, pkgJSONRaw, &pkg, &lock, visited, &report)
 	}
 
@@ -182,7 +183,7 @@ func AuditNodeJS(ctx context.Context, toolchainDir string, pkgJSONRaw string) to
 	}
 	report.Graph = graph
 	report.TotalPackages = len(graph)
-	report.OK = report.Summary.Total == 0
+	report.OK = report.Error == "" && report.AuditedAt != "" && report.Summary.Total == 0 && len(visited) > 0
 	return report
 }
 
@@ -221,9 +222,6 @@ func runNpmAudit(
 	for name := range visited {
 		key := "node_modules/" + name
 		if lp, ok := lock.Packages[key]; ok {
-			if ov, hasOv := pkg.Overrides[name]; hasOv && strings.TrimSpace(ov) != "" {
-				lp.Version = strings.TrimLeft(strings.TrimSpace(ov), "^~=")
-			}
 			filtered[key] = lp
 		}
 	}
@@ -255,10 +253,22 @@ func runNpmAudit(
 
 	var parsed rawNpmAuditV2
 	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+		report.Error = "npm audit returned an invalid or missing JSON response; audit did not complete."
 		if text := strings.TrimSpace(errOut.String()); text != "" {
-			report.Error = text
+			report.Error += " " + text
 		}
 		return
+	}
+	if auditCtx.Err() != nil {
+		report.Error = "npm audit timed out or was cancelled; audit did not complete."
+		return
+	}
+	var rawEnvelope map[string]any
+	if err := json.Unmarshal(out.Bytes(), &rawEnvelope); err == nil {
+		if errVal, hasErr := rawEnvelope["error"]; hasErr && errVal != nil {
+			report.Error = "npm audit reported an error; audit did not complete."
+			return
+		}
 	}
 	report.Summary = parsed.Metadata.Vulnerabilities
 	vulns := make([]toolchain.DependencyVulnerability, 0, len(parsed.Vulnerabilities))
@@ -301,11 +311,23 @@ func runNpmAudit(
 }
 
 func buildAuditVerifyStep(report toolchain.DependencyAuditReport) toolchain.VerifyStep {
+	if report.Error != "" || !report.OK {
+		out := "Publish blocked: dependency security audit did not complete."
+		if report.Error != "" {
+			out += " " + report.Error
+		}
+		if report.Summary.Total > 0 {
+			out += fmt.Sprintf(" %d vulnerabilities were reported before the failure.", report.Summary.Total)
+		}
+		return toolchain.VerifyStep{
+			ID:     "audit",
+			Name:   "Dependency Security Audit",
+			OK:     false,
+			Output: out,
+		}
+	}
 	if report.Summary.Total == 0 {
 		out := fmt.Sprintf("0 vulnerabilities across %d packages (%d direct).", report.TotalPackages, report.DirectCount)
-		if report.Error != "" {
-			out += " Note: " + report.Error
-		}
 		return toolchain.VerifyStep{
 			ID:     "audit",
 			Name:   "Dependency Security Audit",

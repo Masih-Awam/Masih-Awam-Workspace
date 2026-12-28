@@ -25,6 +25,17 @@ grep -Fq 'fetch(ORIGIN + "/api/health",' "$script" || exit 33
 echo 'MAWAM_BROWSER_RESULT {"ok":true,"viewports":["1440x900","390x844"],"routes":["/items/1"],"errors":[]}'
 `
 	setupFakeVideoToolchain(t, ts, nodeScript)
+	nodeDir := ts.stackDir("nodejs")
+	nm := filepath.Join(nodeDir, "node_modules")
+	if err := os.MkdirAll(filepath.Join(nm, ".bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nm, ".package-lock.json"), []byte(`{"lockfileVersion":3,"packages":{"node_modules/next":{"version":"15.5.4"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeDir, "runtime", "bin", "npm"), []byte("#!/bin/sh\nprintf '%s' '{\"metadata\":{\"vulnerabilities\":{\"total\":0}},\"vulnerabilities\":{}}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	nextBin := filepath.Join(ts.stackDir("nodejs"), "node_modules", ".bin", "next")
 	if err := os.WriteFile(nextBin, []byte("#!/bin/sh\nif [ \"$1\" != build ]; then exit 41; fi\nmkdir -p .next\nprintf 'next build ran\\n' >.next/BUILD_ID\necho 'next build ran'\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -32,7 +43,7 @@ echo 'MAWAM_BROWSER_RESULT {"ok":true,"viewports":["1440x900","390x844"],"routes
 
 	options := ts.verifyOptions("nextjs", []string{"/items/:id"})
 	result, err := VerifyNodeJS(context.Background(), ts.stackDir("nodejs"), []toolchain.File{
-		{Path: "package.json", Content: `{"name":"inventory","scripts":{"build":"next build","start":"next start"}}`},
+		{Path: "package.json", Content: `{"name":"inventory","scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"15.5.4"}}`},
 		{Path: "src/app/[[...slug]]/page.tsx", Content: "export default function Page() { return <main><h1>Inventory</h1></main>; }\n"},
 		{Path: "logo.png", Content: base64.StdEncoding.EncodeToString([]byte("png")), Encoding: "base64"},
 	}, options)

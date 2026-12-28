@@ -137,6 +137,7 @@ flowchart LR
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | System topology, auth flow, CSP & OS sandbox isolation |
 | [docs/mcp-architecture.md](docs/mcp-architecture.md) | Go MCP server (`stdio` + Streamable HTTP), Studio parity, SSE live sync & Agent Skills |
+| [docs/high-code-dependencies.md](docs/high-code-dependencies.md) | High-Code dependency graph, explicit OSV audit consent, revision diff & agent-owned remediation evidence |
 | [docs/projects-and-workflow.md](docs/projects-and-workflow.md) | Prompt → Frontend / Backend / Full-stack → 1-Click Publish workflow |
 | [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees, agnostic `ui-*` runtime & infra standards |
 | [docs/cli-and-env.md](docs/cli-and-env.md) | `mawam` CLI/downloads, `mawam desktop`, XDG paths, OS sandbox drivers & env vars |

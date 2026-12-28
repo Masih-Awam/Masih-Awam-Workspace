@@ -16,6 +16,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdeps"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -123,8 +124,8 @@ type Dependencies struct {
 	ReferenceInspect    ReferenceInspectFunc
 	Publish             PublishFunc
 	AuditDependencies   DependencyAuditFunc
+	ProjectDeps         *projectdeps.Service
 }
-
 type emptyInput struct{}
 type projectIDInput struct {
 	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`

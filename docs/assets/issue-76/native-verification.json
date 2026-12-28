@@ -1,0 +1,542 @@
+{
+  "commands": {
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "go": "go version go1.27.5 linux/amd64",
+    "node": "v24.22.1",
+    "npm": "12.2.1"
+  },
+  "initialGraph": {
+    "completeness": "partial",
+    "counts": {
+      "instances": 3,
+      "uniqueCoordinates": 3,
+      "direct": 3,
+      "unresolved": 0,
+      "findings": 0,
+      "distinctAdvisories": 0,
+      "roots": 4
+    },
+    "evidenceCount": 2,
+    "nodes": [
+      {
+        "category": "root",
+        "ecosystem": "cargo",
+        "evidence": [
+          "evidence:ev_490f8e2d92bb80ac",
+          "manifest:services/cargo/Cargo.toml"
+        ],
+        "name": "agent-fix-cargo",
+        "rootId": "cargo:services/cargo",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "0.1.0"
+      },
+      {
+        "category": "direct",
+        "ecosystem": "cargo",
+        "evidence": [
+          "evidence:ev_490f8e2d92bb80ac",
+          "lockfile:services/cargo/Cargo.lock"
+        ],
+        "name": "localdep",
+        "rootId": "cargo:services/cargo",
+        "sourceKind": "workspace",
+        "status": "resolved",
+        "version": "0.1.0"
+      },
+      {
+        "category": "root",
+        "ecosystem": "cargo",
+        "evidence": [
+          "manifest:services/cargo/localdep/Cargo.toml"
+        ],
+        "name": "localdep",
+        "rootId": "cargo:services/cargo/localdep",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "0.1.0"
+      },
+      {
+        "category": "root",
+        "ecosystem": "go",
+        "evidence": [
+          "manifest:services/go/go.mod"
+        ],
+        "name": "example.com/agentfix",
+        "rootId": "go:services/go",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "main"
+      },
+      {
+        "category": "direct",
+        "ecosystem": "go",
+        "evidence": [
+          "evidence:ev_df517819a51eeaa8"
+        ],
+        "name": "github.com/google/uuid",
+        "rootId": "go:services/go",
+        "sourceKind": "module",
+        "status": "resolved",
+        "version": "v1.6.0"
+      },
+      {
+        "category": "root",
+        "ecosystem": "npm",
+        "evidence": [
+          "manifest:package.json"
+        ],
+        "name": "agent-fix-fixture",
+        "rootId": "npm:.",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "1.0.0"
+      },
+      {
+        "category": "direct",
+        "ecosystem": "npm",
+        "evidence": [
+          "lockfile:package-lock.json"
+        ],
+        "name": "lodash",
+        "rootId": "npm:.",
+        "sourceKind": "registry",
+        "status": "resolved",
+        "version": "4.17.20"
+      }
+    ],
+    "revision": 2,
+    "roots": [
+      {
+        "completeness": "resolved",
+        "declaredCount": 1,
+        "ecosystem": "npm",
+        "issues": 0,
+        "resolutionSource": "canonical_lockfile",
+        "rootId": "npm:."
+      },
+      {
+        "completeness": "resolved",
+        "declaredCount": 1,
+        "ecosystem": "cargo",
+        "issues": 0,
+        "resolutionSource": "agent_reported_resolution",
+        "rootId": "cargo:services/cargo"
+      },
+      {
+        "completeness": "partial",
+        "declaredCount": 0,
+        "ecosystem": "cargo",
+        "issues": 0,
+        "resolutionSource": "declared_manifest",
+        "rootId": "cargo:services/cargo/localdep"
+      },
+      {
+        "completeness": "resolved",
+        "declaredCount": 1,
+        "ecosystem": "go",
+        "issues": 0,
+        "resolutionSource": "agent_reported_resolution",
+        "rootId": "go:services/go"
+      }
+    ],
+    "treeDigest": "83a3d9f029a16d36f6a8aa246c8fa8993a630ecf1e1c6e290c8d072aab04685c"
+  },
+  "evidenceSubmission": {
+    "cargo": {
+      "assurance": "AGENT_REPORTED",
+      "collector": "cargo",
+      "collectorVersion": "cargo 1.99.1 (5f94df478 2026-08-27)",
+      "command": "cargo metadata --format-version 1 --locked --offline",
+      "configuration": {
+        "defaultFeatures": true,
+        "target": "agent-owned-local"
+      },
+      "digest": "cd8bb72368cb1b83ee07a6be16030d70f7fc79a0e18f71568c3705127a5534b5",
+      "ecosystem": "cargo",
+      "id": "ev_490f8e2d92bb80ac",
+      "manifestPath": "services/cargo/Cargo.toml",
+      "outputDigest": "cd8bb72368cb1b83ee07a6be16030d70f7fc79a0e18f71568c3705127a5534b5",
+      "reportedAt": "2026-12-28T12:07:32Z",
+      "revision": 2,
+      "treeDigest": "83a3d9f029a16d36f6a8aa246c8fa8993a630ecf1e1c6e290c8d072aab04685c"
+    },
+    "go": {
+      "assurance": "AGENT_REPORTED",
+      "collector": "go",
+      "collectorVersion": "go version go1.27.5 linux/amd64",
+      "command": "go list -m -json all \u0026\u0026 go mod graph",
+      "configuration": {
+        "goVersion": "go version go1.27.5 linux/amd64",
+        "goarch": "amd64",
+        "goos": "linux",
+        "moduleSource": "proxy.golang.org",
+        "publicRegistry": true
+      },
+      "digest": "7c0b4195079b972ad4fad6ad61903cddb6afa56a12f1af52d90ea4b575c6c2d5",
+      "ecosystem": "go",
+      "id": "ev_df517819a51eeaa8",
+      "manifestPath": "services/go/go.mod",
+      "outputDigest": "7c0b4195079b972ad4fad6ad61903cddb6afa56a12f1af52d90ea4b575c6c2d5",
+      "reportedAt": "2026-12-28T12:07:32Z",
+      "revision": 2,
+      "treeDigest": "83a3d9f029a16d36f6a8aa246c8fa8993a630ecf1e1c6e290c8d072aab04685c"
+    }
+  },
+  "initialAudit": {
+    "auditComplete": true,
+    "distinctAdvisories": 4,
+    "error": null,
+    "exclusions": [],
+    "failed": 0,
+    "findingCount": 4,
+    "findings": [
+      {
+        "advisoryId": "GHSA-35jh-r3h4-6jhm",
+        "aliases": [
+          "CVE-2021-23337"
+        ],
+        "fixedVersions": [
+          "4.17.21"
+        ],
+        "instances": 1,
+        "package": {
+          "ecosystem": "npm",
+          "name": "lodash",
+          "version": "4.17.20"
+        },
+        "severity": "high"
+      },
+      {
+        "advisoryId": "GHSA-r5fr-rjxr-66jc",
+        "aliases": [
+          "CVE-2026-4800"
+        ],
+        "fixedVersions": [
+          "4.18.0"
+        ],
+        "instances": 1,
+        "package": {
+          "ecosystem": "npm",
+          "name": "lodash",
+          "version": "4.17.20"
+        },
+        "severity": "high"
+      },
+      {
+        "advisoryId": "GHSA-29mw-wpgm-hmr9",
+        "aliases": [
+          "CVE-2020-28500"
+        ],
+        "fixedVersions": [
+          "4.17.21"
+        ],
+        "instances": 1,
+        "package": {
+          "ecosystem": "npm",
+          "name": "lodash",
+          "version": "4.17.20"
+        },
+        "severity": "moderate"
+      },
+      {
+        "advisoryId": "GHSA-xxjr-mmjv-4gpg",
+        "aliases": [
+          "CVE-2025-13465"
+        ],
+        "fixedVersions": [
+          "4.17.23"
+        ],
+        "instances": 1,
+        "package": {
+          "ecosystem": "npm",
+          "name": "lodash",
+          "version": "4.17.20"
+        },
+        "severity": "moderate"
+      }
+    ],
+    "id": "aud_a417ada367fe1f260dc47492",
+    "queried": 1,
+    "revision": 2,
+    "skipped": 0,
+    "status": "completed",
+    "succeeded": 1,
+    "treeDigest": "83a3d9f029a16d36f6a8aa246c8fa8993a630ecf1e1c6e290c8d072aab04685c"
+  },
+  "remediation": {
+    "checkedOutFiles": 10,
+    "checkoutRevision": 2,
+    "checkoutTreeDigest": "83a3d9f029a16d36f6a8aa246c8fa8993a630ecf1e1c6e290c8d072aab04685c",
+    "fromRevision": 2,
+    "newTreeDigest": "e01c245c0081e79696ec5b260993cf1ef7e34662e55d7048d6bcc1fbfb8dfd9d",
+    "npmLs": "agent-fix-fixture@1.0.0 /tmp/opencode/issue76-real-verify/agent-owned-compute/checked-out-r2\n└── lodash@4.18.1",
+    "report": {
+      "id": "20261228T120734.070428396Z-d66a01e5",
+      "provenance": "AGENT_REPORTED",
+      "revision": 3,
+      "status": "passed",
+      "trustedForPublish": false
+    },
+    "toRevision": 3
+  },
+  "afterGraph": {
+    "completeness": "partial",
+    "counts": {
+      "instances": 3,
+      "uniqueCoordinates": 3,
+      "direct": 3,
+      "unresolved": 0,
+      "findings": 0,
+      "distinctAdvisories": 0,
+      "roots": 4
+    },
+    "evidenceCount": 2,
+    "nodes": [
+      {
+        "category": "root",
+        "ecosystem": "cargo",
+        "evidence": [
+          "evidence:ev_b5fe4a84591d90c9",
+          "manifest:services/cargo/Cargo.toml"
+        ],
+        "name": "agent-fix-cargo",
+        "rootId": "cargo:services/cargo",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "0.1.0"
+      },
+      {
+        "category": "direct",
+        "ecosystem": "cargo",
+        "evidence": [
+          "evidence:ev_b5fe4a84591d90c9",
+          "lockfile:services/cargo/Cargo.lock"
+        ],
+        "name": "localdep",
+        "rootId": "cargo:services/cargo",
+        "sourceKind": "workspace",
+        "status": "resolved",
+        "version": "0.1.0"
+      },
+      {
+        "category": "root",
+        "ecosystem": "cargo",
+        "evidence": [
+          "manifest:services/cargo/localdep/Cargo.toml"
+        ],
+        "name": "localdep",
+        "rootId": "cargo:services/cargo/localdep",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "0.1.0"
+      },
+      {
+        "category": "root",
+        "ecosystem": "go",
+        "evidence": [
+          "manifest:services/go/go.mod"
+        ],
+        "name": "example.com/agentfix",
+        "rootId": "go:services/go",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "main"
+      },
+      {
+        "category": "direct",
+        "ecosystem": "go",
+        "evidence": [
+          "evidence:ev_42d95d886caf66dc"
+        ],
+        "name": "github.com/google/uuid",
+        "rootId": "go:services/go",
+        "sourceKind": "module",
+        "status": "resolved",
+        "version": "v1.6.0"
+      },
+      {
+        "category": "root",
+        "ecosystem": "npm",
+        "evidence": [
+          "manifest:package.json"
+        ],
+        "name": "agent-fix-fixture",
+        "rootId": "npm:.",
+        "sourceKind": "root",
+        "status": "resolved",
+        "version": "1.0.0"
+      },
+      {
+        "category": "direct",
+        "ecosystem": "npm",
+        "evidence": [
+          "lockfile:package-lock.json"
+        ],
+        "name": "lodash",
+        "rootId": "npm:.",
+        "sourceKind": "registry",
+        "status": "resolved",
+        "version": "4.18.1"
+      }
+    ],
+    "revision": 3,
+    "roots": [
+      {
+        "completeness": "resolved",
+        "declaredCount": 1,
+        "ecosystem": "npm",
+        "issues": 0,
+        "resolutionSource": "canonical_lockfile",
+        "rootId": "npm:."
+      },
+      {
+        "completeness": "resolved",
+        "declaredCount": 1,
+        "ecosystem": "cargo",
+        "issues": 0,
+        "resolutionSource": "agent_reported_resolution",
+        "rootId": "cargo:services/cargo"
+      },
+      {
+        "completeness": "partial",
+        "declaredCount": 0,
+        "ecosystem": "cargo",
+        "issues": 0,
+        "resolutionSource": "declared_manifest",
+        "rootId": "cargo:services/cargo/localdep"
+      },
+      {
+        "completeness": "resolved",
+        "declaredCount": 1,
+        "ecosystem": "go",
+        "issues": 0,
+        "resolutionSource": "agent_reported_resolution",
+        "rootId": "go:services/go"
+      }
+    ],
+    "treeDigest": "e01c245c0081e79696ec5b260993cf1ef7e34662e55d7048d6bcc1fbfb8dfd9d"
+  },
+  "diff": {
+    "added": 0,
+    "advisoryNote": "Advisory comparison unavailable: scan both revisions explicitly to compare findings.",
+    "changed": [
+      {
+        "fromVersion": "4.17.20",
+        "name": "lodash",
+        "rootId": "npm:.",
+        "toVersion": "4.18.1"
+      }
+    ],
+    "from": 2,
+    "removed": 0,
+    "to": 3,
+    "unknown": 0
+  },
+  "afterAudit": {
+    "auditComplete": true,
+    "distinctAdvisories": 0,
+    "error": null,
+    "exclusions": [],
+    "failed": 0,
+    "findingCount": 0,
+    "findings": [],
+    "id": "aud_00652df6d557f947254f9124",
+    "queried": 1,
+    "revision": 3,
+    "skipped": 0,
+    "status": "completed",
+    "succeeded": 1,
+    "treeDigest": "e01c245c0081e79696ec5b260993cf1ef7e34662e55d7048d6bcc1fbfb8dfd9d"
+  },
+  "timingsMs": {
+    "afterLiveAudit": 501,
+    "initialChangeset": 2,
+    "initialLiveAudit": 1254,
+    "remediationChangeset": 2
+  },
+  "agentCommands": [
+    {
+      "args": [
+        "install",
+        "--package-lock-only",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund"
+      ],
+      "dir": "agent-owned-compute/npm",
+      "exit": 0,
+      "tool": "npm"
+    },
+    {
+      "args": [
+        "list",
+        "-m",
+        "-json",
+        "all"
+      ],
+      "dir": "agent-owned-compute/go",
+      "exit": 0,
+      "outputDigestLen": 594,
+      "tool": "go"
+    },
+    {
+      "args": [
+        "mod",
+        "graph"
+      ],
+      "dir": "agent-owned-compute/go",
+      "exit": 0,
+      "outputDigestLen": 105,
+      "tool": "go"
+    },
+    {
+      "args": [
+        "metadata",
+        "--format-version",
+        "1",
+        "--locked",
+        "--offline"
+      ],
+      "dir": "agent-owned-compute/cargo",
+      "exit": 0,
+      "outputDigestLen": 2951,
+      "tool": "cargo"
+    },
+    {
+      "after": "lodash 4.18.1",
+      "args": [
+        "install",
+        "--package-lock-only",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund"
+      ],
+      "dir": "agent-owned-compute/checked-out-r2",
+      "exit": 0,
+      "tool": "npm"
+    },
+    {
+      "args": [
+        "ls",
+        "lodash",
+        "--all",
+        "--package-lock-only"
+      ],
+      "dir": "agent-owned-compute/checked-out-r2",
+      "exit": 0,
+      "tool": "npm"
+    }
+  ],
+  "remediationWorkflow": {
+    "tools": [
+      "source_checkout",
+      "source_apply_changeset",
+      "source_report_submit",
+      "project_dependency_graph",
+      "source_dependency_diff",
+      "source_dependency_audit"
+    ]
+  },
+  "limitations": null
+}

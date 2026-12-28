@@ -473,6 +473,9 @@ func (s *server) deleteProject(c *fiber.Ctx) error {
 	if err := s.opt.Projects.DeleteProject(c.UserContext(), id); err != nil {
 		return projectError(c, err)
 	}
+	if s.projectDeps != nil {
+		s.projectDeps.InvalidateProject(id)
+	}
 	s.events.Publish(studio.ProjectEvent{Type: "project.deleted", ProjectID: id, Source: "http"})
 	if s.opt.Migrations != nil {
 		if err := s.opt.Migrations.DeleteProjectMigrations(c.UserContext(), id); err != nil {

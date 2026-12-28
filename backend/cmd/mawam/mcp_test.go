@@ -13,6 +13,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
@@ -239,5 +240,44 @@ func TestRunMCPCLIIdentityAndGovernance(t *testing.T) {
 		"taskId": "ssrf-check", "url": docSrv.URL + "/ssrf",
 	}); !isErr {
 		t.Fatalf("expected SSRF protection to block loopback research_fetch, got success: %q", msg)
+	}
+}
+
+func TestRunMCPStdioDependencyAuditStartFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	projStore, err := store.NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	proj, err := studio.CreateProjectDocument(studio.CreateProjectInput{
+		ID: "hc-stdio-cli", Name: "HC Stdio CLI", Kind: "general", StackID: "blank", AuthoringMode: "highcode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj.OwnerID = "owner-user-1"
+	if err := projStore.CreateProject(ctx, proj); err != nil {
+		t.Fatal(err)
+	}
+	src := sourcefiles.NewService(dir, nil)
+	if _, err := src.InitBlank(ctx, proj.ID, proj.Name, "owner@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.ApplyChangeset(ctx, proj.ID, sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1, Message: "add package", Author: "owner@example.com", Source: "http",
+		Ops: []sourcefiles.ChangeOp{
+			{Op: "upsert", Path: "package.json", Content: `{"name":"demo","dependencies":{"pkg-a":"^1.0.0"}}`},
+			{Op: "upsert", Path: "package-lock.json", Content: `{"lockfileVersion":3,"packages":{"node_modules/pkg-a":{"version":"1.2.0","resolved":"https://registry.npmjs.org/pkg-a/-/pkg-a-1.2.0.tgz"}}}`},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sess := connectTestMCPCLI(t, []string{"--projects-dir", dir, "--task-id", "cli-task-audit"}, nil)
+	_, msg, isErr := callCLITool(t, sess, "source_dependency_audit", map[string]any{
+		"projectId": proj.ID, "action": "start", "consentId": "consent_fake", "revision": 2, "confirm": true,
+	})
+	if !isErr || !strings.Contains(msg, "Local stdio MCP") {
+		t.Fatalf("expected stdio start to fail closed with explicit transport limitation, got isErr=%v msg=%q", isErr, msg)
 	}
 }

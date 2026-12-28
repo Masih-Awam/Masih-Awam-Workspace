@@ -10,7 +10,7 @@ import type { AuthoringMode } from "@/domain/project";
 import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
 import type { IdeSidebarTab } from "@/store/ide-store";
 import { IdeActivityBar } from "./IdeActivityBar";
-import { GitHubSourceControlPanel } from "./ide-lazy";
+import { GitHubSourceControlPanel, HighCodeDependenciesSidebar } from "./ide-lazy";
 import { IdeFileExplorer } from "./IdeFileExplorer";
 import { IdeHistoryPanel, IdeSearchPanel } from "./IdeSidePanels";
 
@@ -51,6 +51,8 @@ export interface IdeSidebarProps {
   onGenerateDraft: () => void;
   onOpenRevisionDiff: (fromRev: number, toRev: number) => void;
   onRevertRevision: (targetRev: number) => Promise<{ ok: boolean; message?: string }>;
+  onOpenDependencyGraph: () => void;
+  hideAside?: boolean;
 }
 
 /**
@@ -93,6 +95,8 @@ export function IdeSidebar({
   onGenerateDraft,
   onOpenRevisionDiff,
   onRevertRevision,
+  onOpenDependencyGraph,
+  hideAside = false,
 }: IdeSidebarProps) {
   return (
     <>
@@ -103,6 +107,7 @@ export function IdeSidebar({
         onSelectTab={onSelectTab}
       />
 
+      {!hideAside && (
       <aside style={{ width: sidebarWidth }} className="flex min-h-0 shrink-0 flex-col border-r border-border bg-card/40">
         {sidebarTab === "explorer" && (
           <IdeFileExplorer
@@ -138,6 +143,17 @@ export function IdeSidebar({
             />
           </Suspense>
         )}
+        {sidebarTab === "dependencies" && mode === "highcode" && (
+          <Suspense fallback={<PanelListSkeleton rows={6} label="Loading dependencies..." />}>
+            <HighCodeDependenciesSidebar
+              projectId={projectId}
+              revision={revision}
+              dirty={dirty}
+              sidebarWidth={sidebarWidth}
+              onOpenGraph={onOpenDependencyGraph}
+            />
+          </Suspense>
+        )}
         {sidebarTab === "history" && (
           <IdeHistoryPanel
             mode={mode}
@@ -154,17 +170,20 @@ export function IdeSidebar({
           />
         )}
       </aside>
+      )}
 
-      <PanelResizeHandle
-        side="left"
-        label="Resize file explorer"
-        width={sidebarWidth}
-        min={180}
-        max={480}
-        onResize={onResizeSidebar}
-        onCommit={onResizeSidebar}
-        onReset={onResetSidebarWidth}
-      />
+      {!hideAside && (
+        <PanelResizeHandle
+          side="left"
+          label="Resize file explorer"
+          width={sidebarWidth}
+          min={180}
+          max={480}
+          onResize={onResizeSidebar}
+          onCommit={onResizeSidebar}
+          onReset={onResetSidebarWidth}
+        />
+      )}
     </>
   );
 }

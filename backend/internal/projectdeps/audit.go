@@ -1,0 +1,400 @@
+package projectdeps
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	AuditTTLDefault         = 24 * time.Hour
+	AuditScanTimeout        = 30 * time.Second
+	auditRecordLimit        = 200
+	auditPersistLimit       = 50
+	auditMaxFindings        = 2000
+	auditMaxConcurrentScans = 2
+	auditMaxPendingScans    = 4
+)
+
+type AuditRequest struct {
+	ConsentID   string         `json:"consentId"`
+	Revision    int64          `json:"revision"`
+	RootID      string         `json:"rootId,omitempty"`
+	Coordinates []PackageCoord `json:"coordinates,omitempty"`
+	Confirm     bool           `json:"confirm"`
+}
+
+type AuditConsent struct {
+	Eligible           int              `json:"eligible"`
+	Coordinates        []PackageCoord   `json:"coordinates"`
+	CoordinatesOmitted int              `json:"coordinatesOmitted,omitempty"`
+	Exclusions         []AuditExclusion `json:"exclusions"`
+	ExclusionsOmitted  int              `json:"exclusionsOmitted,omitempty"`
+	ExcludedCount      int              `json:"excludedCount"`
+	ScopeDigest        string           `json:"scopeDigest,omitempty"`
+	Destination        string           `json:"destination"`
+}
+
+type auditStore struct {
+	mu    sync.Mutex
+	byID  map[string]*AuditRecord
+	order []string
+}
+
+func newAuditStore() *auditStore {
+	return &auditStore{byID: map[string]*AuditRecord{}}
+}
+
+func (st *auditStore) put(rec AuditRecord) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	cp := cloneAuditRecord(rec)
+	if _, exists := st.byID[rec.ID]; !exists {
+		st.order = append(st.order, rec.ID)
+	}
+	st.byID[rec.ID] = &cp
+	for len(st.order) > auditRecordLimit {
+		oldest := st.order[0]
+		st.order = st.order[1:]
+		delete(st.byID, oldest)
+	}
+}
+
+func (st *auditStore) get(id string) (AuditRecord, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	rec, ok := st.byID[id]
+	if !ok {
+		return AuditRecord{}, false
+	}
+	return cloneAuditRecord(*rec), true
+}
+
+func (st *auditStore) latestForRevision(projectID string, rev int64, digest string) *AuditRecord {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var latest *AuditRecord
+	for _, id := range st.order {
+		rec := st.byID[id]
+		if rec == nil || rec.ProjectID != projectID || rec.Revision != rev || (digest != "" && rec.TreeDigest != digest) {
+			continue
+		}
+		if rec.Status == "scanning" {
+			continue
+		}
+		if latest == nil || rec.StartedAt > latest.StartedAt || rec.ID > latest.ID {
+			cp := cloneAuditRecord(*rec)
+			latest = &cp
+		}
+	}
+	return latest
+}
+
+func (st *auditStore) latestSummaryForRevision(projectID string, rev int64, digest string) *AuditSummary {
+	rec := st.latestForRevision(projectID, rev, digest)
+	if rec == nil {
+		return nil
+	}
+	sum := rec.AuditSummary
+	return &sum
+}
+
+func (st *auditStore) deleteProject(projectID string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	kept := st.order[:0]
+	for _, id := range st.order {
+		rec := st.byID[id]
+		if rec != nil && rec.ProjectID == projectID {
+			delete(st.byID, id)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	st.order = kept
+}
+
+func cloneAuditRecord(rec AuditRecord) AuditRecord {
+	out := rec
+	out.Exclusions = append([]AuditExclusion{}, rec.Exclusions...)
+	out.Findings = append([]Finding{}, rec.Findings...)
+	for i := range out.Findings {
+		out.Findings[i].Aliases = append([]string{}, out.Findings[i].Aliases...)
+		out.Findings[i].AdvisoryIDs = append([]string{}, out.Findings[i].AdvisoryIDs...)
+		out.Findings[i].FixedVersions = append([]string{}, out.Findings[i].FixedVersions...)
+		out.Findings[i].Instances = append([]FindingRef{}, out.Findings[i].Instances...)
+	}
+	if rec.Error != nil {
+		e := *rec.Error
+		out.Error = &e
+	}
+	return out
+}
+
+// auditRecordWithCache embeds cacheKey used only in memory for reuse dedup (not serialized).
+func newAuditID() string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "aud_" + shortHash(time.Now().UTC().String())
+	}
+	return "aud_" + hex.EncodeToString(b)
+}
+
+// ConsentPreview computes counts and a bounded first page for summary metadata without any network call.
+// The confirm dialog uses PreviewAuditConsent for the complete paginated disclosure preview.
+func ConsentPreview(g Graph, rootID string) AuditConsent {
+	coords, _, exclusions := collectAuditCoordinates(g, rootID, nil)
+	eligible := len(coords)
+	scopeDigest := auditConsentScopeDigest(consentSnapshotKey(g, rootID), coords)
+	omittedCoords := 0
+	if len(coords) > 100 {
+		omittedCoords = len(coords) - 100
+		coords = coords[:100]
+	}
+	if exclusions == nil {
+		exclusions = []AuditExclusion{}
+	}
+	omittedExclusions := 0
+	if len(exclusions) > 100 {
+		omittedExclusions = len(exclusions) - 100
+		exclusions = exclusions[:100]
+	}
+	return AuditConsent{
+		Eligible: eligible, Coordinates: coords, CoordinatesOmitted: omittedCoords,
+		Exclusions: exclusions, ExclusionsOmitted: omittedExclusions,
+		ExcludedCount: len(exclusions) + omittedExclusions,
+		ScopeDigest:   scopeDigest,
+		Destination:   "api.osv.dev",
+	}
+}
+
+// collectAuditCoordinates returns deduped eligible public coordinates, their node instances, and exclusions.
+func collectAuditCoordinates(g Graph, rootID string, filter []PackageCoord) ([]PackageCoord, map[string][]string, []AuditExclusion) {
+	eligibleByKey := map[string]PackageCoord{}
+	instances := map[string][]string{}
+	var exclusions []AuditExclusion
+	seenExclusion := map[string]bool{}
+	addExclusion := func(eco, name, version, reason string) {
+		if reason == "" {
+			reason = "public registry source not established"
+		}
+		key := eco + "|" + name + "|" + version + "|" + reason
+		if seenExclusion[key] {
+			return
+		}
+		seenExclusion[key] = true
+		exclusions = append(exclusions, AuditExclusion{Ecosystem: eco, Name: name, Version: version, Reason: reason})
+	}
+	for _, n := range g.Nodes {
+		if n.Category == "root" {
+			continue
+		}
+		if rootID != "" && n.RootID != rootID {
+			continue
+		}
+		if n.Status != StatusResolved || strings.TrimSpace(n.Version) == "" {
+			addExclusion(n.Ecosystem, n.Name, n.Version, firstNonEmpty(n.AuditExcluded, "unresolved version"))
+			continue
+		}
+		if !n.AuditEligible {
+			addExclusion(n.Ecosystem, n.Name, n.Version, firstNonEmpty(n.AuditExcluded, "public registry source not established"))
+			continue
+		}
+		key := n.Ecosystem + "|" + n.Name + "|" + n.Version
+		eligibleByKey[key] = PackageCoord{Ecosystem: n.Ecosystem, Name: n.Name, Version: n.Version}
+		instances[key] = append(instances[key], n.InstanceID)
+	}
+	keys := make([]string, 0, len(eligibleByKey))
+	for k := range eligibleByKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	coords := make([]PackageCoord, 0, len(keys))
+	if len(filter) > 0 {
+		approved := map[string]bool{}
+		for _, c := range filter {
+			approved[c.Ecosystem+"|"+c.Name+"|"+c.Version] = true
+		}
+		for _, k := range keys {
+			if approved[k] {
+				coords = append(coords, eligibleByKey[k])
+			} else {
+				c := eligibleByKey[k]
+				addExclusion(c.Ecosystem, c.Name, c.Version, "not selected for scan")
+			}
+		}
+	} else {
+		for _, k := range keys {
+			coords = append(coords, eligibleByKey[k])
+		}
+	}
+	sort.SliceStable(exclusions, func(i, j int) bool {
+		if exclusions[i].Ecosystem != exclusions[j].Ecosystem {
+			return exclusions[i].Ecosystem < exclusions[j].Ecosystem
+		}
+		if exclusions[i].Name != exclusions[j].Name {
+			return exclusions[i].Name < exclusions[j].Name
+		}
+		if exclusions[i].Version != exclusions[j].Version {
+			return exclusions[i].Version < exclusions[j].Version
+		}
+		return exclusions[i].Reason < exclusions[j].Reason
+	})
+	return coords, instances, exclusions
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
+// StartAudit begins an explicit, bounded OSV scan only when the authenticated actor presents an
+// unexpired server-side consent record bound to this project, snapshot, evidence and approved coordinates.
+func (s *Service) StartAudit(ctx context.Context, actorID, projectID, authoringMode string, req AuditRequest) (AuditRecord, error) {
+	consent, err := s.requireAuditConsent(actorID, projectID, req)
+	if err != nil {
+		return AuditRecord{}, err
+	}
+	g, err := s.Build(ctx, projectID, authoringMode, consent.Revision)
+	if err != nil {
+		return AuditRecord{}, err
+	}
+	coords, instances, exclusions, err := s.validateConsentScope(consent, g)
+	if err != nil {
+		return AuditRecord{}, err
+	}
+	if len(coords) == 0 {
+		return AuditRecord{}, &Error{Code: "no_eligible_coordinates", Detail: "No resolved public registry coordinates are eligible for an OSV scan.", Status: 422}
+	}
+	now := s.Now()
+	scopeResolved := auditScopeResolved(g, consent.RootID)
+	cacheKey := auditCacheKey(g, consent.RootID, coords, scopeResolved)
+	s.scanMu.Lock()
+	if activeID, ok := s.activeAudits[cacheKey]; ok {
+		if rec, found := s.auditStore.get(activeID); found && rec.Status == "scanning" {
+			s.scanMu.Unlock()
+			return rec, nil
+		}
+		delete(s.activeAudits, cacheKey)
+	}
+	if rec, ok := s.auditStore.reusableByKey(cacheKey, nowRFC3339(now)); ok {
+		s.scanMu.Unlock()
+		return s.applyAuditExpiry(rec, now), nil
+	}
+	slotAcquired := false
+	select {
+	case s.scanSem <- struct{}{}:
+		slotAcquired = true
+	default:
+		if s.pendingScans >= s.scanMaxPending {
+			s.scanMu.Unlock()
+			return AuditRecord{}, &Error{
+				Code:      "scan_queue_full",
+				Detail:    "OSV scan queue is full; wait for an in-flight scan to finish, then retry the approved scope.",
+				Status:    429,
+				Retryable: true,
+			}
+		}
+		s.pendingScans++
+	}
+	id := newAuditID()
+	record := AuditRecord{
+		AuditSummary: AuditSummary{
+			ID: id, ProjectID: projectID, Revision: g.Revision, TreeDigest: g.TreeDigest,
+			SnapshotID: g.SnapshotID, Provider: "OSV", Status: "scanning",
+			StartedAt: nowRFC3339(now), ExpiresAt: nowRFC3339(now.Add(s.auditTTL)),
+			Queried: len(coords), Eligible: len(coords), Exclusions: exclusions,
+			Skipped: len(exclusions),
+		},
+		Findings: []Finding{},
+	}
+	record.cacheKey = cacheKey
+	s.auditStore.put(record)
+	s.activeAudits[cacheKey] = id
+	s.scanMu.Unlock()
+	s.saveAuditRecord(record)
+	go s.runAudit(record, cacheKey, g, coords, instances, scopeResolved, slotAcquired)
+	return record, nil
+}
+
+func (st *auditStore) reusableByKey(cacheKey, nowRFC string) (AuditRecord, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i := len(st.order) - 1; i >= 0; i-- {
+		rec := st.byID[st.order[i]]
+		if rec == nil || rec.cacheKey != cacheKey {
+			continue
+		}
+		// Only completed audit results are reusable without a new explicit scan.
+		// Failed/partial/stale records must be retried when the user explicitly requests it.
+		if rec.Status == "completed" && rec.ExpiresAt > nowRFC {
+			return cloneAuditRecord(*rec), true
+		}
+	}
+	return AuditRecord{}, false
+}
+
+// cacheKey storage field lives in AuditSummary JSON-ignored extension.
+// (Defined via helper below because AuditSummary is public.)
+
+func (s *Service) applyAuditExpiry(rec AuditRecord, now time.Time) AuditRecord {
+	if rec.Status == "completed" || rec.Status == "partial" || rec.Status == "failed" {
+		if rec.ExpiresAt != "" {
+			if exp, err := time.Parse(time.RFC3339, rec.ExpiresAt); err == nil && now.After(exp) {
+				rec.Status = "stale"
+			}
+		}
+	}
+	return rec
+}
+
+// GetAudit returns a stored audit record for the given authorized project, with TTL-based stale status.
+func (s *Service) GetAudit(projectID, id string) (AuditRecord, error) {
+	if id == "" {
+		return AuditRecord{}, &Error{Code: "not_found", Detail: "Audit record not found.", Status: 404}
+	}
+	rec, ok := s.auditStore.get(id)
+	if !ok {
+		rec, ok = s.loadAuditRecord(projectID, id)
+		if !ok {
+			return AuditRecord{}, &Error{Code: "not_found", Detail: "Audit record not found.", Status: 404}
+		}
+		s.auditStore.put(rec)
+	}
+	if rec.ProjectID != projectID {
+		return AuditRecord{}, &Error{Code: "not_found", Detail: "Audit record not found.", Status: 404}
+	}
+	return s.applyAuditExpiry(rec, s.Now()), nil
+}
+
+// LatestAudit returns the newest terminal audit record for a project (optionally matching revision/digest).
+func (s *Service) LatestAudit(projectID string, revision int64, treeDigest string) *AuditRecord {
+	now := s.Now()
+	if rec := s.auditStore.latestForRevision(projectID, revision, treeDigest); rec != nil {
+		expired := s.applyAuditExpiry(*rec, now)
+		return &expired
+	}
+	recs := s.loadAllAudits(projectID)
+	var latest *AuditRecord
+	for i := range recs {
+		rec := recs[i]
+		if rec.Revision != revision || (treeDigest != "" && rec.TreeDigest != treeDigest) || rec.Status == "scanning" {
+			continue
+		}
+		if latest == nil || rec.StartedAt > latest.StartedAt || (rec.StartedAt == latest.StartedAt && rec.ID > latest.ID) {
+			cp := cloneAuditRecord(rec)
+			latest = &cp
+		}
+	}
+	if latest == nil {
+		return nil
+	}
+	expired := s.applyAuditExpiry(*latest, now)
+	return &expired
+}

@@ -27,3 +27,9 @@ export const IdeSqlTab = lazy(() =>
 export const IdeMediaTab = lazy(() =>
   import("./artifacts/IdeArtifactsTab").then((m) => ({ default: m.IdeArtifactsTab })),
 );
+export const HighCodeDependenciesSidebar = lazy(() =>
+  import("./dependencies/HighCodeDependenciesSidebar").then((m) => ({ default: m.HighCodeDependenciesSidebar })),
+);
+export const HighCodeDependenciesTab = lazy(() =>
+  import("./dependencies/HighCodeDependenciesTab").then((m) => ({ default: m.HighCodeDependenciesTab })),
+);
