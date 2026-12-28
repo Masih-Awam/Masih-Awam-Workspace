@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { IdeJobsPanel } from "@/features/ide/IdeJobsPanel";
 import { WorkspaceToolchainsTab } from "@/components/WorkspaceToolchainsTab";
 import * as workloadsApi from "@/adapters/ide-workloads-api";
@@ -167,7 +167,11 @@ describe("IdeJobsPanel", () => {
     );
     render(<WorkspaceToolchainsTab />);
     expect(await screen.findByText("Go Language Server (gopls)")).toBeInTheDocument();
-    expect(screen.getByText("Not installed")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /install/i })).toBeInTheDocument();
+    const row = document.querySelector('[data-settings-item="toolchain:go-lsp"]');
+    expect(row).not.toBeNull();
+    const rowQueries = within(row as HTMLElement);
+    expect(rowQueries.getByText("Go Language Server (gopls)")).toBeInTheDocument();
+    expect(rowQueries.getAllByText("Not installed")).toHaveLength(3);
+    expect(rowQueries.getByRole("button", { name: /^install$/i })).toBeInTheDocument();
   });
 });
