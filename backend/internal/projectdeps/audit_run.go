@@ -320,14 +320,22 @@ func (s *Service) finishAudit(record AuditRecord, cacheKey string, g Graph) {
 	} else {
 		record.Retryable = false
 	}
+	saved := s.saveAuditRecord(record) == nil
+	if !saved {
+		record.Status = "failed"
+		record.AuditComplete = false
+		record.Retryable = true
+		record.Error = &AuditError{Code: "audit_persist_failed", Detail: "Audit result could not be persisted durably; the scan was not recorded as complete.", Retryable: true}
+	}
 	s.scanMu.Lock()
 	s.auditStore.put(record)
 	if s.activeAudits[cacheKey] == record.ID {
 		delete(s.activeAudits, cacheKey)
 	}
 	s.scanMu.Unlock()
-	s.saveAuditRecord(record)
-	s.publishDependenciesUpdated(record.ProjectID, "http")
+	if saved {
+		s.publishDependenciesUpdated(record.ProjectID, "http")
+	}
 }
 
 func severityRank(sev string) int {

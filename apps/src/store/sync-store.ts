@@ -6,6 +6,7 @@ import {
   type ProjectSyncEntry,
   type ProjectSyncPresentation,
   type ProjectSyncTransport,
+  type SyncResourceEntry,
   type SyncResourceState,
 } from "@/domain/sync";
 
@@ -37,6 +38,23 @@ function withProject(
   };
 }
 
+/** Sets an exact resource entry (or removes it when undefined) without touching transport state. */
+export function setProjectSyncResourceEntry(
+  projectId: string,
+  resource: string,
+  value: SyncResourceEntry | undefined,
+): void {
+  if (!projectId) return;
+  useSyncStore.setState((current) =>
+    withProject(current, projectId, (entry) => {
+      const resources = { ...entry.resources };
+      if (value) resources[resource] = value;
+      else delete resources[resource];
+      return { ...entry, resources };
+    }),
+  );
+}
+
 /** Marks a single sync resource pending/synced/conflict/error without touching transport state. */
 export function setProjectSyncResource(
   projectId: string,
@@ -44,16 +62,7 @@ export function setProjectSyncResource(
   state: SyncResourceState,
   error?: string,
 ): void {
-  if (!projectId) return;
-  useSyncStore.setState((current) =>
-    withProject(current, projectId, (entry) => ({
-      ...entry,
-      resources: {
-        ...entry.resources,
-        [resource]: error ? { state, error } : { state },
-      },
-    })),
-  );
+  setProjectSyncResourceEntry(projectId, resource, error ? { state, error } : { state });
 }
 
 export function setProjectSyncTransport(projectId: string, transport: ProjectSyncTransport): void {
@@ -69,7 +78,7 @@ export function setProjectSyncTransport(projectId: string, transport: ProjectSyn
 
 export function setProjectSyncHead(
   projectId: string,
-  head: { version?: number; revision?: number; treeDigest?: string },
+  head: { version?: number; revision?: number; treeDigest?: string; resources?: Record<string, string> },
 ): void {
   if (!projectId) return;
   useSyncStore.setState((current) =>
@@ -82,6 +91,7 @@ export function setProjectSyncHead(
         ? { observedRevision: head.revision }
         : {}),
       ...(typeof head.treeDigest === "string" ? { observedTreeDigest: head.treeDigest } : {}),
+      ...(head.resources ? { observedResources: { ...head.resources } } : {}),
     })),
   );
 }

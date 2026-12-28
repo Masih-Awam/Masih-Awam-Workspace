@@ -422,6 +422,8 @@ func openapiPathsCore() map[string]any {
 			"cursor":       oaMap{"type": "string"},
 			"epoch":        oaMap{"type": "string"},
 			"resource":     oaMap{"type": "string"},
+			"fingerprint":  oaMap{"type": "string"},
+			"resources":    oaMap{"type": "object", "additionalProperties": oaMap{"type": "string"}},
 			"treeDigest":   oaMap{"type": "string"},
 			"generation":   oaMap{"type": "integer"},
 			"reset":        oaMap{"type": "boolean"},
@@ -449,7 +451,7 @@ func openapiPathsCore() map[string]any {
 		"get": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Get authoritative project and canonical source head",
-			"description": "Read-only lightweight authoritative head: current model version, committed canonical source revision/tree digest (0/empty for Low-Code or uninitialized source), and event cursor/epoch.",
+			"description": "Read-only lightweight authoritative head: current model version, committed canonical source revision/tree digest (0/empty for Low-Code or uninitialized source), independent resource fingerprints, and event cursor/epoch.",
 			"security":    sec,
 			"parameters":  []oaMap{projParam},
 			"responses": oaMap{
@@ -461,6 +463,7 @@ func openapiPathsCore() map[string]any {
 						"version":    oaMap{"type": "integer"},
 						"revision":   oaMap{"type": "integer"},
 						"treeDigest": oaMap{"type": "string"},
+						"resources":  oaMap{"type": "object", "additionalProperties": oaMap{"type": "string"}},
 						"cursor":     oaMap{"type": "string"},
 						"epoch":      oaMap{"type": "string"},
 					},

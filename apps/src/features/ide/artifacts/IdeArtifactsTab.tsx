@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { cancelIdeJobApi, getIdeJobApi, startIdeJobApi } from "@/adapters/ide-api";
 import { deleteIdeArtifactApi, listIdeArtifactsApi } from "@/adapters/ide-artifacts-api";
+import type { SyncApplyResult } from "@/domain/sync";
 import { subscribeProjectSync } from "@/lib/project-sync";
 import { CodeEditorSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +20,11 @@ import {
   type IdeArtifactViewerKind,
 } from "@/domain/artifacts";
 import { formatBytes, type IdeJobRecord } from "@/domain/ide";
+
+type ArtifactsLoadOutcome =
+  | { state: "applied" }
+  | { state: "skipped" }
+  | { state: "error"; message: string };
 
 const MediaPlayerViewer = lazy(() =>
   import("./MediaPlayerViewer").then((m) => ({ default: m.MediaPlayerViewer })),
@@ -73,33 +79,44 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
 
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef<{ projectId: string; promise: Promise<ArtifactsLoadOutcome> } | null>(null);
 
   const loadArtifacts = useCallback(
-    async (background = false, preserveError = false) => {
-      const seq = ++reqSeqRef.current;
-      abortRef.current?.abort();
-      const ac = new AbortController();
-      abortRef.current = ac;
+    (background = false, preserveError = false): Promise<ArtifactsLoadOutcome> => {
+      if (inFlightRef.current?.projectId === projectId) return inFlightRef.current.promise;
+      const run = async (): Promise<ArtifactsLoadOutcome> => {
+        const seq = ++reqSeqRef.current;
+        abortRef.current?.abort();
+        const ac = new AbortController();
+        abortRef.current = ac;
 
-      if (background) setRefreshing(true);
-      else setLoading(true);
-      if (!preserveError) setErrMsg("");
+        if (background) setRefreshing(true);
+        else setLoading(true);
+        if (!preserveError) setErrMsg("");
 
-      const res = await listIdeArtifactsApi(projectId, ac.signal);
-      if (ac.signal.aborted || seq !== reqSeqRef.current) return;
-      setLoading(false);
-      setRefreshing(false);
-      if (!res.ok) {
-        setErrMsg(res.message);
-        return;
-      }
-      setData(res.data);
-      setSelectedId((prev) => {
-        if (prev && res.data.artifacts.some((a) => a.id === prev)) return prev;
-        return res.data.artifacts[0]?.id ?? "";
+        const res = await listIdeArtifactsApi(projectId, ac.signal);
+        if (ac.signal.aborted || seq !== reqSeqRef.current) return { state: "skipped" };
+        setLoading(false);
+        setRefreshing(false);
+        if (!res.ok) {
+          setErrMsg(res.message);
+          return { state: "error", message: res.message };
+        }
+        setData(res.data);
+        setSelectedId((prev) => {
+          if (prev && res.data.artifacts.some((a) => a.id === prev)) return prev;
+          return res.data.artifacts[0]?.id ?? "";
+        });
+        const running = res.data.recentJobs.find((j) => j.status === "running");
+        if (running) setActiveJob(running);
+        return { state: "applied" };
+      };
+      const promise = run();
+      inFlightRef.current = { projectId, promise };
+      void promise.finally(() => {
+        if (inFlightRef.current?.promise === promise) inFlightRef.current = null;
       });
-      const running = res.data.recentJobs.find((j) => j.status === "running");
-      if (running) setActiveJob(running);
+      return promise;
     },
     [projectId],
   );
@@ -180,21 +197,23 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
   }, [activeJobId, activeJobStatus, projectId, loadArtifacts]);
 
   useEffect(() => {
-    const refreshIfVisible = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void loadArtifacts(true, true);
+    const refresh = async (): Promise<SyncApplyResult> => {
+      if (typeof document !== "undefined" && document.hidden) return "skipped";
+      const outcome = await loadArtifacts(true, true);
+      if (outcome.state === "error") throw new Error(outcome.message);
+      return outcome.state === "applied" ? "synced" : "skipped";
     };
     const onVisibilityReconcile = () => {
-      if (!document.hidden) refreshIfVisible();
+      if (!document.hidden) void refresh();
     };
     document.addEventListener("visibilitychange", onVisibilityReconcile);
     const unsub = subscribeProjectSync(projectId, {
-      onConnected: refreshIfVisible,
-      onReconcile: refreshIfVisible,
-      onSourceUpdated: refreshIfVisible,
+      ownedResources: ["artifacts"],
+      onReconcile: refresh,
+      onSourceUpdated: refresh,
       onResourceUpdated: (event) => {
         const resource = (event as { resource?: unknown } | null | undefined)?.resource;
-        if (resource === "artifacts") refreshIfVisible();
+        return resource === "artifacts" ? refresh() : "skipped";
       },
     });
     return () => {

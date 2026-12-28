@@ -14,6 +14,8 @@ export interface ProjectSyncConnectedMeta {
 export type SyncHandlerResult = SyncApplyResult | Promise<SyncApplyResult>;
 
 export interface ProjectSyncHandlers {
+  /** Independent resources this subscriber applies during reconciliation. */
+  ownedResources?: readonly string[];
   onConnected?: (head: ProjectSyncHead, meta: ProjectSyncConnectedMeta) => SyncHandlerResult;
   onReconcile?: (head: ProjectSyncHead | null, reason: string) => SyncHandlerResult;
   onProjectUpdated?: (event: ProjectSyncEvent, head: ProjectSyncHead) => SyncHandlerResult;
@@ -69,7 +71,7 @@ export interface HeadCheckJob {
 }
 
 export interface Outcome {
-  state: "synced" | "conflict" | "error";
+  state: "synced" | "conflict" | "error" | "skipped";
   error?: string;
 }
 

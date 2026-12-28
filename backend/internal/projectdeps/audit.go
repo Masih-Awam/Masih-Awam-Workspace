@@ -116,6 +116,23 @@ func auditRecordNewer(candidate, current *AuditRecord) bool {
 	if candidate.StartedAt != current.StartedAt {
 		return candidate.StartedAt > current.StartedAt
 	}
+	if candidate.CompletedAt != current.CompletedAt {
+		if candidate.CompletedAt == "" {
+			return false
+		}
+		if current.CompletedAt == "" {
+			return true
+		}
+		return candidate.CompletedAt > current.CompletedAt
+	}
+	if candidate.Status != current.Status {
+		if candidate.Status == "scanning" {
+			return false
+		}
+		if current.Status == "scanning" {
+			return true
+		}
+	}
 	return candidate.ID > current.ID
 }
 
@@ -385,10 +402,18 @@ func (s *Service) StartAudit(ctx context.Context, actorID, projectID, authoringM
 		Findings: []Finding{},
 	}
 	record.cacheKey = cacheKey
+	if persistErr := s.saveAuditRecord(record); persistErr != nil {
+		if slotAcquired {
+			<-s.scanSem
+		} else if s.pendingScans > 0 {
+			s.pendingScans--
+		}
+		s.scanMu.Unlock()
+		return AuditRecord{}, &Error{Code: "audit_persist_failed", Detail: "Audit state could not be persisted; no scan was started.", Status: 500}
+	}
 	s.auditStore.put(record)
 	s.activeAudits[cacheKey] = id
 	s.scanMu.Unlock()
-	s.saveAuditRecord(record)
 	s.publishDependenciesUpdated(projectID, "http")
 	go s.runAudit(record, cacheKey, g, coords, instances, scopeResolved, slotAcquired)
 	return record, nil
@@ -430,18 +455,22 @@ func (s *Service) GetAudit(projectID, id string) (AuditRecord, error) {
 	if id == "" {
 		return AuditRecord{}, &Error{Code: "not_found", Detail: "Audit record not found.", Status: 404}
 	}
-	rec, ok := s.auditStore.get(id)
-	if !ok {
-		rec, ok = s.loadAuditRecord(projectID, id)
-		if !ok {
-			return AuditRecord{}, &Error{Code: "not_found", Detail: "Audit record not found.", Status: 404}
+	mem, memOK := s.auditStore.get(id)
+	disk, diskOK := s.loadAuditRecord(projectID, id)
+	switch {
+	case diskOK && memOK:
+		if auditRecordNewer(&disk, &mem) {
+			s.auditStore.put(disk)
+			mem = disk
 		}
-		s.auditStore.put(rec)
+	case diskOK:
+		s.auditStore.put(disk)
+		mem, memOK = disk, true
 	}
-	if rec.ProjectID != projectID {
+	if !memOK || mem.ProjectID != projectID {
 		return AuditRecord{}, &Error{Code: "not_found", Detail: "Audit record not found.", Status: 404}
 	}
-	return s.applyAuditExpiry(rec, s.Now()), nil
+	return s.applyAuditExpiry(mem, s.Now()), nil
 }
 
 // LatestAudit returns the newest terminal audit record for a project (optionally matching revision/digest).

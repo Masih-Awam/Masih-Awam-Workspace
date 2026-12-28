@@ -12,6 +12,7 @@ import {
   scheduleResourceTimer,
   scheduleSourceTimer,
   enqueueWork,
+  reconcileLateSubscriber,
 } from "./project-sync-dispatch";
 import {
   buildEventHead,
@@ -21,6 +22,7 @@ import {
   parseConnectedHead,
   parseEvent,
   readEventData,
+  resourcesEqual,
 } from "./project-sync-events";
 import {
   armSafety,
@@ -56,14 +58,24 @@ function mergePayloadHead(
   data: Record<string, unknown>,
 ): ProjectSyncHead {
   if (!current) return parsed;
+  const resources = parsed.resources ?? current.resources;
   return {
     ...parsed,
     version: typeof data.version === "number" ? parsed.version : current.version,
     revision: typeof data.revision === "number" ? parsed.revision : current.revision,
     treeDigest: typeof data.treeDigest === "string" && data.treeDigest ? parsed.treeDigest : current.treeDigest,
+    ...(resources ? { resources } : {}),
     cursor: typeof data.cursor === "string" && data.cursor ? parsed.cursor : current.cursor,
     epoch: typeof data.epoch === "string" && data.epoch ? parsed.epoch : current.epoch,
   };
+}
+
+function hasResourceConsumer(session: ProjectSession, resource: string): boolean {
+  return session.subscribers.some((subscriber) => {
+    if (!subscriber.active || typeof subscriber.handlers.onResourceUpdated !== "function") return false;
+    const owned = subscriber.handlers.ownedResources;
+    return !owned || owned.length === 0 || owned.includes(resource);
+  });
 }
 
 function dropPendingEvents(session: ProjectSession): void {
@@ -187,6 +199,19 @@ function attachSource(session: ProjectSession, source: EventSource): void {
     const parsed = parseEvent("resource.updated", event, session.projectId);
     if (!parsed) return;
     const resource = parsed.resource || "resource";
+    if (
+      parsed.fingerprint !== undefined &&
+      session.lastHead?.resources?.[resource] === parsed.fingerprint
+    ) {
+      return;
+    }
+    if (parsed.fingerprint !== undefined && session.lastHead) {
+      session.lastHead = {
+        ...session.lastHead,
+        resources: { ...(session.lastHead.resources ?? {}), [resource]: parsed.fingerprint },
+      };
+    }
+    if (!hasResourceConsumer(session, resource)) return;
     if (session.pendingResources.size === 0) session.resourceFirstAt = Date.now();
     const existing = session.pendingResources.get(resource);
     session.pendingResources.set(resource, {
@@ -233,10 +258,19 @@ function attachSource(session: ProjectSession, source: EventSource): void {
     if (!rawHead) return;
     const head = mergePayloadHead(rawHead, session.lastHead, data);
     const current = session.lastHead;
+    if (
+      current &&
+      head.epoch &&
+      current.epoch === head.epoch &&
+      (head.version < current.version || head.revision < current.revision)
+    ) {
+      return;
+    }
     const changed = !current ||
       head.version !== current.version ||
       head.revision !== current.revision ||
       head.treeDigest !== current.treeDigest ||
+      !resourcesEqual(head.resources, current.resources) ||
       head.epoch !== current.epoch;
     if (changed || data.reset === true) {
       if (data.reset === true) dropPendingEvents(session);
@@ -452,7 +486,7 @@ export function subscribeProjectSync(projectId: string, handlers: ProjectSyncHan
     void enqueueWork(current, async () => {
       if (!subscriber.active || !isCurrent(current)) return;
       try {
-        await handlers.onReconcile?.(head, "subscribed");
+        await reconcileLateSubscriber(current, subscriber, head);
       } catch {
         // Late-subscriber errors do not affect existing subscribers.
       }

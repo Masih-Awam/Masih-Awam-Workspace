@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 // SetEventBus attaches the shared project event bus used to notify sync consumers that
@@ -33,10 +34,11 @@ func (s *Service) publishDependenciesUpdated(projectID, source string) {
 		source = "http"
 	}
 	bus.Publish(studio.ProjectEvent{
-		Type:      "resource.updated",
-		ProjectID: projectID,
-		Resource:  "dependencies",
-		Source:    source,
-		Timestamp: nowRFC3339(s.Now()),
+		Type:        "resource.updated",
+		ProjectID:   projectID,
+		Resource:    syncstate.ResourceDependencies,
+		Fingerprint: syncstate.Fingerprint(s.dataDir, projectID, syncstate.ResourceDependencies),
+		Source:      source,
+		Timestamp:   nowRFC3339(s.Now()),
 	})
 }

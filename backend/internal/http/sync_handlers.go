@@ -17,6 +17,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 const (
@@ -34,6 +35,7 @@ type projectHeadSnapshot struct {
 	version    int64
 	revision   int64
 	treeDigest string
+	resources  map[string]string
 }
 
 func eventTimestamp() string {
@@ -138,20 +140,22 @@ func (s *server) resolveStreamUser(ctx context.Context, creds streamCredentials)
 }
 
 type streamHeadEvent struct {
-	Type         string   `json:"type"`
-	ProjectID    string   `json:"projectId,omitempty"`
-	Version      int64    `json:"version,omitempty"`
-	Revision     int64    `json:"revision"`
-	ChangedPaths []string `json:"changedPaths,omitempty"`
-	Source       string   `json:"source"`
-	Timestamp    string   `json:"timestamp"`
-	Cursor       string   `json:"cursor,omitempty"`
-	Epoch        string   `json:"epoch,omitempty"`
-	Resource     string   `json:"resource,omitempty"`
-	TreeDigest   string   `json:"treeDigest"`
-	Generation   int64    `json:"generation,omitempty"`
-	Reset        bool     `json:"reset,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
+	Type         string            `json:"type"`
+	ProjectID    string            `json:"projectId,omitempty"`
+	Version      int64             `json:"version,omitempty"`
+	Revision     int64             `json:"revision"`
+	ChangedPaths []string          `json:"changedPaths,omitempty"`
+	Source       string            `json:"source"`
+	Timestamp    string            `json:"timestamp"`
+	Cursor       string            `json:"cursor,omitempty"`
+	Epoch        string            `json:"epoch,omitempty"`
+	Resource     string            `json:"resource,omitempty"`
+	Fingerprint  string            `json:"fingerprint,omitempty"`
+	Resources    map[string]string `json:"resources,omitempty"`
+	TreeDigest   string            `json:"treeDigest"`
+	Generation   int64             `json:"generation,omitempty"`
+	Reset        bool              `json:"reset,omitempty"`
+	Reason       string            `json:"reason,omitempty"`
 }
 
 func writeSSEFrame(w *bufio.Writer, evt studio.ProjectEvent) error {
@@ -170,6 +174,8 @@ func writeSSEFrame(w *bufio.Writer, evt studio.ProjectEvent) error {
 			Cursor:       evt.Cursor,
 			Epoch:        evt.Epoch,
 			Resource:     evt.Resource,
+			Fingerprint:  evt.Fingerprint,
+			Resources:    evt.Resources,
 			TreeDigest:   evt.TreeDigest,
 			Generation:   evt.Generation,
 			Reset:        evt.Reset,
@@ -236,7 +242,10 @@ func (s *server) readProjectHeadSnapshot(ctx context.Context, id string) (projec
 	if doc, pErr := studio.ParseDocument(p.Data); pErr == nil {
 		version = studio.VersionOf(doc)
 	}
-	head := projectHeadSnapshot{version: version}
+	head := projectHeadSnapshot{
+		version:   version,
+		resources: syncstate.Snapshot(s.opt.ProjectsDir, id),
+	}
 	if s.sourceFiles != nil {
 		sh, hErr := s.sourceFiles.Head(ctx, id)
 		if hErr != nil {
@@ -301,6 +310,7 @@ func (s *server) projectHead(c *fiber.Ctx) error {
 		"version":    snap.version,
 		"revision":   snap.revision,
 		"treeDigest": snap.treeDigest,
+		"resources":  snap.resources,
 		"cursor":     s.events.CurrentCursor(),
 		"epoch":      s.events.CurrentEpoch(),
 	})
@@ -411,6 +421,7 @@ func (s *server) projectEventsStream(
 			Version:    head.version,
 			Revision:   head.revision,
 			TreeDigest: head.treeDigest,
+			Resources:  head.resources,
 			Cursor:     helloCursor,
 			Epoch:      helloEpoch,
 			Reset:      reset,
@@ -427,6 +438,7 @@ func (s *server) projectEventsStream(
 				Version:    head.version,
 				Revision:   head.revision,
 				TreeDigest: head.treeDigest,
+				Resources:  head.resources,
 				Cursor:     helloCursor,
 				Epoch:      helloEpoch,
 				Reset:      true,
@@ -471,6 +483,7 @@ func (s *server) projectEventsStream(
 					Version:    last.version,
 					Revision:   last.revision,
 					TreeDigest: last.treeDigest,
+					Resources:  last.resources,
 					Cursor:     s.events.CurrentCursor(),
 					Epoch:      s.events.CurrentEpoch(),
 					Source:     "http",

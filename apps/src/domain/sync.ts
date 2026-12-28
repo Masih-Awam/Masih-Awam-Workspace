@@ -13,6 +13,7 @@ export interface ProjectSyncHead {
   version: number;
   revision: number;
   treeDigest: string;
+  resources?: Record<string, string>;
   cursor: string;
   epoch: string;
 }
@@ -23,6 +24,8 @@ export interface ProjectSyncEvent {
   version?: number;
   revision?: number;
   treeDigest?: string;
+  resources?: Record<string, string>;
+  fingerprint?: string;
   cursor?: string;
   epoch?: string;
   changedPaths?: string[];
@@ -42,7 +45,7 @@ export interface SourceSyncBatch {
   broad: boolean;
 }
 
-export type SyncApplyResult = "synced" | "conflict" | void;
+export type SyncApplyResult = "synced" | "conflict" | "skipped";
 
 export interface SyncResourceEntry {
   state: SyncResourceState;
@@ -55,6 +58,7 @@ export interface ProjectSyncEntry {
   observedVersion?: number;
   observedRevision?: number;
   observedTreeDigest?: string;
+  observedResources?: Record<string, string>;
   lastConnectedAt?: number;
 }
 
@@ -103,7 +107,8 @@ export function projectSyncPresentation(
   resources?: readonly string[],
 ): ProjectSyncPresentation {
   const entry = resolveStateSlice(stateSlice, projectId);
-  const keys = resources && resources.length > 0 ? [...resources] : ["base"];
+  const requested = resources && resources.length > 0 ? [...resources] : ["base"];
+  const keys = [...new Set([...requested, ...Object.keys(entry?.resources ?? {})])];
   const transport: ProjectSyncTransport = entry?.transport ?? "idle";
   const states = keys.map((key) => ({ key, value: entry?.resources?.[key] }));
   const conflicts = states.filter((item) => item.value?.state === "conflict");

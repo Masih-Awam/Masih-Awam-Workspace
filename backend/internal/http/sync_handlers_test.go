@@ -543,3 +543,164 @@ func TestFailedHTTPMutationsNoEventsAndArtifactResourceEvent(t *testing.T) {
 	}
 	assertNoBusEvent(t, artCh, "failed artifact delete")
 }
+
+func TestHeadAndSSEIncludeIndependentResourceFingerprintsFromExternalProcess(t *testing.T) {
+	bus := studio.NewEventBus()
+	e, dir, _ := newSyncEnv(t, bus, 60*time.Millisecond, 5*time.Second)
+	e.signedIn()
+	body := `{"id":"res-head","name":"Resources Head","kind":"general","stackId":"blank","authoringMode":"highcode","colorId":"green","elements":[]}`
+	createSyncProject(t, e, body)
+
+	readHead := func() map[string]any {
+		t.Helper()
+		resp := e.apiCall(http.MethodGet, "/api/v1/projects/res-head/head", "", nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("head status=%d body=%s", resp.StatusCode, readBody(resp))
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(readBody(resp)), &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
+	resourcesOf := func(payload map[string]any) map[string]any {
+		t.Helper()
+		raw, ok := payload["resources"].(map[string]any)
+		if !ok {
+			t.Fatalf("head missing resources map: %v", payload)
+		}
+		for _, key := range []string{"dependencies", "reports", "handoff", "artifacts"} {
+			if _, exists := raw[key]; !exists {
+				t.Fatalf("resources map missing %q: %v", key, raw)
+			}
+		}
+		return raw
+	}
+
+	before := readHead()
+	beforeResources := resourcesOf(before)
+	for _, key := range []string{"dependencies", "reports", "handoff", "artifacts"} {
+		if beforeResources[key] != "" {
+			t.Fatalf("expected empty initial %s fingerprint, got %v", key, beforeResources[key])
+		}
+	}
+
+	watcher := store.NewProjectWatcher(dir, bus, time.Hour)
+	watcher.PollOnce() // baseline before mutations
+
+	ctx := context.Background()
+	externalSrc := sourcefiles.NewService(dir, nil)
+	srcHead, err := externalSrc.Head(ctx, "res-head")
+	if err != nil || !srcHead.Exists {
+		t.Fatalf("external source head: %+v err=%v", srcHead, err)
+	}
+	rep, err := externalSrc.SubmitReport(ctx, "res-head", "external-agent", sourcefiles.AgentReportInput{
+		Revision: srcHead.Revision, TreeDigest: srcHead.TreeDigest,
+		TaskName: "focused", Status: "skipped", Summary: "external report observation",
+	})
+	if err != nil {
+		t.Fatalf("external SubmitReport: %v", err)
+	}
+	if _, err := externalSrc.UpdateHandoff(ctx, "res-head", "external-agent", sourcefiles.HandoffUpdate{
+		ExpectedRevision: srcHead.Revision, ExpectedTreeDigest: srcHead.TreeDigest, Progress: "external handoff",
+	}); err != nil {
+		t.Fatalf("external UpdateHandoff: %v", err)
+	}
+	reg := execbroker.NewArtifactRegistry(externalSrc, filepath.Join(dir, ".execbroker"), execbroker.DefaultArtifactPolicy())
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "note.txt"), []byte("external artifact"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.CollectFromJob(ctx, execbroker.JobRecord{
+		ID: "job-res-head", ProjectID: "res-head", Revision: srcHead.Revision, TreeDigest: srcHead.TreeDigest, TaskID: "make:build", Actor: "external",
+	}, workDir, execbroker.DeclaredArtifactTarget{
+		Name: "build", Outputs: []execbroker.DeclaredArtifactOutput{{Path: "note.txt", Label: "Note"}},
+	}); err != nil {
+		t.Fatalf("external CollectFromJob: %v", err)
+	}
+
+	after := readHead()
+	afterResources := resourcesOf(after)
+	if after["version"] != before["version"] || after["revision"] != before["revision"] {
+		t.Fatalf("external resource mutation must not bump model/source: before=%v after=%v", before, after)
+	}
+	for _, key := range []string{"reports", "handoff", "artifacts"} {
+		value, _ := afterResources[key].(string)
+		if value == "" || value == beforeResources[key] {
+			t.Fatalf("external %s mutation did not change authoritative fingerprint: %v", key, afterResources[key])
+		}
+	}
+	if rep.Revision != srcHead.Revision {
+		t.Fatalf("unexpected report revision: %+v", rep)
+	}
+
+	// Open the stream after baseline, then let the watcher observe the external writes.
+	baseURL := startSSEServer(t, e)
+	streamCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resp, reader := openSSEStream(t, e, streamCtx, baseURL, "/api/v1/projects/res-head/events", nil)
+	defer func() { _ = resp.Body.Close() }()
+	connected := readSyncSSEFrame(t, reader)
+	if connected.Event != "connected" {
+		t.Fatalf("expected connected, got %+v", connected)
+	}
+	connectedResources, _ := decodeFramePayload(t, connected)["resources"].(map[string]any)
+	if connectedResources == nil || connectedResources["reports"] != afterResources["reports"] || connectedResources["handoff"] != afterResources["handoff"] || connectedResources["artifacts"] != afterResources["artifacts"] {
+		t.Fatalf("connected resources mismatch: %s", connected.Data)
+	}
+	heads := readSyncSSEFrame(t, reader)
+	headsPayload := decodeFramePayload(t, heads)
+	if heads.Event != "heads" || headsPayload["resources"] == nil {
+		t.Fatalf("heads missing resources: %+v", heads)
+	}
+
+	// A fresh external report write detected by the watcher publishes SSE resource.updated.
+	watcher.PollOnce() // align watcher baseline with post-mutation state (catch-up event queued)
+	for {
+		frame := readSyncSSEFrame(t, reader)
+		payload := decodeFramePayload(t, frame)
+		if frame.Event == "resource.updated" {
+			if payload["resource"] != "reports" || payload["fingerprint"] != afterResources["reports"] || payload["source"] != "external" {
+				t.Fatalf("unexpected catch-up resource event: %s", frame.Data)
+			}
+			break
+		}
+	}
+	rep2, err := externalSrc.SubmitReport(ctx, "res-head", "external-agent", sourcefiles.AgentReportInput{
+		Revision: srcHead.Revision, TreeDigest: srcHead.TreeDigest,
+		TaskName: "focused-2", Status: "skipped", Summary: "second external report observation",
+	})
+	if err != nil {
+		t.Fatalf("second external SubmitReport: %v", err)
+	}
+	watcher.PollOnce()
+	var resourceFrame syncSSEFrame
+	deadline := time.After(3 * time.Second)
+	for {
+		frame := readSyncSSEFrame(t, reader)
+		if frame.Event == "resource.updated" {
+			payload := decodeFramePayload(t, frame)
+			if payload["resource"] == "reports" && payload["fingerprint"] != afterResources["reports"] {
+				resourceFrame = frame
+				break
+			}
+		}
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for external report resource.updated")
+		default:
+		}
+	}
+	resourcePayload := decodeFramePayload(t, resourceFrame)
+	if resourcePayload["fingerprint"] == "" || resourcePayload["source"] != "external" {
+		t.Fatalf("unexpected report resource event: %s", resourceFrame.Data)
+	}
+	newHead := readHead()
+	newResources := resourcesOf(newHead)
+	if newResources["reports"] != resourcePayload["fingerprint"] || newResources["reports"] == afterResources["reports"] {
+		t.Fatalf("head/report fingerprint mismatch after second report: head=%v event=%v", newResources["reports"], resourcePayload["fingerprint"])
+	}
+	if rep2.Revision != srcHead.Revision {
+		t.Fatalf("unexpected second report revision: %+v", rep2)
+	}
+}

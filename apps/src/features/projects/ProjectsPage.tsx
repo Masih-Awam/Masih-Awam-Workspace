@@ -54,9 +54,9 @@ export function ProjectsPage() {
   useEffect(() => {
     let justConnected = false;
     const reconcile = () => {
-      if (typeof document !== "undefined" && document.hidden) return Promise.resolve();
+      if (typeof document !== "undefined" && document.hidden) return Promise.resolve("skipped" as const);
       const store = useProjectsStore.getState();
-      if (typeof store.reconcileCatalog !== "function") return Promise.resolve();
+      if (typeof store.reconcileCatalog !== "function") return Promise.resolve("skipped" as const);
       return store.reconcileCatalog().then((result) => {
         if (!result.ok) throw new Error(result.message);
         return "synced" as const;

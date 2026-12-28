@@ -157,4 +157,98 @@ describe("ProjectIdePage project sync wiring", () => {
     unmount();
     expect(FakeEventSource.instances[0].closed).toBe(true);
   });
+
+  it("awaits the IDE model callback, preserves pending/error while delayed or failed, and clears on retry without a revision bump", async () => {
+    let projectMode: "delay" | "ok" = "delay";
+    let projectFetches = 0;
+    let resolveProject: ((response: Response) => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/v1/projects/hc-1/files/tree") {
+          return jsonResponse({
+            projectId: "hc-1",
+            revision: 1,
+            treeDigest: "d1",
+            fileCount: 1,
+            totalBytes: 10,
+            files: [{ path: "README.md", size: 10, sha256: "sha-1" }],
+          });
+        }
+        if (url.pathname === "/api/v1/projects/hc-1/files/content") {
+          return jsonResponse({
+            path: "README.md",
+            content: "# Remote r1",
+            binary: false,
+            truncated: false,
+            size: 10,
+            sha256: "sha-1",
+            revision: 1,
+          });
+        }
+        if (url.pathname === "/api/v1/projects/hc-1/files/history") {
+          return jsonResponse({ projectId: "hc-1", revisions: [] });
+        }
+        if (url.pathname === "/api/v1/projects/hc-1") {
+          projectFetches += 1;
+          if (projectMode === "delay") {
+            return new Promise<Response>((resolve) => {
+              resolveProject = resolve;
+            });
+          }
+          return jsonResponse({
+            ...project,
+            name: "Remote Model",
+            version: 2,
+            updatedAt: 2000,
+            elements: [],
+          });
+        }
+        return jsonResponse({ code: "not_found", message: "not found" }, 404);
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/projects/hc-1/code"]}>
+        <Routes>
+          <Route path="/projects/:projectId/code" element={<ProjectIdePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(useIdeStore.getState().openTabs[0]?.content).toBe("# Remote r1");
+    });
+    FakeEventSource.instances[0].emit("connected", {
+      projectId: "hc-1",
+      version: 1,
+      revision: 1,
+      treeDigest: "d1",
+      cursor: "e1:1",
+      epoch: "e1",
+    });
+    await waitFor(() => expect(useSyncStore.getState().projects["hc-1"].transport).toBe("connected"));
+
+    FakeEventSource.instances[0].emit("project.updated", { version: 2 });
+    await waitFor(() => expect(projectFetches).toBe(1));
+    expect(useSyncStore.getState().projects["hc-1"].resources.model).toEqual({ state: "pending" });
+    resolveProject!(
+      jsonResponse(
+        { code: "unavailable", title: "Unavailable", detail: "Project read failed." },
+        503,
+      ),
+    );
+    await waitFor(() =>
+      expect(useSyncStore.getState().projects["hc-1"].resources.model?.state).toBe("error"),
+    );
+    expect(useSyncStore.getState().projects["hc-1"].resources.model?.error).toBeTruthy();
+
+    projectMode = "ok";
+    FakeEventSource.instances[0].emit("project.updated", { version: 2 });
+    await waitFor(() => expect(projectFetches).toBe(2));
+    await waitFor(() => {
+      expect(useSyncStore.getState().projects["hc-1"].resources.model).toEqual({ state: "synced" });
+    });
+    expect(useProjectsStore.getState().projects.find((item) => item.id === "hc-1")?.version).toBe(2);
+  });
 });

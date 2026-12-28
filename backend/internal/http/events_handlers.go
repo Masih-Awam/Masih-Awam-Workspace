@@ -7,6 +7,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 func (s *server) projectEvents(c *fiber.Ctx) error {
@@ -49,7 +50,10 @@ func (s *server) projectEvents(c *fiber.Ctx) error {
 		unsub()
 		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
-	head := projectHeadSnapshot{version: 1}
+	head := projectHeadSnapshot{
+		version:   1,
+		resources: syncstate.Snapshot(s.opt.ProjectsDir, id),
+	}
 	if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
 		head.version = studio.VersionOf(doc)
 	}

@@ -133,7 +133,7 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
     const run = async (): Promise<SyncApplyResult> => {
       try {
         const initial = get();
-        if (initial.mode !== "highcode" || initial.projectId !== req.projectId) return undefined;
+        if (initial.mode !== "highcode" || initial.projectId !== req.projectId) return "skipped";
         const targetRevision = req.head?.revision ?? req.revision;
         const targetDigest = req.head?.treeDigest ?? req.treeDigest;
         const sameRevision = targetRevision !== undefined && targetRevision <= initial.revision;
@@ -145,7 +145,7 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
         }
 
         const treeRes = await getSourceTreeApi(req.projectId, signal);
-        if (!sameProject()) return undefined;
+        if (!sameProject()) return "skipped";
         if (!treeRes.ok) throw new Error(treeRes.message || "Unable to load project files.");
         const snapshotRevision = treeRes.data.revision;
         const snapshotDigest = treeRes.data.treeDigest;
@@ -197,9 +197,9 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
         if (includeHistory) historyPromise = getSourceHistoryApi(req.projectId, signal);
 
         await Promise.all(fetches);
-        if (!sameProject()) return undefined;
+        if (!sameProject()) return "skipped";
         const historyRes = historyPromise ? await historyPromise : null;
-        if (!sameProject()) return undefined;
+        if (!sameProject()) return "skipped";
         if (historyRes && !historyRes.ok) {
           throw new Error(historyRes.message || "Unable to load source history.");
         }
@@ -210,8 +210,8 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
         }
 
         const current = get();
-        if (current.projectId !== req.projectId || token !== generation) return undefined;
-        if (current.revision > snapshotRevision) return "synced";
+        if (current.projectId !== req.projectId || token !== generation) return "skipped";
+        if (current.revision > snapshotRevision) return "skipped";
 
         let conflictMessage: string | null = null;
         let deletedMessage: string | null = null;
@@ -341,7 +341,7 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
         return nextTabs.some((tab) => Boolean(tab.conflict)) ? "conflict" : "synced";
       } catch (error) {
         if (signal.aborted || token !== generation || get().projectId !== req.projectId) {
-          return undefined;
+          return "skipped";
         }
         const message = error instanceof Error ? error.message : String(error);
         syncFailed = true;
@@ -388,11 +388,11 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
     retryOpenFirstFile = false;
     syncFailed = false;
     if (pending) {
-      for (const waiter of pending.waiters) waiter.resolve(undefined);
+      for (const waiter of pending.waiters) waiter.resolve("skipped");
       pending = null;
     }
     if (activeWaiters) {
-      for (const waiter of activeWaiters) waiter.resolve(undefined);
+      for (const waiter of activeWaiters) waiter.resolve("skipped");
       activeWaiters = null;
     }
   };
@@ -400,7 +400,7 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
   return {
     applyProjectHead: (head, reason = "reconcile") => {
       const projectId = get().projectId;
-      if (!projectId || get().mode !== "highcode") return Promise.resolve(undefined);
+      if (!projectId || get().mode !== "highcode") return Promise.resolve("skipped");
       return enqueue({
         projectId,
         head,
@@ -412,7 +412,7 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
     applySourceBatch: (batch) => {
       const projectId = get().projectId;
       if (!projectId || get().mode !== "highcode" || batch.projectId !== projectId) {
-        return Promise.resolve(undefined);
+        return Promise.resolve("skipped");
       }
       return enqueue({
         projectId,
@@ -426,7 +426,7 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
     },
     handleSourceUpdated: (revision, changedPaths) => {
       const projectId = get().projectId;
-      if (!projectId || get().mode !== "highcode") return Promise.resolve(undefined);
+      if (!projectId || get().mode !== "highcode") return Promise.resolve("skipped");
       return enqueue({
         projectId,
         revision,
@@ -438,7 +438,7 @@ export function createIdeSyncController(deps: IdeSyncDeps): IdeSyncController {
     },
     reconcileRemote: (head, reason = "manual") => {
       const projectId = get().projectId;
-      if (!projectId || get().mode !== "highcode") return Promise.resolve(undefined);
+      if (!projectId || get().mode !== "highcode") return Promise.resolve("skipped");
       return enqueue({
         projectId,
         head: head ?? null,

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 const (
@@ -340,12 +341,13 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 	})
 	if err == nil && s.events != nil {
 		s.events.Publish(studio.ProjectEvent{
-			Type:       "resource.updated",
-			ProjectID:  projectID,
-			Revision:   out.Revision,
-			TreeDigest: out.TreeDigest,
-			Resource:   "reports",
-			Source:     "mcp",
+			Type:        "resource.updated",
+			ProjectID:   projectID,
+			Revision:    out.Revision,
+			TreeDigest:  out.TreeDigest,
+			Resource:    syncstate.ResourceReports,
+			Fingerprint: syncstate.Fingerprint(s.projectsDir, projectID, syncstate.ResourceReports),
+			Source:      "mcp",
 		})
 	}
 	return out, err

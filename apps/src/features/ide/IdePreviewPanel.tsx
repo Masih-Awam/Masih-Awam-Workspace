@@ -38,8 +38,9 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [statusRefreshNonce, setStatusRefreshNonce] = useState(0);
   const requestStatusRefresh = useCallback(() => {
-    if (typeof document !== "undefined" && document.hidden) return;
+    if (typeof document !== "undefined" && document.hidden) return "skipped" as const;
     setStatusRefreshNonce((n) => n + 1);
+    return "skipped" as const;
   }, []);
 
   useEffect(() => {
@@ -65,7 +66,6 @@ export function IdePreviewPanel({ projectId, revision, previewSupported, blocked
 
   useEffect(() => {
     const unsub = subscribeProjectSync(projectId, {
-      onConnected: requestStatusRefresh,
       onReconcile: requestStatusRefresh,
       onProjectUpdated: requestStatusRefresh,
       onSourceUpdated: requestStatusRefresh,

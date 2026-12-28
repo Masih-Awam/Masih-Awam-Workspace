@@ -16,6 +16,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 // Source is the canonical immutable source snapshot reader implemented by sourcefiles.Service.
@@ -143,7 +144,8 @@ func (s *Service) Build(ctx context.Context, projectID, authoringMode string, re
 		g.Counts = deriveCounts(&g)
 		return g, nil
 	}
-	key := fmt.Sprintf("%s|%d|%s|%s", projectID, tree.Revision, tree.TreeDigest, ParserSchemaVersion)
+	resourceFingerprint := syncstate.Fingerprint(s.dataDir, projectID, syncstate.ResourceDependencies)
+	key := fmt.Sprintf("%s|%d|%s|%s|%s", projectID, tree.Revision, tree.TreeDigest, ParserSchemaVersion, resourceFingerprint)
 	if g, ok := s.cacheGet(key); ok {
 		return cloneGraph(g), nil
 	}
@@ -564,15 +566,12 @@ func (s *Service) persistEvidence(projectID string, rec storedEvidence) error {
 		return nil
 	}
 	evDir := filepath.Join(dir, "evidence")
-	if err := os.MkdirAll(evDir, 0o750); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
 	}
 	target := filepath.Join(evDir, rec.Summary.ID+".json")
-	if err := os.WriteFile(target, append(raw, '\n'), 0o600); err != nil {
+	if err := writeDurableFile(target, append(raw, '\n'), 0o600); err != nil {
 		return err
 	}
 	s.evidenceMu.Lock()

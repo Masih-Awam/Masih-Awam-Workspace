@@ -13,6 +13,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 const defaultWatcherInterval = 250 * time.Millisecond
@@ -36,6 +37,7 @@ type ProjectWatcher struct {
 	mu             sync.Mutex
 	lastSeen       map[string]int64
 	lastSource     map[string]watchedSourceState
+	lastResources  map[string]map[string]string
 	catalogInit    bool
 	lastCatalogGen int64
 }
@@ -47,12 +49,13 @@ func NewProjectWatcher(projectsDir string, bus *studio.EventBus, interval time.D
 		interval = defaultWatcherInterval
 	}
 	w := &ProjectWatcher{
-		dir:         projectsDir,
-		bus:         bus,
-		interval:    interval,
-		lastSeen:    make(map[string]int64),
-		lastSource:  make(map[string]watchedSourceState),
-		catalogInit: true,
+		dir:           projectsDir,
+		bus:           bus,
+		interval:      interval,
+		lastSeen:      make(map[string]int64),
+		lastSource:    make(map[string]watchedSourceState),
+		lastResources: make(map[string]map[string]string),
+		catalogInit:   true,
 	}
 	if marker, ok, err := ReadCatalogMarker(projectsDir); err == nil && ok {
 		w.lastCatalogGen = marker.Generation
@@ -114,6 +117,11 @@ func (w *ProjectWatcher) PollOnce() {
 			delete(w.lastSource, id)
 		}
 	}
+	for id := range w.lastResources {
+		if _, ok := active[id]; !ok {
+			delete(w.lastResources, id)
+		}
+	}
 	if w.bus.HasCatalogSubscribers() {
 		w.checkCatalog()
 	}
@@ -149,6 +157,7 @@ func (w *ProjectWatcher) checkProject(id string) {
 		if prev > 0 {
 			w.lastSeen[id] = -1
 			delete(w.lastSource, id)
+			delete(w.lastResources, id)
 			w.bus.Publish(studio.ProjectEvent{
 				Type:      "project.deleted",
 				ProjectID: id,
@@ -156,6 +165,7 @@ func (w *ProjectWatcher) checkProject(id string) {
 			})
 		} else {
 			delete(w.lastSource, id)
+			delete(w.lastResources, id)
 		}
 	} else if ver > prev {
 		w.lastSeen[id] = ver
@@ -171,7 +181,44 @@ func (w *ProjectWatcher) checkProject(id string) {
 
 	if exists {
 		w.checkSource(id)
+		w.checkResources(id)
 	}
+}
+
+func (w *ProjectWatcher) checkResources(id string) {
+	current := syncstate.Snapshot(w.dir, id)
+	prev, seen := w.lastResources[id]
+	if !seen {
+		w.lastResources[id] = current
+		for _, resource := range syncstate.Resources {
+			fingerprint := current[resource]
+			if fingerprint != w.bus.LastResourceFingerprint(id, resource) {
+				w.publishResource(id, resource, fingerprint)
+			}
+		}
+		return
+	}
+	for _, resource := range syncstate.Resources {
+		fingerprint := current[resource]
+		if fingerprint == prev[resource] {
+			continue
+		}
+		if fingerprint == w.bus.LastResourceFingerprint(id, resource) {
+			continue
+		}
+		w.publishResource(id, resource, fingerprint)
+	}
+	w.lastResources[id] = current
+}
+
+func (w *ProjectWatcher) publishResource(id, resource, fingerprint string) {
+	w.bus.Publish(studio.ProjectEvent{
+		Type:        "resource.updated",
+		ProjectID:   id,
+		Resource:    resource,
+		Fingerprint: fingerprint,
+		Source:      "external",
+	})
 }
 
 func (w *ProjectWatcher) checkSource(id string) {

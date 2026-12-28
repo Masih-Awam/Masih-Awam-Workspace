@@ -141,41 +141,18 @@ export function StudioPage() {
   const hasProject = Boolean(project);
   useEffect(() => {
     if (!hasProject || !projectId) return;
-    let lastConnected: { key: string; result: "synced" | "conflict" } | null = null;
-    const headKey = (head: unknown) => {
-      if (!head || typeof head !== "object") return "";
-      const value = head as { version?: unknown; revision?: unknown; treeDigest?: unknown };
-      return `${String(value.version ?? "")}:${String(value.revision ?? "")}:${String(value.treeDigest ?? "")}`;
-    };
     const reconcile = () => {
       const store = useProjectsStore.getState();
       return typeof store.reconcileRemoteProject === "function"
         ? store.reconcileRemoteProject(projectId)
-        : Promise.resolve("synced" as const);
+        : Promise.resolve("skipped" as const);
     };
     return subscribeProjectSync(projectId, {
-      onConnected: (head) => {
-        const key = headKey(head);
-        return reconcile().then((result) => {
-          lastConnected = { key, result };
-          return result;
-        });
-      },
-      onReconcile: (head, reason) => {
-        if (
-          lastConnected &&
-          head &&
-          lastConnected.key === headKey(head) &&
-          (reason === "connected" || reason === "reconnected" || reason === "reset")
-        ) {
-          return lastConnected.result;
-        }
-        return reconcile();
-      },
+      onReconcile: reconcile,
       onProjectUpdated: reconcile,
       onResourceUpdated: (event) => {
         const resource = (event as { resource?: unknown } | null | undefined)?.resource;
-        if (resource === "model" || resource === "base") return reconcile();
+        return resource === "model" || resource === "base" ? reconcile() : "skipped";
       },
       onDeleted: () => {
         const store = useProjectsStore.getState();

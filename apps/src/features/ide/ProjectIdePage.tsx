@@ -174,21 +174,19 @@ export function ProjectIdePage() {
       }, 350);
     };
     const unsub = subscribeProjectSync(activeProjectId, {
-      onConnected: () => "synced",
       onReconcile: (head, reason) => {
-        if (mode !== "highcode") return "synced";
+        if (mode !== "highcode") return "skipped";
         return applyProjectHead(head, reason);
       },
-      onProjectUpdated: (event) => {
-        if (typeof event.version === "number") {
-          void useProjectsStore
-            .getState()
-            .handleRemoteProjectEvent(activeProjectId, { type: "updated", version: event.version });
-        }
-        return "synced";
+      onProjectUpdated: async (event) => {
+        if (typeof event.version !== "number") return "skipped";
+        const outcome = await useProjectsStore
+          .getState()
+          .handleRemoteProjectEvent(activeProjectId, { type: "updated", version: event.version });
+        return outcome === "conflict" ? "conflict" : outcome === "synced" ? "synced" : "skipped";
       },
       onSourceUpdated: (batch) => {
-        if (mode !== "highcode") return "synced";
+        if (mode !== "highcode") return "skipped";
         scheduleGitHubRefresh();
         return applySourceBatch(batch);
       },

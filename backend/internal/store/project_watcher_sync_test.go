@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 func TestCatalogMarkerGenerationAndWatcherEvents(t *testing.T) {
@@ -300,5 +303,113 @@ func TestProjectWatcherSourceHeadModelCommitsAndDeletion(t *testing.T) {
 	}
 	if bus.LastVersion(p.ID) != 0 || bus.LastRevision(p.ID) != 0 {
 		t.Fatalf("project delete must clear bus heads: v=%d r=%d", bus.LastVersion(p.ID), bus.LastRevision(p.ID))
+	}
+}
+
+func writeWatcherResource(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func drainResourceEvents(ch <-chan studio.ProjectEvent) map[string]studio.ProjectEvent {
+	out := map[string]studio.ProjectEvent{}
+	for {
+		select {
+		case evt := <-ch:
+			if evt.Type == "resource.updated" {
+				out[evt.Resource] = evt
+			}
+		default:
+			return out
+		}
+	}
+}
+
+func TestProjectWatcherIndependentResourcesAcrossProcesses(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	projects, err := NewFileProjectStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	p := &domain.Project{ID: "watch-resources", Name: "Resources", Kind: "general", StackID: "blank", AuthoringMode: domain.AuthoringModeHighCode, Data: sampleProjectData("watch-resources", "Resources", now.UnixMilli()), UpdatedAt: now}
+	if err := projects.CreateProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	projectDir := filepath.Join(dir, p.ID)
+	writeWatcherResource(t, filepath.Join(projectDir, "dependency-data", "evidence", "ev-1.json"), `{"summary":{"id":"ev-1"}}`)
+	writeWatcherResource(t, filepath.Join(projectDir, "source", ".reports", "rep-1.json"), `{"id":"rep-1"}`)
+	writeWatcherResource(t, filepath.Join(projectDir, "source", ".handoff.json"), `{"progress":"first"}`)
+	writeWatcherResource(t, filepath.Join(dir, ".execbroker", "artifacts", p.ID, "registry.json"), `{"schemaVersion":1,"artifacts":[]}`)
+
+	bus := studio.NewEventBus()
+	defer bus.Close()
+	ch, unsub := bus.Subscribe(p.ID)
+	defer unsub()
+	watcher := NewProjectWatcher(dir, bus, time.Hour)
+
+	// First poll publishes durable catch-up resource generations without a source/model bump.
+	watcher.PollOnce()
+	initial := drainResourceEvents(ch)
+	if len(initial) != 4 {
+		t.Fatalf("expected 4 resource catch-up events, got %+v", initial)
+	}
+	snapshot := syncstate.Snapshot(dir, p.ID)
+	for _, resource := range syncstate.Resources {
+		evt, ok := initial[resource]
+		if !ok || evt.Source != "external" || evt.ProjectID != p.ID || evt.Fingerprint == "" || evt.Fingerprint != snapshot[resource] {
+			t.Fatalf("unexpected catch-up event for %s: %+v (want fingerprint %q)", resource, evt, snapshot[resource])
+		}
+	}
+	watcher.PollOnce()
+	if dup := drainResourceEvents(ch); len(dup) != 0 {
+		t.Fatalf("unchanged resource poll re-emitted events: %+v", dup)
+	}
+
+	// External process mutations at unchanged model/source revisions update every resource fingerprint.
+	writeWatcherResource(t, filepath.Join(projectDir, "dependency-data", "audits", "aud-1.json"), `{"id":"aud-1"}`)
+	writeWatcherResource(t, filepath.Join(projectDir, ".reports", "low-1.json"), `{"id":"low-1"}`)
+	writeWatcherResource(t, filepath.Join(projectDir, "source", ".handoff.json"), `{"progress":"second-longer"}`)
+	writeWatcherResource(t, filepath.Join(dir, ".execbroker", "artifacts", p.ID, "registry.json"), `{"schemaVersion":1,"artifacts":[{"id":"a1"}]}`)
+	watcher.PollOnce()
+	changed := drainResourceEvents(ch)
+	if len(changed) != 4 {
+		t.Fatalf("expected 4 changed resource events, got %+v", changed)
+	}
+	nextSnapshot := syncstate.Snapshot(dir, p.ID)
+	for _, resource := range syncstate.Resources {
+		evt, ok := changed[resource]
+		if !ok || evt.Fingerprint != nextSnapshot[resource] || evt.Fingerprint == initial[resource].Fingerprint {
+			t.Fatalf("unexpected changed event for %s: %+v", resource, evt)
+		}
+	}
+
+	// Local producer event with the new durable fingerprint suppresses duplicate watcher publication.
+	writeWatcherResource(t, filepath.Join(projectDir, "source", ".reports", "rep-2.json"), `{"id":"rep-2"}`)
+	localFingerprint := syncstate.Fingerprint(dir, p.ID, syncstate.ResourceReports)
+	bus.Publish(studio.ProjectEvent{
+		Type: "resource.updated", ProjectID: p.ID, Resource: syncstate.ResourceReports,
+		Fingerprint: localFingerprint, Source: "http",
+	})
+	select {
+	case evt := <-ch:
+		if evt.Type != "resource.updated" || evt.Resource != syncstate.ResourceReports || evt.Fingerprint != localFingerprint || evt.Source != "http" {
+			t.Fatalf("unexpected local event: %+v", evt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for local resource event")
+	}
+	watcher.PollOnce()
+	if dup := drainResourceEvents(ch); len(dup) != 0 {
+		t.Fatalf("watcher duplicated local resource event: %+v", dup)
+	}
+	if bus.LastResourceFingerprint(p.ID, syncstate.ResourceReports) != localFingerprint {
+		t.Fatalf("bus did not retain local resource fingerprint")
 	}
 }

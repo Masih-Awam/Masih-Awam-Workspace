@@ -8,6 +8,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 )
 
 type sourceArtifactIDInput struct {
@@ -94,6 +96,15 @@ func registerArtifactTools(s *mcp.Server, deps Dependencies) {
 		}
 		if err := deps.ArtifactRegistry.Delete(ctx, p.ID, in.ArtifactID); err != nil {
 			return nil, nil, err
+		}
+		if deps.Events != nil {
+			deps.Events.Publish(studio.ProjectEvent{
+				Type:        "resource.updated",
+				ProjectID:   p.ID,
+				Resource:    syncstate.ResourceArtifacts,
+				Fingerprint: syncstate.Fingerprint(deps.ProjectsDir, p.ID, syncstate.ResourceArtifacts),
+				Source:      "mcp",
+			})
 		}
 		return nil, map[string]any{"projectId": p.ID, "artifactId": in.ArtifactID, "deleted": true}, nil
 	})

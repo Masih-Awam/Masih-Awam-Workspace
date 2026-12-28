@@ -5,7 +5,7 @@ import {
   useSyncStore,
 } from "@/store/sync-store";
 import { scheduleHeadReconcile } from "./project-sync-dispatch";
-import { clearTimer, closeSource, isHidden } from "./project-sync-events";
+import { clearTimer, closeSource, isHidden, resourcesEqual } from "./project-sync-events";
 import {
   isCurrent,
   type HeadCheckJob,
@@ -174,7 +174,18 @@ async function pumpHeadChecks(session: ProjectSession): Promise<void> {
         }
         continue;
       }
-      const head = result.head;
+      const latestHead = session.lastHead;
+      const staleHead = Boolean(
+        latestHead &&
+          result.head.epoch &&
+          latestHead.epoch &&
+          result.head.epoch === latestHead.epoch &&
+          (result.head.version < latestHead.version || result.head.revision < latestHead.revision),
+      );
+      const fetchedHead = staleHead && latestHead ? latestHead : result.head;
+      const head = latestHead?.resources && !fetchedHead.resources
+        ? { ...fetchedHead, resources: latestHead.resources }
+        : fetchedHead;
       session.lastHead = head;
       session.lastRevisionSeen = job.reset
         ? head.revision
@@ -192,14 +203,17 @@ async function pumpHeadChecks(session: ProjectSession): Promise<void> {
           head.version !== previousHead.version ||
           head.revision !== previousHead.revision ||
           head.treeDigest !== previousHead.treeDigest ||
+          !resourcesEqual(head.resources, previousHead.resources) ||
           head.epoch !== previousHead.epoch;
         if (changed || job.reconcile || job.reset) {
           scheduleHeadReconcile(session, head, job.reset ? "reset" : "heads", { force: true });
         }
       } else if (job.reason === "safety") {
         const changed = !previousHead ||
+          head.version !== previousHead.version ||
           head.revision !== previousHead.revision ||
-          head.treeDigest !== previousHead.treeDigest;
+          head.treeDigest !== previousHead.treeDigest ||
+          !resourcesEqual(head.resources, previousHead.resources);
         if (changed || hasResourceError(session.projectId)) {
           scheduleHeadReconcile(session, head, "safety");
         }

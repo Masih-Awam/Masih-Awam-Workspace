@@ -232,6 +232,15 @@ export async function fetchProjectHead(projectId: string, signal?: AbortSignal):
     if (version === undefined || revision === undefined) {
       return { ok: false, message: projectFailureMessage(0) };
     }
+    const rawResources =
+      raw.resources && typeof raw.resources === "object" && !Array.isArray(raw.resources)
+        ? (raw.resources as Record<string, unknown>)
+        : null;
+    const resources = rawResources
+      ? Object.fromEntries(
+          Object.entries(rawResources).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+        )
+      : undefined;
     return {
       ok: true,
       head: {
@@ -239,6 +248,7 @@ export async function fetchProjectHead(projectId: string, signal?: AbortSignal):
         version,
         revision,
         treeDigest: typeof raw.treeDigest === "string" ? raw.treeDigest : "",
+        ...(resources ? { resources } : {}),
         cursor: typeof raw.cursor === "string" ? raw.cursor : "",
         epoch: typeof raw.epoch === "string" ? raw.epoch : "",
       },

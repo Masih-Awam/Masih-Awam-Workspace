@@ -39,6 +39,7 @@ import {
   type DependencySeverityFilter,
   type DependencyScopeFilter,
 } from "@/domain/dependency-graph";
+import type { SyncApplyResult } from "@/domain/sync";
 import { subscribeProjectSync } from "@/lib/project-sync";
 import { cn } from "@/lib/utils";
 import { useDependencyStore } from "@/store/dependency-store";
@@ -132,17 +133,19 @@ export function HighCodeDependenciesSidebar({
   }, [projectId, revision, loadSummary]);
 
   useEffect(() => {
-    const reconcile = () => {
+    const reconcile = async (): Promise<SyncApplyResult> => {
+      if (typeof document !== "undefined" && document.hidden) return "skipped";
       setExpiryNow(Date.now());
-      void loadSummary(projectId, revision, { force: true });
+      const outcome = await loadSummary(projectId, revision, { force: true });
+      if (outcome === "error") throw new Error(useDependencyStore.getState().summaryError || "Failed to load dependencies.");
+      return outcome === "applied" ? "synced" : "skipped";
     };
     return subscribeProjectSync(projectId, {
-      onConnected: reconcile,
+      ownedResources: ["dependencies"],
       onReconcile: reconcile,
       onSourceUpdated: reconcile,
-      onResourceUpdated: (event) => {
-        if (event?.resource === "dependencies") reconcile();
-      },
+      onResourceUpdated: (event) =>
+        event?.resource === "dependencies" ? reconcile() : "skipped",
     });
   }, [projectId, revision, loadSummary]);
 

@@ -21,20 +21,22 @@ var eventEpochFallback atomic.Uint64
 
 // ProjectEvent is emitted whenever a project or its canonical source is created, mutated, or deleted via HTTP or MCP.
 type ProjectEvent struct {
-	Type         string   `json:"type"` // "project.updated" | "project.deleted" | "source.updated" | "resource.updated" | "catalog.updated" | "connected" | "resync_required" | "heads"
-	ProjectID    string   `json:"projectId"`
-	Version      int64    `json:"version,omitempty"`
-	Revision     int64    `json:"revision,omitempty"`
-	ChangedPaths []string `json:"changedPaths,omitempty"`
-	Source       string   `json:"source"` // "http" | "mcp" | "external"
-	Timestamp    string   `json:"timestamp"`
-	Cursor       string   `json:"cursor,omitempty"`
-	Epoch        string   `json:"epoch,omitempty"`
-	Resource     string   `json:"resource,omitempty"`
-	TreeDigest   string   `json:"treeDigest,omitempty"`
-	Generation   int64    `json:"generation,omitempty"`
-	Reset        bool     `json:"reset,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
+	Type         string            `json:"type"` // "project.updated" | "project.deleted" | "source.updated" | "resource.updated" | "catalog.updated" | "connected" | "resync_required" | "heads"
+	ProjectID    string            `json:"projectId"`
+	Version      int64             `json:"version,omitempty"`
+	Revision     int64             `json:"revision,omitempty"`
+	ChangedPaths []string          `json:"changedPaths,omitempty"`
+	Source       string            `json:"source"` // "http" | "mcp" | "external"
+	Timestamp    string            `json:"timestamp"`
+	Cursor       string            `json:"cursor,omitempty"`
+	Epoch        string            `json:"epoch,omitempty"`
+	Resource     string            `json:"resource,omitempty"`
+	Fingerprint  string            `json:"fingerprint,omitempty"`
+	Resources    map[string]string `json:"resources,omitempty"`
+	TreeDigest   string            `json:"treeDigest,omitempty"`
+	Generation   int64             `json:"generation,omitempty"`
+	Reset        bool              `json:"reset,omitempty"`
+	Reason       string            `json:"reason,omitempty"`
 }
 
 type sourceHeadState struct {
@@ -52,17 +54,19 @@ type EventBus struct {
 	catalogSubs    map[uint64]chan ProjectEvent
 	lastVersions   map[string]int64
 	lastSources    map[string]sourceHeadState
+	lastResources  map[string]map[string]string
 	lastCatalogGen int64
 }
 
 // NewEventBus creates an empty thread-safe EventBus.
 func NewEventBus() *EventBus {
 	return &EventBus{
-		epoch:        newEventEpoch(),
-		subs:         make(map[string]map[uint64]chan ProjectEvent),
-		catalogSubs:  make(map[uint64]chan ProjectEvent),
-		lastVersions: make(map[string]int64),
-		lastSources:  make(map[string]sourceHeadState),
+		epoch:         newEventEpoch(),
+		subs:          make(map[string]map[uint64]chan ProjectEvent),
+		catalogSubs:   make(map[uint64]chan ProjectEvent),
+		lastVersions:  make(map[string]int64),
+		lastSources:   make(map[string]sourceHeadState),
+		lastResources: make(map[string]map[string]string),
 	}
 }
 
@@ -242,6 +246,34 @@ func (b *EventBus) LastSourceHead(projectID string) (int64, string) {
 	return st.revision, st.treeDigest
 }
 
+// LastResourceFingerprint returns the latest fingerprint published for a project resource.
+func (b *EventBus) LastResourceFingerprint(projectID, resource string) string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lastResources[projectID][resource]
+}
+
+// LastResources returns a copy of the latest resource fingerprints published for projectID.
+func (b *EventBus) LastResources(projectID string) map[string]string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	stored := b.lastResources[projectID]
+	if stored == nil {
+		return nil
+	}
+	out := make(map[string]string, len(stored))
+	for resource, fingerprint := range stored {
+		out[resource] = fingerprint
+	}
+	return out
+}
+
 // LastCatalogGeneration returns the latest catalog generation published on this bus.
 func (b *EventBus) LastCatalogGeneration() int64 {
 	if b == nil {
@@ -330,6 +362,9 @@ func (b *EventBus) publishLocked(evt ProjectEvent, catalog bool) {
 		if b.lastSources == nil {
 			b.lastSources = make(map[string]sourceHeadState)
 		}
+		if b.lastResources == nil {
+			b.lastResources = make(map[string]map[string]string)
+		}
 		switch evt.Type {
 		case "project.updated":
 			if evt.Version > b.lastVersions[evt.ProjectID] {
@@ -338,6 +373,16 @@ func (b *EventBus) publishLocked(evt ProjectEvent, catalog bool) {
 		case "project.deleted":
 			delete(b.lastVersions, evt.ProjectID)
 			delete(b.lastSources, evt.ProjectID)
+			delete(b.lastResources, evt.ProjectID)
+		case "resource.updated":
+			if evt.Resource != "" {
+				stored := b.lastResources[evt.ProjectID]
+				if stored == nil {
+					stored = make(map[string]string)
+					b.lastResources[evt.ProjectID] = stored
+				}
+				stored[evt.Resource] = evt.Fingerprint
+			}
 		case "source.updated":
 			st := b.lastSources[evt.ProjectID]
 			if evt.Revision > st.revision || (evt.Revision == st.revision && evt.TreeDigest != "") {

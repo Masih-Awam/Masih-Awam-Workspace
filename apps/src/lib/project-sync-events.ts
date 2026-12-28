@@ -9,6 +9,29 @@ export function nonNegInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
+export function parseResourceMap(value: unknown): Record<string, string> | undefined {
+  if (!isRecord(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") out[key] = item;
+  }
+  return out;
+}
+
+export function resourcesEqual(
+  a?: Record<string, string>,
+  b?: Record<string, string>,
+): boolean {
+  if (!a && !b) return true;
+  const left = a ?? {};
+  const right = b ?? {};
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    if ((left[key] ?? "") !== (right[key] ?? "")) return false;
+  }
+  return true;
+}
+
 export function readEventData(event: Event): Record<string, unknown> | null {
   const raw = (event as MessageEvent<unknown>).data;
   if (typeof raw === "string") {
@@ -36,6 +59,7 @@ export function parseEvent(type: string, event: Event, projectId: string): Proje
   const changedPaths = Array.isArray(data.changedPaths)
     ? data.changedPaths.filter((item): item is string => typeof item === "string")
     : undefined;
+  const resources = parseResourceMap(data.resources);
   return {
     type,
     ...(typeof data.projectId === "string" && data.projectId
@@ -46,6 +70,8 @@ export function parseEvent(type: string, event: Event, projectId: string): Proje
     ...(version !== undefined ? { version } : {}),
     ...(revision !== undefined ? { revision } : {}),
     ...(typeof data.treeDigest === "string" ? { treeDigest: data.treeDigest } : {}),
+    ...(resources ? { resources } : {}),
+    ...(typeof data.fingerprint === "string" ? { fingerprint: data.fingerprint } : {}),
     ...(typeof data.cursor === "string" ? { cursor: data.cursor } : {}),
     ...(typeof data.epoch === "string" ? { epoch: data.epoch } : {}),
     ...(changedPaths ? { changedPaths } : {}),
@@ -62,11 +88,13 @@ export function headFromRecord(data: Record<string, unknown>, projectId: string)
   const version = nonNegInt(data.version);
   const revision = nonNegInt(data.revision);
   if (version === undefined && revision === undefined) return null;
+  const resources = parseResourceMap(data.resources);
   return {
     projectId: typeof data.projectId === "string" && data.projectId ? data.projectId : projectId,
     version: version ?? 0,
     revision: revision ?? 0,
     treeDigest: typeof data.treeDigest === "string" ? data.treeDigest : "",
+    ...(resources ? { resources } : {}),
     cursor: typeof data.cursor === "string" ? data.cursor : "",
     epoch: typeof data.epoch === "string" ? data.epoch : "",
   };
@@ -85,11 +113,16 @@ export function buildEventHead(
   projectId: string,
   event: ProjectSyncEvent,
 ): ProjectSyncHead {
+  let resources = event.resources ?? base?.resources;
+  if (event.resource && event.fingerprint !== undefined) {
+    resources = { ...(base?.resources ?? {}), [event.resource]: event.fingerprint };
+  }
   return {
     projectId: event.projectId || projectId,
     version: event.version ?? base?.version ?? 0,
     revision: event.revision ?? base?.revision ?? 0,
     treeDigest: event.treeDigest ?? base?.treeDigest ?? "",
+    ...(resources ? { resources } : {}),
     cursor: event.cursor ?? base?.cursor ?? "",
     epoch: event.epoch ?? base?.epoch ?? "",
   };

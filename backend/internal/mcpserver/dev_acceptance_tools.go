@@ -21,6 +21,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/syncstate"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
@@ -447,6 +448,17 @@ func registerDevAcceptanceTools(s *mcp.Server, deps Dependencies) {
 		}
 		if pErr := sourcefiles.PersistReportToDir(lowCodeReportsDir(deps.ProjectsDir, p.ID), rep); pErr != nil {
 			return nil, sourcefiles.AgentReport{}, pErr
+		}
+		if deps.Events != nil {
+			deps.Events.Publish(studio.ProjectEvent{
+				Type:        "resource.updated",
+				ProjectID:   p.ID,
+				Revision:    rev,
+				TreeDigest:  digest,
+				Resource:    syncstate.ResourceReports,
+				Fingerprint: syncstate.Fingerprint(deps.ProjectsDir, p.ID, syncstate.ResourceReports),
+				Source:      "mcp",
+			})
 		}
 		return nil, rep, nil
 	})
