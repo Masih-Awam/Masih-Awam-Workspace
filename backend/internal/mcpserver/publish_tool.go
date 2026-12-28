@@ -46,7 +46,7 @@ func registerPublishTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "project_verify_publish",
 		Title:       "Run & Verify Explicit 1-Click Publish",
-		Description: "EXPLICIT PUBLICATION GATE (separate from agent-owned development handoff): runs full project_validate (requiring 0 errors AND 0 warnings), verifies all referenced assets exist, and executes code generation. On HTTP MCP with a sandbox verifier attached, it also runs the real 1-Click Publish pipeline. Standalone stdio runs validation and codegen only and never reports verified=true or publishReady=true.",
+		Description: "MANUAL-ONLY EXPLICIT PUBLICATION GATE (separate from agent-owned development handoff): call ONLY when the user explicitly requests publication; never invoke automatically to finish development. Runs full project_validate (requiring 0 errors AND 0 warnings), verifies all referenced assets exist, and executes code generation. On HTTP MCP with a sandbox verifier attached, it also runs the real 1-Click Publish pipeline. Standalone stdio runs validation and codegen only and never reports verified=true or publishReady=true.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDInput) (*mcp.CallToolResult, verifyPublishOutput, error) {
 		p, err := loadValidProject(ctx, deps.Projects, in.ProjectID)
 		if err != nil {
