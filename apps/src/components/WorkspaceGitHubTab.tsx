@@ -3,9 +3,10 @@ import { ExternalLink, GitBranch, RefreshCw, Unplug } from "lucide-react";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { buildGitHubOAuthStartUrl } from "@/domain/github";
 import { useGitHubStore } from "@/store/github-store";
 import { GitHubDeviceConnectCard } from "./GitHubDeviceConnectCard";
+import { GitHubDesktopAuthCard } from "./GitHubDesktopAuthCard";
+import { isDesktopMode } from "@/adapters/desktop-api";
 
 export function WorkspaceGitHubTab() {
   const connection = useGitHubStore((s) => s.connection);
@@ -14,6 +15,7 @@ export function WorkspaceGitHubTab() {
   const loadConnection = useGitHubStore((s) => s.loadConnection);
   const disconnect = useGitHubStore((s) => s.disconnect);
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
+  const [desktopAuthOpen, setDesktopAuthOpen] = useState(false);
 
   useEffect(() => {
     void loadConnection();
@@ -25,8 +27,28 @@ export function WorkspaceGitHubTab() {
       return;
     }
     const returnTo = typeof window !== "undefined" ? window.location.pathname : "/projects";
-    window.location.assign(buildGitHubOAuthStartUrl(returnTo));
+    if (isDesktopMode()) {
+      setDesktopAuthOpen(true);
+      return;
+    }
+    window.location.assign(`/api/v1/github/oauth/start?return_to=${encodeURIComponent(returnTo.startsWith("/") ? returnTo : "/projects")}`);
   };
+
+  if (desktopAuthOpen) {
+    const returnTo = typeof window !== "undefined" ? window.location.pathname : "/projects";
+    return (
+      <div className="space-y-3">
+        <GitHubDesktopAuthCard
+          returnTo={returnTo}
+          onConnected={() => {
+            setDesktopAuthOpen(false);
+            void loadConnection(true);
+          }}
+          onCancel={() => setDesktopAuthOpen(false)}
+        />
+      </div>
+    );
+  }
 
   if (loading && !connection) {
     return (

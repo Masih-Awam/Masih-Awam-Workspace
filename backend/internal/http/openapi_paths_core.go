@@ -136,6 +136,12 @@ func openapiPathsCore() map[string]any {
 	}
 	p["/api/v1/auth/logout"] = oaMap{"post": logoutOp}
 	p["/api/v1/logout"] = oaMap{"post": logoutOp}
+	desktopBody := oaMap{"required": false, "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"returnTo": oaMap{"type": "string"}, "transactionId": oaMap{"type": "string"}}})}
+	desktopJSON := oaMap{"200": oaMap{"description": "Desktop handoff state or completion (session cookie is HttpOnly).", "content": oaJSON(oaMap{"type": "object"})}}
+	p["/api/v1/auth/desktop/start"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Start RFC 8252 desktop external-browser handoff bound to the desktop instance", "requestBody": desktopBody, "responses": desktopJSON}}
+	p["/api/v1/auth/desktop/authorize"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "System-browser OIDC authorization entry for a desktop transaction", "parameters": []oaMap{oaQueryParam("tx", "Desktop transaction id.", true, oaMap{"type": "string"})}, "responses": oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorization."), "400": oaHTML("Expired or unknown transaction.")}}}
+	p["/api/v1/auth/desktop/status"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Poll/consume desktop sign-in proof for the initiating desktop instance", "requestBody": desktopBody, "responses": desktopJSON}}
+	p["/api/v1/auth/desktop/cancel"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Cancel a desktop sign-in transaction", "requestBody": desktopBody, "responses": desktopJSON}}
 	meOp := oaMap{
 		"tags":      []string{"Session"},
 		"summary":   "Current signed-in user",

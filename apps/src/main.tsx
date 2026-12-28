@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { consumeDesktopLaunchMarker, installDesktopGuards, signalWailsRuntimeReady } from "./adapters/desktop-api";
 import "./index.css";
 
 window.addEventListener("vite:preloadError", (event) => {
@@ -16,6 +17,10 @@ window.addEventListener("vite:preloadError", (event) => {
     // If sessionStorage is blocked, let the error boundary display the reload prompt.
   }
 });
+
+consumeDesktopLaunchMarker();
+installDesktopGuards();
+signalWailsRuntimeReady();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

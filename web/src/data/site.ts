@@ -1,12 +1,51 @@
 export const GITHUB_URL = "https://github.com/Masih-Awam/Masih-Awam-Workspace";
 export const DOCS_URL = "https://github.com/Masih-Awam/Masih-Awam-Workspace#readme";
 
-// Flip to true once the installer is live; until then the command is shown
-// disabled with a "Coming soon" badge.
-export const INSTALL_READY = false;
-export const INSTALL_COMMAND =
-  "curl -fsSL https://workspace.masihawam.com/install | bash";
 export const INSTALL_ANCHOR = "#install";
+export const GITHUB_RELEASES_URL = `${GITHUB_URL}/releases`;
+export const GITHUB_LATEST_RELEASE_API =
+  "https://api.github.com/repos/Masih-Awam/Masih-Awam-Workspace/releases/latest";
+
+export interface DownloadPlatform {
+  id: "windows" | "linux" | "macos";
+  label: string;
+  cliLabel: string;
+  desktopLabel: string;
+  cliAsset: string;
+  desktopAsset: string;
+  verifyInstruction: string;
+}
+
+export const DOWNLOAD_PLATFORMS: readonly DownloadPlatform[] = [
+  {
+    id: "windows",
+    label: "Windows x64 (AMD64)",
+    cliLabel: "Portable CLI (.exe)",
+    desktopLabel: "Desktop installer (.exe)",
+    cliAsset: "mawam_windows_amd64.exe",
+    desktopAsset: "mawam_windows_amd64_setup.exe",
+    verifyInstruction:
+      "PowerShell: Get-FileHash -Algorithm SHA256 .\\mawam_windows_amd64.exe",
+  },
+  {
+    id: "linux",
+    label: "Linux x64 (AMD64)",
+    cliLabel: "Portable CLI",
+    desktopLabel: "Desktop AppImage",
+    cliAsset: "mawam_linux_amd64",
+    desktopAsset: "mawam_linux_amd64.AppImage",
+    verifyInstruction: "sha256sum -c checksums.txt",
+  },
+  {
+    id: "macos",
+    label: "Intel macOS x64 (AMD64)",
+    cliLabel: "Portable CLI",
+    desktopLabel: "Desktop disk image (.dmg)",
+    cliAsset: "mawam_darwin_amd64",
+    desktopAsset: "mawam_darwin_amd64.dmg",
+    verifyInstruction: "shasum -a 256 -c checksums.txt",
+  },
+] as const;
 
 export const NAV_LINKS = [
   { label: "Overview", href: "#overview" },

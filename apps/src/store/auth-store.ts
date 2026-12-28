@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { fetchMe, signOut } from "@/adapters/auth-api";
+import { isDesktopMode } from "@/adapters/desktop-api";
 import type { User } from "@/domain/auth";
 import { useGitHubStore } from "./github-store";
 import { useMigrationsStore } from "./migrations-store";
@@ -67,7 +68,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
         } catch {
           // Ignore storage restrictions.
         }
-        if (result.endSessionUrl) {
+        if (result.endSessionUrl && !isDesktopMode()) {
           window.location.assign(result.endSessionUrl);
         }
       }

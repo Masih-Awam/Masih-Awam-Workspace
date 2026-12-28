@@ -386,7 +386,7 @@ jobs:
           DB_DSN=/tmp/e2e/app.db ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" python3 .github/scripts/db-e2e-smoke.py
 
   build-release:
-    name: Build & Verify AMD64 CLI (${{ matrix.goos }})
+    name: Build & Verify AMD64 CLI & Desktop (${{ matrix.goos }})
     needs:
       - resolve-version
       - test-frontend
@@ -402,14 +402,20 @@ jobs:
       matrix:
         include:
           - goos: linux
+            platform: linux
             os: ubuntu-latest
             asset: mawam_linux_amd64
+            desktop_asset: mawam_linux_amd64.AppImage
           - goos: windows
+            platform: windows
             os: windows-latest
             asset: mawam_windows_amd64.exe
+            desktop_asset: mawam_windows_amd64_setup.exe
           - goos: darwin
+            platform: darwin
             os: macos-15-intel
             asset: mawam_darwin_amd64
+            desktop_asset: mawam_darwin_amd64.dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -440,16 +446,61 @@ jobs:
             -o "../dist-release/${{ matrix.asset }}" ./cmd/mawam
       - name: Smoke verify native binary
         run: node scripts/release/smoke.mjs --binary "dist-release/${{ matrix.asset }}" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --goos "${{ matrix.goos }}"
-      - name: Upload native binary
+      - name: Install Linux desktop build and virtual-display dependencies
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xdotool imagemagick
+      - name: Install NSIS on Windows
+        if: matrix.goos == 'windows'
+        shell: bash
+        run: |
+          if ! command -v makensis >/dev/null 2>&1; then
+            choco install nsis --version=3.10 -y --no-progress
+          fi
+      - name: Install pinned Wails v3 CLI
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            win_bin="${RUNNER_TEMP}\wails-bin"
+            mkdir -p "$(cygpath -u "$win_bin")"
+            GOBIN="$win_bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+            echo "WAILS3_BIN=${win_bin}\wails3.exe" >> "$GITHUB_ENV"
+          else
+            mkdir -p "$RUNNER_TEMP/wails-bin"
+            GOBIN="$RUNNER_TEMP/wails-bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+            echo "WAILS3_BIN=$RUNNER_TEMP/wails-bin/wails3" >> "$GITHUB_ENV"
+          fi
+      - name: Package native desktop asset
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          node scripts/desktop/package.mjs             --platform "${{ matrix.platform }}"             --version "$RELEASE_VERSION"             --revision "$SOURCE_REVISION"             --out-dir dist-release             --cli-binary "dist-release/${{ matrix.asset }}"
+      - name: Verify native desktop package contents and bundled CLI
+        run: node scripts/release/desktop-smoke.mjs --platform "${{ matrix.platform }}" --assets-dir dist-release --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+      - name: Native desktop smoke on virtual X11 display
+        if: matrix.goos == 'linux'
+        run: xvfb-run -a -s "-screen 0 1400x1000x24" node scripts/desktop/native-smoke.mjs --platform linux --artifact dist-release/mawam_linux_amd64.AppImage --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot native-smoke-linux.png
+      - name: Report Windows/macOS GUI session capability
+        if: matrix.goos != 'linux'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: node scripts/desktop/native-smoke.mjs --platform "${{ matrix.platform }}" --artifact "dist-release/${{ matrix.desktop_asset }}" --allow-headless-skip --capability-only
+      - name: Upload native release assets
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.goos }}
-          path: dist-release/${{ matrix.asset }}
+          path: |
+            dist-release/${{ matrix.asset }}
+            dist-release/${{ matrix.desktop_asset }}
           if-no-files-found: error
           overwrite: true
 
   publish-release:
-    name: Publish AMD64 CLI Release
+    name: Publish AMD64 Desktop + CLI Release
     if: github.ref == 'refs/heads/main'
     needs:
       - resolve-version

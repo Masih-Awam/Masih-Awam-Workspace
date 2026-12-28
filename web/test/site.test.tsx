@@ -11,8 +11,8 @@ import {
   GITHUB_URL,
   HERO_ZOOM_LEVELS,
   INSTALL_ANCHOR,
-  INSTALL_COMMAND,
-  INSTALL_READY,
+  GITHUB_RELEASES_URL,
+  DOWNLOAD_PLATFORMS,
   NAV_LINKS,
   TECHNICAL_DETAILS,
   WALKTHROUGH_STEPS,
@@ -27,9 +27,13 @@ describe("web utilities, data, BrandMark, SparkMark, and Button", () => {
   it("exports valid landing site metadata", () => {
     expect(GITHUB_URL).toMatch(/^https:\/\/github\.com\//);
     expect(DOCS_URL).toMatch(/^https:\/\/github\.com\//);
-    expect(typeof INSTALL_READY).toBe("boolean");
-    expect(INSTALL_COMMAND).toContain("curl ");
+    expect(GITHUB_RELEASES_URL).toMatch(/\/releases$/);
     expect(INSTALL_ANCHOR).toBe("#install");
+    expect(DOWNLOAD_PLATFORMS.map((p) => p.id)).toEqual(["windows", "linux", "macos"]);
+    for (const platform of DOWNLOAD_PLATFORMS) {
+      expect(platform.cliAsset).toContain("amd64");
+      expect(platform.desktopAsset).toContain("amd64");
+    }
     expect(NAV_LINKS.length).toBeGreaterThanOrEqual(3);
     expect(HERO_ZOOM_LEVELS).toHaveLength(4);
     expect(WALKTHROUGH_STEPS).toHaveLength(4);

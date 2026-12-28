@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Loader2, X } from "lucide-react";
 import { pollGitHubDeviceFlowApi, startGitHubDeviceFlowApi } from "@/adapters/github-api";
+import { openExternalUrl } from "@/adapters/desktop-api";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import type { GitHubConnectionStatus, GitHubDeviceFlowStart } from "@/domain/github";
@@ -126,7 +127,7 @@ export function GitHubDeviceConnectCard({ onConnected, onCancel }: GitHubDeviceC
     } catch {
       // Clipboard may be blocked in non-secure contexts; user can still copy manually.
     }
-    window.open(flow.verificationUri, "_blank", "noopener,noreferrer");
+    openExternalUrl(flow.verificationUri);
   };
 
   if (starting) {

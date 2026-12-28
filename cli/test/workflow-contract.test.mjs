@@ -82,6 +82,16 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
   for (const name of ["release-linux", "release-windows", "release-darwin"]) {
     assert.match(text, new RegExp(`^          name: ${name}$`, "m"));
   }
+  for (const step of [
+    "node scripts/desktop/package.mjs",
+    "node scripts/release/desktop-smoke.mjs",
+    "node scripts/desktop/native-smoke.mjs",
+    "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0",
+    "libwebkit2gtk-4.1-dev",
+    "choco install nsis",
+  ]) {
+    assert.ok(text.includes(step), `workflow missing desktop packaging/smoke step: ${step}`);
+  }
   assert.equal((text.match(/^          digest-mismatch: error$/gm) ?? []).length, 3);
   assert.equal(/pattern: release-\*/.test(text), false);
   assert.equal(/merge-multiple: true/.test(text), false);
@@ -94,6 +104,12 @@ test("build matrix contains exactly Linux, Windows, and macOS AMD64 targets", ()
   }
   const assetLines = [...text.matchAll(/^\s+asset:\s+(\S+)$/gm)].map((match) => match[1]);
   assert.deepEqual(assetLines.sort(), ["mawam_darwin_amd64", "mawam_linux_amd64", "mawam_windows_amd64.exe"]);
+  const desktopAssetLines = [...text.matchAll(/^\s+desktop_asset:\s+(\S+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(desktopAssetLines.sort(), [
+    "mawam_darwin_amd64.dmg",
+    "mawam_linux_amd64.AppImage",
+    "mawam_windows_amd64_setup.exe",
+  ]);
   assert.match(text, /^\s+os: macos-15-intel$/m);
   assert.match(text, /^\s+os: windows-latest$/m);
   assert.match(text, /^\s+os: ubuntu-latest$/m);

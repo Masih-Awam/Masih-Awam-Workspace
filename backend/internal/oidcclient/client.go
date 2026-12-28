@@ -72,11 +72,12 @@ type DiscoveryDoc struct {
 
 // Transaction stores PKCE/CSRF parameters sealed inside a short-lived HttpOnly cookie.
 type Transaction struct {
-	State     string    `json:"state"`
-	Nonce     string    `json:"nonce"`
-	Verifier  string    `json:"verifier"`
-	ReturnTo  string    `json:"returnTo"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	State       string    `json:"state"`
+	Nonce       string    `json:"nonce"`
+	Verifier    string    `json:"verifier"`
+	ReturnTo    string    `json:"returnTo"`
+	DesktopTxID string    `json:"desktopTxId,omitempty"`
+	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
 type jwkKey struct {
@@ -292,6 +293,20 @@ func (c *Client) Discover(ctx context.Context) (*DiscoveryDoc, error) {
 
 // StartTransaction builds a PKCE S256 authorization URL and its sealed transaction state.
 func (c *Client) StartTransaction(ctx context.Context, returnTo string) (Transaction, string, error) {
+	return c.startTransaction(ctx, returnTo, "")
+}
+
+// StartDesktopTransaction builds a PKCE S256 authorization URL tied to a
+// server-side desktop handoff transaction. The desktop transaction id never
+// replaces OIDC state, PKCE, or nonce verification.
+func (c *Client) StartDesktopTransaction(ctx context.Context, returnTo, desktopTxID string) (Transaction, string, error) {
+	if strings.TrimSpace(desktopTxID) == "" {
+		return Transaction{}, "", errors.New("desktop transaction id is required")
+	}
+	return c.startTransaction(ctx, returnTo, strings.TrimSpace(desktopTxID))
+}
+
+func (c *Client) startTransaction(ctx context.Context, returnTo, desktopTxID string) (Transaction, string, error) {
 	doc, err := c.Discover(ctx)
 	if err != nil {
 		return Transaction{}, "", err
@@ -312,11 +327,12 @@ func (c *Client) StartTransaction(ctx context.Context, returnTo string) (Transac
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
 	tx := Transaction{
-		State:     state,
-		Nonce:     nonce,
-		Verifier:  verifier,
-		ReturnTo:  SafeReturnTo(returnTo),
-		ExpiresAt: time.Now().UTC().Add(10 * time.Minute),
+		State:       state,
+		Nonce:       nonce,
+		Verifier:    verifier,
+		ReturnTo:    SafeReturnTo(returnTo),
+		DesktopTxID: desktopTxID,
+		ExpiresAt:   time.Now().UTC().Add(10 * time.Minute),
 	}
 
 	u, err := url.Parse(doc.AuthorizationEndpoint)

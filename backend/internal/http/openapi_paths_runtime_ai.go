@@ -87,6 +87,15 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Statuses list.", "content": oaJSON(oaArrayRef("RuntimeStatus"))}},
 		},
 	}
+	p["/api/v1/runtime/identity"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"System"},
+			"summary":     "Token-authenticated local runtime ownership identity probe",
+			"description": "Requires the per-launch token from mode-0600 instance metadata in the X-Mawam-Runtime-Token header; returns 404 otherwise.",
+			"parameters":  []oaMap{{"name": "X-Mawam-Runtime-Token", "in": "header", "required": true, "description": "Runtime metadata token.", "schema": oaMap{"type": "string"}}},
+			"responses":   oaMap{"200": oaMap{"description": "Runtime identity payload.", "content": oaJSON(oaMap{"type": "object"})}, "404": oaProblem("Runtime identity is not enabled or the token is invalid.")},
+		},
+	}
 	p["/api/v1/runtime/{project}/{proxyPath}"] = oaMap{
 		"get": oaMap{
 			"tags":        []string{"Codegen & Runtime"},

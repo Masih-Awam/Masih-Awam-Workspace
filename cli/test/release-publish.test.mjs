@@ -6,20 +6,61 @@ import test from "node:test";
 import {
   CHECKSUMS_ASSET,
   EXPECTED_ASSETS,
+  LEGACY_CLI_ASSETS,
   buildChecksumsAsset,
   collectLocalAssets,
   parseArgs as parsePublishArgs,
   publishRelease,
+  validateAssetEnvelope,
   validateReleaseAssetNames,
+  verifyPublishedRelease,
 } from "../../scripts/release/publish.mjs";
 import { resolveVersion } from "../../scripts/release/resolve-version.mjs";
-import { nextPatchVersion, releaseMarker } from "../../scripts/release/version.mjs";
+import { nextPatchVersion, releaseMarker, sha256Buffer } from "../../scripts/release/version.mjs";
 
 const REVISION = "c3424ad22c07c4be76284cfedc29015b65c4e5cc";
 
+function syntheticAsset(name, prefix = "binary") {
+  const tail = Buffer.from(`${prefix}:${name}`, "utf8");
+  if (name.endsWith(".dmg")) {
+    const buf = Buffer.alloc(1200 + tail.length, 0);
+    buf.write("koly", buf.length - 512, "ascii");
+    tail.copy(buf, 16);
+    return buf;
+  }
+  if (name.endsWith(".exe")) {
+    const buf = Buffer.alloc(256 + tail.length, 0);
+    buf[0] = 0x4d;
+    buf[1] = 0x5a;
+    buf.writeUInt32LE(0x80, 0x3c);
+    buf.write("PE\0\0", 0x80, "ascii");
+    buf.writeUInt16LE(0x8664, 0x84);
+    tail.copy(buf, 200);
+    return buf;
+  }
+  if (name === "mawam_darwin_amd64") {
+    const buf = Buffer.alloc(128 + tail.length, 0);
+    buf.writeUInt32LE(0xfeedfacf, 0);
+    buf.writeUInt32LE(0x01000007, 4);
+    tail.copy(buf, 64);
+    return buf;
+  }
+  const buf = Buffer.alloc(128 + tail.length, 0);
+  buf[0] = 0x7f;
+  buf[1] = 0x45;
+  buf[2] = 0x4c;
+  buf[3] = 0x46;
+  buf[4] = 2;
+  buf[5] = 1;
+  buf.writeUInt16LE(0x3e, 18);
+  if (name.endsWith(".AppImage")) buf.write("AI\x02", 8, "ascii");
+  tail.copy(buf, 64);
+  return buf;
+}
+
 function writeAssets(dir, prefix = "binary") {
   mkdirSync(dir, { recursive: true });
-  for (const name of EXPECTED_ASSETS) writeFileSync(path.join(dir, name), `${prefix}:${name}`);
+  for (const name of EXPECTED_ASSETS) writeFileSync(path.join(dir, name), syntheticAsset(name, prefix));
 }
 
 function publicRelease(release) {
@@ -175,7 +216,7 @@ function publishOptions(assetsDir, api, overrides = {}) {
   };
 }
 
-test("collectLocalAssets requires exactly the three AMD64 targets and rejects ARM or extra assets", () => {
+test("collectLocalAssets requires exactly the six AMD64 CLI/desktop targets and rejects ARM or extra assets", () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-release-assets-"));
   try {
     const dir = path.join(tmp, "good");
@@ -186,13 +227,13 @@ test("collectLocalAssets requires exactly the three AMD64 targets and rejects AR
     );
     const checksums = buildChecksumsAsset(collectLocalAssets(dir));
     assert.equal(checksums.name, CHECKSUMS_ASSET);
-    assert.equal(checksums.buffer.toString("utf8").trim().split("\n").length, 3);
+    assert.equal(checksums.buffer.toString("utf8").trim().split("\n").length, 6);
 
     assert.throws(() => validateReleaseAssetNames([...EXPECTED_ASSETS, "mawam_linux_arm64"]), /exactly/);
     assert.throws(() => validateReleaseAssetNames(EXPECTED_ASSETS.slice(1)), /exactly/);
     const armDir = path.join(tmp, "arm");
     writeAssets(armDir);
-    writeFileSync(path.join(armDir, "mawam_darwin_arm64"), "arm");
+    writeFileSync(path.join(armDir, "mawam_darwin_arm64"), syntheticAsset("mawam_darwin_amd64"));
     assert.throws(() => collectLocalAssets(armDir), /exactly/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -209,13 +250,13 @@ test("publishRelease creates draft, verifies uploaded bytes, publishes as latest
     assert.equal(result.action, "published");
     assert.equal(result.tag, "v0.1.0");
     assert.equal(api.state.calls.createDraft, 1);
-    assert.equal(api.state.calls.upload, 4);
+    assert.equal(api.state.calls.upload, 7);
     assert.equal(api.state.calls.publish, 1);
     assert.ok(api.state.tags.has("v0.1.0"));
     const release = [...api.state.releases.values()][0];
     assert.equal(release.draft, false);
     assert.equal(release.target_commitish, REVISION);
-    assert.equal(release.assets.size, 4);
+    assert.equal(release.assets.size, 7);
     assert.ok(release.body.includes(releaseMarker("1001", REVISION)));
     assert.equal(api.state.latestId, release.id);
 
@@ -292,7 +333,7 @@ test("publishRelease recovers safely from partial upload failure using a fresh d
     assert.equal(api.state.releases.size, 1);
     const published = [...api.state.releases.values()][0];
     assert.equal(published.id !== failedDraft.id, true);
-    assert.equal(published.assets.size, 4);
+    assert.equal(published.assets.size, 7);
     assert.equal(published.draft, false);
     assert.equal(api.state.latestId, published.id);
   } finally {
@@ -357,7 +398,7 @@ test("subsequent successful fresh dispatch publishes next patch and keeps older 
     assert.equal(api.state.releases.size, 2);
     assert.equal(JSON.stringify(publicRelease(api.state.releases.get(firstRelease.id))), firstSnapshot);
     assert.equal(api.state.latestId, result.releaseId);
-    assert.equal(api.state.releases.get(result.releaseId).assets.get("mawam_linux_amd64").bytes.toString(), "second:mawam_linux_amd64");
+    assert.ok(api.state.releases.get(result.releaseId).assets.get("mawam_linux_amd64").bytes.toString("latin1").includes("second:mawam_linux_amd64"));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -386,13 +427,13 @@ test("publishRelease rechecks main immediately before public PATCH and leaves on
     );
     assert.equal(mainChecks, 2);
     assert.equal(api.state.calls.createDraft, 1);
-    assert.equal(api.state.calls.upload, 4);
+    assert.equal(api.state.calls.upload, 7);
     assert.equal(api.state.calls.publish, 0);
     assert.equal(api.state.tags.size, 0);
     assert.equal(api.state.latestId, null);
     const draft = [...api.state.releases.values()][0];
     assert.equal(draft.draft, true);
-    assert.equal(draft.assets.size, 4);
+    assert.equal(draft.assets.size, 7);
     assert.ok(logs.some((line) => /remains an unpublished draft after pre-publication failure/.test(line)));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -534,4 +575,63 @@ test("publish CLI argument parser rejects malformed flags", () => {
   assert.throws(() => parsePublishArgs(["version", "0.1.0"]), /unexpected argument/);
   assert.throws(() => parsePublishArgs(["--version"]), /missing value/);
   assert.throws(() => parsePublishArgs(["--version", "--revision"]), /missing value/);
+});
+
+
+test("validateAssetEnvelope rejects architecture and format spoofing for all six assets", () => {
+  for (const name of EXPECTED_ASSETS) {
+    assert.doesNotThrow(() => validateAssetEnvelope(name, syntheticAsset(name, "ok")));
+    assert.throws(() => validateAssetEnvelope(name, Buffer.alloc(0)), /empty/);
+    const bad = Buffer.from(syntheticAsset(name, "bad"));
+    if (name.endsWith(".dmg")) bad.write("nope", bad.length - 512, "ascii");
+    else bad[0] = 0;
+    assert.throws(() => validateAssetEnvelope(name, bad));
+  }
+  const appImage = syntheticAsset("mawam_linux_amd64.AppImage", "x");
+  appImage.writeUInt16LE(0xb7, 18);
+  assert.throws(() => validateAssetEnvelope("mawam_linux_amd64.AppImage", appImage), /x86-64/);
+  const dmg = syntheticAsset("mawam_darwin_amd64.dmg", "x");
+  dmg.write("nope", dmg.length - 512, "ascii");
+  assert.throws(() => validateAssetEnvelope("mawam_darwin_amd64.dmg", dmg), /UDIF/);
+  const exe = syntheticAsset("mawam_windows_amd64_setup.exe", "x");
+  exe.writeUInt16LE(0xaa64, exe.readUInt32LE(0x3c) + 4);
+  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64_setup.exe", exe), /AMD64/);
+});
+
+test("published release verification keeps legacy v0.1.0 three-asset compatibility but requires six assets for new releases", async () => {
+  const makeRelease = async (version, assetNames) => {
+    const contents = new Map();
+    for (const name of assetNames) {
+      if (name === CHECKSUMS_ASSET) continue;
+      contents.set(name, syntheticAsset(name, "published"));
+    }
+    const checksums = buildChecksumsAsset(assetNames.filter((name) => name !== CHECKSUMS_ASSET).map((name) => ({ name, sha256: sha256Buffer(contents.get(name)) })));
+    contents.set(CHECKSUMS_ASSET, checksums.buffer);
+    const release = {
+      id: 1,
+      tag_name: `v${version}`,
+      draft: false,
+      prerelease: false,
+      target_commitish: REVISION,
+      body: releaseMarker("7", REVISION),
+      html_url: "https://github.test/releases/1",
+      upload_url: "https://uploads.github.test/1",
+      assets: [...contents.entries()].map(([name, bytes]) => ({ name, url: `https://assets.github.test/1/${name}`, size: bytes.length })),
+    };
+    const api = {
+      async downloadAsset(asset) { return contents.get(asset.name); },
+      async getLatestRelease() { return release; },
+      async getTagCommit() { return REVISION; },
+    };
+    return { api, release };
+  };
+  const legacy = await makeRelease("0.1.0", [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET]);
+  await assert.doesNotReject(() => verifyPublishedRelease({ api: legacy.api, release: legacy.release, expectedVersion: "0.1.0", revision: REVISION }));
+  const missingDesktop = await makeRelease("0.1.1", [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET]);
+  await assert.rejects(
+    () => verifyPublishedRelease({ api: missingDesktop.api, release: missingDesktop.release, expectedVersion: "0.1.1", revision: REVISION }),
+    /assets mismatch/,
+  );
+  const complete = await makeRelease("0.1.1", [...EXPECTED_ASSETS, CHECKSUMS_ASSET]);
+  await assert.doesNotReject(() => verifyPublishedRelease({ api: complete.api, release: complete.release, expectedVersion: "0.1.1", revision: REVISION }));
 });

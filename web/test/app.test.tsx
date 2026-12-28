@@ -43,6 +43,7 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
         thresholds = [];
       },
     );
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline in test")));
     render(<App />);
 
     expect(
@@ -64,7 +65,10 @@ describe("Landing App, HeroSection, BentoSection, DeepDiveSection, and entrypoin
       await screen.findByRole("heading", { level: 2, name: "Build in one workspace." }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/curl -fsSL https:\/\/workspace\.masihawam\.com\/install \| bash/),
+      screen.getByText(/Desktop app and standalone CLI for AMD64 \(x64\)/i),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Could not verify the current release asset list/i),
     ).toBeInTheDocument();
     expect(await screen.findByText(/All rights reserved\./, {}, { timeout: 5000 })).toBeInTheDocument();
 

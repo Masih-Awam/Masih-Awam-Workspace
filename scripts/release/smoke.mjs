@@ -123,7 +123,7 @@ export async function runSmoke({ binary, version, revision, goos, platform = pro
 
   const helpRes = await runCommand(binaryPath, ["help"]);
   if (helpRes.code !== 0) throw new Error(`help exited ${helpRes.code}: ${helpRes.stderr}`);
-  for (const expected of ["serve", "doctor", "version", version, revision]) {
+  for (const expected of ["serve", "desktop", "doctor", "version", version, revision]) {
     if (!helpRes.stdout.includes(expected)) throw new Error(`help output missing ${JSON.stringify(expected)}`);
   }
 

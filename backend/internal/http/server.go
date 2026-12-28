@@ -24,6 +24,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/launch"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
@@ -77,6 +78,10 @@ type Options struct {
 	GitHub *githubsvc.Service
 	// Governance optionally overrides the default live-research governance service (used in tests).
 	Governance *governance.Service
+	// RuntimeIdentity, when set with RuntimeToken, enables the token-authenticated
+	// local identity probe used by desktop/runtime launch verification.
+	RuntimeIdentity *launch.IdentityPayload
+	RuntimeToken    string
 }
 
 type server struct {
@@ -90,21 +95,23 @@ type server struct {
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
-	uploadLocks  sync.Map
-	events       *studio.EventBus
-	sourceFiles  *sourcefiles.Service
-	execBroker   *execbroker.Broker
-	lspManager   *execbroker.LSPManager
-	grants       *execbroker.GrantStore
-	previewMgr   *execbroker.PreviewManager
-	annotations  *execbroker.AnnotationStore
-	mediaMgr     *execbroker.MediaManager
-	artifacts    *execbroker.ArtifactRegistry
-	verifySvc    *execbroker.VerifyService
-	github       *githubsvc.Service
-	githubGrants *execbroker.GitHubGrantStore
-	governance   *governance.Service
-	mcpHTTP      http.Handler
+	uploadLocks   sync.Map
+	events        *studio.EventBus
+	sourceFiles   *sourcefiles.Service
+	execBroker    *execbroker.Broker
+	lspManager    *execbroker.LSPManager
+	grants        *execbroker.GrantStore
+	previewMgr    *execbroker.PreviewManager
+	annotations   *execbroker.AnnotationStore
+	mediaMgr      *execbroker.MediaManager
+	artifacts     *execbroker.ArtifactRegistry
+	verifySvc     *execbroker.VerifyService
+	github        *githubsvc.Service
+	githubGrants  *execbroker.GitHubGrantStore
+	governance    *governance.Service
+	mcpHTTP       http.Handler
+	desktopAuth   *desktopAuthManager
+	desktopGitHub *desktopGitHubManager
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
@@ -195,23 +202,25 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		govSvc = governance.NewService(nil)
 	}
 	s := &server{
-		svc:          svc,
-		oidcRP:       oidcRP,
-		opt:          opt,
-		tpl:          template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:       events,
-		sourceFiles:  srcSvc,
-		execBroker:   execBroker,
-		lspManager:   lspManager,
-		grants:       grants,
-		previewMgr:   previewMgr,
-		annotations:  annotations,
-		mediaMgr:     mediaMgr,
-		artifacts:    artifactReg,
-		verifySvc:    verifySvc,
-		github:       opt.GitHub,
-		githubGrants: githubGrants,
-		governance:   govSvc,
+		svc:           svc,
+		oidcRP:        oidcRP,
+		opt:           opt,
+		tpl:           template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:        events,
+		sourceFiles:   srcSvc,
+		execBroker:    execBroker,
+		lspManager:    lspManager,
+		grants:        grants,
+		previewMgr:    previewMgr,
+		annotations:   annotations,
+		mediaMgr:      mediaMgr,
+		artifacts:     artifactReg,
+		verifySvc:     verifySvc,
+		github:        opt.GitHub,
+		githubGrants:  githubGrants,
+		governance:    govSvc,
+		desktopAuth:   newDesktopAuthManager(),
+		desktopGitHub: newDesktopGitHubManager(),
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -295,6 +304,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/auth/login", s.ssoLogin)
 	v1.Get("/auth/callback", s.ssoCallback)
 	v1.Post("/auth/logout", s.sameOriginJSON, s.apiLogout)
+	v1.Post("/auth/desktop/start", s.sameOriginJSON, byIP(opt.LoginLimit), s.desktopAuthStart)
+	v1.Get("/auth/desktop/authorize", s.desktopAuthAuthorize)
+	v1.Post("/auth/desktop/status", s.sameOriginJSON, s.desktopAuthStatus)
+	v1.Post("/auth/desktop/cancel", s.sameOriginJSON, s.desktopAuthCancel)
 	v1.Get("/auth/me", s.apiMe)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)
@@ -397,6 +410,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
 	v1.Get("/runtimes", s.listRuntimeStatuses)
+	v1.Get("/runtime/identity", s.runtimeIdentity)
 	v1.All("/runtime/:project", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.All("/runtime/:project/*", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.Post("/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)

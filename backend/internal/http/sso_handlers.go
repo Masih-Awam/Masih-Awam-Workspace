@@ -68,37 +68,58 @@ func (s *server) ssoCallback(c *fiber.Ctx) error {
 	tx, ok := s.readOIDCTransaction(c)
 	state := strings.TrimSpace(c.Query("state"))
 	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(tx.State)) != 1 || time.Now().UTC().After(tx.ExpiresAt) {
-		return c.Redirect("/login?auth_error=invalid_state", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "invalid_state")
 	}
 
 	// RFC 9700 Mix-Up Defense: verify iss query param if the provider included it.
 	if iss := strings.TrimSpace(c.Query("iss")); iss != "" && strings.TrimRight(iss, "/") != s.oidcRP.Config().Issuer {
-		return c.Redirect("/login?auth_error=issuer_mismatch", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "issuer_mismatch")
 	}
 
 	if errCode := strings.TrimSpace(c.Query("error")); errCode != "" {
-		return c.Redirect("/login?auth_error="+url.QueryEscape(errCode), fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, sanitizeAuthCode(errCode))
 	}
 
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {
-		return c.Redirect("/login?auth_error=missing_code", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "missing_code")
 	}
 
 	sess, err := s.oidcRP.ExchangeAndVerify(c.UserContext(), code, tx.Verifier, tx.Nonce)
 	if err != nil {
-		return c.Redirect("/login?auth_error=callback_failed", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "callback_failed")
 	}
 
+	if tx.DesktopTxID != "" {
+		if !s.desktopAuth.complete(tx.DesktopTxID, sess) {
+			return s.message(c, fiber.StatusBadRequest, "Sign-in could not be completed", "This sign-in request is no longer valid. Return to the Masih Awam Workspace desktop window and try again.")
+		}
+		return s.message(c, fiber.StatusOK, "Signed in", "You can close this browser tab and return to the Masih Awam Workspace desktop window.")
+	}
+
+	if err := s.setSSOSessionCookie(c, sess); err != nil {
+		return s.ssoAuthFailure(c, "", "callback_failed")
+	}
+	return c.Redirect(oidcclient.SafeReturnTo(tx.ReturnTo), fiber.StatusSeeOther)
+}
+
+func (s *server) ssoAuthFailure(c *fiber.Ctx, desktopTxID, code string) error {
+	if desktopTxID != "" {
+		s.desktopAuth.fail(desktopTxID, code)
+		return s.message(c, fiber.StatusOK, "Sign-in not completed", "Return to the Masih Awam Workspace desktop window and try again.")
+	}
+	return c.Redirect("/login?auth_error="+url.QueryEscape(code), fiber.StatusSeeOther)
+}
+
+func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession) error {
 	rawSess, err := json.Marshal(sess)
 	if err != nil {
-		return c.Redirect("/login?auth_error=callback_failed", fiber.StatusSeeOther)
+		return err
 	}
 	sealed, err := s.oidcRP.Seal(rawSess)
 	if err != nil {
-		return c.Redirect("/login?auth_error=callback_failed", fiber.StatusSeeOther)
+		return err
 	}
-
 	c.Cookie(&fiber.Cookie{
 		Name:     ssoSessionCookie,
 		Value:    sealed,
@@ -108,7 +129,7 @@ func (s *server) ssoCallback(c *fiber.Ctx) error {
 		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
 		SameSite: s.sessionCookieSameSite(),
 	})
-	return c.Redirect(oidcclient.SafeReturnTo(tx.ReturnTo), fiber.StatusSeeOther)
+	return nil
 }
 
 func (s *server) apiLogout(c *fiber.Ctx) error {

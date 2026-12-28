@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Masih Awam Workspace
+Comment=Masih Awam Workspace desktop application
+Exec=mawam-desktop
+Icon=masih-awam-workspace
+Terminal=false
+Categories=Development;IDE;
+Keywords=Masih;Awam;Workspace;Studio;Desktop;
+StartupNotify=true
+StartupWMClass=com.masihawam.workspace

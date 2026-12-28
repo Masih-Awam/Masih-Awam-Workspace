@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,13 +10,12 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/launch"
 )
 
 func runStart(args []string) error {
@@ -23,86 +23,53 @@ func runStart(args []string) error {
 	if err != nil {
 		return err
 	}
-	paths, err := applyCLIConfigDefaults(f)
-	if err != nil {
-		return err
-	}
-
-	if pid, alive := readRunningPID(paths.PIDFile); alive {
-		port := effectivePort(f.port)
-		fmt.Printf("Workspace is already running (pid %d) at %s\n", pid, localURL(port))
-		return nil
-	}
-
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(paths.LogFile), 0o700); err != nil {
-		return err
-	}
-	logFile, err := os.OpenFile(paths.LogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	res, err := launch.Start(context.Background(), launch.StartOptions{
+		Executable: exe,
+		Flags: launch.ServeFlags{
+			Port: f.port, Bind: f.bind, Issuer: f.issuer, WebDir: f.webDir, OpenUI: f.openUI,
+		},
+		ServeArgs: args,
+		Owner:     "cli",
+		Out:       os.Stdout,
+	})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = logFile.Close() }()
-
-	childArgs := append([]string{"serve"}, stripOpenFlag(args)...)
-	cmd := exec.Command(exe, childArgs...)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	cmd.Stdin = nil
-	configureDetached(cmd)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start background daemon: %w", err)
+	if res.AlreadyRunning {
+		fmt.Printf("Workspace is already running (pid %d) at %s\n", res.Instance.PID, res.URL)
+		return nil
 	}
-	pid := cmd.Process.Pid
-	_ = cmd.Process.Release()
-
-	if err := os.WriteFile(paths.PIDFile, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
-		return err
-	}
-
-	port := effectivePort(f.port)
-	if !waitForHealthy(port, 12*time.Second) {
-		return fmt.Errorf("daemon started (pid %d) but /healthz did not answer in time; inspect %s", pid, paths.LogFile)
-	}
-
-	url := localURL(port)
-	fmt.Printf("Workspace started (pid %d)\n", pid)
-	fmt.Printf("  URL:      %s\n", url)
-	fmt.Printf("  Logs:     %s\n", paths.LogFile)
-	if _, err := os.Stat(paths.BootstrapFile); err == nil {
-		fmt.Printf("  Admin:    %s (bootstrap password in %s)\n", config.DefaultAdminEmail, paths.BootstrapFile)
+	fmt.Printf("Workspace started (pid %d)\n", res.Instance.PID)
+	fmt.Printf("  URL:      %s\n", res.URL)
+	fmt.Printf("  Logs:     %s\n", res.LogFile)
+	if _, err := os.Stat(res.BootstrapFile); err == nil {
+		fmt.Printf("  Admin:    %s (bootstrap password in %s)\n", config.DefaultAdminEmail, res.BootstrapFile)
 	}
 	if f.openUI {
-		openBrowser(url)
+		openBrowser(res.URL)
 	}
 	return nil
 }
 
 func runStop(_ []string) error {
 	paths := config.ResolveXDGPaths()
-	pid, alive := readRunningPID(paths.PIDFile)
-	if !alive {
-		_ = os.Remove(paths.PIDFile)
+	res, err := launch.Stop(paths)
+	if err != nil {
+		return err
+	}
+	if !res.Stopped {
 		fmt.Println("Workspace is not running.")
 		return nil
 	}
-
-	_ = terminatePID(pid, false)
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		if !pidAlive(pid) {
-			_ = os.Remove(paths.PIDFile)
-			fmt.Printf("Workspace stopped (pid %d).\n", pid)
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
+	if res.Forced {
+		fmt.Printf("Workspace forcefully stopped (pid %d).\n", res.PID)
+		return nil
 	}
-	_ = terminatePID(pid, true)
-	_ = os.Remove(paths.PIDFile)
-	fmt.Printf("Workspace forcefully stopped (pid %d).\n", pid)
+	fmt.Printf("Workspace stopped (pid %d).\n", res.PID)
 	return nil
 }
 
@@ -116,6 +83,10 @@ func runRestart(args []string) error {
 func runStatus(_ []string) error {
 	paths := config.ResolveXDGPaths()
 	pid, alive := readRunningPID(paths.PIDFile)
+	inst, instErr := launch.ReadInstance(paths.InstanceFile)
+	if !alive && instErr == nil && launch.ProcessAlive(inst.PID) {
+		pid, alive = inst.PID, true
+	}
 	port := effectivePort("")
 	healthy := waitForHealthy(port, 300*time.Millisecond)
 	if alive {
@@ -123,7 +94,17 @@ func runStatus(_ []string) error {
 		if healthy {
 			state = "running"
 		}
-		fmt.Printf("Status:   %s (pid %d)\n", state, pid)
+		if instErr == nil {
+			port = inst.Port
+			verify := "unverified"
+			if launch.VerifyRuntime(inst, false) == nil {
+				verify = "verified"
+			}
+			fmt.Printf("Status:   %s (pid %d, %s, %s)\n", state, pid, verify, inst.Owner)
+			fmt.Printf("Version:  %s (commit %s)\n", inst.Version, inst.Revision)
+		} else {
+			fmt.Printf("Status:   %s (pid %d)\n", state, pid)
+		}
 		fmt.Printf("URL:      %s\n", localURL(port))
 		fmt.Printf("Data dir: %s\n", paths.DataDir)
 		fmt.Printf("Logs:     %s\n", paths.LogFile)
@@ -221,7 +202,7 @@ func readRunningPID(pidFile string) (int, bool) {
 }
 
 func pidAlive(pid int) bool {
-	return processAlive(pid)
+	return launch.ProcessAlive(pid)
 }
 
 func waitForHealthy(port string, timeout time.Duration) bool {
@@ -264,12 +245,5 @@ func localURL(port string) string {
 }
 
 func stripOpenFlag(args []string) []string {
-	out := make([]string, 0, len(args))
-	for _, a := range args {
-		if a == "--open" || a == "-open" {
-			continue
-		}
-		out = append(out, a)
-	}
-	return out
+	return launch.StripOpenFlag(args)
 }

@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { InstallCommand } from "@/components/InstallCommand";
+import { DownloadChoices } from "@/components/DownloadChoices";
 import { Button } from "@/components/ui/button";
 import { DOCS_URL, GITHUB_URL } from "@/data/site";
 
@@ -43,7 +43,7 @@ export function ClosingSection() {
               </div>
 
               <div className="mt-7 max-w-xl">
-                <InstallCommand />
+                <DownloadChoices />
               </div>
             </div>
 
