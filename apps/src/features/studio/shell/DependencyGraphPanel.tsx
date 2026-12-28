@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, GitFork, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
+import { GitFork, Plus, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  DependencyPackageRow,
+  DependencyPanelHeader,
+  DependencyRelationshipSection,
+  DependencySearchInput,
+  DependencySegmentedFilters,
+  DependencySummaryCard,
+  DependencyVulnerabilityCard,
+} from "@/components/DependencyPresentation";
 import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -159,86 +168,66 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
 
   return (
     <aside aria-label="Dependency Graph" className="flex h-full min-h-0 w-full min-w-0 flex-col bg-card text-card-foreground">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3">
-        <div className="flex items-center gap-2">
-          <GitFork className="size-3.5 text-primary" />
-          <span className="text-xs font-semibold">Dependency Graph</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-label="Refresh dependency graph"
-            onClick={() => void loadGraph()}
-            disabled={loading}
-            className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-          >
-            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-          {onClose && (
-            <button
-              type="button"
-              aria-label="Close dependency drawer"
-              onClick={onClose}
-              className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
+      <DependencyPanelHeader
+        icon={<GitFork className="size-3.5 text-primary" />}
+        title="Dependency Graph"
+        onRefresh={() => void loadGraph()}
+        refreshing={loading}
+        onClose={onClose}
+      />
 
       <div className="flex flex-col gap-2.5 border-b border-border p-3">
-        <div className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/25 px-2.5 py-2">
-          <div className="flex items-center justify-between gap-2">
-            {report ? (
-              vulnTotal > 0 ? (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-destructive">
-                  <ShieldAlert className="size-3.5 shrink-0" />
-                  {vulnTotal} Vulnerabilities
-                </span>
-              ) : report.ok && !report.error ? (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-success">
-                  <ShieldCheck className="size-3.5 shrink-0" />No known vulnerabilities
-                </span>
+        <DependencySummaryCard
+          icon={
+            report ? (
+              vulnTotal > 0 || !(report.ok && !report.error) ? (
+                <ShieldAlert className="size-3.5 shrink-0" />
               ) : (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-warning">
-                  <ShieldAlert className="size-3.5 shrink-0" />
-                  {report.error ? "Scan failed" : "Not scanned"}
-                </span>
+                <ShieldCheck className="size-3.5 shrink-0" />
               )
-            ) : (
-              <span className="text-xs text-muted-foreground">{loading ? "Loading dependencies..." : "Unavailable"}</span>
-            )}
-          </div>
-          {report && (
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
-              <span className="whitespace-nowrap">{report.directCount} direct</span>
-              <span className="whitespace-nowrap">{report.totalPackages} total pkgs</span>
-            </div>
-          )}
-        </div>
-
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search library (e.g. react, vite)..."
-          className="h-7 text-xs"
+            ) : undefined
+          }
+          label={
+            report
+              ? vulnTotal > 0
+                ? `${vulnTotal} Vulnerabilities`
+                : report.ok && !report.error
+                  ? "No known vulnerabilities"
+                  : report.error
+                    ? "Scan failed"
+                    : "Not scanned"
+              : loading
+                ? "Loading dependencies..."
+                : "Unavailable"
+          }
+          tone={
+            report
+              ? vulnTotal > 0
+                ? "destructive"
+                : report.ok && !report.error
+                  ? "success"
+                  : "warning"
+              : undefined
+          }
+          metaLeft={report ? `${report.directCount} direct` : undefined}
+          metaRight={report ? `${report.totalPackages} total pkgs` : undefined}
         />
 
-        <div className="grid grid-cols-3 gap-1 rounded-md bg-muted/40 p-0.5">
-          {(["all", "direct", "vulns"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setFilter(tab)}
-              className={`rounded px-2 py-1 text-[11px] font-medium capitalize transition-colors ${
-                filter === tab ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {tab === "vulns" ? `Findings (${vulnTotal})` : tab}
-            </button>
-          ))}
-        </div>
+        <DependencySearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search library (e.g. react, vite)..."
+        />
+
+        <DependencySegmentedFilters
+          options={[
+            { value: "all", label: "all" },
+            { value: "direct", label: "direct" },
+            { value: "vulns", label: `Findings (${vulnTotal})` },
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
@@ -269,79 +258,57 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
             const deps = node.dependencies ?? [];
             const rev = node.dependents ?? [];
             return (
-              <div key={node.name} className="py-1.5">
-                <button
-                  type="button"
-                  title={`${node.name}@${node.version}`}
-                  onClick={() => setExpanded((prev) => ({ ...prev, [node.name]: !prev[node.name] }))}
-                  className="flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left hover:bg-accent/50"
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    {isOpen ? <ChevronDown className="size-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3 shrink-0 text-muted-foreground" />}
-                    <span className="truncate font-mono text-[11px] font-medium">{node.name}</span>
-                    {node.direct && <Badge variant="outline" className="h-4 px-1 text-[9px]">direct</Badge>}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+              <DependencyPackageRow
+                key={node.name}
+                name={node.name}
+                title={`${node.name}@${node.version}`}
+                expanded={isOpen}
+                onToggle={() => setExpanded((prev) => ({ ...prev, [node.name]: !prev[node.name] }))}
+                badges={
+                  node.direct && (
+                    <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                      direct
+                    </Badge>
+                  )
+                }
+                trailing={
+                  <>
                     {nodeVulns.length > 0 && (
-                      <Badge variant="destructive" className="h-4 px-1 text-[9px]">{nodeVulns.length} vuln</Badge>
+                      <Badge variant="destructive" className="h-4 px-1 text-[9px]">
+                        {nodeVulns.length} vuln
+                      </Badge>
                     )}
                     <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{node.version}</span>
-                  </div>
-                </button>
-
-                {isOpen && (
-                  <div className="mt-1.5 ml-4 flex flex-col gap-2 border-l border-border pl-2.5 text-[11px]">
-                    {nodeVulns.map((v, idx) => (
-                      <div key={`${v.package}-${idx}`} className="rounded border border-destructive/30 bg-destructive/10 p-1.5 text-[10px]">
-                        <div className="font-semibold text-destructive">[{v.severity}] {v.title || v.package}</div>
-                        {v.fixAvailable && <div className="mt-0.5 text-muted-foreground">Fix: {v.fixAvailable}</div>}
-                      </div>
-                    ))}
-                    <div>
-                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Uses ({deps.length})
-                      </div>
-                      {deps.length === 0 ? (
-                        <span className="text-[10px] text-muted-foreground">Leaf package (no sub-dependencies)</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {deps.map((d) => (
-                            <button
-                              key={d}
-                              type="button"
-                              onClick={() => jumpToPackage(d)}
-                              className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] hover:border-primary"
-                            >
-                              {d}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Used by ({rev.length})
-                      </div>
-                      {rev.length === 0 ? (
-                        <span className="text-[10px] text-muted-foreground">Root project dependency</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {rev.map((r) => (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => jumpToPackage(r)}
-                              className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] hover:border-primary"
-                            >
-                              {r}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+                  </>
+                }
+              >
+                {nodeVulns.map((v, idx) => (
+                  <DependencyVulnerabilityCard
+                    key={`${v.package}-${idx}`}
+                    severity={v.severity}
+                    title={v.title || v.package}
+                    metadata={v.fixAvailable ? `Fix: ${v.fixAvailable}` : undefined}
+                  />
+                ))}
+                <DependencyRelationshipSection
+                  label="Uses"
+                  items={deps.map((d) => ({
+                    key: d,
+                    label: d,
+                    onClick: () => jumpToPackage(d),
+                  }))}
+                  emptyText="Leaf package (no sub-dependencies)"
+                />
+                <DependencyRelationshipSection
+                  label="Used by"
+                  items={rev.map((r) => ({
+                    key: r,
+                    label: r,
+                    onClick: () => jumpToPackage(r),
+                  }))}
+                  emptyText="Root project dependency"
+                />
+              </DependencyPackageRow>
             );
           })}
         </div>

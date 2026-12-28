@@ -3,42 +3,31 @@ import {
   createDependencyAuditConsentApi,
   getDependencyAuditApi,
   getDependencyAuditPreviewApi,
-  getDependencyDiffApi,
   getDependencyExplainApi,
-  getDependencyGraphApi,
   getDependencySummaryApi,
   startDependencyAuditApi,
 } from "@/adapters/dependencies-graph-api";
-import type {
-  DependencyAuditPreview,
-  DependencyAuditRecord,
-  DependencyAuditScopeApproval,
-  DependencyAuditSummary,
-  DependencyExplain,
-  DependencyFilter,
-  DependencyGraphData,
-  DependencyRevisionDiff,
-  DependencyScopeFilter,
-  DependencySummaryResponse,
-  DependencyView,
+import {
+  auditMatchesSummary,
+  type DependencyAuditPreview,
+  type DependencyAuditRecord,
+  type DependencyAuditScopeApproval,
+  type DependencyAuditSummary,
+  type DependencyExplain,
+  type DependencyFilter,
+  type DependencyScopeFilter,
+  type DependencyRoot,
+  type DependencySummaryResponse,
 } from "@/domain/dependency-graph";
 
 export interface DependencyState {
   projectId: string | null;
-  summaryRootId: string;
-  viewTouched: boolean;
+  summaryRootId: string | null;
   summary: DependencySummaryResponse | null;
+  rootsCatalog: DependencyRoot[];
   summaryLoading: boolean;
   summaryRefreshing: boolean;
   summaryError: string | null;
-
-  graph: DependencySummaryResponse | null;
-  graphLoading: boolean;
-  graphRefreshing: boolean;
-  graphError: string | null;
-  graphHasMore: boolean;
-  graphNextCursor: string | null;
-  graphFocusNodeId: string | null;
 
   explain: DependencyExplain | null;
   explainNodeId: string | null;
@@ -57,17 +46,11 @@ export interface DependencyState {
   auditPreviewError: string | null;
   lastApprovedScope: (DependencyAuditScopeApproval & { revision: number; rootId: string }) | null;
 
-  diff: DependencyRevisionDiff | null;
-  diffLoading: boolean;
-  diffError: string | null;
-
   rootId: string;
   query: string;
   filter: DependencyFilter;
   scopeFilter: DependencyScopeFilter;
   selectedNodeId: string | null;
-  view: DependencyView;
-  inspectorOpen: boolean;
 
   reset: () => void;
   cancelReads: () => void;
@@ -75,17 +58,9 @@ export interface DependencyState {
   setQuery: (query: string) => void;
   setFilter: (filter: DependencyFilter) => void;
   setScopeFilter: (scope: DependencyScopeFilter) => void;
-  setView: (view: DependencyView) => void;
-  initializeView: (view: DependencyView) => void;
-  selectNode: (nodeId: string | null, options?: { openInspector?: boolean }) => void;
-  setInspectorOpen: (open: boolean) => void;
+  selectNode: (nodeId: string | null) => void;
 
   loadSummary: (projectId: string, revision: number, options?: { force?: boolean }) => Promise<void>;
-  loadGraph: (
-    projectId: string,
-    revision: number,
-    options?: { force?: boolean; nodeId?: string; depth?: number; cursor?: number; append?: boolean },
-  ) => Promise<void>;
   loadExplain: (projectId: string, revision: number, nodeId: string) => Promise<void>;
   loadAudit: (projectId: string, auditId: string) => Promise<void>;
   loadAuditPreview: (projectId: string, revision: number, rootId: string, page?: number) => Promise<void>;
@@ -96,24 +71,16 @@ export interface DependencyState {
     approval?: DependencyAuditScopeApproval,
   ) => Promise<boolean>;
   clearScanError: () => void;
-  loadDiff: (projectId: string, from: number, to: number, rootId?: string) => Promise<void>;
 }
 
 const INITIAL_DATA = {
   projectId: null as string | null,
-  summaryRootId: "",
-  viewTouched: false,
+  summaryRootId: null as string | null,
   summary: null as DependencySummaryResponse | null,
+  rootsCatalog: [] as DependencyRoot[],
   summaryLoading: false,
   summaryRefreshing: false,
   summaryError: null as string | null,
-  graph: null as DependencySummaryResponse | null,
-  graphLoading: false,
-  graphRefreshing: false,
-  graphError: null as string | null,
-  graphHasMore: false,
-  graphNextCursor: null as string | null,
-  graphFocusNodeId: null as string | null,
   explain: null as DependencyExplain | null,
   explainNodeId: null as string | null,
   explainLoading: false,
@@ -129,112 +96,194 @@ const INITIAL_DATA = {
   auditPreviewLoading: false,
   auditPreviewError: null as string | null,
   lastApprovedScope: null as (DependencyAuditScopeApproval & { revision: number; rootId: string }) | null,
-  diff: null as DependencyRevisionDiff | null,
-  diffLoading: false,
-  diffError: null as string | null,
   rootId: "",
   query: "",
   filter: "all" as DependencyFilter,
   scopeFilter: "all" as DependencyScopeFilter,
   selectedNodeId: null as string | null,
-  view: "graph" as DependencyView,
-  inspectorOpen: true,
 };
 
+const AUDIT_POLL_INTERVAL_MS = 900;
+const MAX_AUDIT_POLL_ATTEMPTS = 200;
+
 let summaryCtrl: AbortController | null = null;
-let graphCtrl: AbortController | null = null;
 let explainCtrl: AbortController | null = null;
 let auditCtrl: AbortController | null = null;
 let previewCtrl: AbortController | null = null;
-let diffCtrl: AbortController | null = null;
 let auditPollTimer: ReturnType<typeof setTimeout> | null = null;
+let auditPollCleanup: (() => void) | null = null;
 let summarySeq = 0;
-let graphSeq = 0;
 let explainSeq = 0;
 let auditSeq = 0;
 let previewSeq = 0;
-let diffSeq = 0;
 
-function abortAll() {
-  summaryCtrl?.abort();
-  graphCtrl?.abort();
-  explainCtrl?.abort();
-  auditCtrl?.abort();
-  previewCtrl?.abort();
-  diffCtrl?.abort();
-  summaryCtrl = graphCtrl = explainCtrl = auditCtrl = previewCtrl = diffCtrl = null;
-  if (auditPollTimer) {
+function clearAuditPollTimer(): void {
+  if (auditPollTimer !== null) {
     clearTimeout(auditPollTimer);
     auditPollTimer = null;
   }
+}
+
+function clearAuditPoll(): void {
+  clearAuditPollTimer();
+  if (auditPollCleanup) {
+    auditPollCleanup();
+    auditPollCleanup = null;
+  }
+}
+
+function abortAll(): void {
+  summaryCtrl?.abort();
+  explainCtrl?.abort();
+  auditCtrl?.abort();
+  previewCtrl?.abort();
+  summaryCtrl = explainCtrl = auditCtrl = previewCtrl = null;
+  clearAuditPoll();
   summarySeq++;
-  graphSeq++;
   explainSeq++;
   auditSeq++;
   previewSeq++;
-  diffSeq++;
-}
-
-function mergeGraphPages(prev: DependencyGraphData, next: DependencyGraphData): DependencyGraphData {
-  const nodeMap = new Map(prev.nodes.map((n) => [n.instanceId, n]));
-  for (const n of next.nodes) nodeMap.set(n.instanceId, n);
-  const edgeKey = (e: DependencyGraphData["edges"][number]) => `${e.fromId}|${e.toId}|${e.kind}|${e.requirement ?? ""}`;
-  const edgeMap = new Map(prev.edges.map((e) => [edgeKey(e), e]));
-  for (const e of next.edges) edgeMap.set(edgeKey(e), e);
-  return {
-    ...next,
-    nodes: [...nodeMap.values()],
-    edges: [...edgeMap.values()],
-    coverage: {
-      ...next.coverage,
-      page: next.coverage.page,
-      hiddenNodes: Math.max(0, (next.coverage.totalNodes || 0) - nodeMap.size),
-    },
-  };
 }
 
 function provisionalAudit(summary: DependencyAuditSummary): DependencyAuditRecord {
   return { ...summary, findings: [] };
 }
 
-function isTerminalAuditStatus(status: string | undefined): boolean {
-  return status !== "scanning";
+function normalizeAuditRecord(record: DependencyAuditRecord): DependencyAuditRecord {
+  return {
+    ...record,
+    findings: Array.isArray(record.findings) ? record.findings : [],
+    exclusions: Array.isArray(record.exclusions) ? record.exclusions : [],
+  };
+}
+
+function retainLastKnown(previous: DependencyAuditRecord | null, record: DependencyAuditRecord): DependencyAuditRecord | null {
+  return record.status === "scanning" || (record.status === "failed" && record.findings.length === 0)
+    ? previous
+    : null;
+}
+
+function auditInCurrentScope(
+  record: DependencyAuditRecord | DependencyAuditSummary | null | undefined,
+  summary: DependencySummaryResponse | null | undefined,
+  rootId: string,
+): boolean {
+  if (!record) return false;
+  return Boolean(summary && auditMatchesSummary(record, summary, rootId));
+}
+
+function retainIfInScope(
+  record: DependencyAuditRecord | null,
+  summary: DependencySummaryResponse | null | undefined,
+  rootId: string,
+): DependencyAuditRecord | null {
+  if (!record) return null;
+  if (!summary) return record;
+  return auditMatchesSummary(record, summary, rootId) ? record : null;
 }
 
 export const useDependencyStore = create<DependencyState>((set, get) => {
-  const schedulePoll = (projectId: string, auditId: string, seq: number) => {
-    if (auditPollTimer) clearTimeout(auditPollTimer);
-    const tick = async () => {
-      if (seq !== auditSeq || get().projectId !== projectId) return;
-      if (typeof document !== "undefined" && document.hidden) {
-        auditPollTimer = setTimeout(() => void tick(), 1200);
+  const schedulePoll = (projectId: string, auditId: string, seq: number): void => {
+    clearAuditPoll();
+    if (seq !== auditSeq || get().projectId !== projectId) return;
+
+    let attempts = 0;
+    let inFlight = false;
+    let stopped = false;
+
+    const stop = (): void => {
+      stopped = true;
+      clearAuditPoll();
+    };
+
+    const arm = (): void => {
+      clearAuditPollTimer();
+      if (stopped || seq !== auditSeq || get().projectId !== projectId) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      auditPollTimer = setTimeout(() => {
+        auditPollTimer = null;
+        void tick();
+      }, AUDIT_POLL_INTERVAL_MS);
+    };
+
+    const tick = async (): Promise<void> => {
+      if (stopped || inFlight || seq !== auditSeq || get().projectId !== projectId) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (attempts >= MAX_AUDIT_POLL_ATTEMPTS) {
+        stop();
+        set({
+          auditLoading: false,
+          auditError: "Timed out waiting for scan status. Refresh dependencies to check again.",
+        });
         return;
       }
+      attempts += 1;
+      inFlight = true;
       const ctrl = new AbortController();
       auditCtrl = ctrl;
-      const res = await getDependencyAuditApi(projectId, auditId, ctrl.signal);
-      if (seq !== auditSeq || get().projectId !== projectId) return;
-      if (!res.ok) {
-        set({ auditLoading: false, auditError: res.message });
-        if (res.status === 0 && res.code === "aborted") return;
-        // Transient polling error: keep last state and retry while still scanning.
-        auditPollTimer = setTimeout(() => void tick(), 1500);
-        return;
+      let retry = false;
+      try {
+        const res = await getDependencyAuditApi(projectId, auditId, ctrl.signal);
+        if (stopped || seq !== auditSeq || get().projectId !== projectId) return;
+        if (!res.ok) {
+          if (res.code === "aborted") {
+            stop();
+            set({ auditLoading: false });
+            return;
+          }
+          set({ auditLoading: false, auditError: res.message });
+          retry = attempts < MAX_AUDIT_POLL_ATTEMPTS;
+        } else {
+          const record = normalizeAuditRecord(res.data);
+          const current = get();
+          if (current.summary && !auditInCurrentScope(record, current.summary, current.rootId)) {
+            stop();
+            set((state) => ({
+              audit: null,
+              auditLoading: false,
+              auditError: "Audit record does not match the current dependency scope.",
+              lastKnownAudit: retainIfInScope(state.lastKnownAudit, state.summary, state.rootId),
+            }));
+            return;
+          }
+          set((state) => ({
+            audit: record,
+            auditLoading: false,
+            auditError: null,
+            lastKnownAudit: retainLastKnown(retainIfInScope(state.lastKnownAudit, state.summary, state.rootId), record),
+          }));
+          if (record.status === "scanning") {
+            if (attempts >= MAX_AUDIT_POLL_ATTEMPTS) {
+              stop();
+              set({ auditError: "Timed out waiting for scan status. Refresh dependencies to check again." });
+              return;
+            }
+            retry = true;
+          }
+        }
+      } finally {
+        inFlight = false;
+        if (auditCtrl === ctrl) auditCtrl = null;
       }
-      set((state) => ({
-        audit: res.data,
-        auditLoading: false,
-        auditError: null,
-        lastKnownAudit:
-          res.data.status === "scanning" || (res.data.status === "failed" && res.data.findings.length === 0)
-            ? state.lastKnownAudit
-            : null,
-      }));
-      if (res.data.status === "scanning") {
-        auditPollTimer = setTimeout(() => void tick(), 900);
+      if (retry && !stopped) arm();
+      else if (!retry) stop();
+    };
+
+    const onVisibility = (): void => {
+      if (typeof document === "undefined") return;
+      if (document.hidden) {
+        clearAuditPollTimer();
+      } else if (!stopped && !inFlight && seq === auditSeq && get().projectId === projectId) {
+        clearAuditPollTimer();
+        void tick();
       }
     };
-    auditPollTimer = setTimeout(() => void tick(), 900);
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+      auditPollCleanup = () => document.removeEventListener("visibilitychange", onVisibility);
+    }
+    arm();
   };
 
   return {
@@ -247,50 +296,49 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
 
     cancelReads: () => {
       summaryCtrl?.abort();
-      graphCtrl?.abort();
       explainCtrl?.abort();
-      previewCtrl?.abort();
-      diffCtrl?.abort();
-      summaryCtrl = graphCtrl = explainCtrl = previewCtrl = diffCtrl = null;
-      if (auditPollTimer) {
-        clearTimeout(auditPollTimer);
-        auditPollTimer = null;
-      }
       auditCtrl?.abort();
-      auditCtrl = null;
+      previewCtrl?.abort();
+      summaryCtrl = explainCtrl = auditCtrl = previewCtrl = null;
+      clearAuditPoll();
       summarySeq++;
-      graphSeq++;
       explainSeq++;
-      diffSeq++;
       auditSeq++;
       previewSeq++;
-      set({ summaryLoading: false, summaryRefreshing: false, graphLoading: false, graphRefreshing: false, explainLoading: false, diffLoading: false, auditLoading: false, auditPreviewLoading: false });
+      set({
+        summaryLoading: false,
+        summaryRefreshing: false,
+        explainLoading: false,
+        auditLoading: false,
+        auditPreviewLoading: false,
+        scanStarting: false,
+      });
     },
 
     setRootId: (rootId) => {
       if (get().rootId === rootId) return;
-      graphCtrl?.abort();
       explainCtrl?.abort();
-      if (auditPollTimer) clearTimeout(auditPollTimer);
-      graphSeq++;
+      explainCtrl = null;
       explainSeq++;
+      summaryCtrl?.abort();
+      summaryCtrl = null;
+      summarySeq++;
+      auditCtrl?.abort();
+      auditCtrl = null;
+      auditSeq++;
+      clearAuditPoll();
       set({
         rootId,
-        summaryRootId: "",
-        graph: null,
-        graphError: null,
-        graphLoading: false,
-        graphRefreshing: false,
-        graphHasMore: false,
-        graphNextCursor: null,
-        graphFocusNodeId: null,
+        summaryRootId: null as string | null,
         explain: null,
         explainNodeId: null,
         explainError: null,
         explainLoading: false,
         selectedNodeId: null,
-        diff: null,
-        diffError: null,
+        audit: null,
+        lastKnownAudit: null,
+        auditLoading: false,
+        auditError: null,
         auditPreview: null,
         auditPreviewPage: 1,
         auditPreviewLoading: false,
@@ -302,11 +350,8 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
     setQuery: (query) => set({ query }),
     setFilter: (filter) => set({ filter }),
     setScopeFilter: (scopeFilter) => set({ scopeFilter }),
-    setView: (view) => set({ view, viewTouched: true }),
-    initializeView: (view) => {
-      if (!get().viewTouched) set({ view });
-    },
-    selectNode: (nodeId, options) => {
+
+    selectNode: (nodeId) => {
       explainSeq++;
       explainCtrl?.abort();
       explainCtrl = null;
@@ -316,65 +361,94 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         explainNodeId: null,
         explainError: null,
         explainLoading: false,
-        inspectorOpen: options?.openInspector ?? (nodeId ? true : state.inspectorOpen),
       }));
     },
-    setInspectorOpen: (open) => set({ inspectorOpen: open }),
 
     loadSummary: async (projectId, revision, options) => {
       const state = get();
       const rootId = state.rootId;
-      if (!options?.force && state.projectId === projectId && state.summary && state.summaryRootId === rootId && state.summaryLoading === false && state.summaryRefreshing === false) {
+      if (
+        !options?.force &&
+        state.projectId === projectId &&
+        state.summary &&
+        state.summaryRootId === rootId &&
+        state.summaryLoading === false &&
+        state.summaryRefreshing === false
+      ) {
         // Same project/root summary already present: keep it (stale handling is derived from revision mismatch).
         return;
       }
+
+      const projectSwitched = state.projectId !== projectId;
+      const effectiveRootId = projectSwitched ? "" : rootId;
+      if (projectSwitched) {
+        abortAll();
+        set({ ...INITIAL_DATA, projectId, summaryLoading: true });
+      } else {
+        const isRefresh = Boolean(state.summary);
+        set({
+          projectId,
+          summaryLoading: !isRefresh,
+          summaryRefreshing: isRefresh,
+          summaryError: null,
+        });
+      }
+
       const seq = ++summarySeq;
       summaryCtrl?.abort();
       const ctrl = new AbortController();
       summaryCtrl = ctrl;
-      const isRefresh = Boolean(state.summary && state.projectId === projectId);
-      const resetForSwitch: Partial<DependencyState> = state.projectId !== projectId
-        ? { ...INITIAL_DATA, projectId, view: state.view }
-        : {};
-      set({
-        ...resetForSwitch,
+
+      const res = await getDependencySummaryApi(
         projectId,
-        summaryLoading: !isRefresh,
-        summaryRefreshing: isRefresh,
-        summaryError: null,
-      });
-      const res = await getDependencySummaryApi(projectId, { revision, rootId: rootId || undefined }, ctrl.signal);
-      if (seq !== summarySeq || get().projectId !== projectId) return;
+        { revision, rootId: effectiveRootId || undefined },
+        ctrl.signal,
+      );
+      if (seq !== summarySeq || get().projectId !== projectId || get().rootId !== effectiveRootId) return;
       if (!res.ok) {
         if (res.code === "aborted") return;
         set({ summaryLoading: false, summaryRefreshing: false, summaryError: res.message });
         return;
       }
+
       const nextSummary = res.data;
-      let auditRecord: DependencyAuditRecord | null = null;
       const previousAudit = get().audit;
-      if (nextSummary.audit?.id) {
-        if (previousAudit && previousAudit.id === nextSummary.audit.id && previousAudit.findings.length > 0) {
-          auditRecord = previousAudit;
-        } else {
-          auditRecord = provisionalAudit(nextSummary.audit);
-        }
-      }
-      set({
+      const summaryAudit = nextSummary.audit;
+      const acceptedSummaryAudit =
+        summaryAudit?.id && auditMatchesSummary(summaryAudit, nextSummary, effectiveRootId)
+          ? summaryAudit
+          : null;
+      const reusable =
+        acceptedSummaryAudit && previousAudit &&
+        previousAudit.id === acceptedSummaryAudit.id &&
+        auditMatchesSummary(previousAudit, nextSummary, effectiveRootId)
+          ? previousAudit
+          : null;
+      const auditRecord = acceptedSummaryAudit ? reusable ?? provisionalAudit(acceptedSummaryAudit) : null;
+      set((state) => ({
         summary: nextSummary,
-        summaryRootId: rootId,
+        rootsCatalog:
+          effectiveRootId === ""
+            ? nextSummary.roots
+            : state.rootsCatalog.length > 0
+              ? state.rootsCatalog
+              : nextSummary.roots,
+        summaryRootId: effectiveRootId,
         summaryLoading: false,
         summaryRefreshing: false,
         summaryError: null,
         audit: auditRecord,
         auditError: null,
-        ...(nextSummary.audit && nextSummary.audit.status !== "scanning" && auditRecord && auditRecord.findings.length === 0 && auditRecord.id === nextSummary.audit.id && previousAudit?.id !== nextSummary.audit.id
-          ? { auditLoading: true }
-          : {}),
-      });
-      if (nextSummary.audit?.id) {
-        void get().loadAudit(projectId, nextSummary.audit.id);
+        auditLoading: Boolean(acceptedSummaryAudit?.id),
+        lastKnownAudit: retainIfInScope(state.lastKnownAudit, nextSummary, effectiveRootId),
+      }));
+      if (acceptedSummaryAudit?.id) {
+        await get().loadAudit(projectId, acceptedSummaryAudit.id);
       } else {
+        auditSeq++;
+        auditCtrl?.abort();
+        auditCtrl = null;
+        clearAuditPoll();
         set({ audit: null, auditLoading: false });
       }
     },
@@ -382,28 +456,53 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
     loadAudit: async (projectId, auditId) => {
       const seq = ++auditSeq;
       auditCtrl?.abort();
-      if (auditPollTimer) clearTimeout(auditPollTimer);
+      clearAuditPoll();
       const ctrl = new AbortController();
       auditCtrl = ctrl;
-      set((state) => ({
-        auditLoading: true,
-        auditError: null,
-        audit:
-          state.audit && state.audit.id === auditId
-            ? state.audit
-            : state.summary?.audit?.id === auditId
-              ? provisionalAudit(state.summary.audit)
-              : state.audit,
-      }));
+      set((state) => {
+        const sameProject = state.projectId === projectId;
+        const inScope = (record: DependencyAuditRecord | DependencyAuditSummary | null | undefined) =>
+          !state.summary || auditInCurrentScope(record, state.summary, state.rootId);
+        const existing = sameProject && state.audit?.id === auditId && inScope(state.audit) ? state.audit : null;
+        const summaryAudit = state.summary?.audit;
+        const provisional =
+          sameProject && summaryAudit?.id === auditId && inScope(summaryAudit)
+            ? provisionalAudit(summaryAudit)
+            : null;
+        return {
+          auditLoading: true,
+          auditError: null,
+          audit: existing ?? provisional,
+        };
+      });
       const res = await getDependencyAuditApi(projectId, auditId, ctrl.signal);
       if (seq !== auditSeq || get().projectId !== projectId) return;
       if (!res.ok) {
-        if (res.code === "aborted") return;
+        if (res.code === "aborted") {
+          set({ auditLoading: false });
+          return;
+        }
         set({ auditLoading: false, auditError: res.message });
         return;
       }
-      set({ audit: res.data, auditLoading: false, auditError: null });
-      if (res.data.status === "scanning") {
+      const record = normalizeAuditRecord(res.data);
+      const current = get();
+      if (current.summary && !auditInCurrentScope(record, current.summary, current.rootId)) {
+        set((state) => ({
+          audit: null,
+          auditLoading: false,
+          auditError: "Audit record does not match the current dependency scope.",
+          lastKnownAudit: retainIfInScope(state.lastKnownAudit, state.summary, state.rootId),
+        }));
+        return;
+      }
+      set((state) => ({
+        audit: record,
+        auditLoading: false,
+        auditError: null,
+        lastKnownAudit: retainLastKnown(retainIfInScope(state.lastKnownAudit, state.summary, state.rootId), record),
+      }));
+      if (record.status === "scanning") {
         schedulePoll(projectId, auditId, seq);
       }
     },
@@ -437,6 +536,7 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       const approved =
         approval ??
         (state.lastApprovedScope &&
+        (!state.projectId || state.projectId === projectId) &&
         state.lastApprovedScope.revision === revision &&
         state.lastApprovedScope.rootId === rootId
           ? state.lastApprovedScope
@@ -447,15 +547,22 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       }
       const seq = ++auditSeq;
       auditCtrl?.abort();
-      if (auditPollTimer) clearTimeout(auditPollTimer);
+      clearAuditPoll();
+      const scopeMatches = (record: DependencyAuditRecord | null | undefined): boolean =>
+        Boolean(record && (!state.summary || auditInCurrentScope(record, state.summary, rootId)));
       set({
         scanStarting: true,
         scanError: null,
         auditError: null,
         lastKnownAudit:
-          snapshot && snapshot.status !== "scanning" && snapshot.findings.length > 0 && snapshot.revision === revision
+          snapshot &&
+          snapshot.status !== "scanning" &&
+          snapshot.findings.length > 0 &&
+          snapshot.revision === revision &&
+          (snapshot.projectId ?? projectId) === projectId &&
+          scopeMatches(snapshot)
             ? snapshot
-            : state.lastKnownAudit,
+            : retainIfInScope(state.lastKnownAudit, state.summary, rootId),
       });
       const ctrl = new AbortController();
       auditCtrl = ctrl;
@@ -487,16 +594,14 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         set({ scanStarting: false, scanError: res.message, auditError: res.message });
         return false;
       }
-      const record = res.data;
+      if (auditCtrl === ctrl) auditCtrl = null;
+      const record = normalizeAuditRecord(res.data);
       set((s) => ({
         scanStarting: false,
         audit: record,
         auditError: null,
         lastApprovedScope: { ...approved, revision, rootId },
-        lastKnownAudit:
-          record.status === "scanning" || (record.status === "failed" && record.findings.length === 0)
-            ? s.lastKnownAudit
-            : null,
+        lastKnownAudit: retainLastKnown(s.lastKnownAudit, record),
       }));
       if (record.status === "scanning") {
         schedulePoll(projectId, record.id, seq);
@@ -505,56 +610,6 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
     },
 
     clearScanError: () => set({ scanError: null, auditError: null }),
-
-    loadGraph: async (projectId, revision, options) => {
-      const state = get();
-      if (!options?.force && !options?.append && !options?.nodeId && state.graph && state.projectId === projectId && state.graph.revision === revision && !state.graphLoading) {
-        return;
-      }
-      const seq = ++graphSeq;
-      graphCtrl?.abort();
-      const ctrl = new AbortController();
-      graphCtrl = ctrl;
-      const isRefresh = Boolean(state.graph && state.projectId === projectId && !options?.append && !options?.nodeId);
-      set({
-        projectId,
-        graphLoading: !isRefresh && !options?.append,
-        graphRefreshing: isRefresh || Boolean(options?.append),
-        graphError: null,
-      });
-      const res = await getDependencyGraphApi(
-        projectId,
-        {
-          revision,
-          rootId: state.rootId || undefined,
-          nodeId: options?.nodeId,
-          depth: options?.depth,
-          cursor: options?.append && options.cursor ? options.cursor : undefined,
-        },
-        ctrl.signal,
-      );
-      if (seq !== graphSeq || get().projectId !== projectId) return;
-      if (!res.ok) {
-        if (res.code === "aborted") return;
-        set({ graphLoading: false, graphRefreshing: false, graphError: res.message });
-        return;
-      }
-      const data = res.data;
-      set((prev) => {
-        const merged = options?.append && prev.graph && !options?.nodeId ? mergeGraphPages(prev.graph, data) : data;
-        return {
-          graph: merged,
-          graphLoading: false,
-          graphRefreshing: false,
-          graphError: null,
-          graphFocusNodeId: options?.nodeId ?? null,
-          graphHasMore: Boolean(data.coverage?.hasMore || data.coverage?.truncated),
-          graphNextCursor: data.coverage?.nextCursor ?? null,
-          // Keep the audit summary from the fresh graph metadata when available.
-          audit: prev.audit ?? (data.audit ? provisionalAudit(data.audit) : null),
-        };
-      });
-    },
 
     loadExplain: async (projectId, revision, nodeId) => {
       const seq = ++explainSeq;
@@ -571,25 +626,5 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       }
       set({ explain: res.data, explainLoading: false, explainError: null, explainNodeId: nodeId });
     },
-
-    loadDiff: async (projectId, from, to, rootId) => {
-      const seq = ++diffSeq;
-      diffCtrl?.abort();
-      const ctrl = new AbortController();
-      diffCtrl = ctrl;
-      set({ diffLoading: true, diffError: null });
-      const res = await getDependencyDiffApi(projectId, from, to, rootId || undefined, ctrl.signal);
-      if (seq !== diffSeq || get().projectId !== projectId) return;
-      if (!res.ok) {
-        if (res.code === "aborted") return;
-        set({ diffLoading: false, diffError: res.message });
-        return;
-      }
-      set({ diff: res.data, diffLoading: false, diffError: null });
-    },
   };
 });
-
-export function isAuditTerminal(status: string | undefined): boolean {
-  return isTerminalAuditStatus(status);
-}

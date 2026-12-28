@@ -30,6 +30,3 @@ export const IdeMediaTab = lazy(() =>
 export const HighCodeDependenciesSidebar = lazy(() =>
   import("./dependencies/HighCodeDependenciesSidebar").then((m) => ({ default: m.HighCodeDependenciesSidebar })),
 );
-export const HighCodeDependenciesTab = lazy(() =>
-  import("./dependencies/HighCodeDependenciesTab").then((m) => ({ default: m.HighCodeDependenciesTab })),
-);

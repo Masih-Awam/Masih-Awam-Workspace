@@ -1,0 +1,886 @@
+{
+  "issue": 76,
+  "title": "High-Code Dependencies revised sidebar-only acceptance evidence (current)",
+  "capturedAt": "2026-12-28T13:39:24Z",
+  "baseline": {
+    "branch": "dev",
+    "commit": "fff8af5623deb65f473efb94004c78eafe3d66b8"
+  },
+  "scope": "Revised High-Code Dependencies sidebar-only UI (no dedicated Dependencies workspace tab/graph canvas), shared Low-Code DependencyGraphPanel presentation, explicit consent/audit lifecycle, severity filters, failed/retry/stale/incomplete/empty states, dirty buffer preservation, narrow sidebar geometry.",
+  "environment": {
+    "browser": "Headless Chromium 1255 (Playwright cache) driven over CDP by /tmp/opencode/issue76/cdp.mjs",
+    "viewport": "1440x900, deviceScaleFactor 1 (narrow sidebar state: sidebar dragged via pointer to 180px)",
+    "fixtureBinary": "/tmp/opencode/issue76browser (serving real Go backend + built React SPA)",
+    "servers": [
+      {
+        "tag": "A",
+        "url": "http://127.0.0.1:18881",
+        "fixture": "fresh copy of /tmp/opencode/issue76/fixture/final-data (hc-atlas r4, hc-states r2, hc-empty r1, hc-clean r2, lc-atlas)"
+      },
+      {
+        "tag": "B",
+        "url": "http://127.0.0.1:18882",
+        "fixture": "copy of final-data with hc-atlas current source/tree and .revision.json switched to revision 3 to attach persisted r3 mixed-severity audit aud_52bbb82ea4d61ed6787b731c (critical/high/moderate/unknown)"
+      },
+      {
+        "tag": "C",
+        "url": "http://127.0.0.1:18883",
+        "fixture": "copy of /tmp/opencode/issue76/fixture/consent-check-data (hc-clean revision 3, 55 eligible coordinates) for paginated consent preview"
+      }
+    ],
+    "spaBuild": "apps/dist built with `node node_modules/vite/bin/vite.js build` on branch dev working tree after final production fixes; no production files edited by this subagent."
+  },
+  "commands": [
+    {
+      "command": "cd apps && node node_modules/vitest/vitest.mjs run test/features/ide/dependency-graph-ui.test.tsx test/features/ide/high-code-dependencies-sidebar.test.tsx",
+      "exitCode": 0,
+      "result": "2 files, 10 tests passed"
+    },
+    {
+      "command": "cd apps && node node_modules/typescript/bin/tsc -b --pretty false",
+      "exitCode": 0,
+      "result": "passed"
+    },
+    {
+      "command": "cd apps && node node_modules/vite/bin/vite.js build",
+      "exitCode": 0,
+      "result": "built apps/dist"
+    },
+    {
+      "command": "node /tmp/opencode/issue76-sidebar/capture-a1.mjs",
+      "exitCode": 0,
+      "result": "10 screenshots, 40 checks true, 0 console errors"
+    },
+    {
+      "command": "node /tmp/opencode/issue76-sidebar/capture-a2.mjs",
+      "exitCode": 0,
+      "result": "11 screenshots, 23 checks true, 0 console errors"
+    },
+    {
+      "command": "node /tmp/opencode/issue76-sidebar/capture-b.mjs",
+      "exitCode": 0,
+      "result": "15 screenshots, 43 checks true, 0 console errors"
+    },
+    {
+      "command": "node /tmp/opencode/issue76-sidebar/capture-c.mjs",
+      "exitCode": 0,
+      "result": "2 screenshots, 6 checks true, 0 console errors"
+    },
+    {
+      "command": "git diff --check -- docs/assets/issue-76/README.md apps/test/features/ide/dependency-graph-ui.test.tsx",
+      "exitCode": 0,
+      "result": "clean (exit 0); whitespace check on untracked high-code-dependencies-sidebar.test.tsx, dependency-graph-test-fixtures.ts, sidebar/verification.json, README.md also clean"
+    },
+    {
+      "command": "cd apps && node node_modules/typescript/bin/tsc -b --pretty false && node node_modules/eslint/bin/eslint.js src/components/DependencyPresentation.tsx src/features/ide src/domain/dependency-graph.ts src/store/dependency-store.ts src/adapters/dependencies-graph-api.ts src/features/studio/shell/DependencyGraphPanel.tsx test/domain/dependency-graph.test.ts test/adapters/dependency-graph-api.test.ts test/features/ide/dependency-graph-ui.test.tsx test/features/ide/dependency-graph-test-fixtures.ts test/features/ide/high-code-dependencies-sidebar.test.tsx test/components/DependencyGraphPanel.test.tsx --max-warnings 0 && node node_modules/vitest/vitest.mjs run test/domain/dependency-graph.test.ts test/adapters/dependency-graph-api.test.ts test/features/ide/dependency-graph-ui.test.tsx test/features/ide/high-code-dependencies-sidebar.test.tsx test/components/DependencyGraphPanel.test.tsx test/ide/ide-ui.test.tsx test/ide/ide-store.test.ts",
+      "exitCode": 0,
+      "result": "tsc/eslint clean; 7 files, 34 tests passed (includes Low-Code DependencyGraphPanel overrides/relationships test and null-findings normalization regression)"
+    }
+  ],
+  "checks": {
+    "lowcodeNoDepRequestBeforeOpen_light": true,
+    "lowcodeOverridesSectionPresent_light": true,
+    "lowcodeReadOnlyGetOnly_light": true,
+    "lowcodeActualStatusCaptured_light": true,
+    "lowcodeNoDepRequestBeforeOpen_dark": true,
+    "lowcodeOverridesSectionPresent_dark": true,
+    "lowcodeReadOnlyGetOnly_dark": true,
+    "lowcodeActualStatusCaptured_dark": true,
+    "noDependenciesRequestBeforeOpen_light": true,
+    "noDependenciesWorkspaceTab": true,
+    "noOpenGraphButton": true,
+    "initialOnlySummaryGet_light": true,
+    "initialSummaryCard": true,
+    "initialSearchInput": true,
+    "initialSegmentedFilters": true,
+    "initialRootScopeControls": true,
+    "initialScanButtonEnabled": true,
+    "consentCopyPresent": true,
+    "consentLightBoundPreview": true,
+    "consentLightNoPaginationNeeded": true,
+    "noAuditPostBeforeConsentConfirm": true,
+    "directFilterWorks": true,
+    "searchFiltersRows": true,
+    "explainRequestedOnlyOnExpansion": true,
+    "noAuditOrOsvPostOnInteractions": true,
+    "refreshWasReadOnlySummaryGet": true,
+    "expandWasExplainGetOnly": true,
+    "noDependenciesRequestBeforeOpen_dark": true,
+    "initialOnlySummaryGet_dark": true,
+    "scanningStateShown": true,
+    "scanningButtonDisabled": true,
+    "partialNotClean": true,
+    "consentPostBoundScope": true,
+    "auditPostUsesConsentNoCoordinates": true,
+    "scanNoBrowserOsvRequest": true,
+    "findingsSeverityCountsDark": true,
+    "findingCardEvidence": true,
+    "findingOsvLink": true,
+    "exclusionsDetailsExpanded": true,
+    "exclusionsDetailsContent": true,
+    "failedFetchInterceptUsed": true,
+    "failedStateShown": true,
+    "failedLastKnownRetainedLabeled": true,
+    "failedNoConsentDialog": true,
+    "failedRetryUsedSameScope": true,
+    "retryNoConsentDialog": true,
+    "retryRecovered": true,
+    "retrySameScopeNoPreview": true,
+    "remountRestoredPartialFindings": true,
+    "dirtyBannerInSidebar": true,
+    "dirtyBefore": true,
+    "dirtyPreservedAfterClose": true,
+    "scrollPreservedAfterClose": true,
+    "activeTabPreserved": true,
+    "statesEvidence": true,
+    "statesScanDisabled": true,
+    "emptyNotClean": true,
+    "emptyScanDisabled": true,
+    "cleanCompletedShown": true,
+    "cleanConsentScope": true,
+    "cleanUiScanCompleted": true,
+    "staleShownNotClean": true,
+    "staleReadOnly": true,
+    "openReadOnlySummaryAndAuditGet": true,
+    "mixedPartialNotClean": true,
+    "rootSelectorOptions": true,
+    "rootSelectorStaysUsableAfterSelection": true,
+    "rootSelectedNpmShown": true,
+    "rootAllRootsRestoresFullSummary": true,
+    "searchByPackageName": true,
+    "searchByAdvisory": true,
+    "allRowsRendered": true,
+    "duplicateInstancesBothRender": true,
+    "duplicateInstancesExpandIndependently": true,
+    "severityCounts": true,
+    "findingsOrderedHighestSeverityFirst": true,
+    "moderateFilterIncludesHighAndModeratePackage": true,
+    "moderateAdvisoryCardEvidence": true,
+    "moderateAdvisoryLink": true,
+    "criticalFilterDiffers": true,
+    "criticalAdvisoryCard": true,
+    "highFilterDiffers": true,
+    "highAdvisoryCard": true,
+    "allFindingsBothCardsHighFirst": true,
+    "relationshipSetupFiltered": true,
+    "explainRequestedOnlyAfterExpansion": true,
+    "relationshipsShown": true,
+    "relationshipNavClearsFilterAndQuery": true,
+    "severityCountsDark": true,
+    "allFindingsBothCardsHighFirstDark": true,
+    "noDependenciesRequestBeforeOpen_narrow_light": true,
+    "narrowDragTo180_light": true,
+    "narrowNormalNoOverflow_light": true,
+    "narrowExpandedNoOverflow_light": true,
+    "narrowConsentNoOverflow_light": true,
+    "narrowReadOnlyNoPost_light": true,
+    "noDependenciesRequestBeforeOpen_narrow_dark": true,
+    "narrowDragTo180_dark": true,
+    "narrowNormalNoOverflow_dark": true,
+    "narrowExpandedNoOverflow_dark": true,
+    "narrowConsentNoOverflow_dark": true,
+    "narrowReadOnlyNoPost_dark": true,
+    "noPostOrOsvAcrossB": true,
+    "paginatedFixtureSidebar": true,
+    "consentPage1": true,
+    "page1PrevDisabledNextEnabled": true,
+    "consentPage2": true,
+    "page2PrevEnabledNextDisabled": true,
+    "paginatedReadOnly": true,
+    "cleanHandlesNullFindingsWithoutCrash": true,
+    "postFixNullFindingsHandled": true,
+    "allChecksPassed": true
+  },
+  "checksSummary": {
+    "total": 112,
+    "passed": 112,
+    "failed": 0
+  },
+  "requestAssertions": {
+    "lowcode_light": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/lc-atlas/dependencies",
+        "status": 503
+      }
+    ],
+    "lowcode_dark": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/lc-atlas/dependencies",
+        "status": 503
+      }
+    ],
+    "initialOpen_light": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies?revision=3",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_52bbb82ea4d61ed6787b731c",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "interactions_light": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies?revision=4",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/explain?nodeId=npm%3A.%3A%3Anode_modules%2Flodash&revision=4",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "initialOpen_dark": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies?revision=4",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "scanFlow": [
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audit-consents",
+        "status": 201,
+        "body": "{\"revision\":4,\"scope\":\"all_eligible\",\"eligibleCount\":13,\"scopeDigest\":\"5a71234d9a1e46236b9968dd7e4ddd2693dbc75b1b26d58ed0fee7f06b0f05ad\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits",
+        "status": 202,
+        "body": "{\"consentId\":\"consent_6c108737e83eac7ae72c7749fa557a8f\",\"revision\":4,\"confirm\":true}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_0e57500be3fc55fb2c4323f0",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_0e57500be3fc55fb2c4323f0",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "findingCardLines": [
+      "[High] Deterministic mock advisory for consent UI verification",
+      "GHSA-p6mc-m468-83gw",
+      "Affected: >=0 <99.0.0",
+      "Fixed candidates: 99.0.0",
+      "OSV advisory"
+    ],
+    "failedFlow": [
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audit-consents",
+        "status": 201,
+        "body": "{\"revision\":4,\"scope\":\"all_eligible\",\"eligibleCount\":13,\"scopeDigest\":\"5a71234d9a1e46236b9968dd7e4ddd2693dbc75b1b26d58ed0fee7f06b0f05ad\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits",
+        "status": 202,
+        "body": "{\"consentId\":\"consent_3c4d66a1602b4046f233201d46c7851d\",\"revision\":4,\"confirm\":true}"
+      }
+    ],
+    "retryFlow": [
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audit-consents",
+        "status": 201,
+        "body": "{\"revision\":4,\"scope\":\"all_eligible\",\"eligibleCount\":13,\"scopeDigest\":\"5a71234d9a1e46236b9968dd7e4ddd2693dbc75b1b26d58ed0fee7f06b0f05ad\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits",
+        "status": 202,
+        "body": "{\"consentId\":\"consent_2bcf05d55e9f8ce624419f042f2610e2\",\"revision\":4,\"confirm\":true}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_57d55c7cc1296689943ce1bb",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "remountRestore": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies?revision=4",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_57d55c7cc1296689943ce1bb",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "dirtySidebar": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies?revision=4",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_57d55c7cc1296689943ce1bb",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/explain?nodeId=npm%3A.%3A%3Anode_modules%2Flodash&revision=4",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "states": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-states/dependencies?revision=2",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "cleanInitial": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies?revision=2",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies/audits/aud_fabb161265bf391150dd816a",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "cleanUiScan": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies/audit-preview?revision=2",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-clean/dependencies/audit-consents",
+        "status": 201,
+        "body": "{\"revision\":2,\"scope\":\"all_eligible\",\"eligibleCount\":1,\"scopeDigest\":\"b5c051acdaeef142e40dc443b88d695eed424ddbf1972b52650291d9febca68d\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/projects/hc-clean/dependencies/audits",
+        "status": 202,
+        "body": "{\"consentId\":\"consent_96b809da9a917be849db3700ec38438c\",\"revision\":2,\"confirm\":true}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies/audits/aud_123d85fc264935cf31b44d72",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "staleClean": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies?revision=2",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies/audits/aud_123d85fc264935cf31b44d72",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "rootSwitch": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies?revision=3&rootId=npm%3A.",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_52bbb82ea4d61ed6787b731c",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies?revision=3",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audits/aud_52bbb82ea4d61ed6787b731c",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "relationshipExpand": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/explain?nodeId=npm%3A.%3A%3Anode_modules%2Fpkg-b&revision=3",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "narrow_light": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/explain?nodeId=npm%3A.%3A%3Anode_modules%2Flodash&revision=3",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audit-preview?revision=3",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "narrow_dark": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/explain?nodeId=npm%3A.%3A%3Anode_modules%2Flodash&revision=3",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-atlas/dependencies/audit-preview?revision=3",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "paginatedConsent": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies/audit-preview?revision=3",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies/audit-preview?revision=3&cursor=2",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "postFixConfirmation_cleanInitial": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies?revision=2",
+        "status": 200,
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-clean/dependencies/audits/aud_fabb161265bf391150dd816a",
+        "status": 200,
+        "body": null
+      }
+    ],
+    "postFixConfirmation_states": [
+      {
+        "method": "GET",
+        "path": "/api/v1/projects/hc-states/dependencies?revision=2",
+        "status": 200,
+        "body": null
+      }
+    ]
+  },
+  "narrowGeometry": {
+    "narrowNormal_light": {
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "docScrollWidth": 1440,
+      "docClientWidth": 1440,
+      "asideWidth": 180,
+      "asideClientWidth": 179,
+      "asideScrollWidth": 179,
+      "controlsChecked": 27,
+      "outOfViewport": [],
+      "dialog": null
+    },
+    "narrowExpanded_light": {
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "docScrollWidth": 1440,
+      "docClientWidth": 1440,
+      "asideWidth": 180,
+      "asideClientWidth": 179,
+      "asideScrollWidth": 179,
+      "controlsChecked": 18,
+      "outOfViewport": [],
+      "dialog": null
+    },
+    "narrowConsent_light": {
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "docScrollWidth": 1440,
+      "docClientWidth": 1440,
+      "asideWidth": 180,
+      "asideClientWidth": 179,
+      "asideScrollWidth": 179,
+      "controlsChecked": 21,
+      "outOfViewport": [],
+      "dialog": {
+        "left": 464,
+        "right": 976,
+        "width": 512
+      }
+    },
+    "narrowNormal_dark": {
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "docScrollWidth": 1440,
+      "docClientWidth": 1440,
+      "asideWidth": 180,
+      "asideClientWidth": 179,
+      "asideScrollWidth": 179,
+      "controlsChecked": 27,
+      "outOfViewport": [],
+      "dialog": null
+    },
+    "narrowExpanded_dark": {
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "docScrollWidth": 1440,
+      "docClientWidth": 1440,
+      "asideWidth": 180,
+      "asideClientWidth": 179,
+      "asideScrollWidth": 179,
+      "controlsChecked": 18,
+      "outOfViewport": [],
+      "dialog": null
+    },
+    "narrowConsent_dark": {
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "docScrollWidth": 1440,
+      "docClientWidth": 1440,
+      "asideWidth": 180,
+      "asideClientWidth": 179,
+      "asideScrollWidth": 179,
+      "controlsChecked": 21,
+      "outOfViewport": [],
+      "dialog": {
+        "left": 464,
+        "right": 976,
+        "width": 512
+      }
+    }
+  },
+  "dirtyStatePreservation": {
+    "scrollBefore": 520,
+    "afterClose": {
+      "hasUnsaved": true,
+      "dirty": true,
+      "scrollTop": 520,
+      "tabText": [
+        "CODE",
+        "README.md",
+        "LONG.md",
+        "Code",
+        "Split",
+        "Pretty",
+        "Save File",
+        "Copy",
+        "Download"
+      ],
+      "contentStart": "UNSAVED_DEP_SIDEBAR\nLine 1: Atlas Commerce dependency documentation.\nLine 2: Atl"
+    }
+  },
+  "consoleErrors": [],
+  "screenshots": [
+    {
+      "file": "hc-clean-completed-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-clean revision 2 persisted completed whole-scope clean audit: No known vulnerabilities, dark (post-normalization confirmation)."
+    },
+    {
+      "file": "hc-clean-completed-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-clean revision 2 persisted completed whole-scope clean audit: No known vulnerabilities, light."
+    },
+    {
+      "file": "hc-clean-rescanned-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-clean after UI rescan with deterministic mock OSV: completed 1 finding in 1 advisory (mock returns generic advisory), light."
+    },
+    {
+      "file": "hc-consent-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Consent dialog for hc-atlas r4 (13 eligible coordinates, 6 exclusions) before confirmation, dark."
+    },
+    {
+      "file": "hc-consent-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Consent dialog for hc-atlas r4 (13 eligible coordinates, 6 exclusions) before confirmation, light."
+    },
+    {
+      "file": "hc-consent-paginated-1-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "55-coordinate consent dialog page 1 (1\u201350 of 55) from isolated consent-check-data fixture, light."
+    },
+    {
+      "file": "hc-consent-paginated-2-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "55-coordinate consent dialog page 2 (51\u201355 of 55) from isolated consent-check-data fixture, light."
+    },
+    {
+      "file": "hc-critical-selected-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Critical (1) selected: only minimist with Critical advisory card (differs from Moderate/High), light."
+    },
+    {
+      "file": "hc-dirty-preserved.png",
+      "width": 1440,
+      "height": 900,
+      "description": "After closing Dependencies sidebar, unsaved text, dirty tab, and editor scroll position (scrollTop ~520) preserved, dark."
+    },
+    {
+      "file": "hc-dirty-sidebar-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Unsaved LONG.md buffer + Dependencies sidebar showing Unsaved changes are not included banner while interacting, dark."
+    },
+    {
+      "file": "hc-empty-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-empty revision 1: No dependencies detected; not a clean audit result; scan disabled, light."
+    },
+    {
+      "file": "hc-exclusions-expanded-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Exclusions details expanded after partial scan (6 excluded coordinates, never sent), dark."
+    },
+    {
+      "file": "hc-failed-lastknown-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Failed audit state (deterministic CDP Fetch failed POST response) showing Scan failed + 13 Vulnerabilities retained and labeled last-known findings + Retry scan, dark."
+    },
+    {
+      "file": "hc-finding-card-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Expanded hc-atlas r4 package row with finding card: advisory id, title, affected range, fixed candidates, OSV advisory link, dark."
+    },
+    {
+      "file": "hc-finding-cards-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "All findings for lodash showing High advisory card before Moderate advisory card (highest severity first), dark."
+    },
+    {
+      "file": "hc-findings-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-atlas r4 partial findings after mock OSV scan with Findings filter + severity counts, dark."
+    },
+    {
+      "file": "hc-findings-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-atlas r4 partial findings restored/remounted with Findings filter selected, light."
+    },
+    {
+      "file": "hc-initial-unscanned-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-atlas r4 unscanned sidebar: summary card, search, All/Direct/Findings, root/scope selectors, Scan vulnerabilities; no Open graph/Dependencies workspace tab, dark."
+    },
+    {
+      "file": "hc-initial-unscanned-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-atlas r4 unscanned sidebar: summary card, search, All/Direct/Findings, root/scope selectors, Scan vulnerabilities; no Open graph/Dependencies workspace tab, light."
+    },
+    {
+      "file": "hc-moderate-selected-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Moderate severity filter selected with lodash advisory card, dark."
+    },
+    {
+      "file": "hc-moderate-selected-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Moderate (1) selected: lodash (high+moderate package) included with its Moderate advisory card, light."
+    },
+    {
+      "file": "hc-narrow-consent-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "180px narrow sidebar consent dialog preview, dark."
+    },
+    {
+      "file": "hc-narrow-consent-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "180px narrow sidebar consent dialog preview, light."
+    },
+    {
+      "file": "hc-narrow-expanded-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "180px narrow sidebar expanded package row + finding card, dark."
+    },
+    {
+      "file": "hc-narrow-expanded-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "180px narrow sidebar expanded package row + finding card, light."
+    },
+    {
+      "file": "hc-narrow-normal-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "180px narrow sidebar (actual pointer drag) normal state with findings, dark."
+    },
+    {
+      "file": "hc-narrow-normal-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "180px narrow sidebar (actual pointer drag) normal state with findings, light."
+    },
+    {
+      "file": "hc-partial-findings-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-atlas r3 mixed-severity partial audit sidebar (4 Vulnerabilities, Partial scan, exclusions, not clean), dark."
+    },
+    {
+      "file": "hc-partial-findings-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-atlas r3 mixed-severity partial audit sidebar (4 Vulnerabilities, Partial scan, exclusions, not clean), light."
+    },
+    {
+      "file": "hc-relationship-expanded-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Expanded pkg-b row with inline Uses pkg-c@3.1.0 / Used by relationship sections loaded on demand, light."
+    },
+    {
+      "file": "hc-relationship-target-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "After clicking pkg-c relationship chip: filter/query cleared and target instance pkg-c@3.1.0 expanded, light."
+    },
+    {
+      "file": "hc-remount-restored-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "After reload/remount, persisted partial audit findings restore via GET /audits/:id and remain labeled Partial scan (not clean), light."
+    },
+    {
+      "file": "hc-retry-success-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Retry scan recovered to real partial findings after failure, dark."
+    },
+    {
+      "file": "hc-scanning-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Slow-hook scanning state: Scanning vulnerabilities... / Requested 13 eligible coordinates; waiting for bounded OSV response., dark."
+    },
+    {
+      "file": "hc-severity-findings-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Findings filter with actual severity counts All (4)/Critical (1)/High (1)/Moderate (1)/Low (0)/Unknown (1), light."
+    },
+    {
+      "file": "hc-stale-clean-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-clean after persisted audit expiresAt expired + server restart: Stale result r2 / Last known result for r2. Rescan to refresh; not clean, light."
+    },
+    {
+      "file": "hc-states-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-states revision 2 incomplete/unsupported states, dark (post-normalization confirmation)."
+    },
+    {
+      "file": "hc-states-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "hc-states revision 2: missing lockfile, missing Go evidence/Resolution evidence required, unsupported ecosystem/lockfile, unresolved requirements; not clean, light."
+    },
+    {
+      "file": "lowcode-dependency-panel-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Low-Code lc-atlas DependencyGraphPanel actual rendered UI (truthful Unavailable/sandbox-not-configured state) with Overrides section, dark."
+    },
+    {
+      "file": "lowcode-dependency-panel-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Low-Code lc-atlas DependencyGraphPanel actual rendered UI (truthful Unavailable/sandbox-not-configured state) with Overrides section, light."
+    },
+    {
+      "file": "lowcode-populated-fixture-dark.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Deterministic CDP Fetch populated Low-Code UI fixture (shared rows/cards/Uses/Used by/overrides presentation; not backend data), dark."
+    },
+    {
+      "file": "lowcode-populated-fixture-light.png",
+      "width": 1440,
+      "height": 900,
+      "description": "Deterministic CDP Fetch populated Low-Code UI fixture (shared rows/cards/Uses/Used by/overrides presentation; not backend data), light."
+    }
+  ],
+  "screenshotCount": 42,
+  "notes": [
+    "fail-osv hook absent in /tmp/opencode/issue76browser and /tmp/opencode/issue76fixture ignores DB_DSN/PROJECTS_DIR; failed-state POST /dependencies/audits 202 response was deterministically fulfilled via CDP Fetch with a failed audit record. All other API requests were real.",
+    "hc-clean UI rescan with deterministic mock OSV resulted in: Dependencies | 1 Vulnerability | 1 direct | 1 total pkgs | All | Direct | Findings (1) | Scan vulnerabilities | 1 finding in 1 advisory | r2 |  | r2 \u00b7 1 coordinate checked \u00b7 12/28/2026, 8:34:25 PM",
+    "Expired 2 persisted hc-clean audit file(s) expiresAt to 2026-12-27T00:00:00Z and restarted own fixture server for stale state.",
+    "hc-clean stale sidebar text: Dependencies | 1 Vulnerability | 1 direct | 1 total pkgs | All | Direct | Findings (1) | Scan vulnerabilities | Stale result \u00b7 r2 | r2 |  | Last known result for r2. Rescan to refresh. |  | is-number",
+    "55-coordinate paginated consent fixture captured from isolated copy of /tmp/opencode/issue76/fixture/consent-check-data (hc-clean revision 3); final-data hc-clean has only 1 eligible coordinate."
+  ],
+  "limitations": [
+    "Deterministic local fixture only: OSV querybatch is mocked; no live vulnerability result is claimed. Mock querybatch returns a generic GHSA-xvch advisory for every eligible coordinate, so a fresh hc-clean UI rescan completes with 1 finding in 1 advisory; the persisted fixture clean audit (aud_fabb..., findings:null normalized on read) is the completed whole-scope clean evidence. Stale evidence was produced by setting persisted hc-clean audit expiresAt to 2026-12-27T00:00:00Z and restarting own server A.",
+    "The documented /tmp/opencode/issue76-fail-osv hook is not present in /tmp/opencode/issue76browser (verified by binary string inspection and behavior), and /tmp/opencode/issue76fixture self-generates its own baseline fixture while ignoring DB_DSN/PROJECTS_DIR. Failed-scan state was therefore produced deterministically via CDP Fetch interception: real consent dialog + real POST /audit-consents, then POST /dependencies/audits fulfilled with a failed audit record (aud-failed-demo, error OSV scan failed: osv_unavailable). The store retained the previous partial findings as lastKnownAudit (labeled last-known); Fetch was disabled and Retry scan then ran real recovery through the fixture server.",
+    "55-coordinate consent pagination was captured from an isolated copy of /tmp/opencode/issue76/fixture/consent-check-data because final-data hc-clean has only 1 eligible coordinate.",
+    "Low-Code actual API renders its truthful Unavailable state because no sandbox is configured in this agent environment; the populated Low-Code screenshots (lowcode-populated-fixture-{light,dark}.png) are deterministic CDP Fetch UI fixture captures supplied by the main agent and do not claim backend data.",
+    "Production defects observed and fixed by the main agent during this work (this subagent did not edit production): persisted audit findings:null crash in sidebar, root selector catalog/All-roots refetch, retained prior findings labeling while scanning. Final captures use the rebuilt apps/dist; post-fix dark states/clean captures confirm the normalization fix.",
+    "hc-states revision 2 has 4 roots but 2 unresolved instances, so UI copy reads \"2 unresolved requirements not treated as resolved.\"; all required missing-lock, missing-Go-evidence, and unsupported ecosystem/lockfile notices are present.",
+    "No full test suite, coverage, CI dispatch, commit, push, or live OSV/GitHub call was executed."
+  ]
+}

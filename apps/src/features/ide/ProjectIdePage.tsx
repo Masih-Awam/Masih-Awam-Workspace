@@ -54,9 +54,7 @@ import { IdeDocViewToggle, type DocViewMode } from "./IdeDocViewToggle";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 import { IdeWorkspaceSwitcher } from "./IdeWorkspaceSwitcher";
 import { useIdeWorkspaceTabs } from "./useIdeWorkspaceTabs";
-import { useIsNarrowViewport } from "./useIsNarrowViewport";
 import { IdeStatusBanners } from "./IdeStatusBanners";
-import { IdeDependencyTabMount } from "./IdeDependencyTabMount";
 
 export function ProjectIdePage() {
   const { projectId = "" } = useParams();
@@ -120,7 +118,6 @@ export function ProjectIdePage() {
   const ghChangeCount = ghStatus?.diffs?.length ?? 0;
 
   const [sidebarWidth, setSidebarWidth] = useState(260);
-  const isNarrowViewport = useIsNarrowViewport();
   const [quickOpen, setQuickOpen] = useState(false);
   const [showBottomPanel, setShowBottomPanel] = useState(false);
   const [diagState, setDiagState] = useState<{ key: string; items: IdeLSPDiagnostic[] }>({ key: "", items: [] });
@@ -129,7 +126,7 @@ export function ProjectIdePage() {
   const [revealLine, setRevealLine] = useState<{ path: string; line: number } | null>(null);
   const [diffLayout, setDiffLayout] = useState<"split" | "unified">("split");
   const [docView, setDocView] = useState<DocViewMode>("code");
-  const { workspaceTab, lastContentTab, mountedTab, openWorkspaceTab } = useIdeWorkspaceTabs();
+  const { workspaceTab, openWorkspaceTab } = useIdeWorkspaceTabs();
   const [previewAutoStartNonce, setPreviewAutoStartNonce] = useState(0);
 
   const activeProjectId = project?.id ?? "";
@@ -138,13 +135,6 @@ export function ProjectIdePage() {
     openWorkspaceTab("code");
     void openFile(filePath);
     if (line && line > 0) setRevealLine({ path: filePath, line });
-  };
-  const handleLoadDependencyHistory = () => {
-    if (activeProjectId) void loadHistory(activeProjectId);
-  };
-  const handleOpenDependencyRevisionDiff = (fromRev: number, toRev: number) => {
-    openWorkspaceTab("code");
-    void openRevisionDiff(fromRev, toRev);
   };
   const {
     capabilities,
@@ -472,42 +462,39 @@ export function ProjectIdePage() {
           onGenerateDraft={() => void generateDraftSnapshot()}
           onOpenRevisionDiff={(fromRev, toRev) => void openRevisionDiff(fromRev, toRev)}
           onRevertRevision={(targetRev) => revertRevision(targetRev)}
-          onOpenDependencyGraph={() => openWorkspaceTab("dependencies")}
-          hideAside={isNarrowViewport && workspaceTab === "dependencies"}
+          onOpenFile={handleRevealDependencyFile}
+          onSaveDirty={() => void saveAllDirty()}
         />
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {mode === "highcode" && (
             <IdeWorkspaceSwitcher
               tabs={workload?.applicableTabs ?? ["code"]}
-              mountedTab={mountedTab}
               workspaceTab={workspaceTab}
-              lastContentTab={lastContentTab}
               onOpenTab={openWorkspaceTab}
             />
           )}
-          <div className={workspaceTab === "dependencies" ? "hidden" : "contents"}>
-          {mountedTab === "preview" && mode === "highcode" && (
+          {workspaceTab === "preview" && mode === "highcode" && (
             <Suspense fallback={<CodeEditorSkeleton label="Loading preview..." />}>
               <IdePreviewPanel projectId={project.id} revision={revision} previewSupported={Boolean(workload?.preview.supported)} blockedReason={workload?.preview.reason} autoStartNonce={previewAutoStartNonce} />
             </Suspense>
           )}
-          {mountedTab === "api" && mode === "highcode" && (
+          {workspaceTab === "api" && mode === "highcode" && (
             <Suspense fallback={<PanelListSkeleton rows={5} label="Loading API contract..." />}>
               <IdeApiTab projectId={project.id} />
             </Suspense>
           )}
-          {mountedTab === "sql" && mode === "highcode" && (
+          {workspaceTab === "sql" && mode === "highcode" && (
             <Suspense fallback={<PanelListSkeleton rows={5} label="Loading SQL explorer..." />}>
               <IdeSqlTab projectId={project.id} />
             </Suspense>
           )}
-          {mountedTab === "media" && mode === "highcode" && (
+          {workspaceTab === "media" && mode === "highcode" && (
             <Suspense fallback={<PanelListSkeleton rows={4} label="Loading media renders..." />}>
               <IdeMediaTab projectId={project.id} />
             </Suspense>
           )}
-          {mountedTab === "code" && openTabs.length > 0 && (
+          {workspaceTab === "code" && openTabs.length > 0 && (
             <div className="flex h-9 shrink-0 items-center overflow-x-auto border-b border-border bg-card/60">
               {openTabs.map((tab) => {
                 const selected = tab.path === activeTabPath && !diffView;
@@ -538,7 +525,7 @@ export function ProjectIdePage() {
             </div>
           )}
 
-          {mountedTab === "code" && diffView ? (
+          {workspaceTab === "code" && diffView ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center justify-between gap-2 border-b border-border bg-card/40 px-3 py-1.5 text-xs">
                 <span className="flex items-center gap-1.5 font-medium">
@@ -572,7 +559,7 @@ export function ProjectIdePage() {
                 </Suspense>
               </div>
             </div>
-          ) : mountedTab === "code" && activeTab ? (
+          ) : workspaceTab === "code" && activeTab ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/30 px-3 py-1 text-xs text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-1.5 font-mono">
@@ -710,7 +697,7 @@ export function ProjectIdePage() {
                 </div>
               )}
             </div>
-          ) : mountedTab === "code" ? (
+          ) : workspaceTab === "code" ? (
             loading ? (
               <CodeEditorSkeleton label="Loading project files..." />
             ) : (
@@ -734,20 +721,6 @@ export function ProjectIdePage() {
             </div>
           )
           ) : null}
-          </div>
-          {workspaceTab === "dependencies" && mode === "highcode" && (
-            <IdeDependencyTabMount
-              projectId={project.id}
-              revision={revision}
-              dirty={dirty}
-              history={history}
-              historyLoading={historyLoading}
-              onOpenFile={handleRevealDependencyFile}
-              onOpenRevisionDiff={handleOpenDependencyRevisionDiff}
-              onLoadHistory={handleLoadDependencyHistory}
-              onSaveDirty={() => void saveAllDirty()}
-            />
-          )}
         </main>
       </div>
 

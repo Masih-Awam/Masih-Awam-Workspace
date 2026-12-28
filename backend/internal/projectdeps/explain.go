@@ -83,8 +83,9 @@ func (s *Service) Explain(ctx context.Context, projectID, authoringMode string, 
 	out.Impact = impact
 	out.ImpactTruncated = impactTruncated
 
-	// Attach advisory IDs from the latest comparable audit for this exact revision/tree digest.
-	if rec := s.auditStore.latestForRevision(projectID, g.Revision, g.TreeDigest); rec != nil {
+	// Attach advisory IDs only from an audit whose exact persisted scope matches this graph and node root.
+	scopeDigest := auditScopeDigestForRoot(g, node.RootID)
+	if rec := s.LatestAuditForScope(g.ProjectID, g.Revision, g.TreeDigest, g.SnapshotID, node.RootID, scopeDigest); rec != nil && rec.Status != "stale" {
 		seen := map[string]bool{}
 		for _, f := range rec.Findings {
 			for _, inst := range f.Instances {

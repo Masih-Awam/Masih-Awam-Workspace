@@ -111,10 +111,11 @@ func registerDependencyTools(s *mcp.Server, deps Dependencies) {
 		if err != nil {
 			return nil, nil, dependencyToolErr(err)
 		}
-		deps.ProjectDeps.AttachAudit(&g)
-		list, total, hasMore := projectdeps.ListNodes(g, in.RootID, in.Query, in.Filter, in.Cursor)
-		page := projectdeps.GraphPage(g, in.RootID, in.NodeID, in.Depth, 1)
-		consent := projectdeps.ConsentPreview(g, in.RootID)
+		rootID := strings.TrimSpace(in.RootID)
+		deps.ProjectDeps.AttachAuditForRoot(&g, rootID)
+		list, total, hasMore := projectdeps.ListNodes(g, rootID, in.Query, in.Filter, in.Cursor)
+		page := projectdeps.GraphPage(g, rootID, in.NodeID, in.Depth, 1)
+		consent := projectdeps.ConsentPreview(g, rootID)
 		out := map[string]any{}
 		raw, _ := json.Marshal(page)
 		_ = json.Unmarshal(raw, &out)
@@ -188,7 +189,7 @@ func registerDependencyTools(s *mcp.Server, deps Dependencies) {
 				})
 			}
 			rec, err := deps.ProjectDeps.StartAudit(ctx, actorID, p.ID, p.AuthoringMode, projectdeps.AuditRequest{
-				ConsentID: in.ConsentID, Revision: in.Revision, RootID: in.RootID, Coordinates: in.Coordinates, Confirm: in.Confirm,
+				ConsentID: in.ConsentID, Revision: in.Revision, RootID: strings.TrimSpace(in.RootID), Coordinates: in.Coordinates, Confirm: in.Confirm,
 			})
 			if err != nil {
 				return nil, projectdeps.AuditRecord{}, dependencyToolErr(err)

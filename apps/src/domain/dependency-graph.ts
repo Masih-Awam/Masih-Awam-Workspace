@@ -1,5 +1,4 @@
 export type DependencyCompleteness = "resolved" | "partial" | "unsupported" | "empty" | "error";
-export type DependencyView = "graph" | "list" | "findings" | "compare";
 export type DependencyFilter = "all" | "direct" | "transitive" | "findings" | "unresolved";
 export type DependencyScopeFilter = "all" | "runtime" | "dev" | "build" | "optional" | "peer" | "unknown";
 export type DependencySeverity = "critical" | "high" | "moderate" | "low" | "unknown";
@@ -141,6 +140,9 @@ export interface DependencyAuditSummary {
   revision: number;
   treeDigest: string;
   snapshotId: string;
+  rootId?: string;
+  scope?: string;
+  scopeDigest?: string;
   provider: string;
   status: "not_scanned" | "scanning" | "completed" | "partial" | "failed" | "cancelled" | "stale" | "unsupported" | string;
   startedAt?: string;
@@ -242,6 +244,63 @@ export interface DependencySummaryResponse extends DependencyGraphData {
   consentPreview?: DependencyConsentPreview;
 }
 
+export interface DependencyAuditScopeExpectation {
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  snapshotId: string;
+  rootId?: string;
+  scopeDigest?: string;
+}
+
+type AuditScopeFields = Pick<
+  DependencyAuditSummary,
+  "projectId" | "revision" | "treeDigest" | "snapshotId" | "rootId" | "scope" | "scopeDigest"
+>;
+
+export function normalizeDependencyRootId(rootId: string | null | undefined): string {
+  return (rootId ?? "").trim();
+}
+
+export function auditMatchesScope(
+  audit: AuditScopeFields | null | undefined,
+  expected: DependencyAuditScopeExpectation,
+): boolean {
+  if (!audit) return false;
+  const auditDigest = audit.scopeDigest ?? "";
+  const expectedDigest = expected.scopeDigest ?? "";
+  return (
+    audit.projectId.length > 0 &&
+    audit.projectId === expected.projectId &&
+    audit.revision === expected.revision &&
+    audit.treeDigest.length > 0 &&
+    audit.treeDigest === expected.treeDigest &&
+    audit.snapshotId.length > 0 &&
+    audit.snapshotId === expected.snapshotId &&
+    normalizeDependencyRootId(audit.rootId) === normalizeDependencyRootId(expected.rootId) &&
+    audit.scope === "all_eligible" &&
+    auditDigest.length > 0 &&
+    expectedDigest.length > 0 &&
+    auditDigest === expectedDigest
+  );
+}
+
+export function auditMatchesSummary(
+  audit: AuditScopeFields | null | undefined,
+  summary: Pick<DependencySummaryResponse, "projectId" | "revision" | "treeDigest" | "snapshotId" | "consentPreview"> | null | undefined,
+  selectedRootId?: string | null,
+): boolean {
+  if (!audit || !summary) return false;
+  return auditMatchesScope(audit, {
+    projectId: summary.projectId,
+    revision: summary.revision,
+    treeDigest: summary.treeDigest,
+    snapshotId: summary.snapshotId,
+    rootId: selectedRootId ?? "",
+    scopeDigest: summary.consentPreview?.scopeDigest,
+  });
+}
+
 export interface DependencyPath {
   nodeIds: string[];
 }
@@ -318,6 +377,10 @@ export const SEVERITY_ORDER: Record<string, number> = {
   unknown: 4,
 };
 
+export type DependencySeverityFilter = "all" | DependencySeverity;
+
+export const SEVERITY_FILTER_ORDER: DependencySeverity[] = ["critical", "high", "moderate", "low", "unknown"];
+
 export function normalizeSeverity(value: string | undefined): DependencySeverity {
   const s = (value ?? "").toLowerCase();
   if (s === "critical" || s === "high" || s === "moderate" || s === "medium" || s === "low") {
@@ -326,24 +389,33 @@ export function normalizeSeverity(value: string | undefined): DependencySeverity
   return "unknown";
 }
 
+export function countFindingsBySeverity(
+  findings: readonly DependencyFinding[],
+): Record<DependencySeverity, number> {
+  const counts: Record<DependencySeverity, number> = {
+    critical: 0,
+    high: 0,
+    moderate: 0,
+    low: 0,
+    unknown: 0,
+  };
+  for (const finding of findings) {
+    counts[normalizeSeverity(finding.severity)]++;
+  }
+  return counts;
+}
+
+export function filterFindingsBySeverity(
+  findings: readonly DependencyFinding[],
+  severity: DependencySeverityFilter,
+): DependencyFinding[] {
+  if (severity === "all") return [...findings];
+  return findings.filter((finding) => normalizeSeverity(finding.severity) === severity);
+}
+
 export function severityLabel(value: string | undefined): string {
   const s = normalizeSeverity(value);
   return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-export function resolveSeverityTone(value: string | undefined): string {
-  const sev = normalizeSeverity(value);
-  if (sev === "critical" || sev === "high") return "text-destructive";
-  if (sev === "moderate" || sev === "low") return "text-warning";
-  return "text-muted-foreground";
-}
-
-export function findingCountForNode(findings: readonly DependencyFinding[], nodeId: string): number {
-  let count = 0;
-  for (const f of findings) {
-    if (f.instances.some((i) => i.nodeId === nodeId)) count++;
-  }
-  return count;
 }
 
 export function nodeFindingSeverity(findings: readonly DependencyFinding[], nodeId: string): DependencySeverity | null {
@@ -401,26 +473,6 @@ export function filterDependencyNodes(
       if (options.filter === "findings" && !options.findingNodeIds?.has(n.instanceId)) return false;
     }
     return true;
-  });
-}
-
-export type DependencyListSort = "name" | "version" | "root" | "scope" | "status";
-
-export function sortDependencyNodes(
-  nodes: readonly DependencyNode[],
-  key: DependencyListSort,
-  dir: "asc" | "desc",
-): DependencyNode[] {
-  const mul = dir === "asc" ? 1 : -1;
-  return [...nodes].sort((a, b) => {
-    let cmp: number;
-    if (key === "name") cmp = a.name.localeCompare(b.name);
-    else if (key === "version") cmp = (a.version || a.declaredRange || "").localeCompare(b.version || b.declaredRange || "");
-    else if (key === "root") cmp = a.rootId.localeCompare(b.rootId);
-    else if (key === "scope") cmp = (a.scope || "unknown").localeCompare(b.scope || "unknown");
-    else cmp = a.status.localeCompare(b.status);
-    if (cmp === 0) cmp = a.instanceId.localeCompare(b.instanceId);
-    return cmp * mul;
   });
 }
 
@@ -566,169 +618,6 @@ export function buildAgentTaskPrompt(input: {
 
 function sanitizePromptData(text: string): string {
   return text.replace(/[\r\n]+/g, " ").replace(/`/g, "'").slice(0, 400);
-}
-
-export interface FlowNodePositioned {
-  id: string;
-  x: number;
-  y: number;
-  node: DependencyNode;
-  inCycle: boolean;
-}
-
-export interface FlowLayout {
-  nodes: FlowNodePositioned[];
-  cycles: string[][];
-  width: number;
-  height: number;
-}
-
-const FLOW_NODE_WIDTH = 184;
-const FLOW_NODE_HEIGHT = 56;
-const FLOW_H_GAP = 64;
-const FLOW_V_GAP = 24;
-const FLOW_SECTION_GAP = 48;
-
-/** Deterministic strongly-connected-component layered layout (consumer left -> dependency right). */
-export function layoutDependencyGraph(
-  nodes: readonly DependencyNode[],
-  edges: readonly DependencyEdge[],
-): FlowLayout {
-  const byRoot = new Map<string, DependencyNode[]>();
-  for (const n of nodes) {
-    const list = byRoot.get(n.rootId) ?? [];
-    list.push(n);
-    byRoot.set(n.rootId, list);
-  }
-  const rootIds = [...byRoot.keys()].sort();
-  const positioned: FlowNodePositioned[] = [];
-  const cycles: string[][] = [];
-  let yOffset = 0;
-  let maxWidth = 0;
-
-  for (const rootId of rootIds) {
-    const rootNodes = byRoot.get(rootId) ?? [];
-    const ids = new Set(rootNodes.map((n) => n.instanceId));
-    const nodeById = new Map(rootNodes.map((n) => [n.instanceId, n]));
-    const subEdges = edges.filter((e) => ids.has(e.fromId) && ids.has(e.toId) && e.fromId !== e.toId);
-    const adjacency = new Map<string, string[]>();
-    for (const n of rootNodes) adjacency.set(n.instanceId, []);
-    for (const e of subEdges) adjacency.get(e.fromId)?.push(e.toId);
-    for (const list of adjacency.values()) list.sort();
-
-    const index = new Map<string, number>();
-    const low = new Map<string, number>();
-    const onStack = new Set<string>();
-    const stack: string[] = [];
-    let nextIndex = 0;
-    const sccs: string[][] = [];
-    const sortedIds = [...ids].sort();
-    const strongConnect = (v: string): void => {
-      index.set(v, nextIndex);
-      low.set(v, nextIndex);
-      nextIndex++;
-      stack.push(v);
-      onStack.add(v);
-      for (const w of adjacency.get(v) ?? []) {
-        if (!index.has(w)) {
-          strongConnect(w);
-          low.set(v, Math.min(low.get(v)!, low.get(w)!));
-        } else if (onStack.has(w)) {
-          low.set(v, Math.min(low.get(v)!, index.get(w)!));
-        }
-      }
-      if (low.get(v) === index.get(v)) {
-        const comp: string[] = [];
-        while (stack.length > 0) {
-          const w = stack.pop()!;
-          onStack.delete(w);
-          comp.push(w);
-          if (w === v) break;
-        }
-        comp.sort();
-        sccs.push(comp);
-      }
-    };
-    for (const id of sortedIds) if (!index.has(id)) strongConnect(id);
-
-    const sccOf = new Map<string, number>();
-    sccs.forEach((comp, idx) => comp.forEach((id) => sccOf.set(id, idx)));
-    const indeg = new Array<number>(sccs.length).fill(0);
-    const dag = new Map<number, Set<number>>();
-    sccs.forEach((_, i) => dag.set(i, new Set()));
-    for (const e of subEdges) {
-      const a = sccOf.get(e.fromId)!;
-      const b = sccOf.get(e.toId)!;
-      if (a !== b && !dag.get(a)!.has(b)) {
-        dag.get(a)!.add(b);
-        indeg[b]++;
-      }
-    }
-    const layer = new Array<number>(sccs.length).fill(0);
-    const queue: number[] = [];
-    for (let i = 0; i < sccs.length; i++) if (indeg[i] === 0) queue.push(i);
-    queue.sort((a, b) => compareScc(a, b, sccs, nodeById));
-    const processed = new Set<number>();
-    while (queue.length > 0) {
-      queue.sort((a, b) => compareScc(a, b, sccs, nodeById));
-      const cur = queue.shift()!;
-      if (processed.has(cur)) continue;
-      processed.add(cur);
-      const targets = [...(dag.get(cur) ?? [])].sort((a, b) => compareScc(a, b, sccs, nodeById));
-      for (const t of targets) {
-        layer[t] = Math.max(layer[t], layer[cur] + 1);
-        indeg[t]--;
-        if (indeg[t] === 0) queue.push(t);
-      }
-    }
-    for (let i = 0; i < sccs.length; i++) if (!processed.has(i) && layer[i] === 0) layer[i] = 0;
-
-    const layers = new Map<number, string[]>();
-    for (let i = 0; i < sccs.length; i++) {
-      const l = layer[i];
-      const list = layers.get(l) ?? [];
-      list.push(...sccs[i]);
-      layers.set(l, list);
-    }
-    const layerKeys = [...layers.keys()].sort((a, b) => a - b);
-    let sectionMaxY = yOffset;
-    for (const l of layerKeys) {
-      const idsInLayer = layers.get(l)!;
-      idsInLayer.sort((a, b) => compareNode(nodeById.get(a)!, nodeById.get(b)!));
-      idsInLayer.forEach((id, row) => {
-        const node = nodeById.get(id)!;
-        const x = l * (FLOW_NODE_WIDTH + FLOW_H_GAP);
-        const y = yOffset + row * (FLOW_NODE_HEIGHT + FLOW_V_GAP);
-        const comp = sccs[sccOf.get(id)!];
-        const inCycle = comp.length > 1;
-        positioned.push({ id, x, y, node, inCycle });
-        sectionMaxY = Math.max(sectionMaxY, y + FLOW_NODE_HEIGHT);
-      });
-      maxWidth = Math.max(maxWidth, (l + 1) * (FLOW_NODE_WIDTH + FLOW_H_GAP) - FLOW_H_GAP);
-    }
-    for (const comp of sccs) {
-      if (comp.length > 1) {
-        cycles.push(comp.map((id) => {
-          const n = nodeById.get(id)!;
-          return `${n.name}@${n.version || "unresolved"}`;
-        }));
-      }
-    }
-    yOffset = sectionMaxY + FLOW_SECTION_GAP;
-  }
-  return { nodes: positioned, cycles, width: maxWidth, height: Math.max(0, yOffset - FLOW_SECTION_GAP) };
-}
-
-function compareScc(a: number, b: number, sccs: string[][], nodeById: Map<string, DependencyNode>): number {
-  const na = sccs[a].map((id) => nodeById.get(id)!).sort(compareNode)[0];
-  const nb = sccs[b].map((id) => nodeById.get(id)!).sort(compareNode)[0];
-  return compareNode(na, nb);
-}
-
-function compareNode(a: DependencyNode, b: DependencyNode): number {
-  if (a.name !== b.name) return a.name.localeCompare(b.name);
-  if (a.version !== b.version) return a.version.localeCompare(b.version);
-  return a.instanceId.localeCompare(b.instanceId);
 }
 
 export function nodeLabel(node: Pick<DependencyNode, "name" | "version" | "declaredRange">): string {
