@@ -32,6 +32,9 @@ func projectDepsServiceError(c *fiber.Ctx, err error) error {
 		if status == 0 {
 			status = fiber.StatusBadRequest
 		}
+		if status == fiber.StatusTooManyRequests {
+			c.Set("Retry-After", "5")
+		}
 		return writeProblemWithExtensions(c, status, pdErr.Code, pdErr.Detail, map[string]any{"retryable": pdErr.Retryable})
 	}
 	var conflict *sourcefiles.RevisionConflictError

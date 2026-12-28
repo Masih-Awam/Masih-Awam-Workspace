@@ -151,7 +151,7 @@ func registerDependencyTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_dependency_audit",
 		Title:       "Run Or Inspect High-Code OSV Dependency Audit",
-		Description: "Explicit opt-in OSV vulnerability audit for High-Code public package coordinates. action=start requires a user-approved server-side consentId (created in the Workspace Dependencies dialog for the authenticated actor, project, exact snapshot/evidence and approved coordinate scope) plus confirm=true; confirm=true alone is rejected and cannot widen the approved scope. Only approved exact public ecosystem/name/version coordinates are sent to api.osv.dev; action=status reads a stored audit by auditId without network access. No source files or credentials are sent.",
+		Description: "Explicit opt-in OSV vulnerability audit for High-Code public package coordinates. action=start is available only on the authenticated Streamable HTTP MCP endpoint and requires a user-approved server-side consentId (created in the Workspace Dependencies dialog for the authenticated actor, project, exact snapshot/evidence and approved coordinate scope) plus confirm=true; confirm=true alone is rejected and cannot widen the approved scope. Local stdio MCP fails closed for action=start because it has no authenticated user identity or shared consent store. Only approved exact public ecosystem/name/version coordinates are sent to api.osv.dev; action=status reads a stored audit by auditId without network access. No source files or credentials are sent.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in dependencyAuditInput) (*mcp.CallToolResult, projectdeps.AuditRecord, error) {
 		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
 		if err != nil {
@@ -179,6 +179,13 @@ func registerDependencyTools(s *mcp.Server, deps Dependencies) {
 			actorID := ""
 			if scope, ok := AuthScopeFromContext(ctx); ok {
 				actorID = strings.TrimSpace(scope.UserID)
+			}
+			if actorID == "" {
+				return nil, projectdeps.AuditRecord{}, dependencyToolErr(&projectdeps.Error{
+					Code:   "consent_required",
+					Detail: "Approved OSV scans require an authenticated user identity and shared server-side consent record. Local stdio MCP cannot provide user approval; use action=status for read-only audit inspection or start approved scans through authenticated Streamable HTTP MCP after approval in the Workspace Dependencies dialog.",
+					Status: 403,
+				})
 			}
 			rec, err := deps.ProjectDeps.StartAudit(ctx, actorID, p.ID, p.AuthoringMode, projectdeps.AuditRequest{
 				ConsentID: in.ConsentID, Revision: in.Revision, RootID: in.RootID, Coordinates: in.Coordinates, Confirm: in.Confirm,

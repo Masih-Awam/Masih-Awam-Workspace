@@ -82,10 +82,18 @@ func (s *Service) PreviewAuditConsent(ctx context.Context, projectID, authoringM
 	snapshotKey := consentSnapshotKey(g, rootID)
 	scopeDigest := auditConsentScopeDigest(snapshotKey, coords)
 	total := len(coords)
-	start := (page - 1) * auditPreviewPageSize
-	if start > total {
-		return AuditPreview{}, &Error{Code: "invalid_cursor", Detail: "Preview page is past the end of the eligible coordinate list.", Status: 400}
+	maxPage := 1
+	if total > 0 {
+		maxPage = (total + auditPreviewPageSize - 1) / auditPreviewPageSize
 	}
+	if page > maxPage {
+		return AuditPreview{}, &Error{
+			Code:   "invalid_cursor",
+			Detail: "Preview page " + strconv.Itoa(page) + " is out of range; eligible coordinate pages end at " + strconv.Itoa(maxPage) + ".",
+			Status: 400,
+		}
+	}
+	start := (page - 1) * auditPreviewPageSize
 	end := start + auditPreviewPageSize
 	if end > total {
 		end = total

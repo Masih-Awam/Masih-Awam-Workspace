@@ -96,7 +96,7 @@ func openapiPathsDependencies() map[string]any {
 		"get": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Read paginated complete disclosure preview for High-Code dependency OSV audit",
-			"description": "Returns the exact snapshot/evidence/root binding, scope digest, eligible count, paginated eligible public coordinates, and exclusions. No network request is made to OSV.",
+			"description": "Returns the exact snapshot/evidence/root binding, scope digest, eligible count, paginated eligible public coordinates, and exclusions. Page bounds are validated before offset arithmetic; out-of-range or extreme cursor values return 400 invalid_cursor. No network request is made to OSV.",
 			"security":    sec,
 			"parameters": []oaMap{
 				projParam,
@@ -140,7 +140,7 @@ func openapiPathsDependencies() map[string]any {
 		"post": oaMap{
 			"tags":        []string{"Projects"},
 			"summary":     "Start an explicit opt-in OSV vulnerability scan for a user-approved disclosure scope",
-			"description": "Requires an unexpired user-approved consentId bound to the authenticated actor, project, exact snapshot/evidence and approved coordinate scope, plus confirm=true. confirm=true alone is rejected. Coordinates cannot be added or changed at scan start. Sends only approved exact public ecosystem/name/version coordinates to api.osv.dev. Never sends source, credentials, file paths or project identifiers. Returns 202 while scanning or 200 for a cached/completed result.",
+			"description": "Requires an unexpired user-approved consentId bound to the authenticated actor, project, exact snapshot/evidence and approved coordinate scope, plus confirm=true. confirm=true alone is rejected. Coordinates cannot be added or changed at scan start. Concurrent same-scope starts singleflight to one audit; scan admission is bounded to 2 running and 4 queued operations, with retryable 429 scan_queue_full backpressure. Sends only approved exact public ecosystem/name/version coordinates to api.osv.dev. Never sends source, credentials, file paths or project identifiers. Returns 202 while scanning or 200 for a cached/completed result.",
 			"security":    sec,
 			"parameters":  []oaMap{projParam},
 			"requestBody": oaMap{
@@ -160,6 +160,7 @@ func openapiPathsDependencies() map[string]any {
 				"403": oaProblem("Consent belongs to a different actor or project."),
 				"409": oaProblem("Consent expired or approved snapshot/scope changed (consent_scope_changed / consent_expired)."),
 				"422": oaProblem("No eligible public coordinates in the selected scope."),
+				"429": oaProblemRetry("Bounded OSV scan admission queue is full (scan_queue_full); honour Retry-After and retry after in-flight scans complete."),
 			},
 		},
 	}

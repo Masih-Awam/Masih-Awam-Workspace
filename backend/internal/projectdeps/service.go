@@ -45,40 +45,52 @@ type Service struct {
 	consentMu sync.Mutex
 	consents  map[string]*AuditConsentRecord
 
-	osv          *OSVClient
-	auditStore   *auditStore
-	auditTTL     time.Duration
-	scanSem      chan struct{}
-	scanMu       sync.Mutex
-	activeAudits map[string]string
+	osv            *OSVClient
+	auditStore     *auditStore
+	auditTTL       time.Duration
+	scanSem        chan struct{}
+	scanMu         sync.Mutex
+	activeAudits   map[string]string
+	pendingScans   int
+	scanTimeout    time.Duration
+	scanMaxPending int
 }
 
 type Option func(*Service)
 
-func WithOSVClient(c *OSVClient) Option     { return func(s *Service) { s.osv = c } }
-func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
-func WithAuditTTL(ttl time.Duration) Option { return func(s *Service) { s.auditTTL = ttl } }
+func WithOSVClient(c *OSVClient) Option       { return func(s *Service) { s.osv = c } }
+func WithClock(now func() time.Time) Option   { return func(s *Service) { s.now = now } }
+func WithAuditTTL(ttl time.Duration) Option   { return func(s *Service) { s.auditTTL = ttl } }
+func WithAuditTimeout(d time.Duration) Option { return func(s *Service) { s.scanTimeout = d } }
 
 // NewService creates the shared dependency service. dataDir is the Workspace projects directory
 // used to persist evidence metadata and audit records under the owning project directory.
 func NewService(source Source, dataDir string, opts ...Option) *Service {
 	s := &Service{
-		source:       source,
-		dataDir:      strings.TrimSpace(dataDir),
-		now:          func() time.Time { return time.Now().UTC() },
-		cache:        make(map[string]*cacheEntry),
-		cacheLimit:   64,
-		evidence:     make(map[string][]storedEvidence),
-		consents:     make(map[string]*AuditConsentRecord),
-		auditTTL:     24 * time.Hour,
-		scanSem:      make(chan struct{}, 2),
-		activeAudits: make(map[string]string),
+		source:         source,
+		dataDir:        strings.TrimSpace(dataDir),
+		now:            func() time.Time { return time.Now().UTC() },
+		cache:          make(map[string]*cacheEntry),
+		cacheLimit:     64,
+		evidence:       make(map[string][]storedEvidence),
+		consents:       make(map[string]*AuditConsentRecord),
+		auditTTL:       24 * time.Hour,
+		scanSem:        make(chan struct{}, auditMaxConcurrentScans),
+		activeAudits:   make(map[string]string),
+		scanTimeout:    AuditScanTimeout,
+		scanMaxPending: auditMaxPendingScans,
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
 	if s.osv == nil {
 		s.osv = NewOSVClient()
+	}
+	if s.scanTimeout <= 0 {
+		s.scanTimeout = AuditScanTimeout
+	}
+	if s.scanMaxPending < 0 {
+		s.scanMaxPending = 0
 	}
 	s.auditStore = newAuditStore()
 	return s

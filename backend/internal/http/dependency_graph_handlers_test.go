@@ -145,6 +145,9 @@ func TestHighCodeDependencyHTTPRoutesAndGuards(t *testing.T) {
 	if preview.Revision != 2 || preview.Scope != "all_eligible" || preview.ScopeDigest == "" || preview.Eligible != 0 || len(preview.Coordinates) != 0 || preview.PageSize != 50 {
 		t.Fatalf("unexpected preview: %+v", preview)
 	}
+	if r := e.apiCall(http.MethodGet, "/api/v1/projects/hc-deps-1/dependencies/audit-preview?revision=2&cursor=2", "", nil); r.StatusCode != http.StatusBadRequest || !strings.Contains(readBody(r), "invalid_cursor") {
+		t.Fatalf("expected 400 invalid_cursor past empty preview page 1, got %d %s", r.StatusCode, readBody(r))
+	}
 	noEligibleConsentBody := `{"revision":2,"scope":"all_eligible","eligibleCount":0,"scopeDigest":"` + preview.ScopeDigest + `"}`
 	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audit-consents", noEligibleConsentBody, sameOrigin); r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(readBody(r), "no_eligible_coordinates") {
 		t.Fatalf("expected no_eligible_coordinates for empty consent scope, got %d %s", r.StatusCode, readBody(r))
@@ -177,6 +180,12 @@ func TestHighCodeDependencyHTTPRoutesAndGuards(t *testing.T) {
 	}
 	if preview3.Revision != 3 || preview3.Eligible != 1 || len(preview3.Coordinates) != 1 || preview3.Coordinates[0].Name != "pkg-a" || preview3.ScopeDigest == "" {
 		t.Fatalf("unexpected r3 preview: %+v", preview3)
+	}
+	for _, cursor := range []string{"0", "-1", "2", "9223372036854775807", "999999999999999999999999", "abc"} {
+		r := e.apiCall(http.MethodGet, "/api/v1/projects/hc-deps-1/dependencies/audit-preview?revision=3&cursor="+cursor, "", nil)
+		if r.StatusCode != http.StatusBadRequest || !strings.Contains(readBody(r), "invalid_cursor") {
+			t.Fatalf("expected 400 invalid_cursor for preview cursor %q, got %d %s", cursor, r.StatusCode, readBody(r))
+		}
 	}
 	// Stale/mutated digest rejected.
 	staleConsent := `{"revision":3,"scope":"all_eligible","eligibleCount":1,"scopeDigest":"wrong-digest"}`
