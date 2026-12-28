@@ -7,7 +7,7 @@ Masih Awam Workspace uses a **dual-surface model-driven architecture**:
 - **Human Surface**: Visual drag-and-drop Studio SPA (`apps/`) for ERD, backend flow graphs, and React/shadcn screens.
 - **Agent Surface**: Native **Model Context Protocol (MCP)** server embedded directly inside the single Go binary (`mawam`) using the official [`github.com/modelcontextprotocol/go-sdk`](https://github.com/modelcontextprotocol/go-sdk).
 
-Both surfaces read and mutate the canonical project model (`domain.Project.Data`) through a shared Go domain engine (`backend/internal/studio/`). Not every Studio runtime or interactive debugging feature is exposed over MCP; see Section 5 for the transport-separated parity matrix and documented gaps.
+Both surfaces use the shared Go domain engine (`backend/internal/studio/`) for Low-Code models and the canonical source service for High-Code projects. Not every Studio runtime or interactive debugging feature is exposed over MCP; see Section 5 for the transport-separated parity matrix and documented gaps.
 
 > [!IMPORTANT]
 > **Standalone (Zero Nexus Coupling):** All MCP transports, authentication (local CLI / OIDC), project storage, codegen, migrations, and OS sandboxing run inside `Masih-Awam-Workspace` with zero runtime or auth dependency on `Masih-Awam-Nexus`.
@@ -24,12 +24,12 @@ flowchart TB
 
   subgraph Mawam["Single Go Binary: mawam (Standalone, No Nexus)"]
     Stdio["mawam mcp (stdio transport)\nValidation & codegen only"]
-    HTTP["POST/GET /mcp (Streamable HTTP + OAuth 2.1)\nFull sandbox publish verifier"]
-    MCPCore["MCP Server Layer (modelcontextprotocol/go-sdk)\n12 Resources + 40 Semantic Tools"]
+    HTTP["POST/GET/DELETE /mcp (Streamable HTTP)\nBearer/session auth · full publish verifier when wired"]
+    MCPCore["MCP Server Layer (modelcontextprotocol/go-sdk)\nRegistered resources + semantic tools (Section 4)"]
     Studio["Studio Domain Engine (backend/internal/studio/)\nIR Mutators + Validators + Auto-Layout + OCC"]
     Existing["Go Backend Services (server.go)\nCodegen | Sandbox Verifier | Assets | Dependency Audit"]
-    Store[("Project Store (SQLite / Postgres / MySQL / File)\ndomain.Project.Data + Version")]
-    SSE["Event Bus (SSE: project + catalog invalidation, heads, cursors)"]
+    Store[("Canonical storage: file project store + source revisions\nApp DB: SQLite WAL / Postgres / MySQL for auth/history")]
+    SSE["Event Bus + ProjectWatcher (SSE: project/catalog/resource invalidations, heads, cursors)"]
   end
 
   subgraph Browser["Studio Web UI (React + Zustand)"]
@@ -42,32 +42,36 @@ flowchart TB
   HTTP --> MCPCore
   MCPCore --> Studio
   MCPCore --> Existing
-  Canvas -- "REST /api/v1/projects" --> Studio
+  Canvas -- "REST /api/v1/projects + SSE" --> Studio
   Studio --> Store
   Store --> SSE
-  SSE -- "project.updated / source.updated / resource.updated" --> Canvas
+  SSE -- "connected / project.updated / source.updated / resource.updated / catalog.updated / heads / resync_required" --> Canvas
 ```
 
 ## 3. Transports & Security
 
-| Dimension | Local `stdio` (`mawam mcp`) | Remote `Streamable HTTP` (`POST/GET /mcp`) |
+| Dimension | Local `stdio` (`mawam mcp`) | Remote `Streamable HTTP` (`POST/GET/DELETE /mcp`) |
 | --- | --- | --- |
 | **Target Clients** | Local CLI/IDE agents (Claude Code, Cursor, Gemini CLI, Antigravity) | Remote/cloud agents & multi-client Studio sessions |
 | **Wire Format** | Newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (`stderr` for logs) | Single `/mcp` endpoint (`POST` JSON / request-scoped SSE, `GET` SSE notifications) |
-| **Authentication** | Local OS user / workspace permissions | **OAuth 2.1** + **RFC 6750** Bearer + **RFC 8707** Resource Indicators + **RFC 9728** Protected Resource Metadata |
-| **Identity Provider** | Implicit local operator (pass `--task-id` or `MAWAM_TASK_ID` for mutating governance admission under the local OS-user trust boundary; attaches `TaskID` only, without fabricating a user ID or owner-session scope) | Local `mawam` OIDC (`/.well-known/openid-configuration`, `/oidc/authorize`, `/oidc/token`, S256 PKCE) |
-| **Sandbox Verifier** | None (`project_verify_publish` returns `codegen_only`, never `verified=true`) | Wired to `server.runMCPPublish` (build, lint, tests, coverage, browser checks) |
+| **Authentication** | Implicit local OS-user trust boundary; `--task-id` / `MAWAM_TASK_ID` attaches `TaskID` only | 24-hour encrypted Workspace Bearer token (`mawam_mcp_*`, optional `AllowedProjects`) or authenticated same-origin session cookie; DCR/PRM OAuth discovery endpoints are not enabled |
+| **Identity Provider** | No authenticated user identity; governance mutations require explicit task/evidence admission | Workspace `AuthScope` (user/credential/project scope, delegation depth); built-in OIDC provider endpoints exist for configured external clients but `/mcp` does not advertise OAuth PRM discovery |
+| **Sandbox Verifier** | None (`project_verify_publish` returns `codegen_only`, never `verified=true`) | Wired to `server.runMCPPublish` (validation/codegen + sandbox build, lint, critical tests with meaningful assertions, browser checks; numerical coverage optional diagnostic) |
 | **Cancellation** | `notifications/cancelled` | HTTP response stream close |
 
-## 4. Registered MCP Surface (12 Resources & 40 Tools)
+## 4. Registered MCP Surface
 
-### A. MCP Resources (12 Total: 6 Static + 6 Templates)
+The server registers **15 resources** (8 static + 7 templates) and **116 tools** when all optional services are wired (**82 core tools** plus **34 GitHub tools** registered conditionally when the GitHub service is configured). Counts are verified by `parity_matrix_test.go` and `server_test.go`; the categorized inventory below is the source of truth for documentation.
+
+### A. MCP Resources (8 Static + 7 Templates)
 
 Agents inspect project structure incrementally instead of pulling raw project JSON blobs:
 
 | Type | URI / Template | Purpose |
 | --- | --- | --- |
-| Static | `workspace://projects` | List all projects (`id`, `name`, `kind`, `stackId`, `version`, `updatedAt`) |
+| Static | `workspace://projects` | Authorized project summaries (`id`, `name`, `kind`, `stackId`, `version`, `updatedAt`) |
+| Static | `workspace://governance/policy` | Versioned engineering policy summary (`gov-v3`) and standards applicability |
+| Static | `workspace://skills` | Bundled skill metadata catalog |
 | Static | `workspace://catalogs/widgets` | Valid shadcn/ui widget types, allowed children, property schemas, and responsive viewport schema (`desktop`, `tablet`, `mobile`) |
 | Static | `workspace://catalogs/patterns` | Reusable UI pattern templates and scaffold blueprints |
 | Static | `workspace://catalogs/flow-nodes` | Valid backend/client flow node types, ports, and config schemas |
@@ -79,8 +83,9 @@ Agents inspect project structure incrementally instead of pulling raw project JS
 | Template | `workspace://projects/{id}/components` | Reusable UI component definitions in the project |
 | Template | `workspace://projects/{id}/blocks` | Reusable layout block definitions in the project |
 | Template | `workspace://projects/{id}/contracts` | Exposed/external API contracts and schema summaries |
+| Template | `workspace://skills/{name}` | One skill document or referenced guide via progressive disclosure |
 
-### B. Semantic MCP Tools (40 Total)
+### B. Semantic MCP Tools (116 Registered: 82 Core + 34 GitHub)
 
 Tools are high-leverage semantic operations with strict `inputSchema`, deterministic `outputSchema`, `ToolAnnotations`, and actionable errors (`pointer`, `detail`, `hint`).
 
@@ -151,7 +156,7 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | LC-43 | Step into, over, and out | No | No | No | No execution stepping controls are implemented. |
 | LC-44 | Inspect paused variables | No | No | No | No suspended execution context is available. |
 | LC-45 | Author automated test suites | Unverified | Yes | Unverified | Publish E2E authors test suites via HTTP; stdio authoring and Studio review are not covered. |
-| LC-46 | Publish verification | Yes | Yes | Partial | Studio REST and HTTP MCP share `internal/publish.Service` with immutable snapshots, >90% target/node/branch coverage, security/browser gates, and atomic promotion (`TestStudioAndHTTPMCPPublishParityE2E`). stdio remains strictly `codegen_only`. |
+| LC-46 | Publish verification | Yes | Yes | Partial | Studio REST and HTTP MCP share `internal/publish.Service` with immutable snapshots, validation/codegen/build/lint, critical tests with meaningful assertions, security/browser gates, and atomic promotion (`TestStudioAndHTTPMCPPublishParityE2E`); numerical coverage is optional diagnostic metadata. stdio remains strictly `codegen_only`. |
 | LC-47 | Generate CRUD screens from an entity | No | No | No | No entity-to-list/form/action generator exists; manual wiring does not satisfy this capability. |
 
 ### Engineering findings LC-B01–LC-B12
@@ -168,7 +173,7 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | LC-B08 | Primitive IDs and curated component aliases are checked against TS registries; widget discovery runs via stdio E2E. | Pattern coverage and invalid nesting across UI/HTTP/stdio are not all demonstrated. |
 | LC-B09 | Insert, patch, move, connect, disconnect, and remove/reconnect operations preserve untouched graph nodes: `LC-B09_B10_IncrementalFlowMutations`. | None in the tested graph path. |
 | LC-B10 | Invalid outgoing port is rejected without version bump; targeted graph diagnostic pointer is covered by `TestMCPFlowGraphErrorsKeepTargetedPointer`. | Additional negative cases are covered by package tests, not all duplicated on both transports. |
-| LC-B11 | Connected SSE events include authoritative project/source heads, cursor/epoch, and project/version; cross-process stdio writes, model/source watcher catch-up, and frontend reconciliation are covered by `LC-B11_CrossProcessSSELiveSync` plus the #77 sync tests. `parseProject` (`apps/src/domain/projects-api.ts`) normalizes `screen`/`block` widget trees via exported `sanitizeWidgets` (`apps/src/domain/migrate.ts`). Empty containers without `children` render safely in `NavigatorDrawer` and `WidgetPreviewNodes`. | The Go E2E drives watcher polls deterministically; real browser evidence records elapsed time and request counts for the #77 fixture. |
+| LC-B11 | Connected SSE events include authoritative project/source heads, cursor/epoch, project/version, and resource fingerprints; cross-process stdio writes, model/source/resource watcher catch-up, catalog sync, per-resource outcomes, missed IDE model-head recovery at unchanged source revision, late-mount pending, and frontend reconciliation are covered by `LC-B11_CrossProcessSSELiveSync` plus the #77 focused regressions (`c6d9ef1`). `parseProject` (`apps/src/domain/projects-api.ts`) normalizes `screen`/`block` widget trees via exported `sanitizeWidgets` (`apps/src/domain/migrate.ts`); empty containers without `children` render safely. | The Go E2E drives watcher polls deterministically; measured browser fixture evidence in `docs/realtime-sync.md` is historical and records elapsed times/request counts. |
 | LC-B12 | Shared fixture parity is checked against live Go catalogs and TypeScript exports. Repeat with Go `TestGoCatalogMatchesSharedTypeScriptRegistryManifest` / `TestGoCatalogParityCheckDetectsMissingManifestEntry` and Vitest `catalog-registry-parity.test.ts`. | The fixture is a curated contract; changes require updating it with both catalog owners. |
 
 Repeatable checks (from the repository root):
@@ -206,23 +211,21 @@ The HTTP/stdio integration tests launch a real HTTP MCP server and a separate `m
 2. **Deterministic Auto-Layout**: When MCP creates or updates flow nodes or ERD entities without explicit `(x, y)` coordinates, the Go engine computes layered DAG positions (flows) or spaced grid positions (ERD).
 3. **TrueChange Validation Parity**: `parity_validation.go` mirrors frontend `validate.ts` diagnostics (`{ pointer, detail, hint }`) before persistence.
 4. **Optimistic Concurrency Control (OCC) + SSE Live Sync**: Every persisted `Project` carries a monotonically increasing `version` (`ETag`). Stale writes return `409 Conflict`, and durable project/source/resource/catalog mutations emit invalidation metadata over the authenticated project and catalog SSE streams. The frontend uses one shared coordinator per project, reconciles from authoritative heads, and preserves dirty drafts/conflicts. See [docs/realtime-sync.md](realtime-sync.md).
-5. **Fail-Closed Publish Verification (`LC-B05`)**: `project_verify_publish` reports a structured `checks[]` array (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`). Standalone `stdio` has no sandbox verifier attached and always returns `verified=false`, `publishReady=false`, `verificationStatus="codegen_only"` with sandbox checks marked `"unavailable"`.
+5. **Fail-Closed Publish Verification (`LC-B05`)**: `project_verify_publish` is manual-only and reports a structured `checks[]` array (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`; the `coverage` check enforces critical tests with meaningful assertions and reports numerical coverage as diagnostic). Standalone `stdio` has no sandbox verifier attached and always returns `verified=false`, `publishReady=false`, `verificationStatus="codegen_only"` with sandbox checks marked `"unavailable"`.
 6. **Human-in-the-Loop Guardrails**: Destructive MCP actions (such as `project_delete`) carry `destructiveHint: true`. Database schema migrations and row mutations remain gated in Studio with server-side SQL generation, preview, and rollback journaling (`AGENTS.md` §6).
 
 ## 7. Bundled Agent Skills (`agentskills.io`)
 
-Bundled skills live under `backend/internal/webui/skills/` (embedded in `mawam` and routed via `skills_route`):
+24 canonical skills live under `skills/` and are mirrored into `backend/internal/webui/skills/` for `go:embed` and `skills_route` (`node scripts/sync-webui.mjs` copies the mirror; CI checks parity). See [skills/README.md](../skills/README.md) for the routing table.
 
-```text
-backend/internal/webui/skills/
-├── masih-awam-workspace/          # End-to-end SOP, Reactive Scoping & Publish gate
-│   ├── SKILL.md
-│   └── references/                # data-layer.md, logic-and-api.md, interface-design.md, project-workflow.md
-├── data-logic-architecture/       # Data -> Logic -> Interface & AAA test coverage (>90%)
-├── visual-qa-self-review/         # Pre-delivery visual diff & validation checklist
-├── design-system-tokens/          # 6 style presets & WCAG/APCA contrast
-└── art-direction-image-prompting/ # Asset reuse, photography & 3D/SVG art direction
-```
+| Group | Skills (24 total) |
+| --- | --- |
+| **Universal / shared** (2) | `engineering-constitution`, `masih-awam-workspace` (+ `references/{data-layer,logic-and-api,interface-design,project-workflow}.md`) |
+| **Design, UX, media & craft** (14) | `design-system-tokens`, `anti-ai-slop`, `frontend-design-craft`, `ui-layout-composition`, `ux-copywriting-microcopy`, `ux-usability-flow-architecture`, `data-visualization-dashboards`, `accessibility-responsive-audit`, `visual-qa-self-review`, `svg-design-mastery`, `gsap-motion`, `threejs-3d-scenes`, `remotion-programmatic-video`, `art-direction-image-prompting` |
+| **Research, scoping & architecture** (3) | `competitive-research-teardown`, `product-scoping-requirements`, `data-logic-architecture` |
+| **High-Code** (5) | `highcode-core`, `highcode-checkout-handoff`, `highcode-languages`, `highcode-media-neutral`, `highcode-verify-before-publish` |
+
+Every task follows the canonical policy surface in `engineering-constitution` (`gov-v3`): focused development checks by default, risk-based critical tests, optional diagnostic numerical coverage, explicit manual publication, and explicit owner-authorized CI/release. `masih-awam-workspace` loads references on demand via `skills_get(name, reference)`.
 
 ## 8. Agent Build & Verification Loop
 
@@ -236,51 +239,47 @@ sequenceDiagram
   A->>MCP: data_* / logic_* / api_* / ui_* / asset_* / tests_upsert_suite
   A->>MCP: project_validate (0 errors, 0 warnings)
   A->>CDP: ui_preview_screenshot (desktop & mobile)
-  alt Streamable HTTP (sandbox attached)
-    A->>Pub: project_verify_publish (validation + codegen + build + lint + tests + coverage + browser)
-    Pub-->>A: verified=true, publishReady=true (when all required checks pass)
+  alt Streamable HTTP (sandbox attached) — explicit user-requested publication only
+    A->>Pub: project_verify_publish (validation + codegen + build + lint + critical tests + browser)
+    Pub-->>A: verified=true, publishReady=true (when all required checks and meaningful assertions pass)
   else Standalone stdio (no sandbox verifier)
     A->>MCP: project_verify_publish (validation + codegen only)
     MCP-->>A: verified=false, publishReady=false, verificationStatus="codegen_only"
   end
 ```
 
+Routine development stops before `project_verify_publish`/`source_verify`; it uses focused checks in agent-owned compute and submits `AGENT_REPORTED` evidence. Numerical coverage is optional diagnostic metadata, not a percentage gate.
+
 ## 9. Standards & References
 
 - **Model Context Protocol (MCP)**: [modelcontextprotocol.io](https://modelcontextprotocol.io/) (`stdio` & `Streamable HTTP` transports, JSON-RPC 2.0)
 - **Official Go MCP SDK**: [github.com/modelcontextprotocol/go-sdk](https://github.com/modelcontextprotocol/go-sdk) (`mcp`, `jsonrpc`, `auth`)
-- **MCP Authorization**: OAuth 2.1, RFC 6750 (Bearer), RFC 8707 (Resource Indicators), RFC 9728 (Protected Resource Metadata), OIDC Discovery 1.0
+- **MCP Authorization (reference standards)**: OAuth 2.1, RFC 6750 (Bearer), RFC 8707 (Resource Indicators), RFC 9728 (Protected Resource Metadata), OIDC Discovery 1.0. Current Workspace `/mcp` uses Workspace-minted Bearer tokens/session cookies and does not expose DCR/PRM discovery; this interoperability gap is tracked in [standards-traceability.md](standards-traceability.md) §2.
 - **Agent Skills Open Standard**: [agentskills.io](https://agentskills.io/) (`SKILL.md` progressive disclosure & `allowed-tools`)
 - **Error & Patch Standards**: RFC 9457 (Problem Details for HTTP APIs), RFC 6902 (JSON Patch)
 - **Tool Design Guidelines**: Anthropic Engineering — *Writing effective tools for agents* (`inputSchema`, `outputSchema`, `ToolAnnotations`, eval-driven iteration)
 
-## 10. High-Code Source, Execution, Preview, Verify & Skills Tools
+## 10. High-Code Source, Execution, Preview, Verify & GitHub Tools
 
-- **Governance & Skills Discovery & Resources**:
-  - Tools: `governance_policy`, `research_fetch`, `research_register_evidence`, `skills_list`, `skills_get`, `skills_route`
-  - Resources: `workspace://governance/policy`, `workspace://skills`, `workspace://skills/{name}`
-- **Canonical Source, Checkout, Handoff & Reports**:
-  - `source_list`, `source_read`, `source_search`, `source_apply_changeset`, `source_history`, `source_revert`
-  - `source_checkout`, `source_checkpoint`, `source_handoff_update`, `source_resume`, `source_report_submit`, `source_reports_list`
-- **Toolchain Capabilities, Sandbox Execution & LSP**:
-  - `source_capabilities`, `source_job_start`, `source_job_get`, `source_job_cancel`, `source_lsp_diagnostics`
-- **GitHub Development & Collaboration Parity (#58 Amendment I)**:
-  - Source Control: `github_status`, `github_list_repositories`, `github_list_branches`, `github_link_repository`, `github_create_branch`, `github_switch_branch`, `github_file_diff`, `github_stage`, `github_unstage`, `github_commit`, `github_push`, `github_commit_push`, `github_pull`, `github_history`, `github_commit_detail`, `github_commit_file_diff`, `github_import_repository`, `github_refresh`, `github_delete_branch`, `github_revert_commit`
-  - Collaboration (read-only CI + bounded issues/PRs): `github_list_issues`, `github_get_issue`, `github_comment_issue`, `github_list_pull_requests`, `github_get_pull_request`, `github_create_pull_request`, `github_review_pull_request`, `github_check_status`
-- **Workloads, Preview, Annotations, Media, Verify & Publish**:
-  - `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`
-  - `source_annotation_update`, `source_annotations_list`, `source_media_render`
-  - `source_artifacts_list`, `source_artifact_get`, `source_artifact_delete` (available on Streamable HTTP `/mcp` when `ArtifactRegistry`/`SourceFiles` are wired; unavailable on local stdio `mawam mcp` which does not wire the execution broker or artifact registry, and `source_artifact_delete` enforces live governance research admission)
-  - `source_timeline_get`, `source_timeline_update` (available on Streamable HTTP `/mcp` for manual `media.timeline.json` / `timelinePath` subtitle cue inspection and OCC updates; unavailable on local stdio `mawam mcp`)
-  - `source_verify`, `source_publish_status`
-- **GitHub App Permissions & Consent (#58 Amendment I)**:
-  - Required repository permissions: `Contents: Read & Write` (snapshots, commits, branch refs via atomic GraphQL `updateRefs`), `Pull requests: Read & Write` (listing, details, creation, reviews), `Issues: Read & Write` (listing, details, comments), `Checks: Read-only` (`github_check_status`; never dispatches workflows or `Actions: Write`).
-  - Installations must explicitly grant these scopes in the GitHub App installation consent flow; the server never silently expands permissions.
-  - Note: automated tests use an in-process `httptest.Server` GitHub API mock unless a live GitHub App installation is configured.
-- **Sync Recovery & Safe Manual Resolution (#58)**:
-  - If a branch switch or revert is interrupted, `GET /api/v1/projects/{projectId}/github` reports `syncState: "recovery_required"`, and conflicting GitHub writes fail closed.
-  - Owners resolve recovery via `POST /api/v1/projects/{projectId}/github/recovery/reconcile` with `{"confirm": true}` (and for uncertain `remote_pending` reverts, after inspecting GitHub branch history, `confirmResolution`: `"confirm_remote_not_applied"` or `"confirm_remote_applied"` plus pinned `expectedRemoteHead`).
-  - **Never** delete `.github-sync-journals/` files manually or discard local drafts blindly; diverged local edits are preserved and block automatic overwrite.
-- **Governance Trust Boundary (#60)**:
-  - Automated agent callers (authenticated via `mawam_mcp_...` Bearer tokens, MCP HTTP/stdio, or `X-Mawam-*` agent headers) MUST pass explicit `X-Mawam-Task-Id` / `AuthScope.TaskID` and valid research evidence; implicit active-task fallback is disabled.
-  - Browser cookie sessions without agent headers/Bearer tokens remain permitted for human Studio draft repair.
+Project, governance, data, logic, UI, asset, and test tools (including governance, research, and skills tools) are listed in Section 4. High-Code adds the following 31 registered tools (all counts verified against `internal/mcpserver/parity_matrix_test.go`):
+
+| Group | Tools |
+| --- | --- |
+| **Canonical source, checkout, handoff & reports** (12) | `source_list`, `source_read`, `source_search`, `source_apply_changeset`, `source_history`, `source_revert`, `source_checkout`, `source_checkpoint`, `source_handoff_update`, `source_resume`, `source_report_submit`, `source_reports_list` |
+| **Toolchain capabilities, sandbox jobs & LSP** (5) | `source_capabilities`, `source_job_start`, `source_job_get`, `source_job_cancel`, `source_lsp_diagnostics` |
+| **Preview, annotations, media, artifacts & timeline** (12) | `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`, `source_annotation_update`, `source_annotations_list`, `source_media_render`, `source_artifacts_list`, `source_artifact_get`, `source_artifact_delete`, `source_timeline_get`, `source_timeline_update` |
+| **Explicit verification & publish status** (2) | `source_verify`, `source_publish_status` |
+
+- **Availability boundaries:** `project_verify_publish`/`source_verify` are manual-only explicit publication operations (`TRUSTED_VERIFIED`); standalone stdio `mawam mcp` has no sandbox verifier or artifact registry, so publish checks return `codegen_only`, artifact handlers return unavailable, and `source_artifact_delete`/timeline operations require the HTTP wiring (`.execbroker/artifacts`, `source/.revision.json`). `source_dependency_audit(action="start")` requires authenticated HTTP MCP identity plus a user-approved `consentId`; stdio fails closed with `consent_required`, while read-only status reads persisted audits.
+- **Workspace governance boundary:** agent callers (authenticated `mawam_mcp_*` Bearer tokens, delegation leaf tokens, MCP HTTP/stdio, or `X-Mawam-*` agent headers) must satisfy explicit task/research evidence admission; browser cookie sessions without agent headers remain permitted for human Studio draft repair.
+
+### GitHub tools (34, registered only when the GitHub service is configured)
+
+| Access | Tools |
+| --- | --- |
+| **Read-only** (13) | `github_status`, `github_list_repositories`, `github_list_branches`, `github_list_issues`, `github_get_issue`, `github_list_pull_requests`, `github_get_pull_request`, `github_check_status`, `github_history`, `github_commit_detail`, `github_file_diff`, `github_commit_file_diff`, `github_refresh` |
+| **Write / mutation** (21) | `github_link_repository`, `github_import_repository`, `github_ensure_dev_branch`, `github_create_branch`, `github_switch_branch`, `github_stage`, `github_unstage`, `github_commit`, `github_push`, `github_commit_push`, `github_pull`, `github_create_pull_request`, `github_review_pull_request`, `github_create_issue`, `github_update_issue`, `github_close_issue`, `github_reopen_issue`, `github_comment_issue`, `github_edit_issue_comment`, `github_delete_branch`, `github_revert_commit` |
+
+- **GitHub App permissions & consent:** repository `Contents: Read & Write` (snapshots, commits, atomic GraphQL `updateRefs`), `Pull requests: Read & Write`, `Issues: Read & Write`, `Checks: Read-only` (`github_check_status`; never dispatches workflows or `Actions: Write`). Installations must explicitly grant scopes; the server never silently expands permissions. Writes require a single-use `GitHubGrant` bound to actor/project/credential/operation; read payloads from issues/PRs are always tagged `untrustedData: true`.
+- **Dev branch & sync recovery:** `github_ensure_dev_branch` derives `dev/<username>` strictly from the authenticated linked GitHub login, reuses or creates it from the authorized base, and reports Low-Code asset-bearing pull limits (`github_non_atomic_assets_pull`). Interrupted branch-switch/revert recovery reports `syncState: "recovery_required"` and requires explicit reconcile confirmation via `/api/v1/projects/:project/github/recovery/reconcile` (with `confirmResolution`/`expectedRemoteHead` for uncertain remote-pending reverts). Never delete `.github-sync-journals/` manually or discard local drafts blindly.
+- **Live provider note:** automated tests use an in-process `httptest` GitHub API mock unless a live GitHub App installation is configured.

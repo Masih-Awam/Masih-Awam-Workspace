@@ -37,7 +37,7 @@ When you select a `stylePreset`, obey its real-world platform conventions:
 - **Modern Dashboard Anatomy**: Include a **top global app header** (app context, search input, user/warehouse chip), a **persistent left navigation rail** where every link has a leading `icon` + crisp left vertical active indicator bar, and a **top Command Bar** with leading icons on primary/secondary buttons (`Plus`, `Download`, `Check`).
 - **Single-Layer Cards & Crisp Data Density**: Never wrap a `Chart` or `Table` inside another bordered card (avoid double-border card-ception). Keep table IDs/dates `whitespace-nowrap` with `tabular-nums`, and show semantic status badges rather than flat text.
 - **Elevation & Contours**: Rely on subtle directional shadows paired with crisp `1px` hairline contours (`border-border`) and `0.25rem` corners (`radius: "0.25rem"`).
-- **Typography & Copy**: Use `'Segoe UI Variable', 'Segoe UI', Inter, sans-serif` + `'Cascadia Code', 'JetBrains Mono', monospace`. Follow the **Microsoft Writing Style Guide**: use **sentence-style capitalization** for navigation items, buttons, and headings (never Title Case or ALL CAPS everywhere).
+- **Typography & Copy**: Use `'Segoe UI Variable', 'Segoe UI', Inter, sans-serif` + `'Geist Mono', 'JetBrains Mono', monospace`. Follow the **Microsoft Writing Style Guide**: use **sentence-style capitalization** for navigation items, buttons, and headings (never Title Case or ALL CAPS everywhere).
 
 ### `material` — Google Material 3 Expressive
 - **Tonal Elevation Over Heavy Drop Shadows**: Communicate depth via **tonal surface shifts** (`bg-background` -> `bg-card` -> `bg-muted` / `bg-accent`) and high-contrast container blocks rather than dark drop shadows.
@@ -53,9 +53,10 @@ When you select a `stylePreset`, obey its real-world platform conventions:
 - **Hairline Precision**: Ultra-subtle `1px` borders, tight display tracking (`tracking-tight`), monospace numeric alignment (`tabular-nums`), keyboard shortcut hints (`Kbd`), and a single restrained accent.
 - **Scope**: Reserve for developer tools, issue trackers, AI workbenches, and technical infra — do NOT force `linear` dark mode onto non-technical consumer/F&B brands.
 
-### `shadcn` & `brutalist`
+### `shadcn`, `brutalist` & `avalonia`
 - **`shadcn`**: Clean neutral canvas (`0.5rem`), balanced hairline borders, editorial or SaaS versatility in either Light or Dark polarity.
 - **`brutalist`**: Sharp `0rem` corners, high-contrast ink-on-paper surfaces, hard offset shadows, oversized display typography, and **zero** blur/glass effects.
+- **`avalonia`**: Cross-platform desktop-style clarity — `radius: "0.5rem"` controls/buttons with `0.75rem` cards and translucent popovers/dialogs, crisp primary focus rings, `tabular-nums` data surfaces, and restrained 160ms transitions (`Inter` + `Tabler` icons by default); keep light/dark polarity domain-appropriate rather than forcing a dark desktop theme.
 
 ## 2.5. Canonical Design System Fonts (Zero Hallucinated Fonts)
 
@@ -84,7 +85,7 @@ Always use **kebab-case** keys inside `colors` and `darkColors`, and set both mo
   "radius": "0.5rem",
   "fonts": {
     "sans": "'Segoe UI Variable', 'Segoe UI', Inter, sans-serif",
-    "mono": "'Cascadia Code', 'JetBrains Mono', ui-monospace, monospace"
+    "mono": "'Geist Mono', 'JetBrains Mono', ui-monospace, monospace"
   },
   "colors": {
     "primary": "#0F6CBD",

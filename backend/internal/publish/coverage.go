@@ -164,14 +164,14 @@ func MeasuredExactCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*Exac
 }
 
 // EvaluateCoverage computes coverage evidence, percentage, verify step, and authoritative CheckResult.
-// Models with 0 executable targets return CheckNotApplicable; models with targets require >90% coverage
-// and >=1 meaningful assertion per declared/executed case.
+// Models with 0 executable targets return CheckNotApplicable; models with targets require passing critical
+// tests and >=1 meaningful assertion per declared/executed case. Numerical coverage is diagnostic only.
 func EvaluateCoverage(proj ir.IRProject, res toolchain.VerifyResult) (*ExactCoverageEvidence, float64, string, toolchain.VerifyStep, CheckResult) {
 	ev, assertions := MeasuredExactCoverage(proj, res)
 	if ev.TargetsTotal == 0 {
 		msg := "No executable targets in model; coverage gate not applicable."
 		return ev, 0, "", toolchain.VerifyStep{
-			Name:   "Unit Test Coverage (>90%)",
+			Name:   "Critical Unit Tests & Meaningful Assertions",
 			OK:     true,
 			Output: msg,
 		}, CheckResult{

@@ -2,6 +2,14 @@
 
 One manually dispatched workflow owns all actual checks and AMD64 native desktop/CLI releases. Pushes, pull requests, merges, tags, schedules, and other workflows never trigger it. Merging into `main` is review-gated and does not require mandatory pre-merge CI; the owner-authorized manual workflow on `main` gates release publication.
 
+| Lane | Trigger | Compute | Output |
+| --- | --- | --- | --- |
+| Focused development | Routine edits / PR to `dev` | Agent-owned or local | Targeted tests/typecheck + independent review; merge does not require CI |
+| Explicit project publication/verification | User requests publish/verify for a Workspace project | Project sandbox verifier or server-owned verify pipeline | Project receipt/artifact only; coverage is diagnostic, publication is manual-only |
+| Repository CI & Release | Owner explicitly authorizes manual `workflow_dispatch` | GitHub-hosted runners | Checks + six AMD64 assets + optional patch release on `main` |
+
+**Availability (validated 2026-12-29):** the latest published release is `v0.1.0` with three CLI binaries (`mawam_linux_amd64`, `mawam_windows_amd64.exe`, `mawam_darwin_amd64`) plus `checksums.txt`; **no desktop packages are published yet**. The six-asset contract below is the release contract produced by the current workflow once a fresh `main` dispatch succeeds.
+
 ```mermaid
 flowchart TD
   F["Focused development verification"] --> R["Independent REVIEWER — APPROVED for exact SHA"]
@@ -94,26 +102,28 @@ Releases publish exactly **six AMD64 assets plus `checksums.txt`** with the same
 Download latest (recommended for stable) or an exact version:
 
 ```bash
-# Latest stable release
+# Latest published release (v0.1.0: CLI assets + checksums.txt; desktop packages not yet published)
 curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64.AppImage
 curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
 
-# Exact version example: v0.1.1
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.1/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.1/checksums.txt
+# Exact version example (v0.1.0 is the current real tag)
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_linux_amd64
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/checksums.txt
 
 sha256sum -c checksums.txt   # macOS: shasum -a 256 -c checksums.txt
 chmod +x mawam_linux_amd64
 ./mawam_linux_amd64 version
 ./mawam_linux_amd64 doctor --json
 ./mawam_linux_amd64 start --open
+
+# Only after a release includes desktop packages (verify assets with gh release view first):
+# curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/<version>/mawam_linux_amd64.AppImage
 ```
 
 - **Windows:** setup installs a Start Menu desktop launcher and bundled `mawam.exe` (explicit path documented; PATH is not silently changed); uninstall preserves user data. Unsigned (SmartScreen warning). WebView2 Evergreen Runtime is required and the installer detects it with an actionable remediation link. Native Windows is **not** a native Workspace project sandbox: use WSL2 for sandbox workloads (GUI launch does not require WSL2).
 - **macOS:** Intel x64 only (`darwin/amd64`), macOS 12+, unsigned (Gatekeeper right-click Open). Apple Silicon/ARM64 is out of scope.
 - **Linux:** AppImage baseline x86-64 GTK3/WebKitGTK 4.1; use FUSE or documented `APPIMAGE_EXTRACT_AND_RUN=1`/`--appimage-extract`. OS sandbox requires `bwrap`/Landlock (`mawam doctor --json` reports the driver). Not every distro is claimed.
-- **Historical releases:** published releases are immutable. Existing historical `v0.1.0` (three CLI assets + `checksums.txt`, identified by its actual CLI-only release notes body rather than a version-string hard-code) remains valid for legacy verification; every release produced by the current notes template — including a possible first `v0.1.0` when no stable tag exists — requires all six assets + `checksums.txt` and rejects missing/extra/empty/tampered files, wrong architecture or invalid package envelopes.
+- **Historical/current releases:** published releases are immutable. Existing historical `v0.1.0` (three CLI assets + `checksums.txt`, identified by its CLI-only release notes body rather than a version-string hard-code) remains valid for legacy verification; every release produced by the current notes template — including a possible first `v0.1.0` when no stable tag exists — requires all six assets + `checksums.txt` and rejects missing/extra/empty/tampered files, wrong architecture or invalid package envelopes. No desktop download should be advertised as available until a published release actually contains it.
 - **Packaging tools pinned:** Wails `v3.2.0`, `linuxdeploy` `1-alpha-20251107-1`, `appimagetool` `1.9.1`, Wails v3.2.0 GTK plugin script; Windows NSIS 3.10; macOS `hdiutil`/`codesign`. Scripts: `scripts/desktop/package.mjs`, `scripts/release/desktop-smoke.mjs`, `scripts/desktop/native-smoke.mjs`.
 - **Native smoke honesty:** the same `native-smoke.mjs` contract runs on all three OS runners: it extracts/installs the shipped package, requires a real interactive GUI session, checks a native window, controlled shutdown/owned-daemon cleanup, and the native navigation/bridge/preview/download-input fixture. If Windows or macOS hosted runners lack an interactive session, the job fails closed and publication is blocked rather than claiming unverified GUI launch. OS file-picker/save-dialog interaction and real provider login remain separate manual/runner limitations reported in the issue handoff.
 - **Not in scope:** ARM64 builds/emulation, signing/notarization, extra MSI/DEB/RPM packages, store publication, auto-update, Docker-only distribution, or npm registry publication.
@@ -154,20 +164,20 @@ sequenceDiagram
 
 ## Branch Protection & Merge/Release Flow
 
-Protected `main` keeps both active rulesets: `Protect main (non-bypassable)` (`id: 29077342`) and `Require PR approval (owner PR-only bypass)` (`id: 29078727`, 1 approval). Rulesets are not modified by contributors.
+Protected `main` keeps both active rulesets: `Protect main (non-bypassable)` (`id: 29077342`) and `Require PR approval (owner PR-only bypass)` (`id: 29078727`, 1 approval). Contributors never mutate rulesets; full normative rules live in [AGENTS.md](../AGENTS.md) §0 and [CONTRIBUTING.md](../CONTRIBUTING.md) §2.
 
-- **`Protect main (non-bypassable)` (`29077342`):** Keeps PR-only merging (including review-thread resolution), deletion protection, and non-fast-forward protection for everyone (including admins/bots). Owner policy removed `required_status_checks` (`Frontend Fast Check`, `Backend Fast Check`, and strict required-check policy), so `main` merges are not blocked on CI statuses and there is no strict up-to-date required-check gate.
-- **`Require PR approval (owner PR-only bypass)` (`29078727`):** Requires 1 approving review in addition to the baseline ruleset. `bypass_actors` is scoped strictly to Repository Admin (`actor_id: 5`, `actor_type: "RepositoryRole"`, `bypass_mode: "pull_request"`) so owner-authored PRs can merge after independent `REVIEWER — APPROVED` for the exact head SHA without requiring a second GitHub account. External-contributor PRs still require formal GitHub PR approval.
+| Ruleset | Enforces | Notes |
+| --- | --- | --- |
+| `Protect main (non-bypassable)` (`29077342`) | PR-only merging, review-thread resolution, no deletion, no force-push | Owner policy removed `required_status_checks`; no strict up-to-date required-check gate or status reporter |
+| `Require PR approval (owner PR-only bypass)` (`29078727`) | 1 approving review | Narrow Repository Admin (`actor_id: 5`) `bypass_mode: "pull_request"` for owner PRs after independent exact-SHA approval; external PRs need formal GitHub approval |
 
 **Owner-authorized merge and release flow (no automatic triggers):**
 
-1. Complete focused development verification on `dev`, post the contributor handoff, and obtain independent `REVIEWER — APPROVED` for the exact head SHA. Optional owner-requested full local gates or a `dev` validation dispatch are never mandatory merge blockers.
+1. Complete focused development verification on `dev`, post the `CONTRIBUTOR` handoff, and obtain independent `REVIEWER — APPROVED` for the exact head SHA. Optional owner-requested full local gates or `dev` validation dispatch are never mandatory merge blockers.
 2. Merge the reviewed PR (`dev` → `main`) through required PR protection without mandatory CI.
-3. When the owner explicitly authorizes that specific run, dispatch the single manual workflow on `main` (`gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main`).
-4. The workflow runs every validation job, builds and smoke-verifies the six AMD64 assets, stages a draft, verifies bytes/checksums, rechecks `main`, and publishes as latest only if every check, build, and asset passes. Any failure stops without a tag or release; drafts retry safely and published releases are immutable.
-5. Verify the workflow run and release/tag/latest evidence. Never add required status checks, post fake statuses, enable automatic triggers, bypass reviews, or mutate rulesets without explicit owner approval.
-
-Verify active rulesets anytime with:
+3. Only when the owner explicitly authorizes that specific run, dispatch the single manual workflow on `main`: `gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main`.
+4. The workflow runs every validation job, builds and smoke-verifies the six AMD64 assets, stages a draft, verifies bytes/checksums, rechecks `main`, and publishes as latest only if every check, build, and asset passes. Failures stop without a tag/release; drafts retry safely; published releases are immutable.
+5. Verify workflow/release/tag/latest evidence. Never add required status checks, post fake statuses, enable automatic triggers, bypass reviews, or mutate rulesets without explicit owner approval.
 
 ```bash
 gh api repos/Masih-Awam/Masih-Awam-Workspace/rulesets

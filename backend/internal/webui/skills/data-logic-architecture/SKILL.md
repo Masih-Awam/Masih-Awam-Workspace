@@ -39,10 +39,10 @@ Every data-driven screen MUST handle all 4 states explicitly:
 3. **Error**: Show contextual `Alert` / `feedbackMessage` (`error`) on failure without wiping form input.
 4. **Success**: Render normalized data and confirm mutations with clear `feedbackMessage` (`success`).
 
-## 4. Mandatory AAA Unit Tests & >90% Branch/Assertion Coverage (`tests_upsert_suite`)
+## 4. Risk-Based AAA Unit Tests for Critical Behavior (`tests_upsert_suite`)
 
-- Every action (`clientAction`, `serverAction`, `repositoryAction`) and screen (`interface`) MUST have a passing `testSuite` created via `tests_upsert_suite`.
+- Write and maintain meaningful `testSuite` coverage for critical actions (`clientAction`, `serverAction`, `repositoryAction`) and screens (`interface`) via `tests_upsert_suite`. During routine development, run focused checks; full suites and explicit publication verification run only on explicit user/owner request. Numerical coverage is optional diagnostic metadata — never a mandatory percentage gate.
 - **No Tautology / Assertion-Free Tests**: `succeeded: true` alone or empty `assertions: []` is forbidden. Every test case MUST follow **AAA (Arrange–Act–Assert)**:
   - **Arrange**: Set `inputs` and/or `initialState` (e.g. `{"StudioState.currentLevel": 2}`) so each case runs in isolation.
   - **Assert**: Verify state/outputs/UI using `variableField`, `feedbackContains`, `outputField`, `errorContains` + `succeeded: "false"`, or `interface` `steps` (`expectText`, `expectVisible`, `expectUrl`).
-- **Branch & Edge Diversity**: A flow with `N` branches (`if`/`switch`) MUST have `>= N + 1` varied cases covering happy path, all branches, boundary/edge values (min/max, toggle ON/OFF), and negative/error inputs so targets, nodes, AND branches all exceed **90%** (`coveragePercent > 90`).
+- **Critical Branch & Edge Diversity**: For critical flows, cover the happy path, each important branch, boundary values (min/max, toggle ON/OFF), and negative/error cases. The explicit publication gate (`project_verify_publish`) requires passing critical tests with meaningful assertions and reports coverage diagnostically; publishing is manual-only.

@@ -87,6 +87,16 @@ Applies to **every AI coding agent, automated agent, bot, and delegated subagent
 - **CI authorization & release gate**: independent implementation review approval does **NOT** authorize CI. Never trigger, rerun, or enable automatic CI unless the owner explicitly asks for that specific run. The single manual unified workflow (`.github/workflows/ci.yml`, `workflow_dispatch` only) runs every actual validation and release-gate check on GitHub-hosted runners, never in a Workspace project sandbox or on owner infrastructure. There are no required branch status checks and no commit-status reporter (`statuses: write` is not requested); merge is review-gated. A `dev` dispatch is optional validation-only; a `main` dispatch runs all checks and automatically publishes a release only if every check, build, smoke verification, and asset check passes. See [docs/ci-and-releases.md](docs/ci-and-releases.md).
 - **Review-first merge, then authorized release**: after independent implementation approval (`REVIEWER — APPROVED` for the exact head SHA), open/reopen the release PR (`dev` → `main`) and merge through required PR protection without mandatory CI or duplicate full local gates. After merge, only an explicit owner-authorized manual `main` dispatch runs the full check/build/verification gates and publishes only on complete success; any failure stops without a tag or release.
 
+**Three distinct lanes — keep them separate:**
+
+| Lane | Trigger | Compute | Gates / output |
+| --- | --- | --- | --- |
+| **Ordinary focused development** | Routine edits, checkpoints, PR to `dev` | Agent-owned compute or local workspace | Targeted tests/typecheck for the change; independent review/merge; no automatic full suite, coverage, OSV, install, build, or CI |
+| **Explicit project publication / verification** | User explicitly requests publish/verify for a Workspace project | Existing project sandbox verifier (Low-Code 1-Click Publish/`project_verify_publish` on HTTP MCP) or server-side trusted verification (`source_verify`; High-Code remains fail-closed on `trusted_evidence_boundary`) | Existing project gates: validation 0 errors/warnings, codegen, build, lint, critical tests with meaningful assertions, security/browser/attestation gates as applicable; numerical coverage is diagnostic only, not a mandatory percentage gate |
+| **Owner-authorized repository CI & Release** | Owner explicitly authorizes that specific manual `workflow_dispatch` on `main` (or optional `dev`) | GitHub-hosted runners | Full repository checks, build/smoke verification, and (on `main`) the six-asset AMD64 release contract only if every gate passes |
+
+Background realtime sync never triggers any of these lanes; invalidation events only refresh visible state.
+
 When full local verification is explicitly requested by the owner (not mandatory for merge), or inside the manual CI workflow, the full gate set is:
 
 1. **Zero Vulnerabilities (`npm audit`)**: Run `npm audit` and resolve every vulnerability or security warning before shipping.
@@ -100,7 +110,7 @@ When full local verification is explicitly requested by the owner (not mandatory
 
 - **Clean Architecture**: dependencies point inward only: `components (UI) -> store/hooks -> domain`. `domain/` holds types and **pure functions** with no React or Zustand imports, so it can be tested without rendering and later ported to Go.
 - **SOLID**: one responsibility per component or function. Extend through **registries** (a new node, widget, or stack is one new entry, never a scattered `switch`). Keep props small and specific.
-- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks. The backend is in scope only as far as the user has asked for it (currently: login, testing a project's database connection, and creating its tables in PostgreSQL).
+- **YAGNI**: no abstraction, config, or feature for a need that does not exist yet. Do NOT build any AI feature until the user asks. The backend is in scope only as far as the user has asked for it (including authentication/session policy, project/catalog storage, code generation, sandboxed runtime, connectors, and dependency provisioning); do not add unrequested backend capabilities.
 - **DRY**: one source of truth per concept (model types in one place, one registry file each for nodes, widgets, and stacks, theme tokens in one place).
 
 ## 5. Frontend Rules (`apps/`)
@@ -145,7 +155,7 @@ When full local verification is explicitly requested by the owner (not mandatory
 - Go + Fiber + GORM, database-agnostic (no driver-specific SQL outside `internal/store/db.go`). SQLite is the default and must run with the WAL journal.
 - Clean Architecture again: `domain` and `oidc` know nothing about Fiber or GORM; `store` and `http` plug in at the edges.
 - The Workspace app authenticates with one `HttpOnly` session cookie and never holds a token: no tokens in JavaScript, `localStorage` or `sessionStorage`. Every state-changing `/api` route uses the `sameOriginJSON` guard (JSON only, same origin).
-- Browser storage is being emptied step by step, login first. Auth already keeps nothing there. A project's database password is already write-only: it lives encrypted in the sandbox and the Data tab reads real rows. Projects (`mawam.projects`) now live in the Go backend via `/api/projects`. Still in `localStorage` for now: `mawam.theme`. The planned next step is service credentials write-only with the Run engine moving to the backend. Do not put new data in browser storage, and never add credentials to it.
+- Browser storage is being emptied step by step, login first. Auth uses HttpOnly cookies and keeps no tokens there. A project's database password is write-only: it lives encrypted in the sandbox and the Data tab reads real rows. Projects live in the Go backend via `/api/v1/projects`; remaining browser storage is limited to UI-only preferences such as `mawam.theme`, panel sizes, and local reload/sign-out markers. Do not put new authoritative app data in browser storage, and never add credentials or tokens to it.
 - Other apps use this server as SSO through OIDC authorization code + PKCE (S256 only). There is **no registration**: accounts are provisioned, and the default administrator is documented in `backend/README.md`.
 - A connector is a separate program (`cmd/connector-<engine>`) that speaks `internal/connector/protocol` and sees only its two limits; the sandbox installs, updates and runs it. Never let the browser or the app run a connector or open a project database directly.
 - Anything that changes a database must build its SQL on the server from the table model (never accept SQL from the browser), quote every identifier, check every default value against its column type, run in one transaction, show a preview the user confirms first (with explicit confirmation for destructive drops), and record every 1-Click Publish in the Migration Journal with rollback SQL.
@@ -188,12 +198,27 @@ Both the Go backend (`backend/internal/http/`) and all generated backend code (`
 ## 9. Direct Frontend / Full-stack Workflow (No Separate UI/UX Mode)
 
 - **UI/UX prototype creation is retired**: new projects start directly as **Frontend**, **Full-stack**, **Backend**, or **Database** (legacy `kind: "uiux"` types remain only for safe backward-compatible deserialization).
-- **Preview Isolation**: `/api/runtime/*` and `/api/runtime/_preview-shell` use `runtimeCSP` while `spaCSP` keeps `script-src 'self'`.
+- **Preview Isolation**: `/api/v1/runtime/*` (and the runtime proxy) uses `runtimeCSP` while `spaCSP` keeps `script-src 'self'`.
 
-## 10. Documentation Style
+## 10. Documentation Style & Visual System
 
-- `AGENTS.md` is the detailed engineering rulebook for AI agents.
-- `README.md` and `docs/` are **human guides**: keep them **diagram-first** (Mermaid + directory trees), concise, and scannable (bullet points and tables; avoid long prose paragraphs).
+**Permanent rule — documentation is part of the product and must be verified, not decorative.** `AGENTS.md` is the canonical detailed operational rulebook for coding agents; `skills/**` holds task-specific agent instructions; `README.md`, `CONTRIBUTING.md`, `backend/README.md`, and `docs/**` are human-facing guides that stay usable without reading `AGENTS.md`. Keep one source of truth: link to canonical policy rather than duplicating conflicting rule blocks.
+
+| Surface | Audience | Required presentation |
+| --- | --- | --- |
+| `README.md` | New users | Product overview diagram, capability/platform tables, truthful quick start, clear navigation |
+| `CONTRIBUTING.md` / `backend/README.md` | Human contributors | Compact flows, commands, gates, troubleshooting; link normative rules to `AGENTS.md` |
+| `docs/*.md` | Humans using or maintaining Workspace | Diagram-first explanations, compact reference tables, short actionable procedures |
+| `AGENTS.md` | Coding agents | Canonical detailed operational rules, rationale when necessary, invariants, verification requirements |
+| `skills/**` | Agents using Workspace | Task-specific detailed instructions that refer to canonical policy rather than conflicting duplicated rules |
+| Evidence archives (`docs/assets/**`) | Reviewers | Preserve historical facts, exact SHAs, status and limitations; index rather than rewrite history |
+
+- **Visual-first:** start major human guides with a short purpose and useful overview diagram or table, then focused sections. Prefer GitHub-compatible Mermaid flowcharts for topology/dependencies, sequence diagrams for auth/request/HTTP-vs-stdio lifecycles, state/decision flows for install/audit/sync/publish/CI, Markdown tables for comparisons/commands/platforms/contracts/failure states, and short numbered steps plus copyable code blocks for practical workflows. Use symptom → cause → action tables for error recovery.
+- **SVG and media:** authored self-contained editable SVGs/source assets under `docs/assets/` with relative paths, explicit `viewBox`, readable system typography, accessible `<title>`/`<desc>`, light/dark contrast, semantic labels (not color alone), and no remote fonts/scripts/tracking. No oversized raster screenshots for essential text; keep commands and facts selectable/searchable. Preserve existing historical evidence images.
+- **Restraint:** prose only for essential context, caveats, and decisions. Avoid walls of text, repeated summaries, AI filler, decorative badges, giant unreadable matrices, unnecessary em dashes, and inflated claims. Do not enforce arbitrary diagram/prose ratios or convert every sentence into a table. Break dense diagrams into focused views that remain readable at normal and narrow widths.
+- **Accuracy:** verify facts, routes, tool names, environment defaults, and release availability against actual source/config/registered tools/GitHub release metadata before writing; never present a nonexistent asset, capability, or CI run as available. Label measured/historical evidence and distinguish verified, planned, unsupported, and fail-closed boundaries. Keep commands and important facts in text, not images.
+- **Policy wording:** instructional docs, skills, and MCP tool descriptions/nextStep/reminder strings must match current owner policy: focused development checks, risk-based critical tests, numerical coverage optional diagnostic only, publication explicit/manual-only, and repository CI/release only on explicit owner authorization. Do not weaken runtime security/verification gates to match prose; report conflicts for owner decision.
+- **Validation:** check relative links/anchors/assets, Mermaid/code fences, SVG XML accessibility, skill mirror parity (`node scripts/sync-webui.mjs` or equivalent copy verification), and `git diff --check`; render-check diagrams when a renderer is available and disclose what was not render-checked. Do not run example publish/release commands merely to test documentation.
 
 ## 11. UI Copy & Default Language
 

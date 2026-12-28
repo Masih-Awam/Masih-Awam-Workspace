@@ -13,7 +13,8 @@ import (
 )
 
 // parseGoCoverageByPackage computes per-package statement coverage from a validated Go coverage.out profile
-// and enforces strictly > DefaultCoverageThreshold (90.0%) on every package with statements.
+// as diagnostic evidence and compares against DefaultCoverageThreshold (currently 0; numerical coverage
+// is optional diagnostic metadata under current owner policy).
 func parseGoCoverageByPackage(raw []byte) (scopes []CoverageScopeMetric, weak []string) {
 	type pkgStat struct{ total, covered int }
 	byPkg := map[string]*pkgStat{}
@@ -77,7 +78,8 @@ func parseGoCoverageByPackage(raw []byte) (scopes []CoverageScopeMetric, weak []
 }
 
 // computeDetailedNodeLCOV parses validated LCOV output and computes aggregate line coverage plus
-// per-file line, function (FNF/FNH), and branch (BRF/BRH) coverage strictly > 90.0%.
+// per-file line, function (FNF/FNH), and branch (BRF/BRH) coverage as diagnostic evidence
+// (compared against DefaultCoverageThreshold, currently 0).
 func computeDetailedNodeLCOV(workDir string, jsSourceFiles []string, lcov []byte) (float64, int, []CoverageScopeMetric, []string, bool) {
 	type fileCov struct{ lf, lh, fnf, fnh, brf, brh int }
 	byFile := map[string]fileCov{}

@@ -328,6 +328,8 @@ func TestMCPToolsAndResourcesEndToEnd(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(tokRes); !bytes.Contains(raw, []byte(`"publishGate":"DEVELOPMENT HANDOFF:`)) {
 		t.Fatalf("expected publishGate in mutation output, got %s", raw)
+	} else if bytes.Contains(raw, []byte(`>90% coverage`)) || !bytes.Contains(raw, []byte(`Numerical coverage is optional diagnostic metadata`)) {
+		t.Fatalf("expected policy-aligned publishGate without mandatory coverage wording, got %s", raw)
 	}
 	if storedProj, err := store.ProjectByID(ctx, "demo-api"); err != nil {
 		t.Fatalf("store.ProjectByID demo-api: %v", err)
