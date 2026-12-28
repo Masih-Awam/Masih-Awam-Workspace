@@ -122,6 +122,11 @@ describe("BrandMark", () => {
     const appsMark = fs.readFileSync(path.resolve(__dirname, "../../src/components/BrandMark.tsx"), "utf8");
     const webMark = fs.readFileSync(path.resolve(__dirname, "../../../web/src/components/BrandMark.tsx"), "utf8");
     expect(appsMark).toBe(webMark);
+
+    const appsIndex = fs.readFileSync(path.resolve(__dirname, "../../index.html"), "utf8");
+    const webIndex = fs.readFileSync(path.resolve(__dirname, "../../../web/index.html"), "utf8");
+    expect(appsIndex).toContain('href="/favicon.svg?v=3"');
+    expect(webIndex).toContain('href="/favicon.svg?v=3"');
   });
 });
 

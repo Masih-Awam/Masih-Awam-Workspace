@@ -268,7 +268,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		Immutable:             true,
 		// Room for one single upload (maxAssetUploadBytes) and its multipart envelope. A video travels in pieces of
 		// uploadChunkBytes, so no request needs more; a larger body is refused before it is read.
-		BodyLimit:         maxAssetUploadBytes + 1<<20,
+		BodyLimit: maxAssetUploadBytes + 1<<20,
+		// Cookies are host-scoped and shared across ports: Workspace, Nexus, and Scores sealed
+		// OIDC sessions + theme cookies commonly exceed fasthttp's 4 KiB default header buffer.
+		ReadBufferSize:    64 << 10,
 		StreamRequestBody: true,
 		// The upload handler reads the multipart body as a stream and writes the file itself. Left on, the server first
 		// parses the whole form and spills what does not fit in memory to /tmp, which in the container is a 16 MB tmpfs:
