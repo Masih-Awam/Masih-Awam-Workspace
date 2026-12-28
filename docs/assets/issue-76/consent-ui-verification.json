@@ -1,0 +1,258 @@
+{
+  "checks": {
+    "previewLoadedFromServer": true,
+    "page1Counts": true,
+    "preApprovalNoConsentOrAudit": true,
+    "preApprovalNoOsv": true,
+    "noTruncated100Only": true,
+    "page2Counts": true,
+    "page2NextDisabled": true,
+    "previewPagedTwice": true,
+    "scanningCopyPresent": true,
+    "consentCreatedAndAuditStarted": true,
+    "consentBindsExactReviewedScope": true,
+    "auditUsesConsentIdWithoutCoordinates": true,
+    "auditStartedAfterConsent": true,
+    "noOsvBeforeConsent": true,
+    "atlasEligibleAndExcludedCounts": true,
+    "atlasExclusionsLabeledNotSent": true,
+    "atlasPreviewNoConsentYet": true,
+    "at390DialogNoOverflow": true,
+    "at390DialogButtonsVisible": true,
+    "zeroConsoleErrors": true
+  },
+  "requests": [
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/ide/capabilities",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459954481,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/ide/lsp/status",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459954481,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/ide/workload",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459954481,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/files/tree",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459954481,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/events",
+      "method": "GET",
+      "type": "EventSource",
+      "postData": null,
+      "ts": 1798459954504,
+      "status": 200,
+      "responseType": "EventSource"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/files/content?path=README.md",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459954519,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies?revision=3",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459954966,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/graph?revision=3",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459955239,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audit-preview?revision=3",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459955891,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audit-preview?revision=3&cursor=2",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459956672,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audit-consents",
+      "method": "POST",
+      "type": "Fetch",
+      "postData": "{\"revision\":3,\"scope\":\"all_eligible\",\"eligibleCount\":55,\"scopeDigest\":\"872409bfc59ce39a1e7e26c381437ae7482425f50609e2bb858dcff85e4bfc84\"}",
+      "ts": 1798459957376,
+      "status": 201,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audits",
+      "method": "POST",
+      "type": "Fetch",
+      "postData": "{\"consentId\":\"consent_27a7efeb265b29c0610b55914075193c\",\"revision\":3,\"confirm\":true}",
+      "ts": 1798459957418,
+      "status": 202,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audits/aud_deeb1ee8022a7e4840bcc7b8",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459958323,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audits/aud_deeb1ee8022a7e4840bcc7b8",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459959228,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/ide/capabilities",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459960159,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/ide/lsp/status",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459960159,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/ide/workload",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459960160,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/files/tree",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459960160,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/events",
+      "method": "GET",
+      "type": "EventSource",
+      "postData": null,
+      "ts": 1798459960172,
+      "status": 200,
+      "responseType": "EventSource"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/files/content?path=README.md",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459960184,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/dependencies?revision=4",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459960514,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/dependencies/graph?revision=4",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459960851,
+      "status": 200,
+      "responseType": "Fetch"
+    },
+    {
+      "url": "http://127.0.0.1:18779/api/v1/projects/hc-atlas/dependencies/audit-preview?revision=4",
+      "method": "GET",
+      "type": "Fetch",
+      "postData": null,
+      "ts": 1798459961396,
+      "status": 200,
+      "responseType": "Fetch"
+    }
+  ],
+  "consoleErrors": [],
+  "dialogs": {
+    "page1": "Scan vulnerabilities in r3\n\nSend the selected public package names and versions to OSV (api.osv.dev). Source files and credentials are not sent.\n\nDestination\napi.osv.dev\nReviewed snapshot\nr3 · all eligible\nEligible coordinates\n55\nExcluded from scan\n0\n\nPublic coordinates to send\n\n1–50 of 55\nnpm:pkg-00@1.0.0\nnpm:pkg-01@1.0.0\nnpm:pkg-02@1.0.0\nnpm:pkg-03@1.0.0\nnpm:pkg-04@1.0.0\nnpm:pkg-05@1.0.0\nnpm:pkg-06@1.0.0\nnpm:pkg-07@1.0.0\nnpm:pkg-08@1.0.0\nnpm:pkg-09@1.0.0\nnpm:pkg-10@1.0.0\nnpm:pkg-11@1.0.0\nnpm:pkg-12@1.0.0\nnpm:pkg-13@1.0.0\nnpm:pkg-14@1.0.0\nnpm:pkg-15@1.0.0\nnpm:pkg-16@1.0.0\nnpm:pkg-17@1.0.0\nnpm:pkg-18@1.0.0\nnpm:pkg-19@1.0.0\nnpm:pkg-20@1.0.0\nnpm:pkg-21@1.0.0\nnpm:pkg-22@1.0.0\nnpm:pkg-23@1.0.0\nnpm:pkg-24@1.0.0\nnpm:pkg-25@1.0.0\nnpm:pkg-26@1.0.0\nnpm:pkg-27@1.0.0\nnpm:pkg-28@1.0.0\nnpm:pkg-29@1.0.0\nnpm:pkg-30@1.0.0\nnpm:pkg-31@1.0.0\nnpm:pkg-32@1.0.0\nnpm:pkg-33@1.0.0\nnpm:pkg-34@1.0.0\nnpm:pkg-35@1.0.0\nnpm:pkg-36@1.0.0\nnpm:pkg-37@1.0.0\nnpm:pkg-38@1.0.0\nnpm:pkg-39@1.0.0\nnpm:pkg-40@1.0.0\nnpm:pkg-41@1.0.0\nnpm:pkg-42@1.0.0\nnpm:pkg-43@1.0.0\nnpm:pkg-44@1.0.0\nnpm:pkg-45@1.0.0\nnpm:pkg-46@1.0.0\nnpm:pkg-47@1.0.0\nnpm:pkg-48@1.0.0\nnpm:pkg-49@1.0.0\nPrevious\nPage 1\nNext\n\nApproval is bound to you, this project, r3 snapshot, its evidence, and these exact coordinates. Changes require a new review.\n\nCancel\nScan\nClose",
+    "page2": "Scan vulnerabilities in r3\n\nSend the selected public package names and versions to OSV (api.osv.dev). Source files and credentials are not sent.\n\nDestination\napi.osv.dev\nReviewed snapshot\nr3 · all eligible\nEligible coordinates\n55\nExcluded from scan\n0\n\nPublic coordinates to send\n\n51–55 of 55\nnpm:pkg-50@1.0.0\nnpm:pkg-51@1.0.0\nnpm:pkg-52@1.0.0\nnpm:pkg-53@1.0.0\nnpm:pkg-54@1.0.0\nPrevious\nPage 2\nNext\n\nApproval is bound to you, this project, r3 snapshot, its evidence, and these exact coordinates. Changes require a new review.\n\nCancel\nScan\nClose",
+    "atlas": "Scan vulnerabilities in r4\n\nSend the selected public package names and versions to OSV (api.osv.dev). Source files and credentials are not sent.\n\nDestination\napi.osv.dev\nReviewed snapshot\nr4 · all eligible\nEligible coordinates\n13\nExcluded from scan\n6\n\nPublic coordinates to send\n\n1–13 of 13\ncargo:serde@1.0.200\ncargo:time@0.1.44\ncargo:time@0.3.36\nnpm:lodash@4.17.20\nnpm:minimist@1.2.5\nnpm:pkg-b@2.0.0\nnpm:pkg-c@3.0.0\nnpm:pkg-c@3.1.0\nnpm:pkg-d@1.2.0\nnpm:react-dom-helper@0.0.1\nnpm:react-dom@18.3.1\nnpm:react@18.2.0\nnpm:tiny-pkg@1.0.0\n\nNot sent (exclusions 1–6 of 6)\n\nprivate-crate — unresolved version\nprivate-crate@0.2.0 — git source\ntime — unresolved version\ngithub.com/gin-gonic/gin — selected version not resolved\ngolang.org/x/net — selected version not resolved\nprivate-tool@1.0.0 — local path source\n\nApproval is bound to you, this project, r4 snapshot, its evidence, and these exact coordinates. Changes require a new review.\n\nCancel\nScan\nClose"
+  },
+  "consentRequest": {
+    "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audit-consents",
+    "status": 201,
+    "body": {
+      "revision": 3,
+      "scope": "all_eligible",
+      "eligibleCount": 55,
+      "scopeDigest": "872409bfc59ce39a1e7e26c381437ae7482425f50609e2bb858dcff85e4bfc84"
+    }
+  },
+  "auditRequest": {
+    "url": "http://127.0.0.1:18779/api/v1/projects/hc-clean/dependencies/audits",
+    "status": 202,
+    "body": {
+      "consentId": "consent_27a7efeb265b29c0610b55914075193c",
+      "revision": 3,
+      "confirm": true
+    }
+  }
+}

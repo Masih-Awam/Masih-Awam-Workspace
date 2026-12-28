@@ -42,6 +42,9 @@ type Service struct {
 	evidenceMu sync.RWMutex
 	evidence   map[string][]storedEvidence
 
+	consentMu sync.Mutex
+	consents  map[string]*AuditConsentRecord
+
 	osv          *OSVClient
 	auditStore   *auditStore
 	auditTTL     time.Duration
@@ -66,6 +69,7 @@ func NewService(source Source, dataDir string, opts ...Option) *Service {
 		cache:        make(map[string]*cacheEntry),
 		cacheLimit:   64,
 		evidence:     make(map[string][]storedEvidence),
+		consents:     make(map[string]*AuditConsentRecord),
 		auditTTL:     24 * time.Hour,
 		scanSem:      make(chan struct{}, 2),
 		activeAudits: make(map[string]string),
@@ -186,6 +190,7 @@ func (s *Service) InvalidateProject(projectID string) {
 	delete(s.evidence, projectID)
 	s.evidenceMu.Unlock()
 	s.auditStore.deleteProject(projectID)
+	s.deleteProjectConsents(projectID)
 	_ = os.RemoveAll(s.projectDataDir(projectID))
 }
 

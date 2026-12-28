@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -21,6 +20,7 @@ const (
 )
 
 type AuditRequest struct {
+	ConsentID   string         `json:"consentId"`
 	Revision    int64          `json:"revision"`
 	RootID      string         `json:"rootId,omitempty"`
 	Coordinates []PackageCoord `json:"coordinates,omitempty"`
@@ -28,11 +28,14 @@ type AuditRequest struct {
 }
 
 type AuditConsent struct {
-	Eligible      int              `json:"eligible"`
-	Coordinates   []PackageCoord   `json:"coordinates"`
-	Exclusions    []AuditExclusion `json:"exclusions"`
-	ExcludedCount int              `json:"excludedCount"`
-	Destination   string           `json:"destination"`
+	Eligible           int              `json:"eligible"`
+	Coordinates        []PackageCoord   `json:"coordinates"`
+	CoordinatesOmitted int              `json:"coordinatesOmitted,omitempty"`
+	Exclusions         []AuditExclusion `json:"exclusions"`
+	ExclusionsOmitted  int              `json:"exclusionsOmitted,omitempty"`
+	ExcludedCount      int              `json:"excludedCount"`
+	ScopeDigest        string           `json:"scopeDigest,omitempty"`
+	Destination        string           `json:"destination"`
 }
 
 type auditStore struct {
@@ -140,19 +143,31 @@ func newAuditID() string {
 	return "aud_" + hex.EncodeToString(b)
 }
 
-// ConsentPreview computes the explicit public-coordinate consent preview without any network call.
+// ConsentPreview computes counts and a bounded first page for summary metadata without any network call.
+// The confirm dialog uses PreviewAuditConsent for the complete paginated disclosure preview.
 func ConsentPreview(g Graph, rootID string) AuditConsent {
 	coords, _, exclusions := collectAuditCoordinates(g, rootID, nil)
 	eligible := len(coords)
+	scopeDigest := auditConsentScopeDigest(consentSnapshotKey(g, rootID), coords)
+	omittedCoords := 0
 	if len(coords) > 100 {
+		omittedCoords = len(coords) - 100
 		coords = coords[:100]
 	}
 	if exclusions == nil {
 		exclusions = []AuditExclusion{}
 	}
+	omittedExclusions := 0
+	if len(exclusions) > 100 {
+		omittedExclusions = len(exclusions) - 100
+		exclusions = exclusions[:100]
+	}
 	return AuditConsent{
-		Eligible: eligible, Coordinates: coords, Exclusions: exclusions,
-		ExcludedCount: len(exclusions), Destination: "api.osv.dev",
+		Eligible: eligible, Coordinates: coords, CoordinatesOmitted: omittedCoords,
+		Exclusions: exclusions, ExclusionsOmitted: omittedExclusions,
+		ExcludedCount: len(exclusions) + omittedExclusions,
+		ScopeDigest:   scopeDigest,
+		Destination:   "api.osv.dev",
 	}
 }
 
@@ -238,26 +253,27 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-func auditCacheKey(g Graph, coords []PackageCoord) string {
-	raw, _ := json.Marshal(coords)
-	return g.SnapshotID + "|" + digestHex(raw)
-}
-
-// StartAudit begins an explicit, bounded OSV scan for approved public coordinates (or reuses a valid cached result).
-func (s *Service) StartAudit(ctx context.Context, projectID, authoringMode string, req AuditRequest) (AuditRecord, error) {
-	if !req.Confirm {
-		return AuditRecord{}, ErrConsentRequired
-	}
-	g, err := s.Build(ctx, projectID, authoringMode, req.Revision)
+// StartAudit begins an explicit, bounded OSV scan only when the authenticated actor presents an
+// unexpired server-side consent record bound to this project, snapshot, evidence and approved coordinates.
+func (s *Service) StartAudit(ctx context.Context, actorID, projectID, authoringMode string, req AuditRequest) (AuditRecord, error) {
+	consent, err := s.requireAuditConsent(actorID, projectID, req)
 	if err != nil {
 		return AuditRecord{}, err
 	}
-	coords, instances, exclusions := collectAuditCoordinates(g, req.RootID, req.Coordinates)
+	g, err := s.Build(ctx, projectID, authoringMode, consent.Revision)
+	if err != nil {
+		return AuditRecord{}, err
+	}
+	coords, instances, exclusions, err := s.validateConsentScope(consent, g)
+	if err != nil {
+		return AuditRecord{}, err
+	}
 	if len(coords) == 0 {
 		return AuditRecord{}, &Error{Code: "no_eligible_coordinates", Detail: "No resolved public registry coordinates are eligible for an OSV scan.", Status: 422}
 	}
 	now := s.Now()
-	cacheKey := auditCacheKey(g, coords)
+	scopeResolved := auditScopeResolved(g, consent.RootID)
+	cacheKey := auditCacheKey(g, consent.RootID, coords, scopeResolved)
 	s.scanMu.Lock()
 	if activeID, ok := s.activeAudits[cacheKey]; ok {
 		if rec, found := s.auditStore.get(activeID); found && rec.Status == "scanning" {
@@ -286,7 +302,7 @@ func (s *Service) StartAudit(ctx context.Context, projectID, authoringMode strin
 	s.scanMu.Lock()
 	s.activeAudits[cacheKey] = id
 	s.scanMu.Unlock()
-	go s.runAudit(record, cacheKey, g, coords, instances)
+	go s.runAudit(record, cacheKey, g, coords, instances, scopeResolved)
 	return record, nil
 }
 
@@ -310,7 +326,7 @@ func (st *auditStore) reusableByKey(cacheKey, nowRFC string) (AuditRecord, bool)
 // cacheKey storage field lives in AuditSummary JSON-ignored extension.
 // (Defined via helper below because AuditSummary is public.)
 
-func (s *Service) runAudit(record AuditRecord, cacheKey string, g Graph, coords []PackageCoord, instances map[string][]string) {
+func (s *Service) runAudit(record AuditRecord, cacheKey string, g Graph, coords []PackageCoord, instances map[string][]string, scopeResolved bool) {
 	defer func() {
 		s.scanMu.Lock()
 		if s.activeAudits[cacheKey] == record.ID {
@@ -536,7 +552,7 @@ func (s *Service) runAudit(record AuditRecord, cacheKey string, g Graph, coords 
 	record.DistinctAdvisories = len(advisories)
 	record.CompletedAt = nowRFC3339(s.Now())
 	record.ExpiresAt = nowRFC3339(s.Now().Add(s.auditTTL))
-	coverageIncomplete := len(record.Exclusions) > 0 || g.Coverage.Completeness != CompletenessResolved || failed > 0 || batchFailures > 0 || partialReason != "" || succeeded != len(coords)
+	coverageIncomplete := len(record.Exclusions) > 0 || !scopeResolved || failed > 0 || batchFailures > 0 || partialReason != "" || succeeded != len(coords)
 	record.AuditComplete = !coverageIncomplete
 	switch {
 	case len(coords) == succeeded && succeeded > 0 && !coverageIncomplete:

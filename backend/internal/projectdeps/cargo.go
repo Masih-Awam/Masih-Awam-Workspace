@@ -610,9 +610,9 @@ func (b *graphBuilder) buildCargoSpec(spec cargoRootSpec) error {
 		lockPath = spec.lock.path
 		lockDigest = digestHex(lockRaw)
 	}
-	issueFile := spec.lock.path
-	if issueFile == "" {
-		issueFile = m.Path
+	issueFile := m.Path
+	if spec.lock != nil && spec.lock.path != "" {
+		issueFile = spec.lock.path
 	}
 	_ = issueFile
 	b.addRoot(Root{

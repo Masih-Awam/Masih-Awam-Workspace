@@ -471,6 +471,10 @@ func (b *graphBuilder) applyGoEvidence(rootID, rootNodeID string, info goModInfo
 		if fromPath == "" || toPath == "" {
 			return false, []Issue{{Code: "invalid_evidence", Detail: "Malformed go mod graph module reference: " + line, File: info.Path}}
 		}
+		// Modern Go emits synthetic edges for the language/toolchain pseudo-modules (go@1.xx, toolchain@go1.xx).
+		if isGoToolchainPseudoModule(fromPath) || isGoToolchainPseudoModule(toPath) {
+			continue
+		}
 		fromID := ""
 		isMainFrom := fromPath == info.Module && (fromVer == "" || fromVer == "devel" || fromVer == "main")
 		if isMainFrom {
@@ -500,6 +504,10 @@ func (b *graphBuilder) applyGoEvidence(rootID, rootNodeID string, info goModInfo
 		return true, issues
 	}
 	return true, nil
+}
+
+func isGoToolchainPseudoModule(path string) bool {
+	return path == "go" || path == "toolchain"
 }
 
 func unresolvedGoNode(b *graphBuilder, rootID, modulePath, version, evidenceID, key string) string {

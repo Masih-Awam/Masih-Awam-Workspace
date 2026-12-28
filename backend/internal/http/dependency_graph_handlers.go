@@ -60,18 +60,18 @@ func parseRevisionQuery(c *fiber.Ctx) int64 {
 	return rev
 }
 
-func (s *server) requireHighCodeProjectDeps(c *fiber.Ctx) (*domain.Project, *projectdeps.Service, bool, error) {
-	p, _, ok, err := s.requireSourceFiles(c)
+func (s *server) requireHighCodeProjectDeps(c *fiber.Ctx) (*domain.Project, *domain.User, *projectdeps.Service, bool, error) {
+	p, user, ok, err := s.requireSourceFiles(c)
 	if !ok {
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
 	if s.projectDeps == nil {
-		return nil, nil, false, writeProblem(c, fiber.StatusServiceUnavailable, "source_not_configured", "Dependency service is not configured on this server.")
+		return nil, nil, nil, false, writeProblem(c, fiber.StatusServiceUnavailable, "source_not_configured", "Dependency service is not configured on this server.")
 	}
 	if domain.NormalizeAuthoringMode(p.AuthoringMode) != domain.AuthoringModeHighCode {
-		return nil, nil, false, writeProblem(c, fiber.StatusForbidden, "lowcode_read_only", "Normalized dependency graph endpoints are only available for High-Code projects.")
+		return nil, nil, nil, false, writeProblem(c, fiber.StatusForbidden, "lowcode_read_only", "Normalized dependency graph endpoints are only available for High-Code projects.")
 	}
-	return p, s.projectDeps, true, nil
+	return p, user, s.projectDeps, true, nil
 }
 
 func (s *server) getProjectDependencies(c *fiber.Ctx) error {
@@ -131,7 +131,7 @@ func (s *server) serveHighCodeDependencies(c *fiber.Ctx, p *domain.Project) erro
 }
 
 func (s *server) getProjectDependenciesGraph(c *fiber.Ctx) error {
-	p, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	p, _, svc, ok, err := s.requireHighCodeProjectDeps(c)
 	if !ok {
 		return err
 	}
@@ -167,7 +167,7 @@ func hasRootID(g projectdeps.Graph, rootID string) bool {
 }
 
 func (s *server) explainProjectDependency(c *fiber.Ctx) error {
-	p, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	p, _, svc, ok, err := s.requireHighCodeProjectDeps(c)
 	if !ok {
 		return err
 	}
@@ -184,7 +184,7 @@ func (s *server) explainProjectDependency(c *fiber.Ctx) error {
 }
 
 func (s *server) diffProjectDependencies(c *fiber.Ctx) error {
-	p, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	p, _, svc, ok, err := s.requireHighCodeProjectDeps(c)
 	if !ok {
 		return err
 	}
@@ -201,8 +201,49 @@ func (s *server) diffProjectDependencies(c *fiber.Ctx) error {
 	return c.JSON(diff)
 }
 
+func (s *server) getProjectDependencyAuditPreview(c *fiber.Ctx) error {
+	p, _, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	if !ok {
+		return err
+	}
+	revision := parseRevisionQuery(c)
+	rootID := strings.TrimSpace(c.Query("rootId"))
+	page := 1
+	if raw := strings.TrimSpace(c.Query("cursor")); raw != "" {
+		parsed, convErr := strconv.Atoi(raw)
+		if convErr != nil || parsed < 1 {
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_cursor", "Preview cursor must be a positive page number.")
+		}
+		page = parsed
+	}
+	preview, err := svc.PreviewAuditConsent(c.UserContext(), p.ID, p.AuthoringMode, revision, rootID, page)
+	if err != nil {
+		return projectDepsServiceError(c, err)
+	}
+	return c.JSON(preview)
+}
+
+func (s *server) createProjectDependencyAuditConsent(c *fiber.Ctx) error {
+	p, user, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	if !ok {
+		return err
+	}
+	if len(c.Body()) > 1<<20 {
+		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "payload_too_large", "Consent request exceeds the size limit.")
+	}
+	var req projectdeps.AuditConsentRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid consent request JSON.")
+	}
+	rec, err := svc.CreateAuditConsent(c.UserContext(), user.ID, p.ID, p.AuthoringMode, req)
+	if err != nil {
+		return projectDepsServiceError(c, err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(rec)
+}
+
 func (s *server) startProjectDependencyAudit(c *fiber.Ctx) error {
-	p, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	p, user, svc, ok, err := s.requireHighCodeProjectDeps(c)
 	if !ok {
 		return err
 	}
@@ -213,7 +254,7 @@ func (s *server) startProjectDependencyAudit(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid audit request JSON.")
 	}
-	rec, err := svc.StartAudit(c.UserContext(), p.ID, p.AuthoringMode, req)
+	rec, err := svc.StartAudit(c.UserContext(), user.ID, p.ID, p.AuthoringMode, req)
 	if err != nil {
 		return projectDepsServiceError(c, err)
 	}
@@ -225,7 +266,7 @@ func (s *server) startProjectDependencyAudit(c *fiber.Ctx) error {
 }
 
 func (s *server) getProjectDependencyAudit(c *fiber.Ctx) error {
-	p, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	p, _, svc, ok, err := s.requireHighCodeProjectDeps(c)
 	if !ok {
 		return err
 	}
@@ -237,7 +278,7 @@ func (s *server) getProjectDependencyAudit(c *fiber.Ctx) error {
 }
 
 func (s *server) submitProjectDependencyEvidence(c *fiber.Ctx) error {
-	p, svc, ok, err := s.requireHighCodeProjectDeps(c)
+	p, _, svc, ok, err := s.requireHighCodeProjectDeps(c)
 	if !ok {
 		return err
 	}

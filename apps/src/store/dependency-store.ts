@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import {
+  createDependencyAuditConsentApi,
   getDependencyAuditApi,
+  getDependencyAuditPreviewApi,
   getDependencyDiffApi,
   getDependencyExplainApi,
   getDependencyGraphApi,
@@ -8,7 +10,9 @@ import {
   startDependencyAuditApi,
 } from "@/adapters/dependencies-graph-api";
 import type {
+  DependencyAuditPreview,
   DependencyAuditRecord,
+  DependencyAuditScopeApproval,
   DependencyAuditSummary,
   DependencyExplain,
   DependencyFilter,
@@ -47,6 +51,11 @@ export interface DependencyState {
   auditError: string | null;
   scanStarting: boolean;
   scanError: string | null;
+  auditPreview: DependencyAuditPreview | null;
+  auditPreviewPage: number;
+  auditPreviewLoading: boolean;
+  auditPreviewError: string | null;
+  lastApprovedScope: (DependencyAuditScopeApproval & { revision: number; rootId: string }) | null;
 
   diff: DependencyRevisionDiff | null;
   diffLoading: boolean;
@@ -79,11 +88,12 @@ export interface DependencyState {
   ) => Promise<void>;
   loadExplain: (projectId: string, revision: number, nodeId: string) => Promise<void>;
   loadAudit: (projectId: string, auditId: string) => Promise<void>;
+  loadAuditPreview: (projectId: string, revision: number, rootId: string, page?: number) => Promise<void>;
   startAudit: (
     projectId: string,
     revision: number,
     rootId: string,
-    coordinates?: Array<{ ecosystem: string; name: string; version: string }>,
+    approval?: DependencyAuditScopeApproval,
   ) => Promise<boolean>;
   clearScanError: () => void;
   loadDiff: (projectId: string, from: number, to: number, rootId?: string) => Promise<void>;
@@ -114,6 +124,11 @@ const INITIAL_DATA = {
   auditError: null as string | null,
   scanStarting: false,
   scanError: null as string | null,
+  auditPreview: null as DependencyAuditPreview | null,
+  auditPreviewPage: 1,
+  auditPreviewLoading: false,
+  auditPreviewError: null as string | null,
+  lastApprovedScope: null as (DependencyAuditScopeApproval & { revision: number; rootId: string }) | null,
   diff: null as DependencyRevisionDiff | null,
   diffLoading: false,
   diffError: null as string | null,
@@ -130,12 +145,14 @@ let summaryCtrl: AbortController | null = null;
 let graphCtrl: AbortController | null = null;
 let explainCtrl: AbortController | null = null;
 let auditCtrl: AbortController | null = null;
+let previewCtrl: AbortController | null = null;
 let diffCtrl: AbortController | null = null;
 let auditPollTimer: ReturnType<typeof setTimeout> | null = null;
 let summarySeq = 0;
 let graphSeq = 0;
 let explainSeq = 0;
 let auditSeq = 0;
+let previewSeq = 0;
 let diffSeq = 0;
 
 function abortAll() {
@@ -143,8 +160,9 @@ function abortAll() {
   graphCtrl?.abort();
   explainCtrl?.abort();
   auditCtrl?.abort();
+  previewCtrl?.abort();
   diffCtrl?.abort();
-  summaryCtrl = graphCtrl = explainCtrl = auditCtrl = diffCtrl = null;
+  summaryCtrl = graphCtrl = explainCtrl = auditCtrl = previewCtrl = diffCtrl = null;
   if (auditPollTimer) {
     clearTimeout(auditPollTimer);
     auditPollTimer = null;
@@ -153,6 +171,7 @@ function abortAll() {
   graphSeq++;
   explainSeq++;
   auditSeq++;
+  previewSeq++;
   diffSeq++;
 }
 
@@ -230,8 +249,9 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       summaryCtrl?.abort();
       graphCtrl?.abort();
       explainCtrl?.abort();
+      previewCtrl?.abort();
       diffCtrl?.abort();
-      summaryCtrl = graphCtrl = explainCtrl = diffCtrl = null;
+      summaryCtrl = graphCtrl = explainCtrl = previewCtrl = diffCtrl = null;
       if (auditPollTimer) {
         clearTimeout(auditPollTimer);
         auditPollTimer = null;
@@ -243,7 +263,8 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       explainSeq++;
       diffSeq++;
       auditSeq++;
-      set({ summaryLoading: false, summaryRefreshing: false, graphLoading: false, graphRefreshing: false, explainLoading: false, diffLoading: false, auditLoading: false });
+      previewSeq++;
+      set({ summaryLoading: false, summaryRefreshing: false, graphLoading: false, graphRefreshing: false, explainLoading: false, diffLoading: false, auditLoading: false, auditPreviewLoading: false });
     },
 
     setRootId: (rootId) => {
@@ -270,6 +291,11 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         selectedNodeId: null,
         diff: null,
         diffError: null,
+        auditPreview: null,
+        auditPreviewPage: 1,
+        auditPreviewLoading: false,
+        auditPreviewError: null,
+        lastApprovedScope: null,
       });
     },
 
@@ -382,9 +408,43 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       }
     },
 
-    startAudit: async (projectId, revision, rootId, coordinates) => {
+    loadAuditPreview: async (projectId, revision, rootId, page = 1) => {
+      const seq = ++previewSeq;
+      previewCtrl?.abort();
+      const ctrl = new AbortController();
+      previewCtrl = ctrl;
+      const existing = get().auditPreview;
+      const sameScope = existing && existing.revision === revision && (existing.rootId ?? "") === rootId;
+      set({
+        auditPreview: sameScope ? existing : null,
+        auditPreviewLoading: true,
+        auditPreviewError: null,
+        auditPreviewPage: page,
+      });
+      const res = await getDependencyAuditPreviewApi(projectId, { revision, rootId: rootId || undefined, page }, ctrl.signal);
+      if (seq !== previewSeq || get().projectId !== projectId) return;
+      if (!res.ok) {
+        if (res.code === "aborted") return;
+        set({ auditPreviewLoading: false, auditPreviewError: res.message });
+        return;
+      }
+      set({ auditPreview: res.data, auditPreviewPage: res.data.page, auditPreviewLoading: false, auditPreviewError: null });
+    },
+
+    startAudit: async (projectId, revision, rootId, approval) => {
       const state = get();
       const snapshot = state.audit;
+      const approved =
+        approval ??
+        (state.lastApprovedScope &&
+        state.lastApprovedScope.revision === revision &&
+        state.lastApprovedScope.rootId === rootId
+          ? state.lastApprovedScope
+          : null);
+      if (!approved) {
+        set({ scanError: "Review the disclosure preview and approve the exact coordinate scope before scanning." });
+        return false;
+      }
       const seq = ++auditSeq;
       auditCtrl?.abort();
       if (auditPollTimer) clearTimeout(auditPollTimer);
@@ -399,9 +459,26 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
       });
       const ctrl = new AbortController();
       auditCtrl = ctrl;
+      const consentRes = await createDependencyAuditConsentApi(
+        projectId,
+        {
+          revision,
+          rootId: rootId || undefined,
+          scope: approved.scope,
+          eligibleCount: approved.eligibleCount,
+          scopeDigest: approved.scopeDigest,
+        },
+        ctrl.signal,
+      );
+      if (seq !== auditSeq || get().projectId !== projectId) return false;
+      if (!consentRes.ok) {
+        if (consentRes.code === "aborted") return false;
+        set({ scanStarting: false, scanError: consentRes.message, auditError: consentRes.message });
+        return false;
+      }
       const res = await startDependencyAuditApi(
         projectId,
-        { revision, rootId: rootId || undefined, coordinates, confirm: true },
+        { consentId: consentRes.data.id, revision, rootId: rootId || undefined, confirm: true },
         ctrl.signal,
       );
       if (seq !== auditSeq || get().projectId !== projectId) return false;
@@ -415,6 +492,7 @@ export const useDependencyStore = create<DependencyState>((set, get) => {
         scanStarting: false,
         audit: record,
         auditError: null,
+        lastApprovedScope: { ...approved, revision, rootId },
         lastKnownAudit:
           record.status === "scanning" || (record.status === "failed" && record.findings.length === 0)
             ? s.lastKnownAudit

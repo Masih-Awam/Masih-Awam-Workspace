@@ -147,7 +147,7 @@ func (s *Service) StoreEvidence(ctx context.Context, projectID string, sub Evide
 		digest = digestHex(rawPayload)
 	}
 	sub.OutputDigest = digest
-	id := "ev_" + digestHex(append([]byte(eco+"|"+manifestPath+"|"), rawPayload...))[:16]
+	id := "ev_" + digestHex(append([]byte(eco+"|"+manifestPath+"|"+formatRevision(sub.Revision)+"|"+sub.TreeDigest+"|"), rawPayload...))[:16]
 	summary := EvidenceSummary{
 		ID: id, Ecosystem: eco, ManifestPath: manifestPath,
 		Revision: sub.Revision, TreeDigest: sub.TreeDigest,

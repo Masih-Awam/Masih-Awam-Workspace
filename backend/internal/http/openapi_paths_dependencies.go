@@ -92,26 +92,73 @@ func openapiPathsDependencies() map[string]any {
 			},
 		},
 	}
-	p["/api/v1/projects/{project}/dependencies/audits"] = oaMap{
+	p["/api/v1/projects/{project}/dependencies/audit-preview"] = oaMap{
+		"get": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Read paginated complete disclosure preview for High-Code dependency OSV audit",
+			"description": "Returns the exact snapshot/evidence/root binding, scope digest, eligible count, paginated eligible public coordinates, and exclusions. No network request is made to OSV.",
+			"security":    sec,
+			"parameters": []oaMap{
+				projParam,
+				oaQueryParam("revision", "Optional explicit committed revision.", false, intType),
+				oaQueryParam("rootId", "Optional dependency root identifier.", false, strType),
+				oaQueryParam("cursor", "Optional 1-based page number (50 coordinates per page).", false, intType),
+			},
+			"responses": oaMap{
+				"200": oaMap{"description": "Complete paginated disclosure preview and scope digest.", "content": oaJSON(obj)},
+				"400": oaProblem("Invalid preview cursor."),
+				"404": oaProblem("Project or revision not found."),
+			},
+		},
+	}
+	p["/api/v1/projects/{project}/dependencies/audit-consents"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Projects"},
-			"summary":     "Start an explicit opt-in OSV vulnerability scan for approved public coordinates",
-			"description": "Requires confirm=true. Sends only exact public ecosystem/name/version coordinates to api.osv.dev. Never sends source, credentials, file paths or project identifiers. Returns 202 while scanning or 200 for a cached/completed result.",
+			"summary":     "Create an authenticated user-approved OSV disclosure consent record",
+			"description": "Binds the authenticated actor, project, exact snapshot/evidence identity, optional root and approved coordinate scope digest/count for 10 minutes. A consent record is required before any OSV network scan; confirm=true alone is insufficient. If the previewed scope changed, the request fails with consent_scope_changed.",
 			"security":    sec,
 			"parameters":  []oaMap{projParam},
 			"requestBody": oaMap{
 				"required": true,
-				"content": oaJSON(oaMap{"type": "object", "required": []string{"confirm"}, "properties": oaMap{
-					"revision":    oaMap{"type": "integer", "description": "Committed revision to scan (defaults to current)."},
-					"rootId":      oaMap{"type": "string", "description": "Optional dependency root scope."},
-					"coordinates": oaMap{"type": "array", "items": oaMap{"type": "object"}, "description": "Optional explicit subset of eligible public coordinates."},
-					"confirm":     oaMap{"type": "boolean", "description": "Explicit consent for public package coordinate disclosure to OSV."},
+				"content": oaJSON(oaMap{"type": "object", "required": []string{"revision", "scope", "eligibleCount", "scopeDigest"}, "properties": oaMap{
+					"revision":      oaMap{"type": "integer", "description": "Exact committed revision from the reviewed preview."},
+					"rootId":        oaMap{"type": "string", "description": "Optional dependency root from the reviewed preview."},
+					"scope":         oaMap{"type": "string", "enum": []string{"all_eligible"}, "description": "Explicit reviewed all-eligible scope."},
+					"eligibleCount": oaMap{"type": "integer", "description": "Eligible coordinate count from the reviewed preview."},
+					"scopeDigest":   oaMap{"type": "string", "description": "Opaque digest binding snapshot, evidence, root and approved coordinates."},
+				}}),
+			},
+			"responses": oaMap{
+				"201": oaMap{"description": "User-approved consent record bound to actor/project/snapshot/scope.", "content": oaJSON(obj)},
+				"400": oaProblem("Invalid consent request."),
+				"409": oaProblem("Previewed scope changed or no longer matches the current snapshot/evidence (consent_scope_changed)."),
+				"422": oaProblem("No eligible public coordinates in the selected scope."),
+			},
+		},
+	}
+	p["/api/v1/projects/{project}/dependencies/audits"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Projects"},
+			"summary":     "Start an explicit opt-in OSV vulnerability scan for a user-approved disclosure scope",
+			"description": "Requires an unexpired user-approved consentId bound to the authenticated actor, project, exact snapshot/evidence and approved coordinate scope, plus confirm=true. confirm=true alone is rejected. Coordinates cannot be added or changed at scan start. Sends only approved exact public ecosystem/name/version coordinates to api.osv.dev. Never sends source, credentials, file paths or project identifiers. Returns 202 while scanning or 200 for a cached/completed result.",
+			"security":    sec,
+			"parameters":  []oaMap{projParam},
+			"requestBody": oaMap{
+				"required": true,
+				"content": oaJSON(oaMap{"type": "object", "required": []string{"consentId", "confirm"}, "properties": oaMap{
+					"consentId":   oaMap{"type": "string", "description": "User-approved server-side consent record id for this actor/project/snapshot/scope."},
+					"revision":    oaMap{"type": "integer", "description": "Optional committed revision; must match the consent record."},
+					"rootId":      oaMap{"type": "string", "description": "Optional dependency root; must match the consent record."},
+					"coordinates": oaMap{"type": "array", "items": oaMap{"type": "object"}, "description": "Must be omitted; approved coordinates are bound server-side and cannot be widened or changed."},
+					"confirm":     oaMap{"type": "boolean", "description": "Must be true together with the approved consentId."},
 				}}),
 			},
 			"responses": oaMap{
 				"200": oaMap{"description": "Reusable completed audit or terminal result.", "content": oaJSON(obj), "headers": oaMap{"Location": oaMap{"description": "Audit resource location.", "schema": oaMap{"type": "string"}}}},
 				"202": oaMap{"description": "Accepted asynchronous scan.", "content": oaJSON(obj), "headers": oaMap{"Location": oaMap{"description": "Audit resource location.", "schema": oaMap{"type": "string"}}}},
-				"400": oaProblem("Invalid request or missing explicit consent (consent_required)."),
+				"400": oaProblem("Invalid request or missing explicit user-approved consent (consent_required)."),
+				"403": oaProblem("Consent belongs to a different actor or project."),
+				"409": oaProblem("Consent expired or approved snapshot/scope changed (consent_scope_changed / consent_expired)."),
 				"422": oaProblem("No eligible public coordinates in the selected scope."),
 			},
 		},

@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DependencyInspectorBody } from "../../../src/features/ide/dependencies/DependencyInspector";
+import { DependencyAuditDialog } from "../../../src/features/ide/dependencies/DependencyAuditDialog";
 import { DependencyListView } from "../../../src/features/ide/dependencies/DependencyListView";
 import type {
   DependencyAuditRecord,
@@ -151,5 +152,45 @@ describe("High-Code dependency UI states", () => {
     fireEvent.click(screen.getAllByText("minimist")[0].closest("button")!);
     expect(useDependencyStore.getState().selectedNodeId).toBe("npm:.::node_modules/minimist");
     expect(useDependencyStore.getState().inspectorOpen).toBe(true);
+  });
+
+  it("renders the paginated disclosure preview with accurate counts, omissions and scope approval", () => {
+    const preview = {
+      projectId: "hc-1", revision: 3, treeDigest: "tree-1", snapshotId: "snap-1", rootId: "",
+      scope: "all_eligible", scopeDigest: "digest-scope", eligible: 120,
+      coordinates: Array.from({ length: 50 }, (_, i) => ({ ecosystem: "npm", name: `pkg-${i}`, version: "1.0.0" })),
+      page: 1, pageSize: 50, hasMore: true, nextCursor: "2",
+      exclusions: [{ ecosystem: "go", name: "private", version: "", reason: "unresolved version" }],
+      excludedCount: 4, exclusionsTruncated: false, destination: "api.osv.dev",
+    };
+    const onConfirm = vi.fn();
+    const onPageChange = vi.fn();
+    render(
+      <DependencyAuditDialog
+        open
+        onOpenChange={() => {}}
+        revision={3}
+        preview={preview}
+        loading={false}
+        error={null}
+        page={1}
+        scanning={false}
+        onPageChange={onPageChange}
+        onRetryPreview={() => {}}
+        onConfirm={onConfirm}
+        onCancel={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Send the selected public package names and versions to OSV (api.osv.dev). Source files and credentials are not sent.");
+    expect(dialog).toHaveTextContent("1–50 of 120");
+    expect(dialog).toHaveTextContent("Not sent (exclusions 1–1 of 4)");
+    expect(dialog).toHaveTextContent("3 more exclusions not listed here");
+    expect(dialog).toHaveTextContent("pkg-0");
+    expect(dialog).not.toHaveTextContent("pkg-50");
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(onPageChange).toHaveBeenCalledWith(2);
+    fireEvent.click(screen.getByRole("button", { name: "Scan" }));
+    expect(onConfirm).toHaveBeenCalledWith({ scope: "all_eligible", eligibleCount: 120, scopeDigest: "digest-scope" });
   });
 });

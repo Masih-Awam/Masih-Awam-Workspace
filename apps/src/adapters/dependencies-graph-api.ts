@@ -1,5 +1,7 @@
 import { fetchJSON, type ApiResult } from "./ide-api";
 import type {
+  DependencyAuditConsentRecord,
+  DependencyAuditPreview,
   DependencyAuditRecord,
   DependencyExplain,
   DependencyGraphData,
@@ -66,12 +68,45 @@ export async function getDependencyDiffApi(
   return fetchJSON<DependencyRevisionDiff>(`${depsBase(projectId)}/diff?${q.toString()}`, { signal });
 }
 
-export async function startDependencyAuditApi(
+export async function getDependencyAuditPreviewApi(
+  projectId: string,
+  params: { revision: number; rootId?: string; page?: number },
+  signal?: AbortSignal,
+): Promise<ApiResult<DependencyAuditPreview>> {
+  const q = new URLSearchParams({ revision: String(params.revision) });
+  if (params.rootId) q.set("rootId", params.rootId);
+  if (params.page && params.page > 1) q.set("cursor", String(params.page));
+  return fetchJSON<DependencyAuditPreview>(
+    `${depsBase(projectId)}/audit-preview?${q.toString()}`,
+    { signal },
+  );
+}
+
+export async function createDependencyAuditConsentApi(
   projectId: string,
   input: {
     revision: number;
     rootId?: string;
-    coordinates?: Array<{ ecosystem: string; name: string; version: string }>;
+    scope: string;
+    eligibleCount: number;
+    scopeDigest: string;
+  },
+  signal?: AbortSignal,
+): Promise<ApiResult<DependencyAuditConsentRecord>> {
+  return fetchJSON<DependencyAuditConsentRecord>(`${depsBase(projectId)}/audit-consents`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(input),
+    signal,
+  });
+}
+
+export async function startDependencyAuditApi(
+  projectId: string,
+  input: {
+    consentId: string;
+    revision: number;
+    rootId?: string;
     confirm: boolean;
   },
   signal?: AbortSignal,

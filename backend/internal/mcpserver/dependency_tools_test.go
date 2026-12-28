@@ -38,9 +38,19 @@ func TestMCPHighCodeDependencyTools(t *testing.T) {
 	defer bus.Close()
 	srcSvc := sourcefiles.NewService(dir, bus)
 	depsSvc := projectdeps.NewService(srcSvc, dir)
-	session := connectTestSession(t, Dependencies{
+	deps := Dependencies{
 		Projects: projStore, Events: bus, ProjectsDir: dir, SourceFiles: srcSvc, ProjectDeps: depsSvc, Version: "test",
-	})
+	}
+	authCtx := WithAuthScope(ctx, AuthScope{UserID: "user-1", CredentialID: "mcp:test", IsOwnerSession: true})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	srv := New(deps)
+	go func() { _ = srv.Run(authCtx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "auth-test-client", Version: "1.0"}, nil)
+	session, err := client.Connect(authCtx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
 	if _, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "project_create",
 		Arguments: map[string]any{
@@ -95,7 +105,7 @@ func TestMCPHighCodeDependencyTools(t *testing.T) {
 		t.Fatalf("explain result missing paths: %s", toolResultText(explainRes))
 	}
 
-	auditNoConsent, err := session.CallTool(ctx, &mcp.CallToolParams{
+	auditNoConsent, err := session.CallTool(authCtx, &mcp.CallToolParams{
 		Name:      "source_dependency_audit",
 		Arguments: map[string]any{"projectId": "hc-deps", "action": "start", "revision": 2, "confirm": false},
 	})
@@ -104,6 +114,27 @@ func TestMCPHighCodeDependencyTools(t *testing.T) {
 	}
 	if err == nil && !strings.Contains(toolResultText(auditNoConsent), "consent_required") {
 		t.Fatalf("expected consent_required, got %s", toolResultText(auditNoConsent))
+	}
+	// confirm=true alone without a user-approved server-side consent record must fail closed.
+	auditConfirmOnly, err := session.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "source_dependency_audit",
+		Arguments: map[string]any{"projectId": "hc-deps", "action": "start", "revision": 2, "confirm": true},
+	})
+	if err == nil && !auditConfirmOnly.IsError {
+		t.Fatal("source_dependency_audit confirm=true alone must be rejected without a user-approved consentId")
+	}
+	if err == nil && !strings.Contains(toolResultText(auditConfirmOnly), "consent_required") {
+		t.Fatalf("expected consent_required for confirm-only start, got %s", toolResultText(auditConfirmOnly))
+	}
+	auditUnknownConsent, err := session.CallTool(authCtx, &mcp.CallToolParams{
+		Name:      "source_dependency_audit",
+		Arguments: map[string]any{"projectId": "hc-deps", "action": "start", "revision": 2, "confirm": true, "consentId": "consent_missing"},
+	})
+	if err == nil && !auditUnknownConsent.IsError {
+		t.Fatal("unknown consentId must be rejected")
+	}
+	if err == nil && !strings.Contains(toolResultText(auditUnknownConsent), "consent_required") {
+		t.Fatalf("expected consent_required for unknown consentId, got %s", toolResultText(auditUnknownConsent))
 	}
 
 	diffRes, err := session.CallTool(ctx, &mcp.CallToolParams{

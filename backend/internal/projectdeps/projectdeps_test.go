@@ -418,6 +418,8 @@ golang.org/x/text v0.13.0 h1:obsolete=
 			Graph: []string{
 				"example.com/demo@ github.com/pkg/errors@v0.9.1",
 				"github.com/pkg/errors@v0.9.1 golang.org/x/text@v0.14.0",
+				"example.com/demo go@1.24",
+				"go@1.24 toolchain@go1.24",
 			},
 		},
 	}
@@ -448,6 +450,97 @@ golang.org/x/text v0.13.0 h1:obsolete=
 	ev.TreeDigest = "deadbeef"
 	if _, err := svc.StoreEvidence(context.Background(), "p1", ev); err == nil || !strings.Contains(err.Error(), "stale_evidence") {
 		t.Fatalf("expected stale_evidence rejection, got %v", err)
+	}
+}
+
+func approveAuditScopeForTest(t *testing.T, svc *Service, actorID, projectID, mode string, revision int64, rootID string) (AuditConsentRecord, AuditPreview) {
+	t.Helper()
+	em := (error)(nil)
+	_ = em
+	preview, err := svc.PreviewAuditConsent(context.Background(), projectID, mode, revision, rootID, 1)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	rec, err := svc.CreateAuditConsent(context.Background(), actorID, projectID, mode, AuditConsentRequest{
+		Revision: preview.Revision, RootID: rootID, Scope: preview.Scope,
+		EligibleCount: preview.Eligible, ScopeDigest: preview.ScopeDigest,
+	})
+	if err != nil {
+		t.Fatalf("create consent: %v", err)
+	}
+	return rec, preview
+}
+
+func TestEvidenceIDsAreRevisionBoundAndPersistedSeparately(t *testing.T) {
+	ms := newMemSource(map[string]string{
+		"go.mod": "module example.com/demo\n\ngo 1.24\n\nrequire github.com/google/uuid v1.6.0\n",
+	})
+	svc := NewService(ms, t.TempDir())
+	ctx := context.Background()
+	g1, err := svc.Build(ctx, "p1", "highcode", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := func() *GoEvidence {
+		return &GoEvidence{
+			Modules: []GoModuleEvidence{
+				{Path: "example.com/demo", Main: true},
+				{Path: "github.com/google/uuid", Version: "v1.6.0", Indirect: true},
+			},
+			Graph: []string{"example.com/demo github.com/google/uuid@v1.6.0", "example.com/demo go@1.24", "go@1.24 toolchain@go1.24"},
+		}
+	}
+	ev1, err := svc.StoreEvidence(ctx, "p1", EvidenceSubmission{
+		SchemaVersion: "1", ProjectID: "p1", Revision: 1, TreeDigest: g1.TreeDigest,
+		ManifestPath: "go.mod", Ecosystem: "go",
+		Collector: ToolInfo{Name: "go", Version: "go1.27.5"}, Command: CommandInfo{Label: "go list -m -json all && go mod graph"},
+		Configuration: map[string]any{"moduleSource": "proxy.golang.org", "publicRegistry": true},
+		Go:            payload(),
+	})
+	if err != nil {
+		t.Fatalf("store r1 evidence: %v", err)
+	}
+	ms.addRevision(2, map[string]string{
+		"go.mod": "// revision 2\nmodule example.com/demo\n\ngo 1.24\n\nrequire github.com/google/uuid v1.6.0\n",
+	})
+	g2, err := svc.Build(ctx, "p1", "highcode", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev2, err := svc.StoreEvidence(ctx, "p1", EvidenceSubmission{
+		SchemaVersion: "1", ProjectID: "p1", Revision: 2, TreeDigest: g2.TreeDigest,
+		ManifestPath: "go.mod", Ecosystem: "go",
+		Collector: ToolInfo{Name: "go", Version: "go1.27.5"}, Command: CommandInfo{Label: "go list -m -json all && go mod graph"},
+		Configuration: map[string]any{"moduleSource": "proxy.golang.org", "publicRegistry": true},
+		Go:            payload(),
+	})
+	if err != nil {
+		t.Fatalf("store r2 evidence: %v", err)
+	}
+	if ev1.ID == ev2.ID {
+		t.Fatalf("identical evidence payloads at different revisions must keep distinct IDs, got %s", ev1.ID)
+	}
+	for _, rev := range []int64{1, 2} {
+		g, err := svc.Build(ctx, "p1", "highcode", rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Roots[0].Completeness != CompletenessResolved || len(g.Roots[0].Issues) != 0 {
+			t.Fatalf("revision %d should resolve with toolchain pseudo-modules ignored: %+v issues=%+v", rev, g.Roots[0], g.Roots[0].Issues)
+		}
+		found := false
+		for _, n := range g.Nodes {
+			if n.Name == "github.com/google/uuid" && n.Version == "v1.6.0" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("revision %d missing resolved uuid node", rev)
+		}
+	}
+	g1Reloaded, err := svc.Build(ctx, "p1", "highcode", 1)
+	if err != nil || len(g1Reloaded.Evidence) != 1 || g1Reloaded.Evidence[0].Revision != 1 || g1Reloaded.Evidence[0].ID != ev1.ID {
+		t.Fatalf("revision 1 evidence must remain intact after storing revision 2: %+v err=%v", g1Reloaded.Evidence, err)
 	}
 }
 
@@ -490,6 +583,7 @@ func TestAuditConsentAndPartialStatesWithMockOSV(t *testing.T) {
 	files := map[string]string{
 		"package.json":      `{"name":"demo","dependencies":{"pkg-a":"^1.0.0","pkg-a-dup": "npm:pkg-a@^1.0.0"}}`,
 		"package-lock.json": `{"lockfileVersion":3,"packages":{"node_modules/pkg-a":{"version":"1.2.0","resolved":"https://registry.npmjs.org/pkg-a/-/pkg-a-1.2.0.tgz"},"node_modules/pkg-a-dup":{"name":"pkg-a","version":"1.2.0","resolved":"https://registry.npmjs.org/pkg-a/-/pkg-a-1.2.0.tgz"}}}`,
+		"go.mod":            "module example.com/demo\n\ngo 1.24\n",
 	}
 	ms := newMemSource(files)
 	svc := NewService(ms, t.TempDir(), WithOSVClient(NewOSVClientWithBaseURL(srv.URL)), WithAuditTTL(time.Hour))
@@ -497,11 +591,38 @@ func TestAuditConsentAndPartialStatesWithMockOSV(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Consent required.
-	if _, err := svc.StartAudit(context.Background(), "p1", "highcode", AuditRequest{Revision: g.Revision, Confirm: false}); err == nil || !strings.Contains(err.Error(), "consent_required") {
-		t.Fatalf("expected consent_required, got %v", err)
+	// Boolean confirm alone (even with coordinates) must fail closed and perform no network request.
+	if _, err := svc.StartAudit(context.Background(), "p1", "p1", "highcode", AuditRequest{Revision: g.Revision, Confirm: true, Coordinates: []PackageCoord{{Ecosystem: "npm", Name: "pkg-a", Version: "1.2.0"}}}); err == nil || !strings.Contains(err.Error(), "consent_required") {
+		t.Fatalf("expected consent_required for confirm-only start, got %v", err)
 	}
-	rec, err := svc.StartAudit(context.Background(), "p1", "highcode", AuditRequest{Revision: g.Revision, Confirm: true})
+	if len(queries) != 0 {
+		t.Fatalf("unapproved start must not send an OSV query, got %d", len(queries))
+	}
+	consent, preview := approveAuditScopeForTest(t, svc, "p1", "p1", "highcode", g.Revision, "")
+	if preview.Eligible != 1 || consent.Scope != AuditConsentScopeAllEligible || consent.EligibleCount != 1 {
+		t.Fatalf("unexpected consent preview/record: preview=%+v consent=%+v", preview, consent)
+	}
+	if _, err := svc.StartAudit(context.Background(), "other-actor", "p1", "highcode", AuditRequest{ConsentID: consent.ID, Revision: g.Revision, Confirm: true}); err == nil || !strings.Contains(err.Error(), "consent_actor_mismatch") {
+		t.Fatalf("expected actor mismatch rejection, got %v", err)
+	}
+	if _, err := svc.StartAudit(context.Background(), "p1", "p1", "highcode", AuditRequest{ConsentID: consent.ID, Revision: g.Revision, Confirm: true, Coordinates: []PackageCoord{{Ecosystem: "npm", Name: "pkg-a", Version: "1.2.0"}}}); err == nil || !strings.Contains(err.Error(), "consent_scope_changed") {
+		t.Fatalf("expected coordinates widening rejection, got %v", err)
+	}
+	// Evidence change at the same revision must invalidate the consent snapshot binding before scanning.
+	if _, err := svc.StoreEvidence(context.Background(), "p1", EvidenceSubmission{
+		SchemaVersion: "1", ProjectID: "p1", Revision: g.Revision, TreeDigest: g.TreeDigest,
+		ManifestPath: "go.mod", Ecosystem: "go",
+		Collector: ToolInfo{Name: "go", Version: "go1.27.4"}, Command: CommandInfo{Label: "go list -m -json all"},
+		Go: &GoEvidence{Modules: []GoModuleEvidence{{Path: "example.com/demo", Main: true}}, Graph: []string{"example.com/demo@"}},
+	}); err != nil {
+		t.Fatalf("store evidence: %v", err)
+	}
+	if _, err := svc.StartAudit(context.Background(), "p1", "p1", "highcode", AuditRequest{ConsentID: consent.ID, Revision: g.Revision, Confirm: true}); err == nil || !strings.Contains(err.Error(), "consent_scope_changed") {
+		t.Fatalf("expected evidence change to invalidate consent, got %v", err)
+	}
+	// Approved scope works and network request uses exact coordinated payload.
+	consent, _ = approveAuditScopeForTest(t, svc, "p1", "p1", "highcode", g.Revision, "")
+	rec, err := svc.StartAudit(context.Background(), "p1", "p1", "highcode", AuditRequest{ConsentID: consent.ID, Revision: g.Revision, Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +663,8 @@ func TestAuditConsentAndPartialStatesWithMockOSV(t *testing.T) {
 	// Detail failure must not produce a clean result.
 	failDetails = true
 	svc2 := NewService(ms, t.TempDir(), WithOSVClient(NewOSVClientWithBaseURL(srv.URL)))
-	rec2, err := svc2.StartAudit(context.Background(), "p1", "highcode", AuditRequest{Revision: g.Revision, Confirm: true})
+	consent2, _ := approveAuditScopeForTest(t, svc2, "p1", "p1", "highcode", g.Revision, "")
+	rec2, err := svc2.StartAudit(context.Background(), "p1", "p1", "highcode", AuditRequest{ConsentID: consent2.ID, Revision: g.Revision, Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,6 +682,68 @@ func TestAuditConsentAndPartialStatesWithMockOSV(t *testing.T) {
 	}
 	if rec2.Error == nil {
 		t.Fatalf("failed detail must include safe error: %+v", rec2)
+	}
+}
+
+func TestAuditPreviewPaginationAndScopeBinding(t *testing.T) {
+	var pkgDeps, lockPkgs []string
+	for i := 0; i < 55; i++ {
+		name := "pkg-" + string(rune('a'+i/26)) + string(rune('a'+i%26))
+		pkgDeps = append(pkgDeps, `"`+name+`":"^1.0.0"`)
+		lockPkgs = append(lockPkgs, `"node_modules/`+name+`":{"version":"1.0.0","resolved":"https://registry.npmjs.org/`+name+`/-/`+name+`-1.0.0.tgz"}`)
+	}
+	files := map[string]string{
+		"package.json":      `{"name":"many","dependencies":{` + strings.Join(pkgDeps, ",") + `}}`,
+		"package-lock.json": `{"lockfileVersion":3,"packages":{` + strings.Join(lockPkgs, ",") + `}}`,
+	}
+	svc := NewService(newMemSource(files), t.TempDir())
+	page1, err := svc.PreviewAuditConsent(context.Background(), "p1", "highcode", 1, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page1.Eligible != 55 || len(page1.Coordinates) != 50 || !page1.HasMore || page1.NextCursor != "2" || page1.PageSize != 50 {
+		t.Fatalf("unexpected preview page 1: eligible=%d len=%d hasMore=%v next=%q", page1.Eligible, len(page1.Coordinates), page1.HasMore, page1.NextCursor)
+	}
+	page2, err := svc.PreviewAuditConsent(context.Background(), "p1", "highcode", 1, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page2.Coordinates) != 5 || page2.HasMore || page2.NextCursor != "" || page2.ScopeDigest != page1.ScopeDigest {
+		t.Fatalf("unexpected preview page 2: len=%d hasMore=%v digestEqual=%v", len(page2.Coordinates), page2.HasMore, page2.ScopeDigest == page1.ScopeDigest)
+	}
+	seen := map[string]bool{}
+	for _, c := range append(page1.Coordinates, page2.Coordinates...) {
+		seen[c.Ecosystem+"|"+c.Name+"|"+c.Version] = true
+	}
+	if len(seen) != 55 {
+		t.Fatalf("complete preview must cover all 55 unique coordinates, got %d", len(seen))
+	}
+	if _, err := svc.PreviewAuditConsent(context.Background(), "p1", "highcode", 1, "", 3); err == nil || !strings.Contains(err.Error(), "invalid_cursor") {
+		t.Fatalf("expected invalid_cursor past final page, got %v", err)
+	}
+	// Stale count/digest must be rejected.
+	if _, err := svc.CreateAuditConsent(context.Background(), "actor-1", "p1", "highcode", AuditConsentRequest{Revision: 1, Scope: AuditConsentScopeAllEligible, EligibleCount: 54, ScopeDigest: page1.ScopeDigest}); err == nil || !strings.Contains(err.Error(), "consent_scope_changed") {
+		t.Fatalf("expected stale count rejection, got %v", err)
+	}
+	if _, err := svc.CreateAuditConsent(context.Background(), "actor-1", "p1", "highcode", AuditConsentRequest{Revision: 1, RootID: "npm:.", Scope: AuditConsentScopeAllEligible, EligibleCount: 55, ScopeDigest: page1.ScopeDigest}); err == nil || !strings.Contains(err.Error(), "consent_scope_changed") {
+		t.Fatalf("expected scope digest root binding rejection, got %v", err)
+	}
+	if _, err := svc.CreateAuditConsent(context.Background(), "", "p1", "highcode", AuditConsentRequest{Revision: 1, Scope: AuditConsentScopeAllEligible, EligibleCount: 55, ScopeDigest: page1.ScopeDigest}); err == nil || !strings.Contains(err.Error(), "consent_actor_required") {
+		t.Fatalf("expected actor requirement, got %v", err)
+	}
+	rec, err := svc.CreateAuditConsent(context.Background(), "actor-1", "p1", "highcode", AuditConsentRequest{Revision: 1, Scope: AuditConsentScopeAllEligible, EligibleCount: 55, ScopeDigest: page1.ScopeDigest})
+	if err != nil || rec.Scope != AuditConsentScopeAllEligible || rec.EligibleCount != 55 {
+		t.Fatalf("expected valid consent record, got %+v err=%v", rec, err)
+	}
+	// Different project, missing actor, or missing confirmation rejects before any scan.
+	if _, err := svc.StartAudit(context.Background(), "actor-1", "p2", "highcode", AuditRequest{ConsentID: rec.ID, Revision: 1, Confirm: true}); err == nil || !strings.Contains(err.Error(), "consent_project_mismatch") {
+		t.Fatalf("expected project mismatch rejection, got %v", err)
+	}
+	if _, err := svc.StartAudit(context.Background(), "", "p1", "highcode", AuditRequest{ConsentID: rec.ID, Revision: 1, Confirm: true}); err == nil || !strings.Contains(err.Error(), "consent_actor_required") {
+		t.Fatalf("expected missing actor rejection, got %v", err)
+	}
+	if _, err := svc.StartAudit(context.Background(), "actor-1", "p1", "highcode", AuditRequest{ConsentID: rec.ID, Revision: 1, Confirm: false}); err == nil || !strings.Contains(err.Error(), "consent_required") {
+		t.Fatalf("expected missing confirmation rejection, got %v", err)
 	}
 }
 

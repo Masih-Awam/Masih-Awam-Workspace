@@ -424,7 +424,7 @@ type Error struct {
 func (e *Error) Error() string { return e.Code + ": " + e.Detail }
 
 var (
-	ErrConsentRequired  = &Error{Code: "consent_required", Detail: "Explicit consent is required before sending package coordinates to OSV.", Status: 400}
+	ErrConsentRequired  = &Error{Code: "consent_required", Detail: "An explicit user-approved consentId from the Workspace Dependencies dialog is required before sending package coordinates to OSV.", Status: 400}
 	ErrRevisionConflict = &Error{Code: "revision_conflict", Detail: "The source revision changed while the dependency graph was being read.", Status: 409, Retryable: true}
 	ErrStaleEvidence    = &Error{Code: "stale_evidence", Detail: "Evidence is not bound to the requested revision and tree digest.", Status: 409}
 	ErrInvalidEvidence  = &Error{Code: "invalid_evidence", Detail: "Evidence envelope is invalid or unsupported.", Status: 422}

@@ -79,6 +79,10 @@ export function HighCodeDependenciesTab({
   const lastKnownAudit = useDependencyStore((s) => s.lastKnownAudit);
   const scanStarting = useDependencyStore((s) => s.scanStarting);
   const scanError = useDependencyStore((s) => s.scanError);
+  const auditPreview = useDependencyStore((s) => s.auditPreview);
+  const auditPreviewPage = useDependencyStore((s) => s.auditPreviewPage);
+  const auditPreviewLoading = useDependencyStore((s) => s.auditPreviewLoading);
+  const auditPreviewError = useDependencyStore((s) => s.auditPreviewError);
   const rootId = useDependencyStore((s) => s.rootId);
   const view = useDependencyStore((s) => s.view);
   const viewTouched = useDependencyStore((s) => s.viewTouched);
@@ -92,6 +96,7 @@ export function HighCodeDependenciesTab({
   const loadGraph = useDependencyStore((s) => s.loadGraph);
   const loadExplain = useDependencyStore((s) => s.loadExplain);
   const loadAudit = useDependencyStore((s) => s.loadAudit);
+  const loadAuditPreview = useDependencyStore((s) => s.loadAuditPreview);
   const startAudit = useDependencyStore((s) => s.startAudit);
   const clearScanError = useDependencyStore((s) => s.clearScanError);
 
@@ -122,6 +127,12 @@ export function HighCodeDependenciesTab({
       void loadExplain(projectId, summary.revision, selectedNodeId);
     }
   }, [selectedNodeId, projectId, summary, loadExplain]);
+
+  useEffect(() => {
+    if (consentOpen && summary) {
+      void loadAuditPreview(projectId, summary.revision, rootId, 1);
+    }
+  }, [consentOpen, projectId, summary, rootId, loadAuditPreview]);
 
   // Resume an in-flight audit poll after remount, and cancel pending reads on unmount.
   useEffect(() => {
@@ -176,10 +187,10 @@ export function HighCodeDependenciesTab({
     setConsentOpen(true);
   };
 
-  const confirmScan = () => {
+  const confirmScan = (approval: { scope: string; eligibleCount: number; scopeDigest: string }) => {
     if (!summary) return;
     setConsentOpen(false);
-    void startAudit(projectId, summary.revision, rootId);
+    void startAudit(projectId, summary.revision, rootId, approval);
   };
 
   const retryScan = () => {
@@ -421,8 +432,13 @@ export function HighCodeDependenciesTab({
           open={consentOpen}
           onOpenChange={setConsentOpen}
           revision={summary.revision}
-          consent={consent}
+          preview={auditPreview}
+          loading={auditPreviewLoading}
+          error={auditPreviewError}
+          page={auditPreviewPage}
           scanning={scanStarting}
+          onPageChange={(page) => void loadAuditPreview(projectId, summary.revision, rootId, page)}
+          onRetryPreview={() => void loadAuditPreview(projectId, summary.revision, rootId, auditPreviewPage)}
           onConfirm={confirmScan}
           onCancel={() => setConsentOpen(false)}
         />

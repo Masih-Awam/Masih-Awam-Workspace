@@ -367,6 +367,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/dependencies/graph", s.getProjectDependenciesGraph)
 	v1.Get("/projects/:project/dependencies/explain", s.explainProjectDependency)
 	v1.Get("/projects/:project/dependencies/diff", s.diffProjectDependencies)
+	v1.Get("/projects/:project/dependencies/audit-preview", s.getProjectDependencyAuditPreview)
+	v1.Post("/projects/:project/dependencies/audit-consents", s.sameOriginJSON, projectLimit, s.createProjectDependencyAuditConsent)
 	v1.Post("/projects/:project/dependencies/audits", s.sameOriginJSON, projectLimit, s.startProjectDependencyAudit)
 	v1.Get("/projects/:project/dependencies/audits/:id", s.getProjectDependencyAudit)
 	v1.Post("/projects/:project/dependencies/evidence", s.sameOriginJSON, projectLimit, s.submitProjectDependencyEvidence)

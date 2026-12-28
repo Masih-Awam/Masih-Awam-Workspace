@@ -119,15 +119,104 @@ func TestHighCodeDependencyHTTPRoutesAndGuards(t *testing.T) {
 	if !strings.Contains(readBody(overrideRes), "highcode_use_changeset") {
 		t.Fatal("High-Code override denial must use highcode_use_changeset code")
 	}
-	// Audit without consent -> 400 consent_required, and no audit record created.
-	auditNoConsent := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audits", `{"revision":2,"confirm":false}`, sameOrigin)
+	// Audit without a server-side consent record -> 400 consent_required even when confirm=true.
+	auditNoConsent := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audits", `{"revision":2,"confirm":true}`, sameOrigin)
 	if auditNoConsent.StatusCode != http.StatusBadRequest || !strings.Contains(readBody(auditNoConsent), "consent_required") {
-		t.Fatalf("expected consent_required, got %d", auditNoConsent.StatusCode)
+		t.Fatalf("expected consent_required for confirm-only audit, got %d %s", auditNoConsent.StatusCode, readBody(auditNoConsent))
 	}
-	// With consent but no eligible public coordinates -> 422, never a fake clean result.
-	auditNoEligible := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audits", `{"revision":2,"confirm":true}`, sameOrigin)
-	if auditNoEligible.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(readBody(auditNoEligible), "no_eligible_coordinates") {
-		t.Fatalf("expected no_eligible_coordinates, got %d %s", auditNoEligible.StatusCode, readBody(auditNoEligible))
+	// Preview on a graph with no eligible public coordinates is accurate and consent creation is rejected.
+	previewRes := e.apiCall(http.MethodGet, "/api/v1/projects/hc-deps-1/dependencies/audit-preview?revision=2", "", nil)
+	if previewRes.StatusCode != http.StatusOK {
+		t.Fatalf("audit preview failed: %d %s", previewRes.StatusCode, readBody(previewRes))
+	}
+	var preview struct {
+		Revision      int64  `json:"revision"`
+		Scope         string `json:"scope"`
+		ScopeDigest   string `json:"scopeDigest"`
+		Eligible      int    `json:"eligible"`
+		Coordinates   []any  `json:"coordinates"`
+		Page          int    `json:"page"`
+		PageSize      int    `json:"pageSize"`
+		ExcludedCount int    `json:"excludedCount"`
+	}
+	if err := json.Unmarshal([]byte(readBody(previewRes)), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if preview.Revision != 2 || preview.Scope != "all_eligible" || preview.ScopeDigest == "" || preview.Eligible != 0 || len(preview.Coordinates) != 0 || preview.PageSize != 50 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	noEligibleConsentBody := `{"revision":2,"scope":"all_eligible","eligibleCount":0,"scopeDigest":"` + preview.ScopeDigest + `"}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audit-consents", noEligibleConsentBody, sameOrigin); r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(readBody(r), "no_eligible_coordinates") {
+		t.Fatalf("expected no_eligible_coordinates for empty consent scope, got %d %s", r.StatusCode, readBody(r))
+	}
+	// Add a public registry package in r3; consent record binds exact preview scope and rejects stale/revision/coordinate changes.
+	ops3 := `{"expectedRevision":2,"message":"add public package","ops":[
+		{"op":"upsert","path":"package.json","content":"{\"name\":\"demo\",\"dependencies\":{\"pkg-a\":\"^1.0.0\"}}"},
+		{"op":"upsert","path":"package-lock.json","content":"{\"lockfileVersion\":3,\"packages\":{\"node_modules/pkg-a\":{\"version\":\"1.2.0\",\"resolved\":\"https://registry.npmjs.org/pkg-a/-/pkg-a-1.2.0.tgz\"}}}"}
+	]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/files/changeset", ops3, sameOrigin); r.StatusCode != http.StatusOK {
+		t.Fatalf("apply r3 changeset: %d %s", r.StatusCode, readBody(r))
+	}
+	preview3Res := e.apiCall(http.MethodGet, "/api/v1/projects/hc-deps-1/dependencies/audit-preview?revision=3", "", nil)
+	if preview3Res.StatusCode != http.StatusOK {
+		t.Fatalf("r3 preview failed: %d %s", preview3Res.StatusCode, readBody(preview3Res))
+	}
+	var preview3 struct {
+		Revision    int64  `json:"revision"`
+		Scope       string `json:"scope"`
+		ScopeDigest string `json:"scopeDigest"`
+		Eligible    int    `json:"eligible"`
+		Coordinates []struct {
+			Ecosystem string `json:"ecosystem"`
+			Name      string `json:"name"`
+			Version   string `json:"version"`
+		} `json:"coordinates"`
+	}
+	if err := json.Unmarshal([]byte(readBody(preview3Res)), &preview3); err != nil {
+		t.Fatal(err)
+	}
+	if preview3.Revision != 3 || preview3.Eligible != 1 || len(preview3.Coordinates) != 1 || preview3.Coordinates[0].Name != "pkg-a" || preview3.ScopeDigest == "" {
+		t.Fatalf("unexpected r3 preview: %+v", preview3)
+	}
+	// Stale/mutated digest rejected.
+	staleConsent := `{"revision":3,"scope":"all_eligible","eligibleCount":1,"scopeDigest":"wrong-digest"}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audit-consents", staleConsent, sameOrigin); r.StatusCode != http.StatusConflict || !strings.Contains(readBody(r), "consent_scope_changed") {
+		t.Fatalf("expected consent_scope_changed for stale scope, got %d %s", r.StatusCode, readBody(r))
+	}
+	// Valid user-authorized consent record created through authenticated REST.
+	consentBody := `{"revision":3,"scope":"all_eligible","eligibleCount":1,"scopeDigest":"` + preview3.ScopeDigest + `"}`
+	consentRes := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audit-consents", consentBody, sameOrigin)
+	if consentRes.StatusCode != http.StatusCreated {
+		t.Fatalf("create consent failed: %d %s", consentRes.StatusCode, readBody(consentRes))
+	}
+	var consent struct {
+		ID            string `json:"id"`
+		ProjectID     string `json:"projectId"`
+		Revision      int64  `json:"revision"`
+		Scope         string `json:"scope"`
+		EligibleCount int    `json:"eligibleCount"`
+		ScopeDigest   string `json:"scopeDigest"`
+	}
+	if err := json.Unmarshal([]byte(readBody(consentRes)), &consent); err != nil {
+		t.Fatal(err)
+	}
+	if consent.ID == "" || consent.ProjectID != "hc-deps-1" || consent.Revision != 3 || consent.Scope != "all_eligible" || consent.EligibleCount != 1 || consent.ScopeDigest != preview3.ScopeDigest {
+		t.Fatalf("unexpected consent record: %+v", consent)
+	}
+	// Cannot widen/change coordinates at scan start, and old consent cannot be replayed against another revision.
+	widenBody := `{"consentId":"` + consent.ID + `","revision":3,"confirm":true,"coordinates":[{"ecosystem":"npm","name":"evil","version":"1.0.0"}]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audits", widenBody, sameOrigin); r.StatusCode != http.StatusConflict || !strings.Contains(readBody(r), "consent_scope_changed") {
+		t.Fatalf("expected widening rejection, got %d %s", r.StatusCode, readBody(r))
+	}
+	ops4 := `{"expectedRevision":3,"message":"change version","ops":[
+		{"op":"upsert","path":"package-lock.json","content":"{\"lockfileVersion\":3,\"packages\":{\"node_modules/pkg-a\":{\"version\":\"1.3.0\",\"resolved\":\"https://registry.npmjs.org/pkg-a/-/pkg-a-1.3.0.tgz\"}}}"}
+	]}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/files/changeset", ops4, sameOrigin); r.StatusCode != http.StatusOK {
+		t.Fatalf("apply r4 changeset: %d %s", r.StatusCode, readBody(r))
+	}
+	changedScopeBody := `{"consentId":"` + consent.ID + `","revision":4,"confirm":true}`
+	if r := e.apiCall(http.MethodPost, "/api/v1/projects/hc-deps-1/dependencies/audits", changedScopeBody, sameOrigin); r.StatusCode != http.StatusConflict || !strings.Contains(readBody(r), "consent_scope_changed") {
+		t.Fatalf("expected changed revision/rejection, got %d %s", r.StatusCode, readBody(r))
 	}
 	// Stale evidence for wrong digest rejected with 409 stale_evidence.
 	staleEvidence := `{"projectId":"hc-deps-1","revision":2,"treeDigest":"wrong","manifestPath":"go.mod","ecosystem":"go","collector":{"name":"go"},"command":{"label":"go list"},"go":{"modules":[{"path":"example.com/demo","main":true}],"graph":["example.com/demo@ golang.org/x/text@v0.14.0"]}}`

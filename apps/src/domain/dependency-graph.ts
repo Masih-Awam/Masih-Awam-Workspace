@@ -167,9 +167,52 @@ export interface DependencyAuditRecord extends DependencyAuditSummary {
 export interface DependencyConsentPreview {
   eligible: number;
   coordinates: Array<{ ecosystem: string; name: string; version: string }>;
+  coordinatesOmitted?: number;
+  exclusions: DependencyAuditExclusion[];
+  exclusionsOmitted?: number;
+  excludedCount: number;
+  scopeDigest?: string;
+  destination: string;
+}
+
+export interface DependencyAuditPreview {
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  snapshotId: string;
+  rootId?: string;
+  scope: "all_eligible" | string;
+  scopeDigest: string;
+  eligible: number;
+  coordinates: Array<{ ecosystem: string; name: string; version: string }>;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+  nextCursor?: string;
   exclusions: DependencyAuditExclusion[];
   excludedCount: number;
+  exclusionsTruncated: boolean;
   destination: string;
+}
+
+export interface DependencyAuditScopeApproval {
+  scope: "all_eligible" | string;
+  eligibleCount: number;
+  scopeDigest: string;
+}
+
+export interface DependencyAuditConsentRecord {
+  id: string;
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  snapshotId: string;
+  rootId?: string;
+  scope: string;
+  eligibleCount: number;
+  scopeDigest: string;
+  createdAt: string;
+  expiresAt: string;
 }
 
 export interface DependencyGraphData {

@@ -35,10 +35,11 @@ type dependencyAuditInput struct {
 	ProjectID   string                     `json:"projectId" jsonschema:"The unique project identifier"`
 	Action      string                     `json:"action,omitempty" jsonschema:"start or status (default status when auditId is supplied)"`
 	AuditID     string                     `json:"auditId,omitempty" jsonschema:"Audit operation id for status"`
-	Revision    int64                      `json:"revision,omitempty" jsonschema:"Explicit committed source revision to scan (defaults to current)"`
-	RootID      string                     `json:"rootId,omitempty" jsonschema:"Optional dependency root to scope the scan"`
-	Coordinates []projectdeps.PackageCoord `json:"coordinates,omitempty" jsonschema:"Optional explicit subset of eligible public coordinates to scan"`
-	Confirm     bool                       `json:"confirm,omitempty" jsonschema:"Must be true to confirm sending exact public package coordinates to api.osv.dev"`
+	ConsentID   string                     `json:"consentId,omitempty" jsonschema:"Required for action=start: user-approved server-side consent id created in the Workspace Dependencies dialog for this exact project, actor, snapshot and approved coordinate scope. confirm=true alone is insufficient."`
+	Revision    int64                      `json:"revision,omitempty" jsonschema:"Optional explicit committed source revision; must match the approved consent record when starting a scan"`
+	RootID      string                     `json:"rootId,omitempty" jsonschema:"Optional dependency root; must match the approved consent record when starting a scan"`
+	Coordinates []projectdeps.PackageCoord `json:"coordinates,omitempty" jsonschema:"Must be omitted when starting from a consent record; approved coordinates are bound server-side and cannot be widened or changed"`
+	Confirm     bool                       `json:"confirm,omitempty" jsonschema:"Must be true together with a valid user-approved consentId to send the approved public coordinates to api.osv.dev"`
 }
 
 type dependencyDiffInput struct {
@@ -150,7 +151,7 @@ func registerDependencyTools(s *mcp.Server, deps Dependencies) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_dependency_audit",
 		Title:       "Run Or Inspect High-Code OSV Dependency Audit",
-		Description: "Explicit opt-in OSV vulnerability audit for High-Code public package coordinates. action=start requires confirm=true and sends only exact public ecosystem/name/version coordinates to api.osv.dev; action=status reads a stored audit by auditId without network access. No source files or credentials are sent.",
+		Description: "Explicit opt-in OSV vulnerability audit for High-Code public package coordinates. action=start requires a user-approved server-side consentId (created in the Workspace Dependencies dialog for the authenticated actor, project, exact snapshot/evidence and approved coordinate scope) plus confirm=true; confirm=true alone is rejected and cannot widen the approved scope. Only approved exact public ecosystem/name/version coordinates are sent to api.osv.dev; action=status reads a stored audit by auditId without network access. No source files or credentials are sent.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in dependencyAuditInput) (*mcp.CallToolResult, projectdeps.AuditRecord, error) {
 		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
 		if err != nil {
@@ -175,11 +176,12 @@ func registerDependencyTools(s *mcp.Server, deps Dependencies) {
 			}
 			return nil, rec, nil
 		case "start":
-			if !in.Confirm {
-				return nil, projectdeps.AuditRecord{}, fmt.Errorf("consent_required: set confirm=true to send exact public package coordinates to api.osv.dev")
+			actorID := ""
+			if scope, ok := AuthScopeFromContext(ctx); ok {
+				actorID = strings.TrimSpace(scope.UserID)
 			}
-			rec, err := deps.ProjectDeps.StartAudit(ctx, p.ID, p.AuthoringMode, projectdeps.AuditRequest{
-				Revision: in.Revision, RootID: in.RootID, Coordinates: in.Coordinates, Confirm: in.Confirm,
+			rec, err := deps.ProjectDeps.StartAudit(ctx, actorID, p.ID, p.AuthoringMode, projectdeps.AuditRequest{
+				ConsentID: in.ConsentID, Revision: in.Revision, RootID: in.RootID, Coordinates: in.Coordinates, Confirm: in.Confirm,
 			})
 			if err != nil {
 				return nil, projectdeps.AuditRecord{}, dependencyToolErr(err)
