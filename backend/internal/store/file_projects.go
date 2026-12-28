@@ -213,7 +213,7 @@ func (s *FileProjectStore) CreateProject(ctx context.Context, p *domain.Project)
 	if err := os.MkdirAll(projDir, 0o750); err != nil {
 		return err
 	}
-	return withFileLock(projDir, true, func() error {
+	err = withFileLock(projDir, true, func() error {
 		modelPath := filepath.Join(projDir, modelFileName)
 		if _, err := os.Stat(modelPath); err == nil {
 			return domain.ErrConflict
@@ -222,6 +222,10 @@ func (s *FileProjectStore) CreateProject(ctx context.Context, p *domain.Project)
 		}
 		return commitRevision(projDir, p.ID, initialVer, modelYAML, layoutJSON)
 	})
+	if err != nil {
+		return err
+	}
+	return writeCatalogMarker(s.dir)
 }
 
 // SaveProject overwrites an existing project's model.yaml and layout.json atomically,
@@ -406,6 +410,9 @@ func (s *FileProjectStore) MutateProject(
 		}
 		return domain.Project{}, 0, err
 	}
+	if err := writeCatalogMarker(s.dir); err != nil {
+		return domain.Project{}, 0, err
+	}
 	return result, nextVer, nil
 }
 
@@ -437,7 +444,10 @@ func (s *FileProjectStore) DeleteProject(ctx context.Context, id string) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.ErrNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return writeCatalogMarker(s.dir)
 }
 
 func (s *FileProjectStore) readProjectLocked(id string) (*domain.Project, error) {

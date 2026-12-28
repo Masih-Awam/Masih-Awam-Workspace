@@ -9,7 +9,7 @@ import {
   getIdeLspCompletionApi,
   getIdeLspDefinitionApi, getIdeLspDiagnosticsApi, getIdeLspHoverApi,
 } from "@/adapters/ide-api";
-import { subscribeProjectEvents } from "@/adapters/projects-api";
+import { subscribeProjectSync } from "@/lib/project-sync";
 import { CodeEditorSkeleton, PanelListSkeleton, StudioShellSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
@@ -85,13 +85,11 @@ export function ProjectIdePage() {
     searchResults,
     searching,
     diffView,
-    sseStatus,
     bannerMessage,
     enterProject,
     loadHistory,
     disposeProject,
     setSidebarTab,
-    setSseStatus,
     clearBanner,
     selectSnapshot,
     generateDraftSnapshot,
@@ -110,8 +108,8 @@ export function ProjectIdePage() {
     openRevisionDiff,
     closeDiffView,
     runSearch,
-    handleSourceUpdated,
-    reconcileRemote,
+    applyProjectHead,
+    applySourceBatch,
   } = useIdeStore();
 
   const ghStatus = useGitHubStore((s) => s.projectStatuses[projectId]);
@@ -167,7 +165,6 @@ export function ProjectIdePage() {
 
   useEffect(() => {
     if (!activeProjectId) return;
-    let sawError = false;
     let ghRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleGitHubRefresh = () => {
       if (!useGitHubStore.getState().projectStatuses[activeProjectId]) return;
@@ -176,23 +173,27 @@ export function ProjectIdePage() {
         void useGitHubStore.getState().loadProjectStatus(activeProjectId, true);
       }, 350);
     };
-    const unsub = subscribeProjectEvents(activeProjectId, {
-      onConnected: () => {
-        setSseStatus("connected");
-        if (sawError) {
-          sawError = false;
-          void reconcileRemote();
+    const unsub = subscribeProjectSync(activeProjectId, {
+      onConnected: () => "synced",
+      onReconcile: (head, reason) => {
+        if (mode !== "highcode") return "synced";
+        return applyProjectHead(head, reason);
+      },
+      onProjectUpdated: (event) => {
+        if (typeof event.version === "number") {
+          void useProjectsStore
+            .getState()
+            .handleRemoteProjectEvent(activeProjectId, { type: "updated", version: event.version });
         }
+        return "synced";
       },
-      onError: () => {
-        sawError = true;
-        setSseStatus("error");
-      },
-      onSourceUpdated: (payload) => {
-        void handleSourceUpdated(payload.revision, payload.changedPaths);
+      onSourceUpdated: (batch) => {
+        if (mode !== "highcode") return "synced";
         scheduleGitHubRefresh();
+        return applySourceBatch(batch);
       },
       onDeleted: () => {
+        void useProjectsStore.getState().handleRemoteProjectEvent(activeProjectId, { type: "deleted" });
         navigate("/projects");
       },
     });
@@ -200,7 +201,7 @@ export function ProjectIdePage() {
       if (ghRefreshTimer) clearTimeout(ghRefreshTimer);
       unsub();
     };
-  }, [activeProjectId, setSseStatus, handleSourceUpdated, reconcileRemote, navigate]);
+  }, [activeProjectId, mode, applyProjectHead, applySourceBatch, navigate]);
 
   useEffect(() => {
     if (sidebarTab === "history" && mode === "highcode" && activeProjectId) {
@@ -755,7 +756,7 @@ export function ProjectIdePage() {
       )}
 
       <IdeFooter
-        mode={mode} revision={revision} sseStatus={sseStatus} capabilities={capabilities}
+        projectId={project.id} mode={mode} revision={revision} capabilities={capabilities}
         lspServers={lspServers} telemetryLoading={telemetryLoading} activeTab={activeTab} cursorPos={cursorPos}
       />
 

@@ -1,11 +1,13 @@
+import { RefreshCw } from "lucide-react";
 import type { IdeCapabilityReport, IdeLSPServerStatus, IdeTabState } from "@/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
-import type { IdeSseStatus } from "@/store/ide-store";
+import { requestProjectSyncReconcile } from "@/lib/project-sync";
+import { useProjectSyncStatus } from "@/store/sync-store";
 
 interface Props {
+  projectId?: string;
   mode: AuthoringMode;
   revision: number;
-  sseStatus: IdeSseStatus;
   capabilities: IdeCapabilityReport | null;
   lspServers: IdeLSPServerStatus[];
   telemetryLoading?: boolean;
@@ -14,20 +16,46 @@ interface Props {
 }
 
 export function IdeFooter({
+  projectId,
   mode,
   revision,
-  sseStatus,
   capabilities,
   lspServers,
   telemetryLoading = false,
   activeTab,
   cursorPos,
 }: Props) {
+  const sync = useProjectSyncStatus(projectId, ["base", "source"]);
+  const showSync = mode === "highcode";
+  const canRetry = showSync && (sync.label === "Sync failed" || sync.label === "Signed out");
+
   return (
     <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-card px-3 text-[11px] text-muted-foreground">
       <div className="flex items-center gap-3">
         <span>{mode === "highcode" ? `High-Code · r${revision}` : "Low-Code · Read-Only Inspection"}</span>
-        <span className="hidden sm:inline">SSE: {sseStatus}</span>
+        {showSync && (
+          <span className="inline-flex items-center gap-1">
+            <span
+              data-testid="ide-sync-status"
+              title={`${sync.label} — ${sync.detail}`}
+              aria-label={`Sync status: ${sync.label}. ${sync.detail}`}
+            >
+              Sync: {sync.label}
+            </span>
+            {canRetry && (
+              <button
+                type="button"
+                aria-label="Retry sync"
+                title="Retry sync now"
+                onClick={() => requestProjectSyncReconcile(projectId, "manual")}
+                className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <RefreshCw className="size-3" />
+                <span className="hidden sm:inline">Retry</span>
+              </button>
+            )}
+          </span>
+        )}
         <span className="hidden md:inline">
           {mode === "highcode"
             ? telemetryLoading && !capabilities

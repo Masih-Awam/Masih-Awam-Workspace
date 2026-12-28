@@ -1,0 +1,52 @@
+{
+  "ok": true,
+  "checks": {
+    "lowCodeStdioCreate": true,
+    "highCodeHttpCreate": true,
+    "catalogStdioCreateVisibleWithoutReload": true,
+    "catalogMarkerPreserved": true,
+    "highCodeHttpUpdateVisibleWithoutReload": true,
+    "highCodeMarkerPreservedAfterHttp": true,
+    "highCodeNewFileInTree": true,
+    "highCodeStdioCommitVisibleWithoutReload": true,
+    "highCodeMarkerPreservedAfterStdio": true,
+    "lowCodeInitialScreenVisible": true,
+    "lowCodeStdioVisualMutationVisibleWithoutReload": true,
+    "lowCodeMarkerPreserved": true,
+    "offlineUpdateNotVisibleBeforeReconnect": true,
+    "offlineReconnectRecoveredWithoutReload": true,
+    "localDirtyEditEntered": true,
+    "conflictPreservedLocalEdit": true,
+    "conflictRemotePreservedInWorkflow": true,
+    "noPageReloadDuringLiveUpdates": true
+  },
+  "failed": [],
+  "timings": {
+    "catalogStdioCreateAckToRenderMs": 153,
+    "catalogStdioCreateToolMs": 2,
+    "highCodeHttpAckToRenderMs": 152,
+    "highCodeHttpToolMs": 1,
+    "highCodeStdioAckToRenderMs": 304,
+    "highCodeStdioToolMs": 1,
+    "lowCodeStdioAckToRenderMs": 305,
+    "lowCodeStdioToolMs": 4,
+    "offlineReconnectConvergenceMs": 153
+  },
+  "screenshots": {
+    "catalogBefore": "docs/assets/issue-77/catalog-before.png",
+    "catalogAfter": "docs/assets/issue-77/catalog-after.png",
+    "highCodeBefore": "docs/assets/issue-77/highcode-before.png",
+    "highCodeAfterHttp": "docs/assets/issue-77/highcode-after-http.png",
+    "lowCodeBefore": "docs/assets/issue-77/lowcode-before.png",
+    "lowCodeAfter": "docs/assets/issue-77/lowcode-after.png",
+    "highCodeConflict": "docs/assets/issue-77/highcode-conflict.png"
+  },
+  "notes": [
+    "All timing values are milliseconds measured in the agent-owned isolated fixture on local same-origin connectivity; OSV was not contacted."
+  ],
+  "limitations": [
+    "Browser evidence uses a deterministic local isolated copy of the fixture auth database, real built Go backend, built SPA, real HTTP MCP and separate stdio mcp process.",
+    "Research admission used public https://example.com through live research_fetch/register_evidence.",
+    "External DB row changes, Git remote-only changes, and third-party service updates remain explicit refresh/observation boundaries."
+  ]
+}

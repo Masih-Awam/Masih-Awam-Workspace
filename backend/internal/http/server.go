@@ -88,6 +88,10 @@ type Options struct {
 	RuntimeToken    string
 	// RuntimeShutdown is invoked by the authenticated local shutdown endpoint.
 	RuntimeShutdown func()
+	// EventHeartbeat overrides the SSE visible heads heartbeat interval (default 20s).
+	EventHeartbeat time.Duration
+	// EventRevalidate overrides the SSE session/access revalidation interval (default 5s).
+	EventRevalidate time.Duration
 }
 
 type server struct {
@@ -212,6 +216,11 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		previewMgr.SetGrants(grants)
 		mediaMgr.SetGrants(grants)
 		verifySvc.SetGrants(grants)
+	}
+	if projectDeps != nil {
+		if binder, ok := any(projectDeps).(interface{ SetEventBus(*studio.EventBus) }); ok {
+			binder.SetEventBus(events)
+		}
 	}
 	govSvc := opt.Governance
 	if govSvc == nil {
@@ -352,6 +361,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects", s.sameOriginJSON, projectLimit, s.createProject)
 	v1.Get("/projects/:project", s.getProject)
 	v1.Get("/projects/:project/events", s.projectEvents)
+	v1.Get("/projects/:project/head", s.projectHead)
+	v1.Get("/catalog/events", s.catalogEvents)
 	v1.Put("/projects/:project", s.sameOriginJSON, projectLimit, s.saveProject)
 	v1.Delete("/projects/:project", s.sameOriginJSON, projectLimit, s.deleteProject)
 	v1.Post("/projects/:project/assets", s.sameOriginMultipart, projectLimit, s.uploadProjectAsset)

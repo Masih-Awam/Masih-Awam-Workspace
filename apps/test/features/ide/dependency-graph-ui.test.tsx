@@ -73,28 +73,26 @@ describe("High-Code dependencies sidebar presentation", () => {
     expect(await screen.findByText("minimist")).toBeInTheDocument();
     expect(screen.getAllByText("Not scanned").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(`${summary.counts.direct} direct`)).toBeInTheDocument();
-    expect(screen.getByText(`${summary.counts.instances} total pkgs`)).toBeInTheDocument();
-    expect(screen.getByText("2 unresolved requirements not treated as resolved.")).toBeInTheDocument();
+    expect(screen.getByText(`${summary.counts.instances} packages`)).toBeInTheDocument();
+    expect(screen.getByText("2 unresolved")).toBeInTheDocument();
 
     const search = screen.getByRole("textbox", { name: "Search packages" });
-    expect(search).toHaveAttribute("placeholder", "Search library (package, version, root)...");
+    expect(search).toHaveAttribute("placeholder", "Search packages");
     const mainFilters = screen.getByRole("group", { name: "Filter dependencies" });
     expect(within(mainFilters).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     expect(within(mainFilters).getByRole("button", { name: "Direct" })).toBeInTheDocument();
     expect(within(mainFilters).getByRole("button", { name: "Findings (0)" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Scan vulnerabilities" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Scan for vulnerabilities" })).toBeEnabled();
     expect(document.querySelector('button[aria-label="Dependency root"]')).not.toBeNull();
     expect(document.querySelector('button[aria-label="Filter dependency scope"]')).not.toBeNull();
     expect(screen.queryByText(/Open graph/i)).toBeNull();
     expect(calls.filter((c) => c.url.includes("/explain") || c.url.includes("/audits"))).toHaveLength(0);
 
-    // Metadata: ecosystem, root heading, direct/transitive, scope, unresolved/declared states.
-    expect(within(rowFor(IDS.lodash)).getByText("npm")).toBeInTheDocument();
+    // Metadata: root heading, direct/transitive, scope and unresolved/declared states.
     expect(within(rowFor(IDS.lodash)).getByText("package.json")).toBeInTheDocument();
     expect(within(rowFor(IDS.lodash)).getByText("Direct")).toBeInTheDocument();
     expect(within(rowFor(IDS.lodash)).getByText("runtime")).toBeInTheDocument();
     expect(within(rowFor(IDS.pkgC300)).getByText("Transitive")).toBeInTheDocument();
-    expect(within(rowFor(IDS.goText)).getByText("Go")).toBeInTheDocument();
     expect(within(rowFor(IDS.goText)).getByText("services/gateway/go.mod")).toBeInTheDocument();
     expect(within(rowFor(IDS.goText)).getByText("Declared")).toBeInTheDocument();
     expect(within(rowFor(IDS.leftPad)).getAllByText("Unresolved").length).toBeGreaterThanOrEqual(1);
@@ -167,8 +165,9 @@ describe("High-Code dependencies sidebar presentation", () => {
     fireEvent.click(rowToggle(IDS.lodash));
     const moderateRow = rowFor(IDS.lodash);
     await waitFor(() =>
-      expect(within(moderateRow).getByText("[Moderate] Command injection in lodash")).toBeInTheDocument(),
+      expect(within(moderateRow).getByText("Command injection in lodash")).toBeInTheDocument(),
     );
+    expect(within(moderateRow).getByText("Moderate")).toBeInTheDocument();
     expect(within(moderateRow).getByText("GHSA-mod-lodash")).toBeInTheDocument();
     expect(within(moderateRow).getByText("<4.17.21")).toBeInTheDocument();
     expect(moderateRow).toHaveTextContent("Affected: <4.17.21");
@@ -187,8 +186,9 @@ describe("High-Code dependencies sidebar presentation", () => {
     fireEvent.click(rowToggle(IDS.minimist));
     const criticalRow = rowFor(IDS.minimist);
     await waitFor(() =>
-      expect(within(criticalRow).getByText("[Critical] Prototype pollution in minimist")).toBeInTheDocument(),
+      expect(within(criticalRow).getByText("Prototype pollution in minimist")).toBeInTheDocument(),
     );
+    expect(within(criticalRow).getByText("Critical")).toBeInTheDocument();
     expect(within(criticalRow).getByText("GHSA-crit-minimist")).toBeInTheDocument();
     expect(within(criticalRow).getByText("Fixed candidates: 1.2.6")).toBeInTheDocument();
 
@@ -201,8 +201,9 @@ describe("High-Code dependencies sidebar presentation", () => {
     }
     const highRow = rowFor(IDS.lodash);
     await waitFor(() =>
-      expect(within(highRow).getByText("[High] Prototype pollution in lodash")).toBeInTheDocument(),
+      expect(within(highRow).getByText("Prototype pollution in lodash")).toBeInTheDocument(),
     );
+    expect(within(highRow).getByText("High")).toBeInTheDocument();
 
     // Under All findings both lodash advisories render highest severity first.
     fireEvent.click(within(severity).getByRole("button", { name: "All (5)" }));
@@ -211,10 +212,10 @@ describe("High-Code dependencies sidebar presentation", () => {
     }
     const allRow = rowFor(IDS.lodash);
     await waitFor(() =>
-      expect(within(allRow).getByText("[Moderate] Command injection in lodash")).toBeInTheDocument(),
+      expect(within(allRow).getByText("Command injection in lodash")).toBeInTheDocument(),
     );
-    const highCard = within(allRow).getByText("[High] Prototype pollution in lodash");
-    const moderateCard = within(allRow).getByText("[Moderate] Command injection in lodash");
+    const highCard = within(allRow).getByText("Prototype pollution in lodash");
+    const moderateCard = within(allRow).getByText("Command injection in lodash");
     expect(highCard.compareDocumentPosition(moderateCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(allRow).getByText("2 vuln")).toBeInTheDocument();
   });

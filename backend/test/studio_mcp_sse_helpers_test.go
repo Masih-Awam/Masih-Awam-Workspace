@@ -26,17 +26,36 @@ func connectProjectSSE(t *testing.T, ctx context.Context, client *http.Client, b
 
 func readProjectSSEEvent(t *testing.T, reader *bufio.Reader, wantType string) studio.ProjectEvent {
 	t.Helper()
-	line, err := reader.ReadString('\n')
-	if err != nil || strings.TrimSpace(line) != "event: "+wantType {
-		t.Fatalf("expected event %q, got %q (err=%v)", wantType, line, err)
+	var eventName, dataLine string
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read SSE frame for %q: %v", wantType, err)
+		}
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			if eventName != "" {
+				break
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(trimmed, "id:"), strings.HasPrefix(trimmed, ":"), strings.HasPrefix(trimmed, "retry:"):
+			continue
+		case strings.HasPrefix(trimmed, "event:"):
+			eventName = strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
+		case strings.HasPrefix(trimmed, "data:"):
+			dataLine = strings.TrimPrefix(strings.TrimPrefix(trimmed, "data:"), " ")
+		}
 	}
-	dataLine, err := reader.ReadString('\n')
-	if err != nil || !strings.HasPrefix(dataLine, "data: ") {
-		t.Fatalf("expected %s data payload, got %q (err=%v)", wantType, dataLine, err)
+	if eventName != wantType {
+		t.Fatalf("expected event %q, got %q", wantType, eventName)
 	}
-	_, _ = reader.ReadString('\n')
+	if dataLine == "" {
+		t.Fatalf("expected %s data payload", wantType)
+	}
 	var event studio.ProjectEvent
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(strings.TrimSpace(dataLine), "data: ")), &event); err != nil {
+	if err := json.Unmarshal([]byte(dataLine), &event); err != nil {
 		t.Fatalf("parse %s event: %v", wantType, err)
 	}
 	return event

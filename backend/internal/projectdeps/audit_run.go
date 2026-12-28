@@ -327,6 +327,7 @@ func (s *Service) finishAudit(record AuditRecord, cacheKey string, g Graph) {
 	}
 	s.scanMu.Unlock()
 	s.saveAuditRecord(record)
+	s.publishDependenciesUpdated(record.ProjectID, "http")
 }
 
 func severityRank(sev string) int {

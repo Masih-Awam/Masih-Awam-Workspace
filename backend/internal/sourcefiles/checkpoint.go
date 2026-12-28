@@ -633,6 +633,7 @@ func (s *Service) ApplyCheckpoint(ctx context.Context, projectID string, req Che
 			Type:         "source.updated",
 			ProjectID:    projectID,
 			Revision:     out.CommittedRevision,
+			TreeDigest:   out.TreeDigest,
 			Source:       src,
 			ChangedPaths: out.ChangedPaths,
 		})
@@ -675,6 +676,16 @@ func (s *Service) UpdateHandoff(ctx context.Context, projectID, author string, u
 		out = state
 		return nil
 	})
+	if err == nil && s.events != nil {
+		s.events.Publish(studio.ProjectEvent{
+			Type:       "resource.updated",
+			ProjectID:  projectID,
+			Revision:   out.Revision,
+			TreeDigest: out.TreeDigest,
+			Resource:   "handoff",
+			Source:     "mcp",
+		})
+	}
 	return out, err
 }
 

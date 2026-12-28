@@ -11,11 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Project, ProjectKind } from "@/domain/project";
+import { subscribeCatalogSync } from "@/lib/project-sync";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { useMigrationsStore } from "@/store/migrations-store";
 import { useProjectsStore } from "@/store/projects-store";
 import { NoticeDialog } from "@/components/notice-dialog";
 import { importersOfProject } from "@/domain/sharing";
+import { CatalogSyncStatus } from "./CatalogSyncStatus";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { NameDialog } from "./NameDialog";
 import { ProjectCard } from "./ProjectCard";
@@ -48,6 +50,41 @@ export function ProjectsPage() {
   useEffect(() => {
     if (status === "unknown") void load();
   }, [status, load]);
+
+  useEffect(() => {
+    let justConnected = false;
+    const reconcile = () => {
+      if (typeof document !== "undefined" && document.hidden) return Promise.resolve();
+      const store = useProjectsStore.getState();
+      if (typeof store.reconcileCatalog !== "function") return Promise.resolve();
+      return store.reconcileCatalog().then((result) => {
+        if (!result.ok) throw new Error(result.message);
+        return "synced" as const;
+      });
+    };
+    const unsub = subscribeCatalogSync({
+      onConnected: () => {
+        justConnected = true;
+        return reconcile();
+      },
+      onReconcile: (reason) => {
+        if (justConnected && (reason === "connected" || reason === "reconnected")) {
+          justConnected = false;
+          return "synced" as const;
+        }
+        return reconcile();
+      },
+      onUpdated: reconcile,
+    });
+    const onVisibility = () => {
+      if (!document.hidden) void reconcile().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      unsub();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -210,6 +247,9 @@ export function ProjectsPage() {
                 <TabsTrigger value="database" className="h-7 min-w-fit">Database</TabsTrigger>
               </TabsList>
             </Tabs>
+            <div className="ml-auto">
+              <CatalogSyncStatus />
+            </div>
           </div>
 
           {status === "unknown" || status === "loading" ? (

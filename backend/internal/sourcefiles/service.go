@@ -385,6 +385,7 @@ func (s *Service) ApplyChangeset(ctx context.Context, projectID string, req Chan
 			Type:         "source.updated",
 			ProjectID:    projectID,
 			Revision:     out.Revision,
+			TreeDigest:   out.TreeDigest,
 			Source:       src,
 			ChangedPaths: out.ChangedPaths,
 		})

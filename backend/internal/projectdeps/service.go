@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 // Source is the canonical immutable source snapshot reader implemented by sourcefiles.Service.
@@ -44,6 +45,9 @@ type Service struct {
 
 	consentMu sync.Mutex
 	consents  map[string]*AuditConsentRecord
+
+	eventsMu sync.RWMutex
+	events   *studio.EventBus
 
 	osv            *OSVClient
 	auditStore     *auditStore

@@ -44,6 +44,7 @@ sequenceDiagram
 
 - **Encrypted DB Credentials & SQL Console Safety**: Project DB passwords are encrypted at rest (`AES-256-GCM`) inside the XDG sandbox state directory and never returned to the browser. SQL Console defaults to engine-native read-only transactions (`readOnly: true`), requires explicit confirmation for destructive/multi-statement writes, and redacts inline secret literals in recorded query history.
 - **Crash-Consistent Project Persistence**: `FileProjectStore` stages `model.yaml` and `layout.json` under `.revisions/v<N>/` with `fsync` + atomic rename before updating `.revision.json`, recovering cleanly from interrupted writes without losing the last committed revision.
+- **Realtime Sync**: Authenticated project/catalog SSE streams carry bounded invalidation metadata, cursors and visible head heartbeats; a cross-process watcher observes committed model, source, and catalog markers. A shared frontend coordinator reconciles authoritative heads/read APIs while preserving drafts and conflicts. See [realtime-sync.md](realtime-sync.md).
 
 ## Demand-Driven Loading & Async State Lifecycle
 

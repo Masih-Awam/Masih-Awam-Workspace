@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { ProjectIdePage } from "../../src/features/ide/ProjectIdePage";
+import { useIdeStore } from "../../src/store/ide-store";
+import { useProjectsStore } from "../../src/store/projects-store";
+import { resetSyncStore, useSyncStore } from "../../src/store/sync-store";
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  url: string;
+  listeners = new Map<string, Set<(event: Event) => void>>();
+  closed = false;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: Event) => void) {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  removeEventListener(type: string, listener: (event: Event) => void) {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(type: string, data?: unknown) {
+    const event = {
+      data: JSON.stringify(data ?? {}),
+      lastEventId: "",
+    } as MessageEvent<string>;
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event as unknown as Event);
+  }
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+const project = {
+  id: "hc-1",
+  name: "High Code",
+  description: "",
+  kind: "general" as const,
+  stackId: "blank",
+  authoringMode: "highcode" as const,
+  colorId: "blue",
+  updatedAt: 1000,
+  version: 1,
+  elements: [],
+};
+
+beforeEach(() => {
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+  resetSyncStore();
+  useIdeStore.getState().disposeProject();
+  useProjectsStore.setState({ status: "ready", projects: [project], error: null });
+});
+
+afterEach(() => {
+  cleanup();
+  useIdeStore.getState().disposeProject();
+  resetSyncStore();
+  vi.unstubAllGlobals();
+  FakeEventSource.instances = [];
+});
+
+describe("ProjectIdePage project sync wiring", () => {
+  it("uses one shared coordinator EventSource, reconciles authoritative heads, and reports truthful footer status", async () => {
+    let revision = 1;
+    const contentRevisions: number[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/projects/hc-1/files/tree") {
+        return jsonResponse({
+          projectId: "hc-1",
+          revision,
+          treeDigest: `d${revision}`,
+          fileCount: 1,
+          totalBytes: 10,
+          files: [{ path: "README.md", size: 10, sha256: `sha-${revision}` }],
+        });
+      }
+      if (url.pathname === "/api/v1/projects/hc-1/files/content") {
+        const requested = Number(url.searchParams.get("revision") ?? revision);
+        contentRevisions.push(requested);
+        return jsonResponse({
+          path: "README.md",
+          content: `# Remote r${revision}`,
+          binary: false,
+          truncated: false,
+          size: 10,
+          sha256: `sha-${revision}`,
+          revision: requested,
+        });
+      }
+      if (url.pathname === "/api/v1/projects/hc-1/files/history") {
+        return jsonResponse({ projectId: "hc-1", revisions: [] });
+      }
+      if (url.pathname === "/api/v1/projects/hc-1/files/changeset") {
+        return jsonResponse({ detail: "not in test" }, init?.method === "POST" ? 409 : 404);
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/projects/hc-1/code"]}>
+        <Routes>
+          <Route path="/projects/:projectId/code" element={<ProjectIdePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(FakeEventSource.instances[0].url).toBe("/api/v1/projects/hc-1/events");
+    expect(screen.getByTestId("ide-sync-status")).toHaveTextContent("Sync: Syncing...");
+
+    await waitFor(() => {
+      expect(useIdeStore.getState().openTabs[0]?.content).toBe("# Remote r1");
+    });
+    expect(useSyncStore.getState().projects["hc-1"].transport).toBe("connecting");
+    expect(screen.getByTestId("ide-sync-status")).toHaveTextContent("Sync: Syncing...");
+
+    revision = 2;
+    FakeEventSource.instances[0].emit("connected", {
+      projectId: "hc-1",
+      version: 2,
+      revision: 2,
+      treeDigest: "d2",
+      cursor: "c2",
+      epoch: "e1",
+    });
+
+    await waitFor(() => {
+      expect(useIdeStore.getState().revision).toBe(2);
+      expect(useIdeStore.getState().openTabs[0]?.content).toBe("# Remote r2");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("ide-sync-status")).toHaveTextContent("Sync: Up to date");
+    });
+    expect(useSyncStore.getState().projects["hc-1"].transport).toBe("connected");
+    expect(useSyncStore.getState().projects["hc-1"].resources.base).toEqual({ state: "synced" });
+    // Connected onReconcile drove one consistent snapshot fetch, not a duplicate onConnected sync.
+    expect(contentRevisions.filter((value) => value === 2)).toHaveLength(1);
+
+    unmount();
+    expect(FakeEventSource.instances[0].closed).toBe(true);
+  });
+});

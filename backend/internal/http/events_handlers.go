@@ -1,13 +1,9 @@
 package httpapi
 
 import (
-	"bufio"
-	"encoding/json"
-	"fmt"
-	"time"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/valyala/fasthttp"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -29,66 +25,45 @@ func (s *server) projectEvents(c *fiber.Ctx) error {
 	if err != nil {
 		return projectError(c, err)
 	}
-	if p.OwnerID != "" && p.OwnerID != user.ID {
+	if !canAccessProject(user, p) {
 		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
 
-	var version int64 = 1
-	if doc, err := studio.ParseDocument(p.Data); err == nil {
-		version = studio.VersionOf(doc)
-	}
+	creds := captureStreamCredentials(c)
+	lastEventID := strings.TrimSpace(c.Get("Last-Event-ID"))
+	helloEpoch := s.events.CurrentEpoch()
+	helloCursor := s.events.CurrentCursor()
+	helloSeq := cursorSequence(helloCursor)
+	reset, resyncReason := evaluateLastEventID(lastEventID, helloEpoch, helloSeq)
 
+	// Subscribe before reading the authoritative snapshot so a commit during snapshot
+	// capture is either reflected in the head or queued as a live event.
 	ch, unsub := s.events.Subscribe(id)
 
-	c.Set(fiber.HeaderContentType, "text/event-stream; charset=utf-8")
-	c.Set(fiber.HeaderCacheControl, "no-cache, no-transform")
-	c.Set("X-Accel-Buffering", "no")
-
-	c.Context().SetBodyStreamWriter(fasthttp.StreamWriter(func(w *bufio.Writer) {
-		defer unsub()
-
-		hello, _ := json.Marshal(studio.ProjectEvent{
-			Type:      "connected",
-			ProjectID: id,
-			Version:   version,
-			Source:    "http",
-			Timestamp: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-		})
-		if _, err := fmt.Fprintf(w, "event: connected\ndata: %s\n\n", hello); err != nil {
-			return
+	p, err = s.opt.Projects.ProjectByID(c.UserContext(), id)
+	if err != nil {
+		unsub()
+		return projectError(c, err)
+	}
+	if !canAccessProject(user, p) {
+		unsub()
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
+	head := projectHeadSnapshot{version: 1}
+	if doc, dErr := studio.ParseDocument(p.Data); dErr == nil {
+		head.version = studio.VersionOf(doc)
+	}
+	if s.sourceFiles != nil {
+		sh, hErr := s.sourceFiles.Head(c.UserContext(), id)
+		if hErr != nil {
+			unsub()
+			return sourceFilesError(c, hErr)
 		}
-		if err := w.Flush(); err != nil {
-			return
-		}
+		head.revision = sh.Revision
+		head.treeDigest = sh.TreeDigest
+	}
 
-		ticker := time.NewTicker(25 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case evt, ok := <-ch:
-				if !ok {
-					return
-				}
-				payload, err := json.Marshal(evt)
-				if err != nil {
-					continue
-				}
-				if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evt.Type, payload); err != nil {
-					return
-				}
-				if err := w.Flush(); err != nil {
-					return
-				}
-			case <-ticker.C:
-				if _, err := w.WriteString(": keepalive\n\n"); err != nil {
-					return
-				}
-				if err := w.Flush(); err != nil {
-					return
-				}
-			}
-		}
-	}))
+	setSSEHeaders(c)
+	c.Context().SetBodyStreamWriter(s.projectEventsStream(id, creds, ch, unsub, head, helloCursor, helloEpoch, reset, resyncReason))
 	return nil
 }

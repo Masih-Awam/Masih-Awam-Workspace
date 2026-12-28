@@ -168,6 +168,7 @@ func (s *Service) StoreEvidence(ctx context.Context, projectID string, sub Evide
 		}
 	}
 	s.cacheMu.Unlock()
+	s.publishDependenciesUpdated(projectID, "http")
 	return summary, nil
 }
 

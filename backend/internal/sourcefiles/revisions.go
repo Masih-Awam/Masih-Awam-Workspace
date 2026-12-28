@@ -349,6 +349,7 @@ func (s *Service) Revert(ctx context.Context, projectID string, targetRev, expec
 			Type:         "source.updated",
 			ProjectID:    projectID,
 			Revision:     out.Revision,
+			TreeDigest:   out.TreeDigest,
 			Source:       src,
 			ChangedPaths: out.ChangedPaths,
 		})

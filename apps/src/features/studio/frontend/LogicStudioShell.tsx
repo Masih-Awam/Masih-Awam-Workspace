@@ -77,6 +77,7 @@ import { LogicInspector } from "./LogicInspector";
 import { LogicNodeDrawer } from "./LogicNodeDrawer";
 import { StudioLayerSwitch } from "./StudioLayerSwitch";
 import { StudioPublishChip } from "./StudioPublishChip";
+import { ProjectSyncStatus } from "../shell/ProjectSyncStatus";
 
 type LogicDrawer = "nodes" | "explorer" | "tests" | "dependencies" | null;
 
@@ -260,6 +261,7 @@ export function LogicStudioShell({
           <Button type="button" variant="ghost" size="icon-xs" aria-label="Redo" disabled={!canRedo} onClick={() => temporal.getState().redo()} className="size-7 text-muted-foreground hover:text-foreground">
             <Redo2 className="size-3.5" />
           </Button>
+          <ProjectSyncStatus projectId={project.id} />
           <StudioPublishChip project={project} publishState={publishState} onPublish={onPublish} />
           <ThemeToggle />
           <UserMenu />

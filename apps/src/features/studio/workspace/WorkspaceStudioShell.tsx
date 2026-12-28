@@ -74,6 +74,7 @@ const DependencyGraphPanel = lazy(() =>
 );
 import { ElementTreeList } from "../shell/ElementTree";
 import { TestTreePanel } from "../shell/TestTreePanel";
+import { ProjectSyncStatus } from "../shell/ProjectSyncStatus";
 import { UnsavedBar } from "../shell/UnsavedBar";
 
 const ToolchainsDialog = lazy(() =>
@@ -373,6 +374,7 @@ export function WorkspaceStudioShell({
           <Button type="button" variant="ghost" size="icon-xs" aria-label="Redo" disabled={!canRedo} onClick={() => temporal.getState().redo()} className="size-7 text-muted-foreground hover:text-foreground">
             <Redo2 className="size-3.5" />
           </Button>
+          <ProjectSyncStatus projectId={project.id} />
           <StudioPublishChip project={project} publishState={publishState} onPublish={onPublish} />
           <ThemeToggle />
           <UserMenu />

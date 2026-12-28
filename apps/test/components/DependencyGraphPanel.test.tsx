@@ -69,16 +69,17 @@ describe("Low-Code DependencyGraphPanel", () => {
 
     render(<DependencyGraphPanel project={project} onClose={vi.fn()} />);
 
-    expect(await screen.findByText("1 Vulnerabilities")).toBeInTheDocument();
+    expect(await screen.findByText("1 vulnerability")).toBeInTheDocument();
     expect(screen.getByText("1 direct")).toBeInTheDocument();
-    expect(screen.getByText("3 total pkgs")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Search library (e.g. react, vite)...")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "all" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "direct" })).toBeInTheDocument();
+    expect(screen.getByText("3 packages")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search packages")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Direct" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Findings (1)" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle("vite@5.3.0"));
-    expect(screen.getByText("[moderate] Moderate advisory for vite")).toBeInTheDocument();
+    expect(screen.getByText("Moderate advisory for vite")).toBeInTheDocument();
+    expect(screen.getByText("Moderate")).toBeInTheDocument();
     expect(screen.getByText("Fix: 5.4.0")).toBeInTheDocument();
     expect(screen.getByText("Uses (1)")).toBeInTheDocument();
     expect(screen.getByText("Used by (0)")).toBeInTheDocument();

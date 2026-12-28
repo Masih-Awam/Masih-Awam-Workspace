@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 const (
@@ -336,6 +338,16 @@ func (s *Service) SubmitReport(ctx context.Context, projectID, author string, in
 		out = rep
 		return nil
 	})
+	if err == nil && s.events != nil {
+		s.events.Publish(studio.ProjectEvent{
+			Type:       "resource.updated",
+			ProjectID:  projectID,
+			Revision:   out.Revision,
+			TreeDigest: out.TreeDigest,
+			Resource:   "reports",
+			Source:     "mcp",
+		})
+	}
 	return out, err
 }
 

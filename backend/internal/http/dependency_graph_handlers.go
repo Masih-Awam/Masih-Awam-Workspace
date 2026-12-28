@@ -372,6 +372,12 @@ func (s *server) updateProjectDependencyOverrides(c *fiber.Ctx) error {
 	}
 	if nextVer > 0 && s.events != nil {
 		s.events.Publish(studio.ProjectEvent{Type: "project.updated", ProjectID: projectID, Version: nextVer, Source: "http"})
+		s.events.Publish(studio.ProjectEvent{
+			Type:      "resource.updated",
+			ProjectID: projectID,
+			Resource:  "dependencies",
+			Source:    "http",
+		})
 	}
 	rep, err := s.auditProjectDependencies(c.UserContext(), projectID)
 	if err != nil {

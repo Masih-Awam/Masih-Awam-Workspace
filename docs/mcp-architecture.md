@@ -29,7 +29,7 @@ flowchart TB
     Studio["Studio Domain Engine (backend/internal/studio/)\nIR Mutators + Validators + Auto-Layout + OCC"]
     Existing["Go Backend Services (server.go)\nCodegen | Sandbox Verifier | Assets | Dependency Audit"]
     Store[("Project Store (SQLite / Postgres / MySQL / File)\ndomain.Project.Data + Version")]
-    SSE["Event Bus (SSE: /api/v1/projects/:project/events)"]
+    SSE["Event Bus (SSE: project + catalog invalidation, heads, cursors)"]
   end
 
   subgraph Browser["Studio Web UI (React + Zustand)"]
@@ -45,7 +45,7 @@ flowchart TB
   Canvas -- "REST /api/v1/projects" --> Studio
   Studio --> Store
   Store --> SSE
-  SSE -- "project.updated" --> Canvas
+  SSE -- "project.updated / source.updated / resource.updated" --> Canvas
 ```
 
 ## 3. Transports & Security
@@ -168,7 +168,7 @@ Status legend: **Yes** = the acceptance operation has repeatable evidence on tha
 | LC-B08 | Primitive IDs and curated component aliases are checked against TS registries; widget discovery runs via stdio E2E. | Pattern coverage and invalid nesting across UI/HTTP/stdio are not all demonstrated. |
 | LC-B09 | Insert, patch, move, connect, disconnect, and remove/reconnect operations preserve untouched graph nodes: `LC-B09_B10_IncrementalFlowMutations`. | None in the tested graph path. |
 | LC-B10 | Invalid outgoing port is rejected without version bump; targeted graph diagnostic pointer is covered by `TestMCPFlowGraphErrorsKeepTargetedPointer`. | Additional negative cases are covered by package tests, not all duplicated on both transports. |
-| LC-B11 | Connected SSE events include project ID/version; connected stdio write and offline catch-up are verified in `LC-B11_CrossProcessSSELiveSync`. `parseProject` (`apps/src/domain/projects-api.ts`) normalizes `screen`/`block` widget trees via exported `sanitizeWidgets` (`apps/src/domain/migrate.ts`), covering initial load, reload, and SSE. Empty containers without `children` render safely in `NavigatorDrawer` and `WidgetPreviewNodes` (`navigator-remote-sync.test.tsx`, verified live in Chromium with `EmptyReview`). | The Go E2E drives watcher polls deterministically. |
+| LC-B11 | Connected SSE events include authoritative project/source heads, cursor/epoch, and project/version; cross-process stdio writes, model/source watcher catch-up, and frontend reconciliation are covered by `LC-B11_CrossProcessSSELiveSync` plus the #77 sync tests. `parseProject` (`apps/src/domain/projects-api.ts`) normalizes `screen`/`block` widget trees via exported `sanitizeWidgets` (`apps/src/domain/migrate.ts`). Empty containers without `children` render safely in `NavigatorDrawer` and `WidgetPreviewNodes`. | The Go E2E drives watcher polls deterministically; real browser evidence records elapsed time and request counts for the #77 fixture. |
 | LC-B12 | Shared fixture parity is checked against live Go catalogs and TypeScript exports. Repeat with Go `TestGoCatalogMatchesSharedTypeScriptRegistryManifest` / `TestGoCatalogParityCheckDetectsMissingManifestEntry` and Vitest `catalog-registry-parity.test.ts`. | The fixture is a curated contract; changes require updating it with both catalog owners. |
 
 Repeatable checks (from the repository root):
@@ -205,7 +205,7 @@ The HTTP/stdio integration tests launch a real HTTP MCP server and a separate `m
 1. **Shared Go Studio Engine (`backend/internal/studio/`)**: Element mutators, ID/reference checks, and invariant validators run in Go so Studio REST calls and MCP tool calls follow the same rules.
 2. **Deterministic Auto-Layout**: When MCP creates or updates flow nodes or ERD entities without explicit `(x, y)` coordinates, the Go engine computes layered DAG positions (flows) or spaced grid positions (ERD).
 3. **TrueChange Validation Parity**: `parity_validation.go` mirrors frontend `validate.ts` diagnostics (`{ pointer, detail, hint }`) before persistence.
-4. **Optimistic Concurrency Control (OCC) + SSE Live Sync**: Every persisted `Project` carries a monotonically increasing `version` (`ETag`). Stale writes return `409 Conflict`, and mutations emit `project.updated` over `GET /api/v1/projects/:project/events`.
+4. **Optimistic Concurrency Control (OCC) + SSE Live Sync**: Every persisted `Project` carries a monotonically increasing `version` (`ETag`). Stale writes return `409 Conflict`, and durable project/source/resource/catalog mutations emit invalidation metadata over the authenticated project and catalog SSE streams. The frontend uses one shared coordinator per project, reconciles from authoritative heads, and preserves dirty drafts/conflicts. See [docs/realtime-sync.md](realtime-sync.md).
 5. **Fail-Closed Publish Verification (`LC-B05`)**: `project_verify_publish` reports a structured `checks[]` array (`validation`, `codegen`, `build`, `lint`, `tests`, `coverage`, `browser`). Standalone `stdio` has no sandbox verifier attached and always returns `verified=false`, `publishReady=false`, `verificationStatus="codegen_only"` with sandbox checks marked `"unavailable"`.
 6. **Human-in-the-Loop Guardrails**: Destructive MCP actions (such as `project_delete`) carry `destructiveHint: true`. Database schema migrations and row mutations remain gated in Studio with server-side SQL generation, preview, and rollback journaling (`AGENTS.md` §6).
 

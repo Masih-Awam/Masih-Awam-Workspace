@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, FileCode2, FileLock2, ShieldAlert, TriangleAlert } from "lucide-react";
+import { Check, Copy, FileCode2, FileLock2, TriangleAlert } from "lucide-react";
 import {
   DependencyPackageRow,
   DependencyRelationshipSection,
@@ -42,15 +42,9 @@ interface Props {
   effectiveStatus: string;
   effectiveStale: boolean;
   coverageVerified: boolean;
+  showRootPath?: boolean;
   compact?: boolean;
 }
-
-const TONE_CLASS = {
-  muted: "text-muted-foreground",
-  warning: "text-warning",
-  success: "text-success",
-  destructive: "text-destructive",
-} as const;
 
 function severityTone(sev: string | null): "destructive" | "warning" | "muted" {
   if (sev === "critical" || sev === "high") return "destructive";
@@ -76,6 +70,7 @@ export function HighCodeDependencyRow({
   effectiveStatus,
   effectiveStale,
   coverageVerified,
+  showRootPath = true,
   compact = false,
 }: Props) {
   const explain = useDependencyStore((s) => s.explain);
@@ -172,28 +167,14 @@ export function HighCodeDependencyRow({
       title={`${nodeLabel(node)} · ${node.rootId} · ${node.instanceId}`}
       expanded={isOpen}
       onToggle={() => onToggle(node)}
-      badges={
-        node.direct && !compact ? (
-          <Badge variant="outline" className="h-4 px-1 text-[9px]">
-            direct
-          </Badge>
-        ) : null
-      }
       meta={
         <>
-          <span>{ecosystemLabel(node.ecosystem)}</span>
-          <span className="font-mono break-all">{rootHeading}</span>
           <span>{node.direct ? "Direct" : "Transitive"}</span>
           <span>{node.scope || "unknown"}</span>
+          {showRootPath ? <span className="truncate font-mono">{rootHeading}</span> : null}
           {node.status !== "resolved" ? (
             <span className="inline-flex items-center gap-0.5 text-warning">
               <TriangleAlert className="size-2.5" /> {node.status === "declared" ? "Declared" : "Unresolved"}
-            </span>
-          ) : null}
-          {highestSeverity ? (
-            <span className={cn("inline-flex items-center gap-0.5", TONE_CLASS[severityTone(highestSeverity)])}>
-              <ShieldAlert className="size-2.5" /> {severityLabel(highestSeverity)}
-              {nodeFindings.length > 1 ? ` ×${nodeFindings.length}` : ""}
             </span>
           ) : null}
         </>
@@ -212,17 +193,18 @@ export function HighCodeDependencyRow({
         )
       }
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
-        <span className="break-all font-mono text-foreground/80">{node.version || node.declaredRange || "Unresolved"}</span>
-        <span>· {node.direct ? "Direct" : "Transitive"}</span>
-        <span>· scope {node.scope || "unknown"}</span>
-        {node.version && node.declaredRange ? <span>· declared {node.declaredRange}</span> : null}
-        <span className={cn(node.status === "resolved" ? "text-success" : "text-warning")}>· {nodeStatusLabel}</span>
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-muted-foreground">
+        <span>{ecosystemLabel(node.ecosystem)}</span>
+        {root ? <span className="break-all font-mono">{rootHeading}</span> : null}
+        <span>{node.direct ? "Direct" : "Transitive"}</span>
+        <span>{node.scope || "unknown"}</span>
+        <span className={cn(node.status === "resolved" ? "text-success" : "text-warning")}>{nodeStatusLabel}</span>
+        {node.declaredRange ? <span className="font-mono">declared {node.declaredRange}</span> : null}
       </div>
 
       {node.category !== "root" && node.auditEligible === false ? (
         <p className="text-[10px] leading-snug text-muted-foreground">
-          Not scanned for this instance: {node.auditExcluded || "public registry source not established"}.
+          Excluded: {node.auditExcluded || "public registry source not established"}.
         </p>
       ) : null}
 
@@ -238,22 +220,22 @@ export function HighCodeDependencyRow({
       ) : node.auditEligible === false ? null : (
         <p className="text-[10px] leading-snug text-muted-foreground">
           {scanning
-            ? "Scanning vulnerabilities..."
+            ? "Scanning…"
             : findingsPending
-              ? "Loading audit findings..."
+              ? "Loading findings…"
               : unloadedFindings
-                ? "Audit findings could not be loaded; this instance is not confirmed clean."
+                ? "Findings unavailable"
                 : isLastKnown
-                  ? "No retained finding for this instance; scan failed, so this is not a clean result."
+                  ? "No retained finding · not clean"
                   : coverageVerified
-                    ? "No known vulnerabilities in the scanned scope."
+                    ? "No known vulnerabilities"
                     : effectiveStale || effectiveStatus === "stale"
-                      ? "Stale scan result; rescan to confirm."
+                      ? "Stale result · rescan"
                       : effectiveStatus === "partial"
-                        ? "No findings in the scanned subset; this is not a clean result."
+                        ? "Partial scan · not clean"
                         : effectiveStatus === "failed"
-                          ? "Scan failed; this instance has not been confirmed clean."
-                          : "Not scanned."}
+                          ? "Scan failed · not checked"
+                          : "Not scanned"}
         </p>
       )}
 

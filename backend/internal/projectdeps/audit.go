@@ -145,7 +145,7 @@ func (st *auditStore) latestForScope(id auditScopeIdentity) *AuditRecord {
 	var latest *AuditRecord
 	for _, auditID := range st.order {
 		rec := st.byID[auditID]
-		if !id.matches(rec) || rec.Status == "scanning" {
+		if !id.matches(rec) {
 			continue
 		}
 		if auditRecordNewer(rec, latest) {
@@ -343,7 +343,7 @@ func (s *Service) StartAudit(ctx context.Context, actorID, projectID, authoringM
 		return AuditRecord{}, &Error{Code: "consent_scope_changed", Detail: "The approved public coordinate scope changed; review the current scope and approve again.", Status: 409}
 	}
 	scopeResolved := auditScopeResolved(g, rootID)
-	cacheKey := auditCacheKey(g, rootID, coords, scopeResolved)
+	cacheKey := auditCacheKey(g, rootID, coords, scopeResolved, scopeDigest)
 	s.scanMu.Lock()
 	if activeID, ok := s.activeAudits[cacheKey]; ok {
 		if rec, found := s.auditStore.get(activeID); found && rec.Status == "scanning" {
@@ -389,6 +389,7 @@ func (s *Service) StartAudit(ctx context.Context, actorID, projectID, authoringM
 	s.activeAudits[cacheKey] = id
 	s.scanMu.Unlock()
 	s.saveAuditRecord(record)
+	s.publishDependenciesUpdated(projectID, "http")
 	go s.runAudit(record, cacheKey, g, coords, instances, scopeResolved, slotAcquired)
 	return record, nil
 }
@@ -469,8 +470,9 @@ func (s *Service) LatestAudit(projectID string, revision int64, treeDigest strin
 	return &expired
 }
 
-// LatestAuditForScope returns the newest terminal audit whose persisted scope identity exactly matches
-// the requested project, revision, tree digest, snapshot, trimmed root and computed all_eligible scope digest.
+// LatestAuditForScope returns the newest audit (including a matching active scanning record)
+// whose persisted scope identity exactly matches the requested project, revision, tree digest,
+// snapshot, trimmed root and computed all_eligible scope digest.
 // Legacy records without scope metadata never match.
 func (s *Service) LatestAuditForScope(projectID string, revision int64, treeDigest, snapshotID, rootID, scopeDigest string) *AuditRecord {
 	id := auditScopeIdentity{
@@ -484,7 +486,7 @@ func (s *Service) LatestAuditForScope(projectID string, revision int64, treeDige
 	recs := s.loadAllAudits(projectID)
 	for i := range recs {
 		rec := &recs[i]
-		if !id.matches(rec) || rec.Status == "scanning" {
+		if !id.matches(rec) {
 			continue
 		}
 		if auditRecordNewer(rec, latest) {

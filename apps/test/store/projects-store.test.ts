@@ -384,4 +384,179 @@ describe("projects store", () => {
 
     expect(useProjectsStore.getState().projects).toEqual([]);
   });
+
+  it("reconciles authoritatively, reports fetch failure, and retries equal versions after failure", async () => {
+    const v1: Project = { ...sample, version: 1, name: "Original" };
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+
+    fetchProject.mockResolvedValueOnce({ ok: false, message: "Backend offline." });
+    await expect(useProjectsStore.getState().reconcileRemoteProject(v1.id)).rejects.toThrow("Backend offline.");
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ version: 1, name: "Original" });
+    expect(useProjectsStore.getState().remoteError[v1.id]).toBe("Backend offline.");
+    expect(useProjectsStore.getState().saveError[v1.id]).toBe("Backend offline.");
+
+    // A retry at the same local version must fetch again, not skip as already seen.
+    fetchProject.mockResolvedValueOnce({ ok: true, project: { ...v1, version: 2, name: "Remote v2" } });
+    await expect(useProjectsStore.getState().reconcileRemoteProject(v1.id)).resolves.toBe("synced");
+    const reconciled = useProjectsStore.getState();
+    expect(reconciled.projects[0]).toMatchObject({ version: 2, name: "Remote v2" });
+    expect(reconciled.remoteError[v1.id]).toBeUndefined();
+    expect(reconciled.saveError[v1.id]).toBeUndefined();
+
+    // Equal observed version after a failure still retries through the event path.
+    fetchProject.mockResolvedValueOnce({ ok: false, message: "Temporary failure." });
+    await expect(useProjectsStore.getState().reconcileRemoteProject(v1.id)).rejects.toThrow("Temporary failure.");
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ version: 2, name: "Remote v2" });
+    expect(useProjectsStore.getState().remoteError[v1.id]).toBe("Temporary failure.");
+
+    fetchProject.mockResolvedValueOnce({ ok: true, project: { ...v1, version: 2, name: "Remote v2 normalized" } });
+    await expect(useProjectsStore.getState().handleRemoteProjectEvent(v1.id, { type: "updated", version: 2 })).resolves.toBe(
+      "synced",
+    );
+    expect(fetchProject).toHaveBeenCalledTimes(4);
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ version: 2, name: "Remote v2 normalized" });
+    expect(useProjectsStore.getState().remoteError[v1.id]).toBeUndefined();
+  });
+
+  it("preserves local drafts when a remote reconcile overlaps pending or in-flight edits", async () => {
+    const v1: Project = { ...sample, version: 1, name: "Original" };
+    const request = deferred<ProjectResult>();
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    fetchProject.mockReturnValueOnce(request.promise);
+
+    const reconciling = useProjectsStore.getState().reconcileRemoteProject(v1.id);
+    useProjectsStore.getState().renameProject(v1.id, "Typing while fetching");
+    request.resolve({ ok: true, project: { ...v1, version: 3, name: "Remote v3" } });
+    await expect(reconciling).resolves.toBe("conflict");
+
+    let state = useProjectsStore.getState();
+    expect(state.projects[0]).toMatchObject({ version: 1, name: "Typing while fetching" });
+    expect(state.pending[v1.id]).toMatchObject({ version: 1, name: "Original" });
+    expect(state.remoteVersion[v1.id]).toBe(3);
+
+    // Another reconcile while dirty keeps the draft and records the newer authoritative version.
+    fetchProject.mockResolvedValueOnce({ ok: true, project: { ...v1, version: 4, name: "Remote v4" } });
+    await expect(useProjectsStore.getState().reconcileRemoteProject(v1.id)).resolves.toBe("conflict");
+    state = useProjectsStore.getState();
+    expect(state.projects[0]).toMatchObject({ version: 1, name: "Typing while fetching" });
+    expect(state.remoteVersion[v1.id]).toBe(4);
+    expect(state.pending[v1.id]).toBeDefined();
+
+    // Failure while dirty keeps the draft and surfaces the error.
+    fetchProject.mockResolvedValueOnce({ ok: false, message: "Still offline." });
+    await expect(useProjectsStore.getState().reconcileRemoteProject(v1.id)).rejects.toThrow("Still offline.");
+    state = useProjectsStore.getState();
+    expect(state.projects[0].name).toBe("Typing while fetching");
+    expect(state.pending[v1.id]).toBeDefined();
+    expect(state.remoteError[v1.id]).toBe("Still offline.");
+  });
+
+  it("applies remote snapshots without adding them to local undo history", async () => {
+    const v1: Project = { ...sample, version: 1, name: "Original" };
+    useProjectsStore.setState({ projects: [v1], status: "ready" });
+    useProjectsStore.temporal.getState().clear();
+
+    fetchProject.mockResolvedValueOnce({ ok: true, project: { ...v1, version: 2, name: "Remote v2" } });
+    await useProjectsStore.getState().reconcileRemoteProject(v1.id);
+
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ version: 2, name: "Remote v2" });
+    expect(useProjectsStore.temporal.getState().pastStates.length).toBe(0);
+
+    // The store throttles undo snapshots to 500ms to group rapid edits.
+    await new Promise((resolve) => setTimeout(resolve, 520));
+    useProjectsStore.getState().renameProject(v1.id, "Local edit");
+    expect(useProjectsStore.temporal.getState().pastStates.length).toBe(1);
+
+    useProjectsStore.temporal.getState().undo();
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({ version: 2, name: "Remote v2" });
+  });
+
+  it("reconciles the authorized catalog without wiping pending or saving local projects", async () => {
+    const clean: Project = { ...sample, id: "clean", version: 1, name: "Clean" };
+    const dirty: Project = { ...sample, id: "dirty", version: 1, name: "Dirty" };
+    const saving: Project = { ...sample, id: "saving", version: 1, name: "Saving" };
+    const removed: Project = { ...sample, id: "removed", version: 1, name: "Removed" };
+    useProjectsStore.setState({ projects: [clean, dirty, saving, removed], status: "ready", saving: ["saving"] });
+    useProjectsStore.getState().renameProject("dirty", "Dirty local draft");
+    useProjectsStore.temporal.getState().clear();
+
+    const added: Project = { ...sample, id: "added", version: 1, name: "Added remotely" };
+    fetchProjects.mockResolvedValueOnce({
+      ok: true,
+      projects: [
+        { ...clean, version: 2, name: "Clean renamed remotely" },
+        { ...dirty, version: 5, name: "Dirty remote v5" },
+        { ...saving, version: 3, name: "Saving remote v3" },
+        added,
+      ],
+    });
+
+    await expect(useProjectsStore.getState().reconcileCatalog()).resolves.toMatchObject({ ok: true });
+
+    const state = useProjectsStore.getState();
+    expect(state.catalogError).toBeNull();
+    expect(state.projects.map((project) => project.id).sort()).toEqual(["added", "clean", "dirty", "saving"]);
+    expect(state.projects.find((project) => project.id === "clean")).toMatchObject({
+      version: 2,
+      name: "Clean renamed remotely",
+    });
+    expect(state.projects.find((project) => project.id === "added")?.name).toBe("Added remotely");
+    expect(state.projects.find((project) => project.id === "removed")).toBeUndefined();
+    expect(state.projects.find((project) => project.id === "dirty")).toMatchObject({
+      version: 1,
+      name: "Dirty local draft",
+    });
+    expect(state.pending["dirty"]).toBeDefined();
+    expect(state.remoteVersion["dirty"]).toBe(5);
+    expect(state.projects.find((project) => project.id === "saving")).toMatchObject({
+      version: 1,
+      name: "Saving",
+    });
+    expect(state.saving).toEqual(["saving"]);
+    expect(useProjectsStore.temporal.getState().pastStates.length).toBe(0);
+
+    fetchProjects.mockResolvedValueOnce({ ok: false, message: "Catalog unavailable." });
+    await expect(useProjectsStore.getState().reconcileCatalog()).resolves.toEqual({
+      ok: false,
+      message: "Catalog unavailable.",
+    });
+    expect(useProjectsStore.getState().catalogError).toBe("Catalog unavailable.");
+    expect(useProjectsStore.getState().projects.map((project) => project.id).sort()).toEqual([
+      "added",
+      "clean",
+      "dirty",
+      "saving",
+    ]);
+  });
+
+  it("does not regress newer local state from a stale catalog list or in-flight create", async () => {
+    const localNewer: Project = { ...sample, id: "fresh", version: 5, name: "Local save" };
+    useProjectsStore.setState({ projects: [localNewer], status: "ready" });
+
+    fetchProjects.mockResolvedValueOnce({
+      ok: true,
+      projects: [{ ...sample, id: "fresh", version: 4, name: "Stale catalog" }],
+    });
+    await useProjectsStore.getState().reconcileCatalog();
+    expect(useProjectsStore.getState().projects[0]).toMatchObject({
+      version: 5,
+      name: "Local save",
+    });
+
+    const catalogRequest = deferred<ProjectsResult>();
+    fetchProjects.mockReturnValueOnce(catalogRequest.promise);
+    const reconciling = useProjectsStore.getState().reconcileCatalog();
+    const created: Project = { ...sample, id: "created-during-sync", version: 1, name: "Created" };
+    createProjectRequest.mockResolvedValueOnce({ ok: true, project: created });
+    await useProjectsStore.getState().createProject({
+      name: "Created",
+      description: "",
+      kind: "frontend",
+      stackId: "react",
+      colorId: "amber",
+    });
+    catalogRequest.resolve({ ok: true, projects: [localNewer] });
+    await reconciling;
+    expect(useProjectsStore.getState().projects.some((project) => project.id === created.id)).toBe(true);
+  });
 });

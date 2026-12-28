@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { cancelIdeJobApi, getIdeJobApi, startIdeJobApi } from "@/adapters/ide-api";
 import { deleteIdeArtifactApi, listIdeArtifactsApi } from "@/adapters/ide-artifacts-api";
-import { subscribeProjectEvents } from "@/adapters/projects-api";
+import { subscribeProjectSync } from "@/lib/project-sync";
 import { CodeEditorSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -115,8 +115,10 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     };
   }, [loadArtifacts]);
 
+  const activeJobId = activeJob?.id ?? "";
+  const activeJobStatus = activeJob?.status ?? "";
   useEffect(() => {
-    if (!activeJob || activeJob.status !== "running") return;
+    if (!activeJobId || activeJobStatus !== "running") return;
     let timer: ReturnType<typeof setInterval> | null = null;
     let inFlight = false;
     const ac = new AbortController();
@@ -124,7 +126,7 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
     const pollOnce = async () => {
       if (inFlight || (typeof document !== "undefined" && document.hidden)) return;
       inFlight = true;
-      const res = await getIdeJobApi(projectId, activeJob.id, 0, ac.signal);
+      const res = await getIdeJobApi(projectId, activeJobId, 0, ac.signal);
       inFlight = false;
       if (ac.signal.aborted) return;
       if (!res.ok) {
@@ -148,47 +150,58 @@ export function IdeArtifactsTab({ projectId }: { projectId: string }) {
       }
     };
 
-    const startPolling = () => {
+    const stopPolling = () => {
       if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const startPolling = () => {
+      stopPolling();
       timer = setInterval(() => void pollOnce(), 900);
     };
     const onVisibility = () => {
-      if (!document.hidden) void pollOnce();
+      if (typeof document !== "undefined" && document.hidden) {
+        stopPolling();
+        return;
+      }
+      startPolling();
+      void pollOnce();
     };
 
-    startPolling();
-    void pollOnce();
+    if (typeof document === "undefined" || !document.hidden) {
+      startPolling();
+      void pollOnce();
+    }
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       ac.abort();
-      if (timer) clearInterval(timer);
+      stopPolling();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [activeJob, projectId, loadArtifacts]);
+  }, [activeJobId, activeJobStatus, projectId, loadArtifacts]);
 
   useEffect(() => {
+    const refreshIfVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadArtifacts(true, true);
+    };
     const onVisibilityReconcile = () => {
-      if (!document.hidden && (!activeJob || activeJob.status !== "running")) {
-        void loadArtifacts(true, true);
-      }
+      if (!document.hidden) refreshIfVisible();
     };
     document.addEventListener("visibilitychange", onVisibilityReconcile);
-    const unsub = subscribeProjectEvents(projectId, {
-      onSourceUpdated: () => {
-        if (!document.hidden) void loadArtifacts(true, true);
+    const unsub = subscribeProjectSync(projectId, {
+      onConnected: refreshIfVisible,
+      onReconcile: refreshIfVisible,
+      onSourceUpdated: refreshIfVisible,
+      onResourceUpdated: (event) => {
+        const resource = (event as { resource?: unknown } | null | undefined)?.resource;
+        if (resource === "artifacts") refreshIfVisible();
       },
     });
-    const idleTimer = setInterval(() => {
-      if (!document.hidden && (!activeJob || activeJob.status !== "running")) {
-        void loadArtifacts(true, true);
-      }
-    }, 5000);
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityReconcile);
       unsub();
-      clearInterval(idleTimer);
     };
-  }, [activeJob, loadArtifacts, projectId]);
+  }, [loadArtifacts, projectId]);
 
   const handleRunTarget = async (targetName: string) => {
     setStartingTarget(targetName);

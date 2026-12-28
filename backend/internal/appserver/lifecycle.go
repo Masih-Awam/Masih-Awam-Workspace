@@ -234,6 +234,13 @@ func Run(ctx context.Context, opts ServeOptions) error {
 	go func() {
 		defer bgWG.Done()
 		watcher := store.NewProjectWatcher(cfg.ProjectsDir, events, 0)
+		watcher.SetSourceHeadReader(func(ctx context.Context, projectID string) (int64, string, bool, error) {
+			head, err := srcSvc.Head(ctx, projectID)
+			if err != nil {
+				return 0, "", false, err
+			}
+			return head.Revision, head.TreeDigest, head.Exists, nil
+		})
 		watcher.Start(bgCtx)
 	}()
 	// Deferred AFTER store.Close so LIFO order guarantees background loops exit before DB closes.
