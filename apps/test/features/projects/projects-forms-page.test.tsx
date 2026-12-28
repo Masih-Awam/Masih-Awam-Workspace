@@ -64,6 +64,8 @@ vi.mock("react-router-dom", async (orig) => {
 
 import { CertInput } from "@/features/projects/CertInput";
 import { ConnectorPanel } from "@/features/projects/ConnectorPanel";
+import { useDependenciesStore } from "@/store/dependencies-store";
+import { useSettingsStore } from "@/store/settings-store";
 import { DatabaseForm } from "@/features/projects/DatabaseForm";
 import { NewProjectWizard } from "@/features/projects/NewProjectWizard";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
@@ -75,6 +77,7 @@ describe("CertInput & ConnectorPanel & DatabaseForm", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useDependenciesStore.setState({ toolchains: [], toolchainsStatus: "idle", toolchainsError: null, toolchainsRefreshing: false, connectors: [], connectorsStatus: "idle", connectorsError: null, connectorsRefreshing: false });
     mockConnectorsStore.mockImplementation((sel: (s: unknown) => unknown) =>
       sel({ status: "ready", message: null, busy: [], items: [{ engine: "sqlite", bundled: "1.0", installed: "1.0" }], ...connActions }),
     );
@@ -94,7 +97,8 @@ describe("CertInput & ConnectorPanel & DatabaseForm", () => {
     expect(onChange).toHaveBeenCalledWith(undefined);
   });
 
-  it("ConnectorPanel renders unknown, unavailable, missing, update, and ready states", () => {
+  it("ConnectorPanel renders contextual status and redirects into Workspace Settings instead of installing inline", () => {
+    useSettingsStore.setState({ open: false, tab: "agent", itemId: null, requestedProfiles: [], intentVersion: 0, returnFocus: null });
     mockConnectorsStore.mockImplementation((sel: (s: unknown) => unknown) =>
       sel({ status: "unknown", message: null, busy: [], ...connActions }),
     );
@@ -109,16 +113,16 @@ describe("CertInput & ConnectorPanel & DatabaseForm", () => {
     expect(connActions.load).toHaveBeenCalled();
 
     mockConnectorsStore.mockImplementation((sel: (s: unknown) => unknown) =>
-      sel({ status: "ready", message: "Install err", busy: [], ...connActions }),
+      sel({ status: "ready", message: null, busy: [], ...connActions }),
     );
-    rerender(<ConnectorPanel engine="postgres" label="PostgreSQL" connector={{ engine: "postgres", bundled: "1.0", installed: null, skipped: false } as never} />);
-    fireEvent.click(screen.getByRole("button", { name: "Install PostgreSQL" }));
-    expect(connActions.install).toHaveBeenCalledWith("postgres");
+    rerender(<ConnectorPanel engine="postgres" label="PostgreSQL" connector={{ engine: "postgres", bundled: "1.0", skipped: false } as never} />);
+    expect(screen.queryByRole("button", { name: /Install PostgreSQL/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Workspace Settings" }));
+    expect(useSettingsStore.getState()).toMatchObject({ open: true, tab: "databases", itemId: "connector:postgres" });
 
     rerender(<ConnectorPanel engine="postgres" label="PostgreSQL" connector={{ engine: "postgres", bundled: "2.0", installed: "1.0", update: true, skipped: false } as never} />);
-    fireEvent.click(screen.getByRole("button", { name: "Update" }));
-    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
-    expect(connActions.skip).toHaveBeenCalledWith("postgres");
+    expect(screen.getByText(/Reviewed bundle 2.0/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
 
     rerender(<ConnectorPanel engine="postgres" label="PostgreSQL" connector={{ engine: "postgres", bundled: "1.0", installed: "1.0", update: false, skipped: false } as never} />);
     expect(container.firstChild).toBeNull();
@@ -164,6 +168,7 @@ describe("NewProjectWizard & ProjectsPage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useDependenciesStore.setState({ toolchains: [], toolchainsStatus: "idle", toolchainsError: null, toolchainsRefreshing: false, connectors: [], connectorsStatus: "idle", connectorsError: null, connectorsRefreshing: false });
     mockFetchToolchains.mockResolvedValue({
       ok: true,
       items: [{ stack: "nodejs", installed: "26.0.0", bundled: "26.0.0", profiles: ["frontend"], name: "Node.js", tools: [] }],
@@ -216,7 +221,7 @@ describe("NewProjectWizard & ProjectsPage", () => {
     expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("MA-22 & MA-23: disables Install when unsupported and disables Continue during active install/update", async () => {
+  it("MA-22: shows blocked toolchain reason and routes to Settings instead of inline install", async () => {
     mockFetchToolchains.mockResolvedValueOnce({
       ok: true,
       items: [
@@ -230,48 +235,23 @@ describe("NewProjectWizard & ProjectsPage", () => {
         },
       ],
     });
-    const { unmount } = render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
-
-    fireEvent.click(screen.getByText("Frontend"));
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(screen.getByText("React"));
-
-    await waitFor(() => expect(screen.getByText("Requires Linux x86_64 or arm64 sandbox.")).toBeTruthy());
-    expect((screen.getByRole("button", { name: "Install Node.js" }) as HTMLButtonElement).disabled).toBe(true);
-    unmount();
-
-    // MA-23: Continue must be disabled while updating an already-installed toolchain
-    let resolveInstall!: (v: unknown) => void;
-    mockFetchToolchains.mockResolvedValueOnce({
-      ok: true,
-      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.0.0", profiles: ["frontend"], tools: [], supported: true }],
-    });
-    mockInstallToolchain.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveInstall = resolve; }),
-    );
     render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
 
     fireEvent.click(screen.getByText("Frontend"));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(screen.getByText("React"));
 
-    await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "Update Node.js" }));
-    expect(mockInstallToolchain).toHaveBeenCalledWith("nodejs", ["frontend"]);
+    await waitFor(() => expect(screen.getByText("Requires Linux x86_64 or arm64 sandbox.")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /Install Node.js/ })).toBeNull();
     expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
-
-    resolveInstall({ ok: true, item: { stack: "nodejs", name: "Node.js", bundled: "26.1.0", installed: "26.1.0", profiles: ["frontend"], tools: [], supported: true } });
-    await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Open Workspace Settings" }));
+    expect(useSettingsStore.getState()).toMatchObject({ open: true, tab: "toolchains", itemId: "toolchain:nodejs", requestedProfiles: ["frontend"] });
   });
 
-  it("MA-18: re-enables Update when required profiles are missing and passes kind-derived profiles", async () => {
+  it("MA-18: carries required profile context into Workspace Settings after an update", async () => {
     mockFetchToolchains.mockResolvedValueOnce({
       ok: true,
-      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.14.0", installed: "26.14.0", profiles: ["backend"], tools: [], supported: true }],
-    });
-    mockInstallToolchain.mockResolvedValueOnce({
-      ok: true,
-      item: { stack: "nodejs", name: "Node.js", bundled: "26.14.0", installed: "26.14.0", profiles: ["backend", "frontend", "fullstack"], tools: [], supported: true },
+      items: [{ stack: "nodejs", name: "Node.js", bundled: "26.15.1", installed: "26.15.1", profiles: ["backend"], tools: [], supported: true, healthy: true, state: "ready" }],
     });
     render(<NewProjectWizard onCreate={vi.fn()} onClose={vi.fn()} />);
 
@@ -279,12 +259,11 @@ describe("NewProjectWizard & ProjectsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(screen.getByText("Next.js"));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Update Node.js" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open Workspace Settings" })).toBeTruthy());
     expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Update Node.js" }));
-    await waitFor(() => expect(mockInstallToolchain).toHaveBeenCalledWith("nodejs", ["frontend", "fullstack"]));
-    await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Open Workspace Settings" }));
+    expect(useSettingsStore.getState()).toMatchObject({ open: true, tab: "toolchains", itemId: "toolchain:nodejs", requestedProfiles: ["frontend", "fullstack"] });
   });
 
   it("MA-19: shows partial-success UI on saveConnection failure, retries without duplicating, or opens Studio anyway", async () => {

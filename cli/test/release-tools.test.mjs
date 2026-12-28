@@ -199,6 +199,9 @@ test("release notes embed the run marker, version, exact SHA, and per-asset chec
     { name: "mawam_linux_amd64", sha256: "a".repeat(64) },
     { name: "mawam_windows_amd64.exe", sha256: "b".repeat(64) },
     { name: "mawam_darwin_amd64", sha256: "c".repeat(64) },
+    { name: "mawam_linux_amd64.AppImage", sha256: "d".repeat(64) },
+    { name: "mawam_windows_amd64_setup.exe", sha256: "e".repeat(64) },
+    { name: "mawam_darwin_amd64.dmg", sha256: "f".repeat(64) },
   ];
   const marker = releaseMarker("4242", REVISION);
   assert.equal(marker, `<!-- mawam-release run=4242 revision=${REVISION} -->`);
@@ -209,6 +212,9 @@ test("release notes embed the run marker, version, exact SHA, and per-asset chec
   assert.ok(notes.includes(REVISION));
   assert.ok(notes.includes(`mawam_linux_amd64`));
   assert.ok(notes.includes("a".repeat(64)));
+  assert.ok(notes.includes("mawam_linux_amd64.AppImage"));
+  assert.ok(notes.includes("mawam_windows_amd64_setup.exe"));
+  assert.ok(notes.includes("mawam_darwin_amd64.dmg"));
   assert.ok(notes.includes(marker));
   assert.ok(notes.includes("releases/latest/download/"));
 });

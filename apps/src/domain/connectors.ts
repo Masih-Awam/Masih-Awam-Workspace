@@ -12,6 +12,20 @@ export interface Connector {
   update: boolean;
   /** The user declined that update; a newer one asks again. */
   skipped: boolean;
+  /** Explicit backend capability/version state for Workspace Settings. */
+  driverVersion?: string;
+  installedVersion?: string;
+  targetVersion?: string;
+  source?: string;
+  healthy?: boolean;
+  state?: string;
+  installable?: boolean;
+  updatable?: boolean;
+  repairable?: boolean;
+  blockedReason?: string;
+  compatibilityNote?: string;
+  errorCode?: string;
+  healthCheckedAt?: string;
 }
 
 /** missing: install it first. update: usable, with a newer version waiting. ready: usable and current. */
@@ -56,6 +70,19 @@ export function parseConnectors(value: unknown): Connector[] {
         ...(typeof item.installed === "string" && item.installed !== "" ? { installed: item.installed } : {}),
         update: item.update === true,
         skipped: item.skipped === true,
+        ...(typeof item.driverVersion === "string" ? { driverVersion: item.driverVersion } : {}),
+        ...(typeof item.installedVersion === "string" ? { installedVersion: item.installedVersion } : {}),
+        ...(typeof item.targetVersion === "string" ? { targetVersion: item.targetVersion } : {}),
+        ...(typeof item.source === "string" ? { source: item.source } : {}),
+        ...(typeof item.healthy === "boolean" ? { healthy: item.healthy } : {}),
+        ...(typeof item.state === "string" ? { state: item.state } : {}),
+        ...(typeof item.installable === "boolean" ? { installable: item.installable } : {}),
+        ...(typeof item.updatable === "boolean" ? { updatable: item.updatable } : {}),
+        ...(typeof item.repairable === "boolean" ? { repairable: item.repairable } : {}),
+        ...(typeof item.blockedReason === "string" ? { blockedReason: item.blockedReason } : {}),
+        ...(typeof item.compatibilityNote === "string" ? { compatibilityNote: item.compatibilityNote } : {}),
+        ...(typeof item.errorCode === "string" ? { errorCode: item.errorCode } : {}),
+        ...(typeof item.healthCheckedAt === "string" ? { healthCheckedAt: item.healthCheckedAt } : {}),
       },
     ];
   });

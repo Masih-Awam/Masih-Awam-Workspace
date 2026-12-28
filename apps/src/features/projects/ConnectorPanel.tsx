@@ -1,8 +1,9 @@
-import { Loader2 } from "lucide-react";
+import { Settings2 } from "lucide-react";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { connectorState, type Connector } from "@/domain/connectors";
 import { useConnectorsStore } from "@/store/connectors-store";
+import { openWorkspaceSettings } from "@/store/settings-store";
 
 interface Props {
   engine: string;
@@ -10,14 +11,11 @@ interface Props {
   connector: Connector | undefined;
 }
 
-/** Install, update or skip for the chosen engine's connector. It shows nothing when the connector is installed and current. */
+/** Contextual connector status with a redirect into the single Workspace Settings installer. */
 export function ConnectorPanel({ engine, label, connector }: Props) {
   const status = useConnectorsStore((state) => state.status);
   const message = useConnectorsStore((state) => state.message);
-  const busy = useConnectorsStore((state) => state.busy.includes(engine));
   const load = useConnectorsStore((state) => state.load);
-  const install = useConnectorsStore((state) => state.install);
-  const skip = useConnectorsStore((state) => state.skip);
 
   if (status === "unknown") {
     return <InlineStatusSkeleton label={`Checking the ${label} connector...`} />;
@@ -36,41 +34,26 @@ export function ConnectorPanel({ engine, label, connector }: Props) {
   const state = connectorState(connector);
   if (state === "ready") return null;
 
-  const failure = message && (
-    <p role="alert" className="text-xs text-destructive">
-      {message}
-    </p>
-  );
-
-  if (state === "missing") {
-    return (
-      <div className="grid gap-3 rounded-md border p-4">
-        <div>
-          <p className="text-sm font-medium">{label} connector not installed</p>
-          <p className="text-xs text-muted-foreground">One-time sandbox install.</p>
-        </div>
-        {failure}
-        <div>
-          <Button type="button" onClick={() => void install(engine)} disabled={busy}>
-            {busy && <Loader2 className="size-4 animate-spin" />} Install {label}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="grid gap-2 rounded-md border p-3">
-      <p className="text-sm">
-        {label} update: <span className="font-medium">{connector?.bundled}</span> available (current {connector?.installed}).
+    <div className="grid gap-2 rounded-md border p-3 text-xs">
+      <p className="text-sm font-medium">
+        {state === "missing" ? `${label} connector is not ready` : `${label} connector update available`}
       </p>
-      {failure}
-      <div className="flex gap-2">
-        <Button type="button" size="sm" onClick={() => void install(engine)} disabled={busy}>
-          {busy && <Loader2 className="size-4 animate-spin" />} Update
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => void skip(engine)} disabled={busy}>
-          Skip
+      <p className="text-muted-foreground">
+        {connector?.blockedReason
+          ? connector.blockedReason
+          : state === "missing"
+            ? "Install or repair this connector from Workspace Settings. Database connection fields and project drafts stay intact."
+            : `Reviewed bundle ${connector?.bundled} is available${connector?.installed ? ` (current ${connector.installed})` : ""}. Update it from Workspace Settings.`}
+      </p>
+      <div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openWorkspaceSettings({ tab: "databases", itemId: `connector:${engine}` })}
+        >
+          <Settings2 className="size-3.5" /> Open Workspace Settings
         </Button>
       </div>
     </div>

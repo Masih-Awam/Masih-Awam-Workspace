@@ -9,7 +9,7 @@ import (
 )
 
 // NodeJSVersion is the pinned Node.js language runtime version.
-const NodeJSVersion = "26.14.0"
+const NodeJSVersion = "26.15.1"
 
 // NodeTypesVersion returns the exact pinned @types/node version matching the pinned Node.js major.
 func NodeTypesVersion() string {
@@ -102,6 +102,22 @@ type Item struct {
 	Tools             []string `json:"tools"`
 	Supported         bool     `json:"supported"`
 	CompatibilityNote string   `json:"compatibilityNote,omitempty"`
+
+	// Explicit backend capability/version fields consumed by Workspace Settings.
+	InstalledVersion string `json:"installedVersion,omitempty"`
+	TargetVersion    string `json:"targetVersion,omitempty"`
+	Source           string `json:"source,omitempty"`
+	ReleaseTag       string `json:"releaseTag,omitempty"`
+	Healthy          bool   `json:"healthy"`
+	State            string `json:"state,omitempty"`
+	Installable      bool   `json:"installable"`
+	Updatable        bool   `json:"updatable"`
+	Repairable       bool   `json:"repairable"`
+	BlockedReason    string `json:"blockedReason,omitempty"`
+	ErrorCode        string `json:"errorCode,omitempty"`
+	HealthCheckedAt  string `json:"healthCheckedAt,omitempty"`
+	PlatformOS       string `json:"platformOs,omitempty"`
+	PlatformArch     string `json:"platformArch,omitempty"`
 }
 
 // InstallToolchainRequest carries optional dependency profiles for POST /toolchains/:stack/install.

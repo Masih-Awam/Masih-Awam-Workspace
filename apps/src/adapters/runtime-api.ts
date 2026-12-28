@@ -1,4 +1,5 @@
 import { runCodegenApi, type CodegenArtifact } from "@/adapters/codegen-api";
+import { isDesktopMode, openAppDestination } from "@/adapters/desktop-api";
 export interface RuntimeStatus {
   projectId: string;
   stack: string;
@@ -21,8 +22,9 @@ export function appAddress(status: Pick<RuntimeStatus, "stack" | "port" | "proxy
 
 /** Opens a published app in a new tab, starting it first if it is not running (after the sandbox restarted, say). */
 export async function viewAppApi(projectId: string): Promise<{ ok: true } | { ok: false; message: string; url?: string }> {
+  const desktop = isDesktopMode();
   // The tab opens while the click still counts, so the browser does not block it.
-  const tab = window.open("about:blank", "_blank");
+  const tab = desktop ? null : window.open("about:blank", "_blank");
   if (tab) {
     try {
       tab.document.title = "Starting app...";
@@ -50,6 +52,12 @@ export async function viewAppApi(projectId: string): Promise<{ ok: true } | { ok
     return { ok: false, message: status.error || "The app did not start." };
   }
   const url = appAddress(status);
+  if (desktop) {
+    if (!openAppDestination(url)) {
+      return { ok: false, message: "Could not open the app destination.", url };
+    }
+    return { ok: true };
+  }
   if (!tab || tab.closed) {
     return { ok: false, message: "Popup blocked by browser.", url };
   }

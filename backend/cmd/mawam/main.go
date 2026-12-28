@@ -35,6 +35,8 @@ func main() {
 		err = runMCP(args)
 	case "start":
 		err = runStart(args)
+	case "desktop":
+		err = runDesktop(args)
 	case "stop":
 		err = runStop(args)
 	case "restart":
@@ -78,6 +80,7 @@ Usage:
 Commands:
   serve                   Run the Workspace web UI, API, OIDC, and sandbox in the foreground
   mcp                     Run the standalone stdio MCP server for local AI agents
+  desktop                 Launch or focus the installed native desktop window (never a browser)
   start                   Start Workspace as a background daemon
   stop                    Stop the background daemon
   restart                 Restart the background daemon
@@ -88,7 +91,7 @@ Commands:
   healthcheck             Exit 0 if the local server responds to /healthz
   version                 Print version/revision
 
-Options (serve / start):
+Options (serve / start / desktop):
   --port <port>           HTTP listen port (default: 8787, or $PORT)
   --bind <host>           Bind address (default: 127.0.0.1, or $BIND_HOST)
   --issuer <url>          Public OIDC issuer URL (default: http://localhost:<port>)

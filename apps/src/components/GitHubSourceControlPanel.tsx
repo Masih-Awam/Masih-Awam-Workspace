@@ -31,9 +31,11 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  buildGitHubOAuthStartUrl, requiresDestructiveConfirm, syncStateLabel,
+  requiresDestructiveConfirm, syncStateLabel,
   type GitHubBranch, type GitHubInstallation, type GitHubRepository,
 } from "@/domain/github";
+import { isDesktopMode } from "@/adapters/desktop-api";
+import { GitHubDesktopAuthCard } from "./GitHubDesktopAuthCard";
 import { useGitHubStore } from "@/store/github-store";
 import { GitHubBranchBar } from "./GitHubBranchBar";
 import { GitHubDeviceConnectCard } from "./GitHubDeviceConnectCard";
@@ -81,6 +83,7 @@ export function GitHubSourceControlPanel({
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [branchesError, setBranchesError] = useState<string | null>(null);
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
+  const [desktopAuthOpen, setDesktopAuthOpen] = useState(false);
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
   const [installationsLoaded, setInstallationsLoaded] = useState(false);
   const [installationsError, setInstallationsError] = useState<string | null>(null);
@@ -174,7 +177,11 @@ export function GitHubSourceControlPanel({
 
   const handleConnect = () => {
     const returnTo = typeof window !== "undefined" ? window.location.pathname : `/projects/${projectId}`;
-    window.location.assign(buildGitHubOAuthStartUrl(returnTo));
+    if (isDesktopMode()) {
+      setDesktopAuthOpen(true);
+      return;
+    }
+    window.location.assign(`/api/v1/github/oauth/start?return_to=${encodeURIComponent(returnTo.startsWith("/") ? returnTo : "/projects")}`);
   };
 
   const handleLinkExisting = async () => {
@@ -539,7 +546,7 @@ export function GitHubSourceControlPanel({
           </div>
         )}
 
-        {!connection.configured ? (
+        {desktopAuthOpen ? <GitHubDesktopAuthCard returnTo={`/projects/${projectId}`} onConnected={() => { setDesktopAuthOpen(false); void refresh(); }} onCancel={() => setDesktopAuthOpen(false)} /> : !connection.configured ? (
           <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
             GitHub integration is temporarily unavailable. Local editing continues normally.
           </div>

@@ -1,6 +1,6 @@
 # Masih Awam Workspace Backend
 
-Pure Go (`cmd/mawam`, Fiber + GORM) CLI and server bundling the Workspace SPA (`go:embed`), session auth & OIDC SSO, codegen/1-Click Publish, multicall DB connectors, and unprivileged OS-isolated runtimes into one binary.
+Pure Go (`cmd/mawam`, Fiber + GORM) CLI and server bundling the Workspace SPA (`go:embed`), session auth & OIDC SSO, codegen/1-Click Publish, multicall DB connectors, and unprivileged OS-isolated runtimes into one binary. An optional thin Wails v3.2.0 desktop shell lives in its own nested module `cmd/mawam-desktop/` and reuses this exact runtime through the shared loopback origin; the standalone CLI never links Wails/GTK/WebKit.
 
 ## Architecture
 
@@ -53,6 +53,8 @@ npm run build
 
 Or run `go -C backend run ./cmd/mawam serve` during backend development.
 
+Desktop shell source/module boundary: `backend/cmd/mawam-desktop` (`go.mod` pins `github.com/wailsapp/wails/v3 v3.2.0`; Linux builds use `-tags production,gtk3` with GTK3 + WebKitGTK 4.1). Shared lifecycle/verification lives in `internal/launch`; desktop package/installer scripts live in `scripts/desktop/` and are documented in [../docs/desktop.md](../docs/desktop.md).
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -73,12 +75,12 @@ Or run `go -C backend run ./cmd/mawam serve` during backend development.
 
 | Group | Endpoints |
 | --- | --- |
-| **Auth & OIDC** | `/api/login`, `/api/me`, `/api/logout`, `/.well-known/openid-configuration`, `/oidc/{authorize,login,token,userinfo,jwks,logout}` |
+| **Auth & OIDC** | `/api/v1/auth/{status,login,callback,logout}`, desktop handoff `/api/v1/auth/desktop/{start,authorize,status,cancel}`, `/.well-known/openid-configuration`, `/oidc/{authorize,login,token,userinfo,jwks,logout}` |
 | **Projects, SSE & Codegen** | `/api/projects`, `/api/projects/{id}`, `/api/v1/projects/{id}/events` (SSE), `/api/projects/{id}/{codegen,publish,migrations,migrations/{migration}/rollback}` |
 | **MCP (Streamable HTTP)** | `/mcp` (`POST` JSON-RPC / SSE, `GET` notifications, OAuth 2.1 + PKCE) |
 | **Connectors & Data** | `/api/connectors`, `/api/connectors/{engine}/{install,skip}`, `/api/db/test`, `/api/projects/{id}/{connection,data}` |
 | **Runtime** | `/api/runtime/{project}/{start,stop,status,logs}` & `/api/runtime/{project}/*` |
-| **Health** | `/healthz` |
+| **Health & runtime ownership** | `/healthz` (version/revision headers), challenge-response `/api/v1/runtime/identity`, HMAC-authenticated `POST /api/v1/runtime/shutdown`; mode-`0600`/ACL-verified `mawam.instance.json` (owner, PID+process identity, profile, listener) + serialized `mawam.lock` under XDG/`MAWAM_HOME` state |
 
 ## Checks
 

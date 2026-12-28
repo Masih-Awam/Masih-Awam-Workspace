@@ -24,11 +24,12 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  buildGitHubOAuthStartUrl,
   type GitHubBranch,
   type GitHubInstallation,
   type GitHubRepository,
 } from "@/domain/github";
+import { isDesktopMode } from "@/adapters/desktop-api";
+import { GitHubDesktopAuthCard } from "@/components/GitHubDesktopAuthCard";
 import { useGitHubStore } from "@/store/github-store";
 import { GitHubDeviceConnectCard } from "@/components/GitHubDeviceConnectCard";
 import { GitHubRepoCombobox } from "@/components/GitHubRepoCombobox";
@@ -65,6 +66,7 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
   const [resolvedModeKey, setResolvedModeKey] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("");
   const [deviceConnectOpen, setDeviceConnectOpen] = useState(false);
+  const [desktopAuthOpen, setDesktopAuthOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -386,6 +388,15 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
               </Button>
             )}
           </div>
+        ) : desktopAuthOpen ? (
+          <GitHubDesktopAuthCard
+            returnTo="/projects"
+            onConnected={() => {
+              setDesktopAuthOpen(false);
+              void loadConnection(true);
+            }}
+            onCancel={() => setDesktopAuthOpen(false)}
+          />
         ) : !connection.connected ? (
           deviceConnectOpen ? (
             <GitHubDeviceConnectCard
@@ -406,7 +417,11 @@ export function GitHubImportDialog({ open, onClose, onImported }: Props) {
                     setDeviceConnectOpen(true);
                     return;
                   }
-                  window.location.assign(buildGitHubOAuthStartUrl("/projects"));
+                  if (isDesktopMode()) {
+                    setDesktopAuthOpen(true);
+                    return;
+                  }
+                  window.location.assign("/api/v1/github/oauth/start?return_to=%2Fprojects");
                 }}
               >
                 <GitBranch className="size-3.5" /> Connect GitHub

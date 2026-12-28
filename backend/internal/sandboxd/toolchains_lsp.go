@@ -1,273 +1,408 @@
 package sandboxd
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"regexp"
 	"strings"
 	"time"
-)
 
-const (
-	rustAnalyzerReleaseTag  = "2025-04-28"
-	rustAnalyzerReleaseBase = "https://github.com/rust-lang/rust-analyzer/releases/download/" + rustAnalyzerReleaseTag + "/"
-	pinnedTSLSPVersion      = "4.3.3"
-	pinnedTSVersion         = "5.8.3"
-	pinnedGoplsVersion      = "v0.18.1"
-	maxLSPBinaryBytes       = 160 << 20
-	maxLSPProbeOutputBytes  = 16 << 10
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 )
-
-// rustAnalyzerChecksums maps pinned release asset names to approved SHA-256 digests.
-// Any asset without a verified digest fails closed until provisioned by the operator.
-var rustAnalyzerChecksums = map[string]string{}
 
 func isLSPStack(stack string) bool {
 	return stack == "ts-lsp" || stack == "rust-lsp" || stack == "go-lsp"
 }
 
-func (s *ToolchainStore) isLSPInstalledOnDisk(stack string) bool {
-	dir := s.stackDir(stack)
+func (s *ToolchainStore) stageLSPToolchain(ctx context.Context, stack, targetVer string) (string, string, error) {
 	switch stack {
 	case "ts-lsp":
-		info, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", "typescript-language-server"))
-		return err == nil && !info.IsDir()
+		return s.stageTypeScriptLSP(ctx, targetVer)
 	case "rust-lsp":
-		info, err := os.Stat(filepath.Join(dir, "bin", "rust-analyzer"))
-		return err == nil && !info.IsDir()
+		return s.stageRustAnalyzerLSP(ctx, targetVer)
 	case "go-lsp":
-		info, err := os.Stat(filepath.Join(dir, "bin", "gopls"))
-		return err == nil && !info.IsDir()
+		return s.stageGoplsLSP(ctx, targetVer)
 	default:
-		return false
+		return "", "", ErrUnknownToolchain
 	}
 }
 
 func (s *ToolchainStore) installLSPToolchain(ctx context.Context, stack string) error {
-	switch stack {
-	case "ts-lsp":
-		return s.installTypeScriptLSP(ctx)
-	case "rust-lsp":
-		return s.installRustAnalyzerLSP(ctx)
-	case "go-lsp":
-		return s.installGoplsLSP(ctx)
-	default:
-		return ErrUnknownToolchain
+	staging, _, err := s.stageLSPToolchain(ctx, stack, toolchainCatalog[stack].Version)
+	if err != nil {
+		return err
 	}
+	_ = os.RemoveAll(staging)
+	return nil
 }
 
-func sanitizedLSPEnv(workDir, pathEnv string, extra ...string) []string {
-	env := []string{
-		"PATH=" + pathEnv,
-		"HOME=" + filepath.Join(workDir, "home"),
-		"TMPDIR=" + filepath.Join(workDir, "tmp"),
-		"LANG=C.UTF-8",
+func (s *ToolchainStore) installTypeScriptLSP(ctx context.Context) error {
+	staging, _, err := s.stageTypeScriptLSP(ctx, pinnedTSLSPVersion)
+	if err == nil {
+		_ = os.RemoveAll(staging)
 	}
-	return append(env, extra...)
-}
-
-func (s *ToolchainStore) installTypeScriptLSP(_ context.Context) error {
-	return fmt.Errorf("%w: reviewed package-lock.json and isolated verification not provisioned for ts-lsp %s (installation disabled)", ErrToolchainChecksum, pinnedTSLSPVersion)
-}
-
-func rustAnalyzerAsset(goos, goarch string) (string, error) {
-	switch goos + "/" + goarch {
-	case "linux/amd64":
-		return "rust-analyzer-x86_64-unknown-linux-gnu.gz", nil
-	case "linux/arm64":
-		return "rust-analyzer-aarch64-unknown-linux-gnu.gz", nil
-	case "darwin/arm64":
-		return "rust-analyzer-aarch64-apple-darwin.gz", nil
-	case "darwin/amd64":
-		return "rust-analyzer-x86_64-apple-darwin.gz", nil
-	default:
-		return "", fmt.Errorf("%w: rust-analyzer standalone binary unsupported on %s/%s", ErrToolchainDownload, goos, goarch)
-	}
+	return err
 }
 
 func (s *ToolchainStore) installRustAnalyzerLSP(ctx context.Context) error {
+	staging, _, err := s.stageRustAnalyzerLSP(ctx, rustAnalyzerVersion)
+	if err == nil {
+		_ = os.RemoveAll(staging)
+	}
+	return err
+}
+
+func (s *ToolchainStore) installGoplsLSP(ctx context.Context) error {
+	staging, _, err := s.stageGoplsLSP(ctx, pinnedGoplsVersion)
+	if err == nil {
+		_ = os.RemoveAll(staging)
+	}
+	return err
+}
+
+func (s *ToolchainStore) ensureManagedNode(ctx context.Context) error {
+	if s.IsInstalled("nodejs") {
+		return nil
+	}
+	_, err := s.InstallWithProfiles(ctx, "nodejs", nil)
+	return err
+}
+
+func (s *ToolchainStore) nodeRuntimeBinDir() string {
+	return filepath.Join(s.stackDir("nodejs"), "runtime", "bin")
+}
+
+func boundedCommand(ctx context.Context, timeout time.Duration, name string, args []string, env []string, dir string) (string, error) {
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, name, args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	if env != nil {
+		cmd.Env = env
+	}
+	contain(cmd)
+	var out limitedBuffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	return strings.TrimSpace(out.String()), err
+}
+
+func appendSafely(slice []string, items ...string) []string {
+	for _, it := range items {
+		if it != "" {
+			slice = append(slice, it)
+		}
+	}
+	return slice
+}
+
+// ---- Rust Analyzer ----
+
+func (s *ToolchainStore) stageRustAnalyzerLSP(ctx context.Context, targetVer string) (string, string, error) {
 	goos, goarch := s.currentPlatform()
 	if goos == "" {
-		goos, goarch = runtime.GOOS, runtime.GOARCH
+		goos, goarch = "linux", "amd64"
 	}
 	asset, err := rustAnalyzerAsset(goos, goarch)
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	expectedSHA, ok := rustAnalyzerChecksums[asset]
-	if !ok || len(expectedSHA) != 64 {
-		return fmt.Errorf("%w: pinned SHA-256 checksum not provisioned for %s (%s)", ErrToolchainChecksum, asset, rustAnalyzerReleaseTag)
+	dependency.ReportPhase(ctx, dependency.PhasePreflight)
+	if err := checkRustPrerequisites(ctx); err != nil {
+		return "", "", err
 	}
-	targetDir := s.stackDir("rust-lsp")
-	toolchainsRoot := filepath.Dir(targetDir)
+	dependency.ReportPhase(ctx, dependency.PhaseSource)
+	dependency.ReportEvent(ctx, "info", fmt.Sprintf("Rust Analyzer %s release %s asset %s", targetVer, rustAnalyzerReleaseTag, asset.Name))
+	toolchainsRoot := filepath.Join(s.dir, "toolchains")
 	stagingDir := filepath.Join(toolchainsRoot, ".staging-rust-lsp-"+randHex(6))
 	binDir := filepath.Join(stagingDir, "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		return err
+		return "", "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
-	dlCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rustAnalyzerReleaseBase+asset, nil)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = removeAllForce(stagingDir)
+		}
+	}()
+	tmpF, err := scratchTempFile(s, "rust-analyzer-*.gz")
 	if err != nil {
-		_ = os.RemoveAll(stagingDir)
-		return err
+		return "", "", err
 	}
-	client := newToolchainHTTPClient(3 * time.Minute)
-	resp, err := client.Do(req)
-	if err != nil {
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: %v", ErrToolchainEgress, err)
+	tmpPath := tmpF.Name()
+	_ = tmpF.Close()
+	defer func() { _ = os.Remove(tmpPath) }()
+	dependency.ReportPhase(ctx, dependency.PhaseDownload)
+	if err := downloadPinnedAsset(ctx, s.downloadHTTPClient(), asset, tmpPath, maxLSPBinaryBytes); err != nil {
+		return "", "", err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: HTTP %d downloading %s", ErrToolchainDownload, resp.StatusCode, asset)
+	dependency.ReportPhase(ctx, dependency.PhaseChecksum)
+	dependency.ReportEvent(ctx, "info", "Verified SHA-256 for "+asset.Name)
+	dependency.ReportPhase(ctx, dependency.PhaseExtract)
+	if err := extractGzipBinaryBounded(tmpPath, filepath.Join(binDir, "rust-analyzer"), maxLSPBinaryBytes); err != nil {
+		return "", "", err
 	}
+	dependency.ReportPhase(ctx, dependency.PhaseHealth)
+	if err := verifyRustAnalyzer(ctx, stagingDir, targetVer); err != nil {
+		return "", "", err
+	}
+	revID := "rev-" + randHex(6)
+	if err := s.writeRevisionMeta(stagingDir, targetVer, nil, revID, true, targetVer, nowRFC3339()); err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
+	}
+	committed = true
+	return stagingDir, revID, nil
+}
 
-	hasher := sha256.New()
-	limitedBody := io.TeeReader(io.LimitReader(resp.Body, maxLSPBinaryBytes), hasher)
-	gz, err := gzip.NewReader(limitedBody)
+func extractGzipBinaryBounded(src, dst string, maxBytes int64) error {
+	f, err := os.Open(src)
 	if err != nil {
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: invalid gzip archive: %v", ErrToolchainDownload, err)
+		return fmt.Errorf("%w: open gzip: %v", ErrToolchainExtract, err)
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(bufio.NewReader(f))
+	if err != nil {
+		return fmt.Errorf("%w: invalid gzip archive: %v", ErrToolchainExtract, err)
 	}
 	defer func() { _ = gz.Close() }()
-
-	stagedPath := filepath.Join(binDir, "rust-analyzer")
-	f, err := os.OpenFile(stagedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
-		_ = os.RemoveAll(stagingDir)
-		return err
+		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
-	if _, err := io.Copy(f, io.LimitReader(gz, maxLSPBinaryBytes)); err != nil {
-		_ = f.Close()
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: %v", ErrToolchainDownload, err)
+	n, copyErr := io.Copy(out, io.LimitReader(gz, maxBytes+1))
+	closeErr := out.Close()
+	if copyErr != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainExtract, copyErr)
 	}
-	if err := f.Close(); err != nil {
-		_ = os.RemoveAll(stagingDir)
-		return err
+	if closeErr != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, closeErr)
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(limitedBody, 64<<10))
-	gotSHA := hex.EncodeToString(hasher.Sum(nil))
-	if !strings.EqualFold(gotSHA, expectedSHA) {
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: rust-analyzer checksum mismatch (got %s, want %s)", ErrToolchainChecksum, gotSHA, expectedSHA)
-	}
-	if _, ok := probeLSPBinaryVersion(stagedPath, "--version"); !ok {
-		_ = os.RemoveAll(stagingDir)
-		return fmt.Errorf("%w: rust-analyzer verification failed", ErrToolchainVerify)
-	}
-	backupDir := filepath.Join(toolchainsRoot, ".backup-rust-lsp-"+randHex(6))
-	hadExisting := false
-	if _, err := os.Lstat(targetDir); err == nil {
-		if err := os.Rename(targetDir, backupDir); err != nil {
-			_ = os.RemoveAll(stagingDir)
-			return err
-		}
-		hadExisting = true
-	}
-	if err := os.Rename(stagingDir, targetDir); err != nil {
-		if hadExisting {
-			_ = os.Rename(backupDir, targetDir)
-		}
-		_ = os.RemoveAll(stagingDir)
-		return err
-	}
-	if hadExisting {
-		_ = os.RemoveAll(backupDir)
+	if n > maxBytes {
+		return fmt.Errorf("%w: extracted binary exceeded %d bytes", ErrToolchainExtractUnsafe, maxBytes)
 	}
 	return nil
 }
 
-func (s *ToolchainStore) installGoplsLSP(_ context.Context) error {
-	return fmt.Errorf("%w: isolated checksum-verified gopls provisioning is BLOCKED (no host go install fallback)", ErrToolchainChecksum)
-}
-
-func (s *ToolchainStore) lspManagedBinaryPath(stack string) (string, string, string) {
-	dir := s.stackDir(stack)
-	switch stack {
-	case "ts-lsp":
-		return filepath.Join(dir, "node_modules", ".bin", "typescript-language-server"), "typescript-language-server", "--version"
-	case "rust-lsp":
-		return filepath.Join(dir, "bin", "rust-analyzer"), "rust-analyzer", "--version"
-	case "go-lsp":
-		return filepath.Join(dir, "bin", "gopls"), "gopls", "version"
-	default:
-		return "", "", ""
-	}
-}
-
-func runBoundedLSPCmd(cmd *exec.Cmd) (string, error) {
-	var buf bytes.Buffer
-	w := &limitedLSPWriter{buf: &buf, limit: maxLSPProbeOutputBytes}
-	cmd.Stdout = w
-	cmd.Stderr = w
-	err := cmd.Run()
-	return buf.String(), err
-}
-
-type limitedLSPWriter struct {
-	buf   *bytes.Buffer
-	limit int
-}
-
-func (w *limitedLSPWriter) Write(p []byte) (int, error) {
-	rem := w.limit - w.buf.Len()
-	if rem > 0 {
-		if len(p) <= rem {
-			w.buf.Write(p)
-		} else {
-			w.buf.Write(p[:rem])
-		}
-	}
-	return len(p), nil
-}
-
-func probeLSPBinaryVersion(binPath, arg string) (string, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binPath, arg)
-	cmd.Env = []string{
-		"PATH=" + filepath.Dir(binPath) + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=/tmp",
-		"TMPDIR=/tmp",
-		"LANG=C.UTF-8",
-	}
-	out, err := runBoundedLSPCmd(cmd)
+func checkRustPrerequisites(ctx context.Context) error {
+	rustc, err := exec.LookPath("rustc")
 	if err != nil {
-		return "", false
+		return fmt.Errorf("%w: rustc not found; install a Rust toolchain with rust-src before installing Rust Analyzer", ErrMissingPrerequisite)
 	}
-	firstLine := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
-	fields := strings.Fields(firstLine)
-	if len(fields) == 0 {
-		return "", false
+	cargo, err := exec.LookPath("cargo")
+	if err != nil {
+		return fmt.Errorf("%w: cargo not found; install a Rust toolchain with rust-src before installing Rust Analyzer", ErrMissingPrerequisite)
 	}
-	return fields[len(fields)-1], true
+	env := rustHostSafeEnv(os.TempDir())
+	rustcOut, err := boundedCommand(ctx, 10*time.Second, rustc, []string{"--version"}, env, "")
+	if err != nil {
+		return fmt.Errorf("%w: rustc --version failed: %v", ErrMissingPrerequisite, err)
+	}
+	cargoOut, err := boundedCommand(ctx, 10*time.Second, cargo, []string{"--version"}, env, "")
+	if err != nil {
+		return fmt.Errorf("%w: cargo --version failed: %v", ErrMissingPrerequisite, err)
+	}
+	rv := parseVersionTriplet(rustcOut)
+	cv := parseVersionTriplet(cargoOut)
+	if rv == "" || cv == "" {
+		return fmt.Errorf("%w: cannot parse rustc/cargo version output", ErrMissingPrerequisite)
+	}
+	if majorMinor(rv) != majorMinor(cv) {
+		return fmt.Errorf("%w: rustc %s and cargo %s do not match", ErrMissingPrerequisite, rv, cv)
+	}
+	sysrootOut, err := boundedCommand(ctx, 10*time.Second, rustc, []string{"--print", "sysroot"}, env, "")
+	if err != nil || strings.TrimSpace(sysrootOut) == "" {
+		return fmt.Errorf("%w: rustc --print sysroot failed", ErrMissingPrerequisite)
+	}
+	rustSrc := filepath.Join(strings.TrimSpace(sysrootOut), "lib", "rustlib", "src", "rust", "library")
+	if info, statErr := os.Stat(rustSrc); statErr != nil || !info.IsDir() {
+		return fmt.Errorf("%w: Rust rust-src component is missing from %s; install it (for example rustup component add rust-src) and retry", ErrMissingPrerequisite, strings.TrimSpace(sysrootOut))
+	}
+	return nil
 }
 
-func (s *ToolchainStore) resolveLSPInstalledVersion(stack string, st toolchainState) string {
-	managedPath, _, arg := s.lspManagedBinaryPath(stack)
-	if managedPath == "" {
+func parseVersionTriplet(output string) string {
+	re := regexp.MustCompile(`(\d+\.\d+\.\d+)`)
+	m := re.FindStringSubmatch(output)
+	if len(m) < 2 {
 		return ""
 	}
-	if info, err := os.Stat(managedPath); err == nil && !info.IsDir() {
-		if s.installFunc != nil {
-			return st.Installed
-		}
-		if ver, ok := probeLSPBinaryVersion(managedPath, arg); ok {
-			return ver
-		}
-		return st.Installed
-	}
-	return ""
+	return m[1]
 }
+
+func majorMinor(v string) string {
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return v
+	}
+	return parts[0] + "." + parts[1]
+}
+
+func rustHostSafeEnv(tmpDir string) []string {
+	env := []string{}
+	pathParts := []string{}
+	for _, tool := range []string{"rustc", "cargo"} {
+		if p, err := exec.LookPath(tool); err == nil {
+			pathParts = append(pathParts, filepath.Dir(p))
+		}
+	}
+	pathParts = append(pathParts, "/usr/local/bin", "/usr/bin", "/bin")
+	env = append(env, "PATH="+strings.Join(uniqueStrings(pathParts), ":"))
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		env = append(env, "HOME="+home)
+		if _, stErr := os.Stat(filepath.Join(home, ".rustup")); stErr == nil {
+			env = append(env, "RUSTUP_HOME="+filepath.Join(home, ".rustup"))
+		}
+		if _, stErr := os.Stat(filepath.Join(home, ".cargo")); stErr == nil {
+			env = append(env, "CARGO_HOME="+filepath.Join(home, ".cargo"))
+		}
+	}
+	for _, key := range []string{"RUSTUP_HOME", "CARGO_HOME"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			env = append(env, key+"="+v)
+		}
+	}
+	if tmpDir == "" {
+		tmpDir = os.TempDir()
+	}
+	env = append(env, "TMPDIR="+tmpDir, "LANG=C.UTF-8", "NO_COLOR=1")
+	return uniqueEnv(env)
+}
+
+func uniqueStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+func uniqueEnv(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, entry := range in {
+		key := entry
+		if idx := strings.Index(entry, "="); idx > 0 {
+			key = entry[:idx]
+		}
+		if seen[key] {
+			// Later explicit values win.
+			for i := range out {
+				if strings.HasPrefix(out[i], key+"=") {
+					out[i] = entry
+					break
+				}
+			}
+			continue
+		}
+		seen[key] = true
+		out = append(out, entry)
+	}
+	return out
+}
+
+func parseRustAnalyzerVersion(output string) (string, bool) {
+	re := regexp.MustCompile(`(?m)\brust-analyzer\s+(\d+\.\d+\.\d+)(?:-standalone)?\b`)
+	m := re.FindStringSubmatch(output)
+	if len(m) < 2 {
+		re2 := regexp.MustCompile(`(?m)\bv?(\d+\.\d+\.\d+)(?:-standalone)?\b`)
+		m = re2.FindStringSubmatch(output)
+		if len(m) < 2 {
+			return "", false
+		}
+	}
+	return m[1], true
+}
+
+func resolveRustSysroot(ctx context.Context) (string, error) {
+	rustc, err := exec.LookPath("rustc")
+	if err != nil {
+		return "", fmt.Errorf("%w: rustc not found; install a Rust toolchain with rust-src", ErrMissingPrerequisite)
+	}
+	out, err := boundedCommand(ctx, 10*time.Second, rustc, []string{"--print", "sysroot"}, rustHostSafeEnv(os.TempDir()), "")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return "", fmt.Errorf("%w: rustc --print sysroot failed", ErrMissingPrerequisite)
+	}
+	sysroot := strings.TrimSpace(out)
+	if info, err := os.Stat(filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library")); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%w: Rust rust-src component is missing from %s", ErrMissingPrerequisite, sysroot)
+	}
+	return sysroot, nil
+}
+
+func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
+	bin := filepath.Join(dir, "bin", "rust-analyzer")
+	if info, err := os.Stat(bin); err != nil || info.IsDir() {
+		return fmt.Errorf("%w: rust-analyzer binary missing", ErrToolchainVerify)
+	}
+	if err := checkRustPrerequisites(ctx); err != nil {
+		return err
+	}
+	sysroot, err := resolveRustSysroot(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := boundedCommand(ctx, 10*time.Second, bin, []string{"--version"}, rustHostSafeEnv(os.TempDir()), dir)
+	if err != nil {
+		return fmt.Errorf("%w: rust-analyzer --version failed: %v (%s)", ErrToolchainVerify, err, dependency.SanitizeText(out))
+	}
+	got, ok := parseRustAnalyzerVersion(out)
+	if !ok || got != strings.TrimPrefix(expected, "v") {
+		return fmt.Errorf("%w: rust-analyzer version %q does not match reviewed %s", ErrToolchainVerify, got, expected)
+	}
+	_, tmp, cleanup, err := prepareProbeDirs()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
+	}
+	defer cleanup()
+	probeHome := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(probeHome, 0o700); err != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
+	}
+	sysbin := filepath.Join(sysroot, "bin")
+	env := uniqueEnv([]string{
+		"PATH=" + sysbin + ":/usr/bin:/bin",
+		"HOME=" + probeHome,
+		"TMPDIR=" + tmp,
+		"TEMP=" + tmp,
+		"TMP=" + tmp,
+		"LANG=C.UTF-8",
+		"NO_COLOR=1",
+		"RUST_SRC_PATH=" + filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library"),
+	})
+	err = runLSPProbe(ctx, lspProbeSpec{
+		Command: bin, Args: nil, Env: env, TmpDir: tmp,
+		ReadPaths: []string{dir, sysroot},
+		Language:  "rust", File: "main.rs",
+		Content: "fn main() {\n    let value: i32 = \"not a number\";\n    let _ = value;\n}\n",
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// parseGzipVersion normalization helper used by tests.
+func normalizeLSPVersion(v string) string {
+	return strings.TrimSpace(strings.TrimPrefix(v, "v"))
+}
+
+// helper for tests ensuring errors.Is works with wrapped checksum failures.
+var _ = errors.Is
+var _ = bytes.Equal

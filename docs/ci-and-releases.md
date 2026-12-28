@@ -1,6 +1,6 @@
-# CI, Native CLI Releases & Patch Versioning
+# CI, Native Desktop/CLI Releases & Patch Versioning
 
-One manually dispatched workflow owns all actual checks and AMD64 native CLI releases. Pushes, pull requests, merges, tags, schedules, and other workflows never trigger it. Merging into `main` is review-gated and does not require mandatory pre-merge CI; the owner-authorized manual workflow on `main` gates release publication.
+One manually dispatched workflow owns all actual checks and AMD64 native desktop/CLI releases. Pushes, pull requests, merges, tags, schedules, and other workflows never trigger it. Merging into `main` is review-gated and does not require mandatory pre-merge CI; the owner-authorized manual workflow on `main` gates release publication.
 
 ```mermaid
 flowchart TD
@@ -9,11 +9,11 @@ flowchart TD
   M --> W["Owner-authorized workflow_dispatch on main"]
   W --> V["Resolve version: reuse run-ID marker release if rerun, else next patch"]
   W --> Q["All actual CI checks (frontend, backend, security, DB, E2E)"]
-  V --> A["Build and verify linux/windows/darwin AMD64 + overwrite-safe artifacts"]
+  V --> A["Build/verify six AMD64 assets (CLI + Wails desktop packages) + overwrite-safe artifacts"]
   Q --> A
   A --> P{"All checks, builds, and assets passed?"}
   P -- No --> X["Stop: no tag, draft, or release"]
-  P -- Yes --> S["Draft stage -> verify uploaded bytes/checksums"]
+  P -- Yes --> S["Draft stage -> verify uploaded six assets/bytes/checksums"]
   S --> M2["Recheck origin/main immediately before public PATCH"]
   M2 --> V2["Publish release/tag/latest or reconcile public failure"]
 ```
@@ -46,26 +46,28 @@ The workflow preserves every actual validation job, release dependency, and arti
 | Job | Covers |
 | --- | --- |
 | `Frontend Fast Check` | `apps/` test/lint/build, `web/` lint/build/test, CLI + release helper tests, skill sync diff, 800-line max-lines gate; uploads shared `frontend-app-dist` artifact with `overwrite: true` |
-| `Backend Fast Check` | Go fmt, vet, golangci-lint, race tests, unified binary build with injected version/revision, version + doctor smoke |
-| `Release Security Gates` | `npm audit` for `apps/` and `web/`, `govulncheck ./...` |
+| `Backend Fast Check` | Root Go fmt/vet/golangci-lint/race tests, unified binary build with injected version/revision, version + doctor smoke, plus nested `backend/cmd/mawam-desktop` Wails-module gofmt, vet, focused race tests under `-tags production,gtk3` |
+| `Release Security Gates` | `npm audit` for `apps/` and `web/`, root `govulncheck ./...`, and nested Wails desktop module `govulncheck -tags=production,gtk3 ./...` |
 | `Connector SQLite` / `Connector PostgreSQL 17` / `Connector MySQL 8.4` / `Connector MariaDB 11` | Live connector race tests |
 | `E2E App -> Sandbox -> DB Smoke` | Live app → sandbox → four-database connectivity smoke |
-| `Build & Verify AMD64 CLI (linux/windows/darwin)` | Builds each native AMD64 executable with embedded Studio UI/skills, verifies version/help/doctor/embedded UI/server smoke, uploads asset with `overwrite: true` |
-| `Publish AMD64 CLI Release` | Main-only; globally serialized publication depending on every validation/build job; publishes only after all checks and all three assets pass verification |
+| `Build & Verify AMD64 CLI & Desktop (linux/windows/darwin)` | Builds each pure-Go `CGO_ENABLED=0` CLI executable, runs existing version/help/doctor/embedded-UI/server smoke, then installs native desktop build deps only for desktop steps (GTK3/WebKitGTK 4.1 + Xvfb on Ubuntu, NSIS 3.10 on Windows, Intel macOS toolchain), installs pinned Wails v3.2.0, builds/packages the desktop asset containing the matching CLI, verifies package contents/bundled CLI/architecture, then runs the same meaningful native desktop smoke on every OS: Linux under Xvfb, Windows in an interactive desktop session, macOS in an Aqua session. Each launch extracts/installs the real package, starts the native GUI, verifies embedded Studio SPA/health, probes a real native window, closes via controlled shutdown, verifies owned-daemon cleanup, and runs the native security fixture (policy-blocked untrusted top navigation/popups/redirects, preview-frame bridge isolation, external-browser handoff, download/file-input surface). A non-interactive Windows/macOS runner fails the job instead of publishing unverified desktop targets; both assets per OS upload with `overwrite: true` |
+| `Publish AMD64 Desktop + CLI Release` | Main-only; globally serialized publication depending on every validation/build job; publishes only after all checks and all six assets + checksums pass verification |
 
 Validation-only `dev` dispatches run the same checks and build/smoke jobs with version `0.0.0-dev`, but the publish job is skipped. Only a `main` dispatch can publish.
+
+Release security gates also verify reviewed upstream provenance (signed Node.js `SHASUMS256.txt`, Rust Analyzer published release digests, pinned Chrome for Testing size/hash/generation metadata, gopls `sum.golang.org`/mirrored module consistency and `govulncheck`, and npm lock audits). Native release build jobs run the packaged multicall connector/SQLite fixture on all three OS targets, assert truthful unsupported managed-toolchain capability on Windows, and run real AMD64 managed provisioning smoke for all five targets on Linux (requiring the isolated apt/dpkg Chromium sysroot) and Intel macOS.
 
 ### Review-First Merge & Release Gate Policy
 
 - **Merge gate:** merge to `main` requires a pull request and an independent `REVIEWER — APPROVED` comment for the exact head SHA after focused development verification. Mandatory pre-merge CI, a `dev` validation dispatch, duplicate full local suites, and required status checks are **not** part of the merge gate.
-- **No status reporter:** the workflow has no `Report Required Commit Status` job or helper, posts no commit statuses, and requests no `statuses: write` permission. Top-level permissions remain `contents: read`; only `Publish AMD64 CLI Release` adds `contents: write`.
+- **No status reporter:** the workflow has no `Report Required Commit Status` job or helper, posts no commit statuses, and requests no `statuses: write` permission. Top-level permissions remain `contents: read`; only `Publish AMD64 Desktop + CLI Release` adds `contents: write`.
 - **Release gate:** every actual validation job, build/smoke verification, artifact digest check, and publication check remains enforced inside the single manual workflow. The publish job depends on all validation/build jobs and runs only for `refs/heads/main`; any check, build, smoke, upload, or verification failure prevents a tag, public release, or version advance.
 - **Optional local/dev work:** full local quality gates and a `dev` validation dispatch remain available only on explicit owner request; they are never mandatory pre-merge blockers.
 
 ### Attempt-Safe Artifact Retry Behavior
 
-- All `actions/upload-artifact@v7` steps use static run-scoped names (`frontend-app-dist`, `release-linux`, `release-windows`, `release-darwin`) with `overwrite: true`. On a whole or partial rerun of the same workflow run, uploading replaces any existing same-name artifact (old artifact is deleted and a new artifact ID is created) rather than colliding or appending.
-- `publish-release` downloads the exact three release artifact names with `digest-mismatch: error`; no `release-*` wildcard or `merge-multiple` selection is used.
+- All `actions/upload-artifact@v7` steps use static run-scoped names (`frontend-app-dist`, `release-linux`, `release-windows`, `release-darwin` (two files each: raw CLI + desktop package)) with `overwrite: true`. On a whole or partial rerun of the same workflow run, uploading replaces any existing same-name artifact (old artifact is deleted and a new artifact ID is created) rather than colliding or appending.
+- `publish-release` downloads the exact three release artifact names (containing all six assets) with `digest-mismatch: error`; no `release-*` wildcard or `merge-multiple` selection is used.
 - Whole-workflow reruns rebuild/replace producers before dependents start. Partial "rerun failed jobs" retries that keep a successful producer reuse its artifact from the same run/SHA; if a producer reruns, downstream dependents wait for the replaced artifact. A missing or digest-mismatched artifact fails closed and never publishes.
 
 ## Versioning & Tag Rules
@@ -81,16 +83,25 @@ Validation-only `dev` dispatches run the same checks and build/smoke jobs with v
 
 ## Native Release Assets
 
+Releases publish exactly **six AMD64 assets plus `checksums.txt`** with the same version, revision and embedded Studio SPA:
+
+| OS (AMD64/x64) | Standalone CLI (unchanged names) | Desktop package |
+| --- | --- | --- |
+| Windows x64 | `mawam_windows_amd64.exe` | `mawam_windows_amd64_setup.exe` (per-user NSIS installer, WebView2 Evergreen check; bundled CLI) |
+| Linux x64 | `mawam_linux_amd64` | `mawam_linux_amd64.AppImage` (GTK3/WebKitGTK 4.1, desktop entry/icon, bundled CLI via `AppImage cli ...`) |
+| Intel macOS x64 | `mawam_darwin_amd64` | `mawam_darwin_amd64.dmg` containing `Masih Awam Workspace.app` with bundled `Contents/MacOS/mawam` |
+
 Download latest (recommended for stable) or an exact version:
 
 ```bash
 # Latest stable release
 curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64.AppImage
 curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
 
-# Exact version example: v0.1.0
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_linux_amd64
-curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/checksums.txt
+# Exact version example: v0.1.1
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.1/mawam_linux_amd64
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.1/checksums.txt
 
 sha256sum -c checksums.txt   # macOS: shasum -a 256 -c checksums.txt
 chmod +x mawam_linux_amd64
@@ -99,17 +110,13 @@ chmod +x mawam_linux_amd64
 ./mawam_linux_amd64 start --open
 ```
 
-| Asset | Platform |
-| --- | --- |
-| `mawam_linux_amd64` | Linux x64 |
-| `mawam_windows_amd64.exe` | Windows x64 |
-| `mawam_darwin_amd64` | Intel macOS x64 |
-| `checksums.txt` | Real SHA-256 manifest for the three assets above |
-
-- **Windows:** download and run `mawam_windows_amd64.exe` (`Get-FileHash -Algorithm SHA256` to verify). The Windows CLI runs natively, but native Windows is **not** a native Workspace project sandbox: OS-level workload sandboxing and sandbox Node.js provisioning require Linux/macOS (WSL2 recommended).
-- **macOS:** the release target is Intel macOS (`darwin/amd64`), built and smoke-verified on an Intel x64 runner. Apple Silicon (ARM64) is not part of this release.
-- **Linux:** OS sandbox requires `bwrap` or Landlock; `mawam doctor --json` reports the active driver.
-- **Not in scope:** ARM64 builds/emulation, code signing/notarization, Docker-only distribution, or npm registry publication.
+- **Windows:** setup installs a Start Menu desktop launcher and bundled `mawam.exe` (explicit path documented; PATH is not silently changed); uninstall preserves user data. Unsigned (SmartScreen warning). WebView2 Evergreen Runtime is required and the installer detects it with an actionable remediation link. Native Windows is **not** a native Workspace project sandbox: use WSL2 for sandbox workloads (GUI launch does not require WSL2).
+- **macOS:** Intel x64 only (`darwin/amd64`), macOS 12+, unsigned (Gatekeeper right-click Open). Apple Silicon/ARM64 is out of scope.
+- **Linux:** AppImage baseline x86-64 GTK3/WebKitGTK 4.1; use FUSE or documented `APPIMAGE_EXTRACT_AND_RUN=1`/`--appimage-extract`. OS sandbox requires `bwrap`/Landlock (`mawam doctor --json` reports the driver). Not every distro is claimed.
+- **Historical releases:** published releases are immutable. Existing historical `v0.1.0` (three CLI assets + `checksums.txt`, identified by its actual CLI-only release notes body rather than a version-string hard-code) remains valid for legacy verification; every release produced by the current notes template — including a possible first `v0.1.0` when no stable tag exists — requires all six assets + `checksums.txt` and rejects missing/extra/empty/tampered files, wrong architecture or invalid package envelopes.
+- **Packaging tools pinned:** Wails `v3.2.0`, `linuxdeploy` `1-alpha-20251107-1`, `appimagetool` `1.9.1`, Wails v3.2.0 GTK plugin script; Windows NSIS 3.10; macOS `hdiutil`/`codesign`. Scripts: `scripts/desktop/package.mjs`, `scripts/release/desktop-smoke.mjs`, `scripts/desktop/native-smoke.mjs`.
+- **Native smoke honesty:** the same `native-smoke.mjs` contract runs on all three OS runners: it extracts/installs the shipped package, requires a real interactive GUI session, checks a native window, controlled shutdown/owned-daemon cleanup, and the native navigation/bridge/preview/download-input fixture. If Windows or macOS hosted runners lack an interactive session, the job fails closed and publication is blocked rather than claiming unverified GUI launch. OS file-picker/save-dialog interaction and real provider login remain separate manual/runner limitations reported in the issue handoff.
+- **Not in scope:** ARM64 builds/emulation, signing/notarization, extra MSI/DEB/RPM packages, store publication, auto-update, Docker-only distribution, or npm registry publication.
 
 ## Publication Safety & Failure/Retry Behavior
 
@@ -122,7 +129,7 @@ sequenceDiagram
   W->>GH: list tags + releases; run-ID marker rerun verifies existing release only
   W->>GH: recompute plan; require target is next patch for fresh dispatch
   W->>M: recheck origin/main == tested SHA before staging
-  W->>GH: delete stale drafts, create marker draft, upload 3 binaries + checksums.txt
+  W->>GH: delete stale drafts, create marker draft, upload 6 binaries/packages + checksums.txt
   W->>GH: download uploaded bytes, verify inventory + SHA-256
   W->>M: recheck origin/main immediately before public PATCH
   W->>GH: PATCH draft -> public, make_latest=true
@@ -135,8 +142,8 @@ sequenceDiagram
 - **Partial failure:** uploads happen only to a GitHub draft release. Pre-publication failures (checks, build, smoke, upload, draft verification, or late `main` drift) leave only a draft; the next retry deletes/recreates the draft and re-verifies every byte before publishing. Published tags/releases are never overwritten.
 - **Publication finalization & reconciliation:** a failed upload is reported as an unpublished draft. A `PATCH` error after the request was sent is reconciled by re-reading the release: if still draft it stays safely unpublished; if already public, the release/assets/tag/latest are verified and a valid public release is reported as reconciled without republishing. A verification failure after a successful public `PATCH` is explicitly reported as **public** (never as a draft); a rerun resolves the same run-marker version and verifies the existing public release without incrementing the version, overwriting the tag, or moving `latest` backward.
 - **Failed checks/builds:** no tag, draft release, or version increment is created.
-- **Token permissions:** top-level `contents: read`; only `Publish AMD64 CLI Release` grants `contents: write`. There is no `statuses: write` permission or commit-status reporter.
-- **Checksums:** `checksums.txt` contains real lowercase SHA-256 digests of the three assets; placeholders and all-zero digests are rejected by the release helpers and CLI installer.
+- **Token permissions:** top-level `contents: read`; only `Publish AMD64 Desktop + CLI Release` grants `contents: write`. There is no `statuses: write` permission or commit-status reporter.
+- **Checksums:** `checksums.txt` contains real lowercase SHA-256 digests of all six assets; placeholders and all-zero digests are rejected by the release helpers and CLI installer (CLI installer metadata keeps the raw three-asset trust boundary).
 
 ## Installer Trust Boundary & npm Wrapper
 
@@ -157,7 +164,7 @@ Protected `main` keeps both active rulesets: `Protect main (non-bypassable)` (`i
 1. Complete focused development verification on `dev`, post the contributor handoff, and obtain independent `REVIEWER — APPROVED` for the exact head SHA. Optional owner-requested full local gates or a `dev` validation dispatch are never mandatory merge blockers.
 2. Merge the reviewed PR (`dev` → `main`) through required PR protection without mandatory CI.
 3. When the owner explicitly authorizes that specific run, dispatch the single manual workflow on `main` (`gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main`).
-4. The workflow runs every validation job, builds and smoke-verifies the three AMD64 assets, stages a draft, verifies bytes/checksums, rechecks `main`, and publishes as latest only if every check, build, and asset passes. Any failure stops without a tag or release; drafts retry safely and published releases are immutable.
+4. The workflow runs every validation job, builds and smoke-verifies the six AMD64 assets, stages a draft, verifies bytes/checksums, rechecks `main`, and publishes as latest only if every check, build, and asset passes. Any failure stops without a tag or release; drafts retry safely and published releases are immutable.
 5. Verify the workflow run and release/tag/latest evidence. Never add required status checks, post fake statuses, enable automatic triggers, bypass reviews, or mutate rulesets without explicit owner approval.
 
 Verify active rulesets anytime with:

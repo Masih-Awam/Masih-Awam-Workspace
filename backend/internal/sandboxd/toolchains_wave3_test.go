@@ -90,39 +90,28 @@ func TestToolchainStoreConcurrencyPerStackLock_MA15(t *testing.T) {
 	}
 }
 
-func TestToolchainStoreListRereadsStateAfterLookup_MA20(t *testing.T) {
+func TestToolchainStoreListDoesNotCallFloatingLookup_MA20(t *testing.T) {
 	stateDir := t.TempDir()
 	store, err := NewToolchainStore(stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.installFunc = func(_ context.Context, _ string) error {
-		createFakeNodeBinaries(t, stateDir)
-		return nil
+	var lookupCalls atomic.Int32
+	store.lookupFunc = func(context.Context, string) (string, error) {
+		lookupCalls.Add(1)
+		return "99.0.0", nil
 	}
-
-	var triggered atomic.Bool
-	store.lookupFunc = func(ctx context.Context, stack string) (string, error) {
-		if stack == "nodejs" {
-			if triggered.CompareAndSwap(false, true) {
-				// Simulate an Install() completing while List()'s upstream lookup is in flight.
-				if _, err := store.Install(ctx, "nodejs"); err != nil {
-					t.Errorf("Install during lookupFunc: %v", err)
-				}
-			}
-			return "26.14.0", nil
-		}
-		return "4.0.250", nil
-	}
-
 	items, err := store.List()
 	if err != nil {
 		t.Fatalf("List(): %v", err)
 	}
+	if lookupCalls.Load() != 0 {
+		t.Fatalf("List() must not call floating upstream lookup, got %d calls", lookupCalls.Load())
+	}
 	for _, it := range items {
 		if it.Stack == "nodejs" {
-			if it.Installed != "26.14.0" {
-				t.Fatalf("List() returned stale Installed=%q after concurrent Install(), want 26.14.0", it.Installed)
+			if it.Bundled != nodeJSVersion || it.TargetVersion != nodeJSVersion || it.State != "not_installed" {
+				t.Fatalf("List() must use reviewed catalog target: %+v", it)
 			}
 			return
 		}
@@ -164,19 +153,23 @@ func TestToolchainStorePlatformSupport_MA22(t *testing.T) {
 				t.Fatalf("List(): %v", err)
 			}
 			for _, it := range items {
+				wantSupported := tc.supported
+				if tc.supported && it.Stack == "video" && tc.goarch != "amd64" {
+					wantSupported = false
+				}
 				if tc.supported && (it.Stack == "rust-lsp" || it.Stack == "go-lsp" || it.Stack == "ts-lsp") && strings.HasPrefix(it.CompatibilityNote, "BLOCKED:") {
 					if it.Supported {
 						t.Errorf("stack %s Supported=true, want false when %s", it.Stack, it.CompatibilityNote)
 					}
 					continue
 				}
-				if it.Supported != tc.supported {
-					t.Errorf("stack %s Supported=%v, want %v", it.Stack, it.Supported, tc.supported)
+				if it.Supported != wantSupported {
+					t.Errorf("stack %s Supported=%v, want %v", it.Stack, it.Supported, wantSupported)
 				}
 				if tc.noteSub != "" && !strings.Contains(it.CompatibilityNote, tc.noteSub) {
 					t.Errorf("stack %s CompatibilityNote=%q, want substring %q", it.Stack, it.CompatibilityNote, tc.noteSub)
 				}
-				if tc.supported && it.CompatibilityNote != "" {
+				if wantSupported && it.CompatibilityNote != "" {
 					t.Errorf("stack %s unexpected CompatibilityNote=%q on supported platform", it.Stack, it.CompatibilityNote)
 				}
 			}
@@ -373,7 +366,7 @@ esac
 mkdir -p node_modules/.bin
 printf '#!/bin/sh\necho Version %s\n' > node_modules/.bin/tsc
 printf '#!/bin/sh\necho Version: %s\n' > node_modules/.bin/biome
-printf '#!/bin/sh\necho vitest/%s linux-x64 node-v26.14.0\n' > node_modules/.bin/vitest
+printf '#!/bin/sh\necho vitest/%s linux-x64 node-v" + nodeJSVersion + "\n' > node_modules/.bin/vitest
 chmod +x node_modules/.bin/tsc node_modules/.bin/biome node_modules/.bin/vitest
 `, toolchain.PinnedVersions["typescript"], toolchain.PinnedVersions["@biomejs/biome"], toolchain.PinnedVersions["vitest"])
 
@@ -394,8 +387,8 @@ chmod +x node_modules/.bin/tsc node_modules/.bin/biome node_modules/.bin/vitest
 			t.Fatal(err)
 		}
 	}
-	addTarFile("node-v26.14.0-darwin-arm64/bin/node", "#!/bin/sh\necho v26.14.0\n", 0o755)
-	addTarFile("node-v26.14.0-darwin-arm64/bin/npm", fakeNpmScript, 0o755)
+	addTarFile("node-v"+nodeJSVersion+"-darwin-arm64/bin/node", "#!/bin/sh\necho v"+nodeJSVersion+"\n", 0o755)
+	addTarFile("node-v"+nodeJSVersion+"-darwin-arm64/bin/npm", fakeNpmScript, 0o755)
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -416,14 +409,17 @@ chmod +x node_modules/.bin/tsc node_modules/.bin/biome node_modules/.bin/vitest
 	// Use darwin/arm64 so installNodeJS selects .tar.gz (pure-Go gzip extraction, no xz dependency in test).
 	store.currentPlatformFunc = func() (string, string) { return "darwin", "arm64" }
 	store.freeDiskSpaceFunc = func(string) (uint64, error) { return 2 << 30, nil }
-	store.lookupFunc = func(_ context.Context, _ string) (string, error) { return "26.14.0", nil }
+	store.lookupFunc = func(_ context.Context, _ string) (string, error) { return nodeJSVersion, nil }
+	originalPin := nodeArchivePins["darwin/arm64/tar.gz"]
+	nodeArchivePins["darwin/arm64/tar.gz"] = pinnedAsset{Platform: "darwin/arm64", Name: "node-v" + nodeJSVersion + "-darwin-arm64.tar.gz", URL: "https://nodejs.org/dist/v" + nodeJSVersion + "/node-v" + nodeJSVersion + "-darwin-arm64.tar.gz", SHA256: sumHex}
+	t.Cleanup(func() { nodeArchivePins["darwin/arm64/tar.gz"] = originalPin })
 	store.httpClient = &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(req.URL.Path, "/SHASUMS256.txt") {
-				body := fmt.Sprintf("%s  node-v26.14.0-darwin-arm64.tar.gz\n", sumHex)
+				body := fmt.Sprintf("%s  node-v%s-darwin-arm64.tar.gz\n", sumHex, nodeJSVersion)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 			}
-			if strings.HasSuffix(req.URL.Path, "node-v26.14.0-darwin-arm64.tar.gz") {
+			if strings.HasSuffix(req.URL.Path, "node-v"+nodeJSVersion+"-darwin-arm64.tar.gz") {
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(tarBytes)), Header: make(http.Header)}, nil
 			}
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
@@ -435,7 +431,7 @@ chmod +x node_modules/.bin/tsc node_modules/.bin/biome node_modules/.bin/vitest
 	if err != nil {
 		t.Fatalf("initial Install: %v", err)
 	}
-	if item.Installed != "26.14.0" || !item.Supported {
+	if item.Installed != nodeJSVersion || !item.Supported {
 		t.Fatalf("unexpected item: %+v", item)
 	}
 
@@ -479,7 +475,7 @@ chmod +x node_modules/.bin/tsc node_modules/.bin/biome node_modules/.bin/vitest
 
 	// 2. Repeat install with matching lockfile must run frozen `npm ci` (MA-12) and allowlisted rebuild (MA-13).
 	store.approvedInstallScripts = map[string]bool{"vitest": true}
-	if _, err := store.installNodeJS(context.Background(), "26.14.0", nil); err != nil {
+	if _, err := store.installNodeJS(context.Background(), nodeJSVersion, nil); err != nil {
 		t.Fatalf("repeat installNodeJS: %v", err)
 	}
 	invocations, _ = os.ReadFile(filepath.Join(store.stackDir("nodejs"), ".npm-invocations.log"))
@@ -499,7 +495,7 @@ chmod +x node_modules/.bin/tsc node_modules/.bin/biome node_modules/.bin/vitest
 	store.verifyStagingFunc = func(_ context.Context, _, _ string) error {
 		return fmt.Errorf("%w: injected verify failure", ErrToolchainVerify)
 	}
-	if _, err := store.installNodeJS(context.Background(), "26.14.0", nil); !errors.Is(err, ErrToolchainVerify) {
+	if _, err := store.installNodeJS(context.Background(), nodeJSVersion, nil); !errors.Is(err, ErrToolchainVerify) {
 		t.Fatalf("expected ErrToolchainVerify on failed staging, got %v", err)
 	}
 	store.verifyStagingFunc = nil

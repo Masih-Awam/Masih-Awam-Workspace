@@ -129,13 +129,20 @@ func openapiPathsCore() map[string]any {
 	}
 	logoutOp := oaMap{
 		"tags":        []string{"Session"},
-		"summary":     "Sign out and build Nexus RP-Initiated Logout URL",
+		"summary":     "Sign out and build Nexus RP-Initiated Logout URL (desktop returns no provider logout URL)",
 		"security":    sec,
 		"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
-		"responses":   oaMap{"200": oaMap{"description": "Signed out; returns end_session_url.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"end_session_url": oaMap{"type": "string"}}})}},
+		"responses":   oaMap{"200": oaMap{"description": "Browser logout returns end_session_url; desktop logout returns {desktop:true} after clearing local session and pending handoffs without exposing id_token_hint.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"end_session_url": oaMap{"type": "string"}, "desktop": oaMap{"type": "boolean"}}})}},
 	}
 	p["/api/v1/auth/logout"] = oaMap{"post": logoutOp}
 	p["/api/v1/logout"] = oaMap{"post": logoutOp}
+	desktopBody := oaMap{"required": false, "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"returnTo": oaMap{"type": "string"}, "transactionId": oaMap{"type": "string"}}})}
+	desktopJSON := oaMap{"200": oaMap{"description": "Desktop handoff state or completion (session cookie is HttpOnly).", "content": oaJSON(oaMap{"type": "object"})}}
+	p["/api/v1/auth/desktop/start"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Start RFC 8252 desktop external-browser handoff bound to the desktop instance", "requestBody": desktopBody, "responses": desktopJSON}}
+	p["/api/v1/auth/desktop/authorize"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "System-browser OIDC authorization entry for a desktop transaction", "parameters": []oaMap{oaQueryParam("tx", "Desktop transaction id.", true, oaMap{"type": "string"})}, "responses": oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorization."), "400": oaHTML("Expired or unknown transaction.")}}}
+	p["/api/v1/auth/desktop/status"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Poll/consume desktop sign-in proof for the initiating desktop instance", "requestBody": desktopBody, "responses": desktopJSON}}
+	p["/api/v1/auth/desktop/cancel"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Cancel a desktop sign-in transaction", "requestBody": desktopBody, "responses": desktopJSON}}
+	p["/api/v1/desktop/bootstrap"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "Inert same-origin desktop bootstrap page loaded before native WebView policy installation", "responses": oaMap{"200": oaHTML("Static inert HTML bootstrap page with no scripts, remote code, or privileged bridge.")}}}
 	meOp := oaMap{
 		"tags":      []string{"Session"},
 		"summary":   "Current signed-in user",
@@ -253,6 +260,86 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Toolchain status.", "content": oaJSON(oaRef("ToolchainItem"))}, "401": oaProblem("Not signed in."), "502": oaProblem("Install failed.")},
 		},
 	}
+	p["/api/v1/dependencies/operations"] = oaMap{
+		"get": oaMap{
+			"tags":     []string{"Sandbox"},
+			"summary":  "List recent dependency operations private to the signed-in actor",
+			"security": sec,
+			"parameters": []oaMap{
+				oaQueryParam("kind", "Filter by connector or toolchain.", false, oaMap{"type": "string", "enum": []string{"connector", "toolchain"}}),
+				oaQueryParam("targetId", "Filter by catalog item id.", false, oaMap{"type": "string"}),
+				oaQueryParam("limit", "Bounded number of operations to return (default 20, max 50).", false, oaMap{"type": "integer", "minimum": 1, "maximum": 50}),
+			},
+			"responses": oaMap{
+				"200": oaMap{"description": "Recent operation summaries owned by the signed-in actor, newest first; dependency inventory remains shared.", "content": oaJSON(oaArrayRef("DependencyOperation"))},
+				"401": oaProblem("Not signed in."),
+				"500": oaProblem("Internal error."),
+			},
+		},
+		"post": oaMap{
+			"tags":        []string{"Sandbox"},
+			"summary":     "Start an asynchronous dependency install, update or repair operation",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DependencyOperationRequest"))},
+			"responses": oaMap{
+				"202": oaMap{"description": "Operation accepted or deduplicated; poll the status URL.", "headers": oaMap{"Location": oaMap{"description": "Operation status URL.", "schema": oaMap{"type": "string"}}}, "content": oaJSON(oaRef("DependencyOperation"))},
+				"400": oaProblem("Invalid dependency operation request."),
+				"401": oaProblem("Not signed in."),
+				"403": oaProblem("Cross-origin request refused."),
+				"404": oaProblem("Unknown catalog item."),
+				"409": oaProblem("Conflicting operation or unavailable action."),
+				"413": oaProblem("Request body too large."),
+				"415": oaProblem("JSON required."),
+				"422": oaProblem("Blocked by platform, prerequisite or trust policy."),
+				"429": oaProblemRetry("Too many requests."),
+				"500": oaProblem("Internal error."),
+				"502": oaProblem("Dependency operation failed."),
+				"503": oaProblemRetry("Sandbox unavailable."),
+			},
+		},
+	}
+	p["/api/v1/dependencies/operations/{id}"] = oaMap{
+		"get": oaMap{
+			"tags":     []string{"Sandbox"},
+			"summary":  "Get actor-owned dependency operation status and incremental bounded events",
+			"security": sec,
+			"parameters": []oaMap{
+				oaPathParam("id", "Opaque dependency operation ID."),
+				oaQueryParam("after", "Return only events with sequence greater than this cursor.", false, oaMap{"type": "integer", "minimum": 0}),
+			},
+			"responses": oaMap{
+				"200": oaMap{"description": "Operation state, latest sequence and incremental events.", "content": oaJSON(oaRef("DependencyOperation"))},
+				"400": oaProblem("Invalid sequence cursor."),
+				"401": oaProblem("Not signed in."),
+				"404": oaProblem("Operation not found or owned by another actor."),
+				"500": oaProblem("Internal error."),
+			},
+		},
+	}
+	p["/api/v1/dependencies/operations/{id}/retry"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Sandbox"},
+			"summary":     "Retry an actor-owned retryable dependency operation with the same normalized target/action/profiles",
+			"security":    sec,
+			"parameters":  []oaMap{oaPathParam("id", "Opaque dependency operation ID to retry.")},
+			"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
+			"responses": oaMap{
+				"202": oaMap{"description": "Linked retry operation accepted.", "headers": oaMap{"Location": oaMap{"description": "New operation status URL.", "schema": oaMap{"type": "string"}}}, "content": oaJSON(oaRef("DependencyOperation"))},
+				"401": oaProblem("Not signed in."),
+				"403": oaProblem("Cross-origin request refused."),
+				"404": oaProblem("Operation not found or owned by another actor."),
+				"409": oaProblem("Operation is still active or not retryable."),
+				"413": oaProblem("Request body too large."),
+				"415": oaProblem("JSON required."),
+				"422": oaProblem("Retry blocked by platform, prerequisite or trust policy."),
+				"429": oaProblemRetry("Too many requests."),
+				"500": oaProblem("Internal error."),
+				"502": oaProblem("Dependency operation failed."),
+				"503": oaProblemRetry("Sandbox unavailable."),
+			},
+		},
+	}
+
 	p["/api/v1/db/test"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Sandbox"},

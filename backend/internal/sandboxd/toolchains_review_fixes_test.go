@@ -105,6 +105,10 @@ func newTestNodeToolchainStore(t *testing.T, stateDir, nodeVer string, tarBytes 
 	store.currentPlatformFunc = func() (string, string) { return "darwin", "arm64" }
 	store.freeDiskSpaceFunc = func(string) (uint64, error) { return 2 << 30, nil }
 	store.lookupFunc = func(_ context.Context, _ string) (string, error) { return nodeVer, nil }
+	// The fake tar fixture uses a test-only digest for the reviewed darwin/arm64 pin.
+	originalPin := nodeArchivePins["darwin/arm64/tar.gz"]
+	nodeArchivePins["darwin/arm64/tar.gz"] = pinnedAsset{Platform: "darwin/arm64", Name: tarName, URL: "https://nodejs.org/dist/v" + nodeVer + "/" + tarName, SHA256: sumHex}
+	t.Cleanup(func() { nodeArchivePins["darwin/arm64/tar.gz"] = originalPin })
 	store.httpClient = &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(req.URL.Path, "/SHASUMS256.txt") {
@@ -450,6 +454,7 @@ func TestMA14_AtomicSymlinkActivationAndStartupReconciliation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewToolchainStore restart: %v", err)
 		}
+		restarted.currentPlatformFunc = func() (string, string) { return "darwin", "arm64" }
 		items, err := restarted.List()
 		if err != nil {
 			t.Fatalf("restarted.List(): %v", err)
@@ -460,8 +465,8 @@ func TestMA14_AtomicSymlinkActivationAndStartupReconciliation(t *testing.T) {
 				nodeItem = it
 			}
 		}
-		if nodeItem.Installed != nodeJSVersion || strings.Join(nodeItem.Profiles, ",") != "backend,frontend" {
-			t.Fatalf("reconciled state mismatch: %+v", nodeItem)
+		if nodeItem.Installed != nodeJSVersion || strings.Join(nodeItem.Profiles, ",") != "backend" {
+			t.Fatalf("failed update must preserve the last committed backend profile: %+v", nodeItem)
 		}
 		revsAfter, _ := os.ReadDir(restarted.nodeRevisionsDir())
 		if len(revsAfter) != 1 {
@@ -497,8 +502,8 @@ func TestMA14_AtomicSymlinkActivationAndStartupReconciliation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m["nodejs"].Installed != nodeJSVersion || strings.Join(m["nodejs"].Profiles, ",") != "backend,fullstack" {
-			t.Fatalf("reconciled toolchains.json mismatch: %+v", m["nodejs"])
+		if m["nodejs"].Installed != nodeJSVersion || strings.Join(m["nodejs"].Profiles, ",") != "backend" {
+			t.Fatalf("failed save must preserve last committed state, got: %+v", m["nodejs"])
 		}
 	})
 }
@@ -621,7 +626,7 @@ func seedLegacyPlainNodeDir(t *testing.T, stateDir, nodeVer string, profiles []s
 	if err := os.WriteFile(filepath.Join(activeDir, ".legacy-sentinel"), []byte("legacy-v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.MarshalIndent(map[string]toolchainState{"nodejs": {Installed: nodeVer, Profiles: profiles}}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]toolchainState{"nodejs": {Installed: nodeVer, Profiles: profiles, Verified: true, ProbeVersion: nodeVer, HealthCheckedAt: "2026-12-28T00:00:00Z"}}, "", "  ")
 	if err := os.WriteFile(filepath.Join(stateDir, "toolchains.json"), b, 0o640); err != nil {
 		t.Fatal(err)
 	}

@@ -123,6 +123,19 @@ jobs:
       - name: Go test
         working-directory: backend
         run: go test -race ./...
+      - name: Install Linux WebView build dependencies for nested desktop module
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Check nested Wails module formatting
+        working-directory: backend/cmd/mawam-desktop
+        run: test -z "$(gofmt -l .)"
+      - name: Vet nested Wails module
+        working-directory: backend/cmd/mawam-desktop
+        run: go vet -tags "production,gtk3" ./...
+      - name: Test nested Wails module
+        working-directory: backend/cmd/mawam-desktop
+        run: go test -race -tags "production,gtk3" ./...
       - name: Build unified CLI binary
         working-directory: backend
         run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${{ needs.resolve-version.outputs.version }} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
@@ -153,14 +166,37 @@ jobs:
       - name: Audit web dependencies
         working-directory: web
         run: npm ci --workspaces=false --ignore-scripts && npm audit --workspaces=false
+      - name: Audit reviewed toolchain dependency locks
+        run: |
+          (cd backend/internal/sandboxd/manifests/ts-lsp && npm audit --package-lock-only --omit=dev)
+          (cd backend/internal/sandboxd/manifests/video && npm audit --package-lock-only --omit=dev)
+      - name: Verify reviewed upstream dependency provenance
+        working-directory: backend
+        env:
+          MAWAM_VERIFY_UPSTREAM_PINS: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go test -count=1 -v ./internal/sandboxd -run '^TestReviewedUpstreamManifestProvenance$'
+      - name: Verify reviewed gopls module manifest and advisories
+        working-directory: backend/internal/sandboxd/manifests/gopls
+        run: |
+          go mod verify
+          go list -m all >/dev/null
+          go run golang.org/x/vuln/cmd/govulncheck@latest golang.org/x/tools/gopls
       - uses: actions/download-artifact@v8
         with:
           name: frontend-app-dist
           path: apps/dist
       - run: node scripts/sync-webui.mjs
+      - name: Install Linux WebView build dependencies for nested desktop module
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
       - name: Run govulncheck
         working-directory: backend
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Run govulncheck on nested Wails desktop module
+        working-directory: backend/cmd/mawam-desktop
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags=production,gtk3 ./...
 
   connector-sqlite:
     name: Connector SQLite
@@ -386,7 +422,7 @@ jobs:
           DB_DSN=/tmp/e2e/app.db ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" python3 .github/scripts/db-e2e-smoke.py
 
   build-release:
-    name: Build & Verify AMD64 CLI (${{ matrix.goos }})
+    name: Build & Verify AMD64 CLI & Desktop (${{ matrix.goos }})
     needs:
       - resolve-version
       - test-frontend
@@ -402,14 +438,20 @@ jobs:
       matrix:
         include:
           - goos: linux
+            platform: linux
             os: ubuntu-latest
             asset: mawam_linux_amd64
+            desktop_asset: mawam_linux_amd64.AppImage
           - goos: windows
+            platform: windows
             os: windows-latest
             asset: mawam_windows_amd64.exe
+            desktop_asset: mawam_windows_amd64_setup.exe
           - goos: darwin
+            platform: darwin
             os: macos-15-intel
             asset: mawam_darwin_amd64
+            desktop_asset: mawam_darwin_amd64.dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -440,16 +482,106 @@ jobs:
             -o "../dist-release/${{ matrix.asset }}" ./cmd/mawam
       - name: Smoke verify native binary
         run: node scripts/release/smoke.mjs --binary "dist-release/${{ matrix.asset }}" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --goos "${{ matrix.goos }}"
-      - name: Upload native binary
+      - name: Native packaged connector and SQLite protocol smoke
+        shell: bash
+        run: node scripts/release/dependency-smoke.mjs --binary "dist-release/${{ matrix.asset }}" --platform "${{ matrix.platform }}"
+      - name: Verify honest Windows managed-toolchain unsupported capability
+        if: matrix.platform == 'windows'
+        shell: bash
+        working-directory: backend
+        run: go test -count=1 -v ./internal/sandboxd -run '^TestManagedToolchainsUnsupportedOnWindows$'
+      - name: Real AMD64 managed dependency provisioning smoke
+        if: matrix.platform == 'linux' || matrix.platform == 'darwin'
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_REAL_SMOKE: "1"
+          MAWAM_SMOKE_EXPECT_OS: ${{ matrix.goos }}
+          MAWAM_REQUIRE_LINUX_SYSROOT: ${{ matrix.platform == 'linux' && '1' || '' }}
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+          if ! command -v cargo >/dev/null 2>&1; then
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          fi
+          rustup component add rust-src
+          if [ "${{ matrix.platform }}" = "linux" ] && ! command -v xz >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends xz-utils
+          fi
+          state="$RUNNER_TEMP/mawam-provision-smoke"
+          rm -rf "$state"
+          mkdir -p "$state"
+          go_bin="$(go env GOROOT)/bin/go"
+          export MAWAM_GO_BIN="$go_bin"
+          if command -v sha256sum >/dev/null 2>&1; then
+            export MAWAM_GO_BIN_SHA256="$(sha256sum "$go_bin" | awk '{print $1}')"
+          else
+            export MAWAM_GO_BIN_SHA256="$(shasum -a 256 "$go_bin" | awk '{print $1}')"
+          fi
+          for stack in nodejs ts-lsp rust-lsp go-lsp video; do
+            MAWAM_SMOKE_STATE="$state" MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 25m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
+          done
+      - name: Install Linux desktop build and virtual-display dependencies
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xdotool imagemagick
+      - name: Install NSIS on Windows
+        if: matrix.goos == 'windows'
+        shell: bash
+        run: |
+          if ! command -v makensis >/dev/null 2>&1; then
+            choco install nsis --version=3.10 -y --no-progress
+          fi
+      - name: Install pinned Wails v3 CLI
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            win_bin="${RUNNER_TEMP}\wails-bin"
+            mkdir -p "$(cygpath -u "$win_bin")"
+            GOBIN="$win_bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+            echo "WAILS3_BIN=${win_bin}\wails3.exe" >> "$GITHUB_ENV"
+          else
+            mkdir -p "$RUNNER_TEMP/wails-bin"
+            GOBIN="$RUNNER_TEMP/wails-bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+            echo "WAILS3_BIN=$RUNNER_TEMP/wails-bin/wails3" >> "$GITHUB_ENV"
+          fi
+      - name: Package native desktop asset
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.resolve-version.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          node scripts/desktop/package.mjs             --platform "${{ matrix.platform }}"             --version "$RELEASE_VERSION"             --revision "$SOURCE_REVISION"             --out-dir dist-release             --cli-binary "dist-release/${{ matrix.asset }}"
+      - name: Verify native desktop package contents and bundled CLI
+        run: node scripts/release/desktop-smoke.mjs --platform "${{ matrix.platform }}" --assets-dir dist-release --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+      - name: Native desktop smoke on virtual X11 display
+        if: matrix.goos == 'linux'
+        run: xvfb-run -a -s "-screen 0 1400x1000x24" node scripts/desktop/native-smoke.mjs --platform linux --artifact dist-release/mawam_linux_amd64.AppImage --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot native-smoke-linux.png
+      - name: Native desktop smoke on Windows interactive session
+        if: matrix.goos == 'windows'
+        shell: bash
+        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam_windows_amd64_setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+      - name: Native desktop smoke on macOS Aqua session
+        if: matrix.goos == 'darwin'
+        run: node scripts/desktop/native-smoke.mjs --platform darwin --artifact "dist-release/mawam_darwin_amd64.dmg" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+      - name: Upload native release assets
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.goos }}
-          path: dist-release/${{ matrix.asset }}
+          path: |
+            dist-release/${{ matrix.asset }}
+            dist-release/${{ matrix.desktop_asset }}
           if-no-files-found: error
           overwrite: true
 
   publish-release:
-    name: Publish AMD64 CLI Release
+    name: Publish AMD64 Desktop + CLI Release
     if: github.ref == 'refs/heads/main'
     needs:
       - resolve-version

@@ -20,6 +20,9 @@ type XDGPaths struct {
 	BootstrapFile   string
 	PIDFile         string
 	LogFile         string
+	InstanceFile    string
+	LockFile        string
+	DesktopLogFile  string
 }
 
 // ResolveXDGPaths computes XDG-compliant directories for running Masih Awam Workspace natively
@@ -50,5 +53,8 @@ func ResolveXDGPaths() XDGPaths {
 		BootstrapFile:   filepath.Join(stateDir, ".admin-bootstrap-password"),
 		PIDFile:         filepath.Join(stateDir, "mawam.pid"),
 		LogFile:         filepath.Join(stateDir, "mawam.log"),
+		InstanceFile:    filepath.Join(stateDir, "mawam.instance.json"),
+		LockFile:        filepath.Join(stateDir, "mawam.lock"),
+		DesktopLogFile:  filepath.Join(stateDir, "mawam-desktop.log"),
 	}
 }

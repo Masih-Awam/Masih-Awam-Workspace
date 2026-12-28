@@ -258,24 +258,25 @@ func (s *Service) StartOAuthWithBearer(ctx context.Context, userID, bearerToken,
 	return s.StartOAuth(userID, returnTo)
 }
 
-// CompleteOAuthWithBearer redeems the OAuth completion code (direct or via centralized broker) and stores sealed tokens.
-func (s *Service) CompleteOAuthWithBearer(ctx context.Context, userID, bearerToken, code, verifier string) (ConnectionStatusDTO, error) {
+// OAuthExchangeResult is the validated result of a provider/broker OAuth code
+// exchange. It is intentionally separate from credential persistence so callers
+// can perform the final authorization/generation check atomically with the write.
+type OAuthExchangeResult struct {
+	Profile UserProfile
+	Tokens  OAuthTokens
+}
+
+func (s *Service) exchangeOAuthWithBearer(ctx context.Context, bearerToken, code, verifier string) (OAuthExchangeResult, error) {
 	if !s.cfg.Configured() {
-		return ConnectionStatusDTO{}, ErrUnconfigured
+		return OAuthExchangeResult{}, ErrUnconfigured
 	}
-	unlock := s.lockUserRefresh(userID)
-	defer unlock()
-	s.CancelDeviceFlowsForUser(userID)
-
-	prevConn, prevErr := s.repo.GetGitHubConnection(ctx, userID)
-
 	var (
 		tokens OAuthTokens
 		err    error
 	)
 	if s.cfg.UseBroker() {
 		if s.broker == nil {
-			return ConnectionStatusDTO{}, ErrUnconfigured
+			return OAuthExchangeResult{}, ErrUnconfigured
 		}
 		tokens, _, err = s.broker.RedeemCode(ctx, bearerToken, BrokerRedeemRequest{
 			Code:         code,
@@ -286,19 +287,59 @@ func (s *Service) CompleteOAuthWithBearer(ctx context.Context, userID, bearerTok
 		tokens, err = s.provider.ExchangeCode(ctx, code, verifier, s.cfg.CallbackURL)
 	}
 	if err != nil {
-		return ConnectionStatusDTO{}, err
+		return OAuthExchangeResult{}, err
 	}
 	profile, err := s.provider.GetAuthenticatedUser(ctx, tokens.AccessToken)
 	if err != nil {
-		return ConnectionStatusDTO{}, err
+		return OAuthExchangeResult{}, err
 	}
-	if prevErr == nil && prevConn.GitHubUserID != 0 && prevConn.GitHubUserID != profile.ID {
+	return OAuthExchangeResult{Profile: profile, Tokens: tokens}, nil
+}
+
+// ExchangeOAuthWithBearer performs only the outbound OAuth exchange and GitHub
+// identity validation. It does not read or write local credential state.
+func (s *Service) ExchangeOAuthWithBearer(ctx context.Context, bearerToken, code, verifier string) (OAuthExchangeResult, error) {
+	return s.exchangeOAuthWithBearer(ctx, bearerToken, code, verifier)
+}
+
+func (s *Service) persistOAuthConnectionLocked(ctx context.Context, userID string, result OAuthExchangeResult) (ConnectionStatusDTO, error) {
+	if !s.cfg.Configured() {
+		return ConnectionStatusDTO{}, ErrUnconfigured
+	}
+	if strings.TrimSpace(result.Tokens.AccessToken) == "" || result.Profile.ID == 0 {
+		return ConnectionStatusDTO{}, errors.New("github oauth result is incomplete")
+	}
+	s.CancelDeviceFlowsForUser(userID)
+	prevConn, prevErr := s.repo.GetGitHubConnection(ctx, userID)
+	if prevErr == nil && prevConn.GitHubUserID != 0 && prevConn.GitHubUserID != result.Profile.ID {
 		s.cancelUserOperations(userID)
 		if s.onAuthRevoked != nil {
 			s.onAuthRevoked(userID)
 		}
 	}
-	return s.persistConnectionTokens(ctx, userID, profile, tokens)
+	return s.persistConnectionTokens(ctx, userID, result.Profile, result.Tokens)
+}
+
+// PersistOAuthConnection atomically validates/serializes per-user connection
+// persistence and token upsert for an already-exchanged OAuth result.
+func (s *Service) PersistOAuthConnection(ctx context.Context, userID string, result OAuthExchangeResult) (ConnectionStatusDTO, error) {
+	unlock := s.lockUserRefresh(userID)
+	defer unlock()
+	return s.persistOAuthConnectionLocked(ctx, userID, result)
+}
+
+// CompleteOAuthWithBearer redeems the OAuth completion code (direct or via centralized broker) and stores sealed tokens.
+func (s *Service) CompleteOAuthWithBearer(ctx context.Context, userID, bearerToken, code, verifier string) (ConnectionStatusDTO, error) {
+	if !s.cfg.Configured() {
+		return ConnectionStatusDTO{}, ErrUnconfigured
+	}
+	unlock := s.lockUserRefresh(userID)
+	defer unlock()
+	result, err := s.exchangeOAuthWithBearer(ctx, bearerToken, code, verifier)
+	if err != nil {
+		return ConnectionStatusDTO{}, err
+	}
+	return s.persistOAuthConnectionLocked(ctx, userID, result)
 }
 
 // DisconnectWithBearer revokes tokens (direct or via broker), cancels pending operations, and deletes local credentials.

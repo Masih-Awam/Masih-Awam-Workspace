@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/protocol"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
@@ -65,15 +66,33 @@ func (l *LocalSandbox) List(_ context.Context) ([]projectdb.Item, error) {
 		return nil, sandbox.ErrNotConfigured
 	}
 	items, err := l.daemon.store.List()
-	return items, mapLocalError(err)
+	return items, mapLocalErrorClassified(err)
 }
 
-func (l *LocalSandbox) Install(_ context.Context, engine string) (projectdb.Item, error) {
+func (l *LocalSandbox) Install(ctx context.Context, engine string) (projectdb.Item, error) {
 	if l == nil || l.daemon == nil || l.daemon.store == nil {
 		return projectdb.Item{}, sandbox.ErrNotConfigured
 	}
-	item, err := l.daemon.store.Install(engine)
-	return item, mapLocalError(err)
+	m, err := l.daemon.Operations()
+	if err != nil {
+		return projectdb.Item{}, mapLocalErrorClassified(err)
+	}
+	if _, derr := m.SubmitAndWait(ctx, dependency.Request{Kind: dependency.KindConnector, TargetID: engine, Action: dependency.ActionInstall}); derr != nil {
+		return projectdb.Item{}, derr
+	}
+	items, listErr := l.daemon.store.List()
+	if listErr != nil {
+		return projectdb.Item{}, mapLocalErrorClassified(listErr)
+	}
+	for _, item := range items {
+		if item.Engine == engine {
+			if item.Installed == "" || !item.Healthy {
+				return projectdb.Item{}, dependency.New(dependency.CodeHealthCheckFailed, dependency.PhaseHealth, "Connector install completed without a verified healthy connector.", "Inspect Workspace Settings operations and run Repair.", true, nil)
+			}
+			return item, nil
+		}
+	}
+	return projectdb.Item{}, ErrUnknownEngine
 }
 
 func (l *LocalSandbox) Skip(_ context.Context, engine string) (projectdb.Item, error) {
@@ -81,7 +100,7 @@ func (l *LocalSandbox) Skip(_ context.Context, engine string) (projectdb.Item, e
 		return projectdb.Item{}, sandbox.ErrNotConfigured
 	}
 	item, err := l.daemon.store.Skip(engine)
-	return item, mapLocalError(err)
+	return item, mapLocalErrorClassified(err)
 }
 
 func (l *LocalSandbox) Test(ctx context.Context, req projectdb.Request) (projectdb.Result, error) {
@@ -115,7 +134,7 @@ func (l *LocalSandbox) SaveConnection(_ context.Context, project string, in proj
 		return projectdb.ConnectionInfo{}, sandbox.ErrUnknownEngine
 	}
 	info, err := l.daemon.conns.Save(project, in)
-	return info, mapLocalError(err)
+	return info, mapLocalErrorClassified(err)
 }
 
 func (l *LocalSandbox) Connection(_ context.Context, project string) (projectdb.ConnectionInfo, error) {
@@ -123,14 +142,14 @@ func (l *LocalSandbox) Connection(_ context.Context, project string) (projectdb.
 		return projectdb.ConnectionInfo{}, sandbox.ErrNotConfigured
 	}
 	info, err := l.daemon.conns.Info(project)
-	return info, mapLocalError(err)
+	return info, mapLocalErrorClassified(err)
 }
 
 func (l *LocalSandbox) DeleteConnection(_ context.Context, project string) error {
 	if l == nil || l.daemon == nil || l.daemon.conns == nil {
 		return sandbox.ErrNotConfigured
 	}
-	return mapLocalError(l.daemon.conns.Delete(project))
+	return mapLocalErrorClassified(l.daemon.conns.Delete(project))
 }
 
 func (l *LocalSandbox) Data(ctx context.Context, project string, req projectdb.DataRequest) (projectdb.DataResult, error) {
@@ -139,7 +158,7 @@ func (l *LocalSandbox) Data(ctx context.Context, project string, req projectdb.D
 	}
 	saved, err := l.daemon.conns.Load(project)
 	if err != nil {
-		return projectdb.DataResult{}, mapLocalError(err)
+		return projectdb.DataResult{}, mapLocalErrorClassified(err)
 	}
 	req.Connection = saved.Request
 	if req.Schema == "" {
@@ -155,7 +174,7 @@ func (l *LocalSandbox) Data(ctx context.Context, project string, req projectdb.D
 	resp, _, err := l.daemon.run(ctx, saved.Request.Engine, protocol.Request{Op: "data", Data: &req}, timeout)
 	if err != nil {
 		if errors.Is(err, ErrUnknownEngine) || errors.Is(err, ErrNotInstalled) {
-			return projectdb.DataResult{}, mapLocalError(err)
+			return projectdb.DataResult{}, mapLocalErrorClassified(err)
 		}
 		return projectdb.DataResult{}, sandbox.ErrFailed
 	}
@@ -170,7 +189,7 @@ func (l *LocalSandbox) ListToolchains(_ context.Context) ([]toolchain.Item, erro
 		return []toolchain.Item{}, nil
 	}
 	items, err := l.daemon.toolchains.List()
-	return items, mapLocalError(err)
+	return items, mapLocalErrorClassified(err)
 }
 
 func (l *LocalSandbox) Readiness(_ context.Context) (toolchain.ReadinessStatus, error) {
@@ -216,8 +235,26 @@ func (l *LocalSandbox) InstallToolchain(ctx context.Context, stack string, profi
 	if l == nil || l.daemon == nil || l.daemon.toolchains == nil {
 		return toolchain.Item{}, sandbox.ErrUnknownToolchain
 	}
-	item, err := l.daemon.toolchains.InstallWithProfiles(ctx, stack, profiles)
-	return item, mapLocalError(err)
+	m, err := l.daemon.Operations()
+	if err != nil {
+		return toolchain.Item{}, mapLocalErrorClassified(err)
+	}
+	if _, derr := m.SubmitAndWait(ctx, dependency.Request{Kind: dependency.KindToolchain, TargetID: stack, Action: dependency.ActionInstall, Profiles: profiles}); derr != nil {
+		return toolchain.Item{}, derr
+	}
+	items, listErr := l.daemon.toolchains.List()
+	if listErr != nil {
+		return toolchain.Item{}, mapLocalErrorClassified(listErr)
+	}
+	for _, item := range items {
+		if item.Stack == stack {
+			if item.Installed == "" || !item.Healthy {
+				return toolchain.Item{}, dependency.New(dependency.CodeHealthCheckFailed, dependency.PhaseHealth, "Toolchain operation completed without verified health metadata.", "Inspect Workspace Settings operations and run Repair.", true, nil)
+			}
+			return item, nil
+		}
+	}
+	return toolchain.Item{}, ErrUnknownToolchain
 }
 
 func (l *LocalSandbox) VerifyToolchain(ctx context.Context, stack string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error) {
@@ -229,7 +266,7 @@ func (l *LocalSandbox) VerifyToolchain(ctx context.Context, stack string, files 
 	}
 	toolchainDir, err := l.daemon.toolchains.RuntimeDir(stack)
 	if err != nil {
-		return toolchain.VerifyResult{}, mapLocalError(err)
+		return toolchain.VerifyResult{}, mapLocalErrorClassified(err)
 	}
 	switch stack {
 	case "react":
@@ -263,7 +300,7 @@ func (l *LocalSandbox) AuditToolchain(ctx context.Context, stack string, package
 	}
 	toolchainDir, err := l.daemon.toolchains.RuntimeDir(stack)
 	if err != nil {
-		return toolchain.DependencyAuditReport{}, mapLocalError(err)
+		return toolchain.DependencyAuditReport{}, mapLocalErrorClassified(err)
 	}
 	return AuditNodeJS(ctx, toolchainDir, packageJSON), nil
 }
@@ -277,7 +314,7 @@ func (l *LocalSandbox) RunToolchainTests(ctx context.Context, stack string, file
 	}
 	toolchainDir, err := l.daemon.toolchains.RuntimeDir(stack)
 	if err != nil {
-		return toolchain.TestRunResult{}, mapLocalError(err)
+		return toolchain.TestRunResult{}, mapLocalErrorClassified(err)
 	}
 	switch stack {
 	case "react":
@@ -315,7 +352,7 @@ func (l *LocalSandbox) StartRuntime(ctx context.Context, project string, req too
 	}
 	stackDir, err := l.daemon.toolchains.RuntimeDir(stack)
 	if err != nil {
-		return toolchain.RuntimeStatus{}, mapLocalError(err)
+		return toolchain.RuntimeStatus{}, mapLocalErrorClassified(err)
 	}
 	switch stack {
 	case "react":
@@ -391,4 +428,116 @@ func (l *LocalSandbox) ProxyRuntime(ctx context.Context, project, method, tailPa
 	rec := httptest.NewRecorder()
 	l.daemon.runtime.Proxy(rec, req, project, tailPath)
 	return rec.Result(), nil
+}
+
+// RecheckConnectors performs an explicit bounded connector health recheck.
+func (l *LocalSandbox) RecheckConnectors(ctx context.Context) ([]projectdb.Item, error) {
+	if l == nil || l.daemon == nil || l.daemon.store == nil {
+		return nil, sandbox.ErrNotConfigured
+	}
+	items, err := l.daemon.store.Recheck(ctx)
+	return items, mapLocalErrorClassified(err)
+}
+
+// RecheckToolchains performs an explicit bounded toolchain health recheck.
+func (l *LocalSandbox) RecheckToolchains(ctx context.Context) ([]toolchain.Item, error) {
+	if l == nil || l.daemon == nil || l.daemon.toolchains == nil {
+		return []toolchain.Item{}, nil
+	}
+	items, err := l.daemon.toolchains.Recheck(ctx)
+	return items, mapLocalErrorClassified(err)
+}
+
+// Close drains local dependency operations during graceful server shutdown.
+func (l *LocalSandbox) Close(ctx context.Context) error {
+	if l == nil || l.daemon == nil {
+		return nil
+	}
+	return l.daemon.CloseOperations(ctx)
+}
+
+// StartDependencyOperation submits a typed dependency operation through the shared sandbox lifecycle.
+func (l *LocalSandbox) StartDependencyOperation(ctx context.Context, req dependency.Request) (dependency.Operation, error) {
+	if l == nil || l.daemon == nil {
+		return dependency.Operation{}, sandbox.ErrNotConfigured
+	}
+	m, err := l.daemon.Operations()
+	if err != nil {
+		return dependency.Operation{}, mapLocalErrorClassified(err)
+	}
+	var op dependency.Operation
+	var derr *dependency.Error
+	if actor := dependency.ActorFromContext(ctx); actor != "" {
+		op, _, derr = m.Submit(req, actor)
+	} else {
+		op, _, derr = m.Submit(req)
+	}
+	if derr != nil {
+		return dependency.Operation{}, derr
+	}
+	return op, nil
+}
+
+func (l *LocalSandbox) ListDependencyOperations(ctx context.Context, kind dependency.Kind, targetID string, limit int) ([]dependency.Operation, error) {
+	if l == nil || l.daemon == nil {
+		return nil, sandbox.ErrNotConfigured
+	}
+	m, err := l.daemon.Operations()
+	if err != nil {
+		return nil, mapLocalErrorClassified(err)
+	}
+	actor := dependency.ActorFromContext(ctx)
+	var items []dependency.Operation
+	var derr *dependency.Error
+	if actor != "" {
+		items, derr = m.List(kind, targetID, limit, actor)
+	} else {
+		items, derr = m.List(kind, targetID, limit)
+	}
+	if derr != nil {
+		return nil, derr
+	}
+	return items, nil
+}
+
+func (l *LocalSandbox) GetDependencyOperation(ctx context.Context, id string, after int64) (dependency.Operation, error) {
+	if l == nil || l.daemon == nil {
+		return dependency.Operation{}, sandbox.ErrNotConfigured
+	}
+	m, err := l.daemon.Operations()
+	if err != nil {
+		return dependency.Operation{}, mapLocalErrorClassified(err)
+	}
+	var op dependency.Operation
+	var derr *dependency.Error
+	if actor := dependency.ActorFromContext(ctx); actor != "" {
+		op, derr = m.Get(id, after, true, actor)
+	} else {
+		op, derr = m.Get(id, after, true)
+	}
+	if derr != nil {
+		return dependency.Operation{}, derr
+	}
+	return op, nil
+}
+
+func (l *LocalSandbox) RetryDependencyOperation(ctx context.Context, id string) (dependency.Operation, error) {
+	if l == nil || l.daemon == nil {
+		return dependency.Operation{}, sandbox.ErrNotConfigured
+	}
+	m, err := l.daemon.Operations()
+	if err != nil {
+		return dependency.Operation{}, mapLocalErrorClassified(err)
+	}
+	var op dependency.Operation
+	var derr *dependency.Error
+	if actor := dependency.ActorFromContext(ctx); actor != "" {
+		op, _, derr = m.Retry(id, actor)
+	} else {
+		op, _, derr = m.Retry(id)
+	}
+	if derr != nil {
+		return dependency.Operation{}, derr
+	}
+	return op, nil
 }

@@ -1,0 +1,126 @@
+#faq {
+  padding-block: clamp(60px, 7vw, 105px);
+  background: transparent;
+}
+
+.faq-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  align-items: start;
+  gap: clamp(28px, 5vw, 70px);
+  padding: 0;
+  border: 0;
+  border-radius: 17px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.faq-heading h2 {
+  margin: 0;
+  font-weight: 500;
+}
+
+.faq-tabs {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 26px;
+  padding: 5px;
+  border: 1px solid #ffffff20;
+  border-radius: 999px;
+  background: #131b17;
+  max-width: 100%;
+}
+
+.faq-tabs button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #c5d0c9;
+  padding: 7px 16px;
+  font: 500 13px var(--font-sans);
+  cursor: pointer;
+}
+
+.faq-tabs button[aria-selected="true"],
+.faq-tabs button[aria-pressed="true"] {
+  background: #d5e9dc;
+  color: #102019;
+}
+
+.faq-tabs button:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 3px;
+}
+
+.faq-content {
+  min-width: 0;
+}
+
+.faq-content [hidden] {
+  display: none;
+}
+
+.faq-grid details {
+  padding: 19px 0;
+  border-bottom: 1px solid #ffffff20;
+  border-color: #ffffff20;
+  font-size: 14px;
+}
+
+.faq-grid details:first-child {
+  border-top: 1px solid #ffffff20;
+}
+
+.faq-grid summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.faq-grid summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-grid summary:after {
+  content: "+";
+  color: var(--mint);
+  font-size: 20px;
+}
+
+.faq-grid details[open] summary:after {
+  content: "−";
+}
+
+.faq-grid details p {
+  color: #c5d0c9;
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  #faq {
+    padding-block: 56px 64px;
+  }
+
+  .faq-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 25px;
+  }
+
+  .faq-tabs {
+    margin-top: 18px;
+  }
+
+  .faq-grid details {
+    padding: 16px 0;
+  }
+}

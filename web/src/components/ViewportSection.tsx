@@ -1,24 +1,42 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 interface ViewportSectionProps {
-  minHeightClass: string;
   anchorId?: string;
+  renderFallback: (id?: string) => ReactNode;
   children: ReactNode;
+  rootMargin?: string;
 }
 
 function hashMatchesAnchor(anchorId?: string): boolean {
-  return Boolean(anchorId && typeof window !== "undefined" && window.location.hash === `#${anchorId}`);
+  return Boolean(
+    anchorId &&
+      typeof window !== "undefined" &&
+      window.location.hash === `#${anchorId}`,
+  );
 }
 
 /**
- * Defers mounting below-the-fold lazy sections (and downloading their JS chunks)
- * until the reserved placeholder approaches the viewport or its anchor is navigated to.
+ * Defers mounting below-the-fold lazy sections (and downloading their JS/CSS
+ * chunks) until the reserved placeholder approaches the viewport or its
+ * anchor is navigated to. Fallbacks are content-shaped skeletons.
  */
-export function ViewportSection({ minHeightClass, anchorId, children }: ViewportSectionProps) {
+export function ViewportSection({
+  anchorId,
+  renderFallback,
+  children,
+  rootMargin = "300px 0px",
+}: ViewportSectionProps) {
   const [visible, setVisible] = useState(
-    () => typeof IntersectionObserver === "undefined" || hashMatchesAnchor(anchorId),
+    () =>
+      typeof IntersectionObserver === "undefined" || hashMatchesAnchor(anchorId),
   );
-  const ref = useRef<HTMLDivElement | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!anchorId || visible || typeof window === "undefined") return;
@@ -30,29 +48,27 @@ export function ViewportSection({ minHeightClass, anchorId, children }: Viewport
   }, [anchorId, visible]);
 
   useEffect(() => {
-    const el = ref.current;
-    if (visible || !el || typeof IntersectionObserver === "undefined") return;
+    const element = ref.current;
+    if (visible || !element || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
+        if (entries.some((entry) => entry.isIntersecting)) {
           setVisible(true);
           observer.disconnect();
         }
       },
-      { rootMargin: "250px 0px", threshold: 0 },
+      { rootMargin, threshold: 0 },
     );
-    observer.observe(el);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, [visible]);
-
-  const fallback = <div id={anchorId} className={`${minHeightClass} bg-canvas`} aria-hidden="true" />;
+  }, [visible, rootMargin]);
 
   return (
-    <div id={visible ? undefined : anchorId} ref={ref} className={visible ? undefined : minHeightClass}>
+    <div ref={ref}>
       {visible ? (
-        <Suspense fallback={fallback}>{children}</Suspense>
+        <Suspense fallback={renderFallback(anchorId)}>{children}</Suspense>
       ) : (
-        <div className={`${minHeightClass} bg-canvas`} aria-hidden="true" />
+        renderFallback(anchorId)
       )}
     </div>
   );

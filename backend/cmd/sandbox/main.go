@@ -66,23 +66,38 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	projectDBDir := env("PROJECT_DB_DIR", paths.ProjectDBDir)
+	if err := os.MkdirAll(projectDBDir, 0o750); err != nil {
+		return fmt.Errorf("create project database root: %w", err)
+	}
+	connectorEnv := []string{
+		"PROJECT_DB_HOSTS=" + os.Getenv("PROJECT_DB_HOSTS"),
+		"PROJECT_DB_DIR=" + projectDBDir,
+	}
 	store, err := sandboxd.NewStore(stateDir, bundled)
 	if err != nil {
 		return err
 	}
+	store.ConnectorEnv = connectorEnv
 	conns, err := sandboxd.NewConnections(stateDir)
 	if err != nil {
 		return err
-	}
-	connectorEnv := []string{
-		"PROJECT_DB_HOSTS=" + os.Getenv("PROJECT_DB_HOSTS"),
-		"PROJECT_DB_DIR=" + env("PROJECT_DB_DIR", paths.ProjectDBDir),
 	}
 	daemon := sandboxd.New(sandboxd.Config{
 		Token:        token,
 		ConnectorEnv: connectorEnv,
 	}, store, conns)
 	daemon.SetToolchains(tcStore)
+	if _, err := daemon.Operations(); err != nil {
+		return fmt.Errorf("initialize dependency operations: %w", err)
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := daemon.CloseOperations(closeCtx); err != nil {
+			slog.Warn("close dependency operations failed", "err", err)
+		}
+	}()
 
 	srv := &http.Server{
 		Handler:           daemon.Handler(),

@@ -7,6 +7,20 @@ export interface ToolchainItem {
   tools: string[];
   supported?: boolean;
   compatibilityNote?: string;
+  installedVersion?: string;
+  targetVersion?: string;
+  source?: string;
+  releaseTag?: string;
+  healthy?: boolean;
+  state?: string;
+  installable?: boolean;
+  updatable?: boolean;
+  repairable?: boolean;
+  blockedReason?: string;
+  errorCode?: string;
+  healthCheckedAt?: string;
+  platformOs?: string;
+  platformArch?: string;
 }
 
 export interface CodegenStep {

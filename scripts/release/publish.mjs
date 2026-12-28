@@ -16,9 +16,27 @@ import {
   verifyAssetDigests,
 } from "./version.mjs";
 
-export const EXPECTED_ASSETS = ["mawam_darwin_amd64", "mawam_linux_amd64", "mawam_windows_amd64.exe"];
+export const RAW_CLI_ASSETS = ["mawam_darwin_amd64", "mawam_linux_amd64", "mawam_windows_amd64.exe"];
+export const DESKTOP_ASSETS = [
+  "mawam_darwin_amd64.dmg",
+  "mawam_linux_amd64.AppImage",
+  "mawam_windows_amd64_setup.exe",
+];
+export const EXPECTED_ASSETS = [
+  "mawam_darwin_amd64",
+  "mawam_darwin_amd64.dmg",
+  "mawam_linux_amd64",
+  "mawam_linux_amd64.AppImage",
+  "mawam_windows_amd64.exe",
+  "mawam_windows_amd64_setup.exe",
+];
+export const LEGACY_CLI_ASSETS = RAW_CLI_ASSETS;
 export const CHECKSUMS_ASSET = "checksums.txt";
 export const MAIN_REF = "refs/heads/main";
+// Actual historical v0.1.0 release notes (published before desktop assets existed)
+// used this CLI-only body. New release notes always say "native Wails v3 desktop packages".
+const LEGACY_CLI_RELEASE_PHRASE = "Native Go `mawam` CLI release for AMD64 (x64).";
+const NEW_DESKTOP_RELEASE_PHRASE = "native Wails v3 desktop packages";
 
 export function parseArgs(argv) {
   const args = {};
@@ -43,6 +61,62 @@ export function validateReleaseAssetNames(names) {
   }
 }
 
+function peMachine(bytes) {
+  if (bytes.length < 64 || bytes[0] !== 0x4d || bytes[1] !== 0x5a) return null;
+  const peOffset = bytes.readUInt32LE(0x3c);
+  if (peOffset + 6 > bytes.length) return null;
+  if (bytes.toString("ascii", peOffset, peOffset + 4) !== "PE\u0000\u0000" && !(bytes[peOffset] === 0x50 && bytes[peOffset + 1] === 0x45 && bytes[peOffset + 2] === 0 && bytes[peOffset + 3] === 0)) return null;
+  return bytes.readUInt16LE(peOffset + 4);
+}
+
+export function validateAssetEnvelope(name, bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0) throw new Error(`release asset is empty: ${name}`);
+  if (!EXPECTED_ASSETS.includes(name)) throw new Error(`unexpected release asset: ${name}`);
+  if (name.endsWith(".AppImage")) {
+    if (bytes.length < 64 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) {
+      throw new Error(`${name} is not an ELF AppImage`);
+    }
+    if (bytes[4] !== 2 || bytes[5] !== 1 || bytes.readUInt16LE(18) !== 0x3e) {
+      throw new Error(`${name} is not an ELF64 x86-64 AppImage`);
+    }
+    if (bytes.length < 12 || bytes[8] !== 0x41 || bytes[9] !== 0x49 || bytes[10] !== 0x02) {
+      throw new Error(`${name} is not a type-2 AppImage`);
+    }
+    return;
+  }
+  if (name.endsWith(".dmg")) {
+    if (bytes.length < 1024 || bytes.toString("ascii", bytes.length - 512, bytes.length - 508) !== "koly") {
+      throw new Error(`${name} is not a UDIF disk image`);
+    }
+    return;
+  }
+  if (name.endsWith(".exe")) {
+    const machine = peMachine(bytes);
+    if (machine !== 0x8664) throw new Error(`${name} is not an AMD64 PE executable`);
+    return;
+  }
+  if (name === "mawam_linux_amd64") {
+    if (bytes.length < 64 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46 || bytes[4] !== 2 || bytes[5] !== 1 || bytes.readUInt16LE(18) !== 0x3e) {
+      throw new Error(`${name} is not an ELF64 x86-64 executable`);
+    }
+    return;
+  }
+  if (name === "mawam_darwin_amd64") {
+    if (bytes.length < 32) throw new Error(`${name} is not a Mach-O executable`);
+    const magicLE = bytes.readUInt32LE(0);
+    const magicBE = bytes.readUInt32BE(0);
+    if (magicLE === 0xfeedfacf) {
+      if (bytes.readUInt32LE(4) !== 0x01000007) throw new Error(`${name} is not an x86_64 Mach-O executable`);
+      return;
+    }
+    if (magicBE === 0xfeedfacf) {
+      if (bytes.readUInt32BE(4) !== 0x01000007) throw new Error(`${name} is not an x86_64 Mach-O executable`);
+      return;
+    }
+    throw new Error(`${name} is not a 64-bit Mach-O executable`);
+  }
+}
+
 export function collectLocalAssets(assetsDir) {
   const entries = readdirSync(assetsDir, { withFileTypes: true }).filter((entry) => entry.isFile());
   const names = entries.map((entry) => entry.name);
@@ -52,7 +126,7 @@ export function collectLocalAssets(assetsDir) {
     .map((name) => {
       const fullPath = path.join(assetsDir, name);
       const bytes = readFileSync(fullPath);
-      if (bytes.length === 0) throw new Error(`release asset is empty: ${name}`);
+      validateAssetEnvelope(name, bytes);
       return { name, path: fullPath, size: statSync(fullPath).size, sha256: sha256Buffer(bytes) };
     });
 }
@@ -81,24 +155,39 @@ export async function verifyPublishedRelease({
     throw new Error(`published release tag ${release.tag_name} != ${expectedTag}`);
   }
   const assets = release.assets ?? [];
-  const expectedNames = [...EXPECTED_ASSETS, CHECKSUMS_ASSET].sort();
   const actualNames = assets.map((asset) => asset.name).sort();
+  const legacyNames = [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET].sort();
+  const body = typeof release.body === "string" ? release.body : "";
+  // Preserve the immutable historical three-CLI-asset v0.1.0 release by matching
+  // its actual CLI-only notes, not merely the version string. Any release created
+  // with the current notes template - including a first v0.1.0 - requires all six assets.
+  const legacyInventory = JSON.stringify(actualNames) === JSON.stringify(legacyNames) &&
+    body.includes(LEGACY_CLI_RELEASE_PHRASE) &&
+    !body.includes(NEW_DESKTOP_RELEASE_PHRASE);
+  const expectedAssetList = legacyInventory ? LEGACY_CLI_ASSETS : EXPECTED_ASSETS;
+  const expectedNames = [...expectedAssetList, CHECKSUMS_ASSET].sort();
   if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) {
     throw new Error(`published release assets mismatch: expected ${expectedNames.join(", ")}, found ${actualNames.join(", ") || "(none)"}`);
   }
   const checksumsAsset = assets.find((asset) => asset.name === CHECKSUMS_ASSET);
   const manifest = parseChecksumManifest((await downloadAssetBytes(api, checksumsAsset)).toString("utf8"));
-  const expectedAssetNames = [...EXPECTED_ASSETS].sort();
+  const expectedAssetNames = [...expectedAssetList].sort();
   if (JSON.stringify([...manifest.keys()].sort()) !== JSON.stringify(expectedAssetNames)) {
     throw new Error(`checksums.txt entries mismatch: expected ${expectedAssetNames.join(", ")}, found ${[...manifest.keys()].sort().join(", ") || "(none)"}`);
   }
   for (const asset of assets) {
     if (asset.name === CHECKSUMS_ASSET) continue;
-    const digest = sha256Buffer(await downloadAssetBytes(api, asset));
+    const bytes = await downloadAssetBytes(api, asset);
+    const digest = sha256Buffer(bytes);
     const expectedDigest = manifest.get(asset.name);
     if (!expectedDigest) throw new Error(`missing checksum entry for published asset ${asset.name}`);
     if (digest !== expectedDigest) {
       throw new Error(`published asset ${asset.name} checksum mismatch: ${digest} != ${expectedDigest}`);
+    }
+    try {
+      validateAssetEnvelope(asset.name, bytes);
+    } catch (error) {
+      throw new Error(`published asset ${asset.name} envelope invalid: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   await assertTagCommit(api, expectedTag, revision);
@@ -215,7 +304,7 @@ export async function publishRelease({
       await api.uploadAsset(release, asset.name, buffer);
     }
     await api.uploadAsset(release, CHECKSUMS_ASSET, checksumsAsset.buffer);
-    log("Uploaded three AMD64 binaries and checksums.txt to draft release");
+    log("Uploaded six AMD64 CLI/desktop assets and checksums.txt to draft release");
 
     release = await api.getRelease(release.id);
     const uploadedAssets = release.assets ?? [];

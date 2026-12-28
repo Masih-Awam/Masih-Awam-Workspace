@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"embed"
 	"html/template"
 	"io/fs"
@@ -24,6 +25,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/launch"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
@@ -77,6 +79,12 @@ type Options struct {
 	GitHub *githubsvc.Service
 	// Governance optionally overrides the default live-research governance service (used in tests).
 	Governance *governance.Service
+	// RuntimeIdentity, when set with RuntimeToken, enables the challenge-response
+	// local identity probe used by desktop/runtime launch verification.
+	RuntimeIdentity *launch.IdentityPayload
+	RuntimeToken    string
+	// RuntimeShutdown is invoked by the authenticated local shutdown endpoint.
+	RuntimeShutdown func()
 }
 
 type server struct {
@@ -90,21 +98,28 @@ type server struct {
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
-	uploadLocks  sync.Map
-	events       *studio.EventBus
-	sourceFiles  *sourcefiles.Service
-	execBroker   *execbroker.Broker
-	lspManager   *execbroker.LSPManager
-	grants       *execbroker.GrantStore
-	previewMgr   *execbroker.PreviewManager
-	annotations  *execbroker.AnnotationStore
-	mediaMgr     *execbroker.MediaManager
-	artifacts    *execbroker.ArtifactRegistry
-	verifySvc    *execbroker.VerifyService
-	github       *githubsvc.Service
-	githubGrants *execbroker.GitHubGrantStore
-	governance   *governance.Service
-	mcpHTTP      http.Handler
+	uploadLocks     sync.Map
+	events          *studio.EventBus
+	sourceFiles     *sourcefiles.Service
+	execBroker      *execbroker.Broker
+	lspManager      *execbroker.LSPManager
+	grants          *execbroker.GrantStore
+	previewMgr      *execbroker.PreviewManager
+	annotations     *execbroker.AnnotationStore
+	mediaMgr        *execbroker.MediaManager
+	artifacts       *execbroker.ArtifactRegistry
+	verifySvc       *execbroker.VerifyService
+	github          *githubsvc.Service
+	githubGrants    *execbroker.GitHubGrantStore
+	governance      *governance.Service
+	mcpHTTP         http.Handler
+	desktopAuth     *desktopAuthManager
+	desktopGitHub   *desktopGitHubManager
+	desktopSessions *desktopSessionRegistry
+	// desktopAuthTxMu serializes desktop login completion/logout and the final
+	// GitHub handoff generation/cancellation check + credential persistence.
+	desktopAuthTxMu          sync.Mutex
+	testDesktopAfterConsumed func()
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
@@ -195,23 +210,26 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		govSvc = governance.NewService(nil)
 	}
 	s := &server{
-		svc:          svc,
-		oidcRP:       oidcRP,
-		opt:          opt,
-		tpl:          template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:       events,
-		sourceFiles:  srcSvc,
-		execBroker:   execBroker,
-		lspManager:   lspManager,
-		grants:       grants,
-		previewMgr:   previewMgr,
-		annotations:  annotations,
-		mediaMgr:     mediaMgr,
-		artifacts:    artifactReg,
-		verifySvc:    verifySvc,
-		github:       opt.GitHub,
-		githubGrants: githubGrants,
-		governance:   govSvc,
+		svc:             svc,
+		oidcRP:          oidcRP,
+		opt:             opt,
+		tpl:             template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:          events,
+		sourceFiles:     srcSvc,
+		execBroker:      execBroker,
+		lspManager:      lspManager,
+		grants:          grants,
+		previewMgr:      previewMgr,
+		annotations:     annotations,
+		mediaMgr:        mediaMgr,
+		artifacts:       artifactReg,
+		verifySvc:       verifySvc,
+		github:          opt.GitHub,
+		githubGrants:    githubGrants,
+		governance:      govSvc,
+		desktopAuth:     newDesktopAuthManager(),
+		desktopGitHub:   newDesktopGitHubManager(),
+		desktopSessions: newDesktopSessionRegistry(),
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -250,7 +268,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		Immutable:             true,
 		// Room for one single upload (maxAssetUploadBytes) and its multipart envelope. A video travels in pieces of
 		// uploadChunkBytes, so no request needs more; a larger body is refused before it is read.
-		BodyLimit:         maxAssetUploadBytes + 1<<20,
+		BodyLimit: maxAssetUploadBytes + 1<<20,
+		// Cookies are host-scoped and shared across ports: Workspace, Nexus, and Scores sealed
+		// OIDC sessions + theme cookies commonly exceed fasthttp's 4 KiB default header buffer.
+		ReadBufferSize:    64 << 10,
 		StreamRequestBody: true,
 		// The upload handler reads the multipart body as a stream and writes the file itself. Left on, the server first
 		// parses the whole form and spills what does not fit in memory to /tmp, which in the container is a 16 MB tmpfs:
@@ -295,6 +316,11 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/auth/login", s.ssoLogin)
 	v1.Get("/auth/callback", s.ssoCallback)
 	v1.Post("/auth/logout", s.sameOriginJSON, s.apiLogout)
+	v1.Post("/auth/desktop/start", s.sameOriginJSON, byIP(opt.LoginLimit), s.desktopAuthStart)
+	v1.Get("/auth/desktop/authorize", s.desktopAuthAuthorize)
+	v1.Post("/auth/desktop/status", s.sameOriginJSON, s.desktopAuthStatus)
+	v1.Post("/auth/desktop/cancel", s.sameOriginJSON, s.desktopAuthCancel)
+	app.Get(launch.DesktopBootstrapPath, s.desktopBootstrap)
 	v1.Get("/auth/me", s.apiMe)
 	v1.Post("/logout", s.sameOriginJSON, s.apiLogout)
 	v1.Get("/me", s.apiMe)
@@ -304,6 +330,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
 	v1.Get("/toolchains", s.listToolchains)
 	v1.Post("/toolchains/:stack/install", s.sameOriginJSON, s.installToolchain)
+	v1.Post("/dependencies/operations", s.sameOriginJSON, byIP(opt.ProjectLimit), s.startDependencyOperation)
+	v1.Get("/dependencies/operations", s.listDependencyOperations)
+	v1.Get("/dependencies/operations/:id", s.getDependencyOperation)
+	v1.Post("/dependencies/operations/:id/retry", s.sameOriginJSON, byIP(opt.ProjectLimit), s.retryDependencyOperation)
 	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
 	v1.Post("/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
 	projectLimit := byIP(opt.ProjectLimit)
@@ -397,6 +427,8 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/projects/:project/runtime/stop", s.sameOriginJSON, projectLimit, s.stopRuntime)
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
 	v1.Get("/runtimes", s.listRuntimeStatuses)
+	v1.Get("/runtime/identity", s.runtimeIdentity)
+	v1.Post("/runtime/shutdown", s.runtimeShutdown)
 	v1.All("/runtime/:project", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.All("/runtime/:project/*", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.Post("/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)
@@ -428,6 +460,13 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	// Last, so the API above always wins over a file or a client-side route of the same name.
 	mountSPA(app, opt.WebDir, opt.WebFS)
 	app.Hooks().OnShutdown(func() error {
+		if closer, ok := opt.Sandbox.(interface{ Close(context.Context) error }); ok {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if closeErr := closer.Close(closeCtx); closeErr != nil {
+				slog.Warn("close sandbox dependency operations failed", "err", closeErr)
+			}
+		}
 		if execBroker != nil {
 			execBroker.Shutdown()
 		}

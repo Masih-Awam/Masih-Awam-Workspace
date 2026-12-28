@@ -173,6 +173,23 @@ type Item struct {
 	// Update is true when the bundled version is newer than the installed one. Skipped says it was declined.
 	Update  bool `json:"update"`
 	Skipped bool `json:"skipped"`
+
+	// Explicit backend capability/version fields consumed by Workspace Settings.
+	DriverVersion     string `json:"driverVersion,omitempty"`
+	InstalledVersion  string `json:"installedVersion,omitempty"`
+	TargetVersion     string `json:"targetVersion,omitempty"`
+	Source            string `json:"source,omitempty"`
+	Healthy           bool   `json:"healthy"`
+	State             string `json:"state,omitempty"`
+	Installable       bool   `json:"installable"`
+	Updatable         bool   `json:"updatable"`
+	Repairable        bool   `json:"repairable"`
+	BlockedReason     string `json:"blockedReason,omitempty"`
+	CompatibilityNote string `json:"compatibilityNote,omitempty"`
+	InstalledSHA256   string `json:"installedSha256,omitempty"`
+	TargetSHA256      string `json:"targetSha256,omitempty"`
+	ErrorCode         string `json:"errorCode,omitempty"`
+	HealthCheckedAt   string `json:"healthCheckedAt,omitempty"`
 }
 
 // ColumnInfo is a column of a real table, as the database reports it.

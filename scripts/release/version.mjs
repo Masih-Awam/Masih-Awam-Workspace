@@ -95,7 +95,7 @@ export function renderReleaseNotes({ tag, version, revision, assets, checksums, 
     .join("\n");
   return `## Masih Awam Workspace ${tag}
 
-Native Go \`mawam\` CLI release for AMD64 (x64). First release is \`v0.1.0\`; each subsequent successful fresh \`main\` dispatch increments the patch version.
+Masih Awam Workspace release for AMD64 (x64) with standalone headless \`mawam\` CLI binaries and native Wails v3 desktop packages sharing one embedded Studio runtime. First release is \`v0.1.0\`; each subsequent successful fresh \`main\` dispatch increments the patch version.
 
 - Version: \`${version}\`
 - Exact tested source SHA: \`${revision}\`
@@ -111,18 +111,21 @@ ${assetRows}
 The same digests are published in \`checksums.txt\`. Verify before running:
 
 \`\`\`bash
-sha256sum -c checksums.txt
-chmod +x mawam_linux_amd64   # Linux
-# macOS: chmod +x mawam_darwin_amd64
-# Windows: mawam_windows_amd64.exe (PowerShell: Get-FileHash -Algorithm SHA256)
+sha256sum -c checksums.txt              # Linux: macOS use shasum -a 256 -c checksums.txt
+chmod +x mawam_linux_amd64
+# Desktop: ./mawam_linux_amd64.AppImage   (CLI: ./mawam_linux_amd64.AppImage cli version)
+# macOS: open mawam_darwin_amd64.dmg; CLI inside Masih Awam Workspace.app/Contents/MacOS/mawam
+# Windows: mawam_windows_amd64_setup.exe (per-user install) or raw mawam_windows_amd64.exe; verify with Get-FileHash -Algorithm SHA256
 \`\`\`
 
 ### Platform notes
 
-- Linux and macOS AMD64 run natively with OS sandbox drivers (\`bwrap\`/Landlock or \`sandbox-exec\`).
-- The Windows AMD64 CLI runs natively, but native sandbox Node.js provisioning and OS-level sandboxing require Linux or macOS (WSL2 recommended).
+- Desktop packages include the matching bundled CLI runtime and share projects, credentials, database, daemon and MCP state with the standalone CLI.
+- Linux AppImage requires GTK3 and WebKitGTK 4.1 (bundled runtime except distro crypto/loader ABI providers); use FUSE or the documented extract-and-run fallback. Windows setup requires Microsoft Edge WebView2 Evergreen Runtime; macOS requires macOS 12+ on Intel x64.
+- The Windows CLI runs natively, but native sandbox Node.js provisioning and OS-level sandboxing require Linux or macOS (WSL2 recommended).
 - Intel macOS (\`darwin/amd64\`) is verified on an Intel x64 runner; Apple Silicon requires Go source build and is not part of this release.
-- No ARM64 assets, signing/notarization, or npm registry publication are included in this release.
+- Windows/macOS packages are unsigned: expect SmartScreen/Gatekeeper warnings; signing/notarization is out of scope.
+- No ARM64 assets or npm registry publication are included in this release.
 
 ${releaseMarker(runId, revision)}`;
 }

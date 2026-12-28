@@ -21,6 +21,7 @@ flowchart LR
 
 | Capability | Summary |
 | --- | --- |
+| **Desktop, CLI & Web** | Native Wails v3.2.0 desktop window (Windows/Linux/Intel macOS AMD64), standalone headless CLI/MCP, and browser mode share one loopback Go runtime and embedded Studio SPA. |
 | **Dual-Surface Studio & MCP** | Visual Studio + native Go MCP (`stdio` / `/mcp`) with OCC & SSE live sync. |
 | **Reactive Scoping & TrueChange** | Strict `Data => Logic => Interface` layering and TS ↔ Go validation parity. |
 | **Design Systems & Media** | 6 presets (`shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist`), `<video>`, 3D/GSAP, agnostic `ui-*` runtime. |
@@ -38,10 +39,20 @@ flowchart LR
 
 ## Quick Start (Zero Docker, Single Go Binary)
 
-### Option A — Native CLI (Prebuilt AMD64 Release or Go Install)
+### Option A — Native Desktop, Standalone CLI or Go Install (AMD64 Releases)
+
+One product with three entry points over the same Go runtime and embedded Studio SPA:
+
+| OS (AMD64/x64) | Desktop package | Standalone headless CLI |
+| --- | --- | --- |
+| Windows | `mawam_windows_amd64_setup.exe` (per-user installer, WebView2 Evergreen Runtime required) | `mawam_windows_amd64.exe` |
+| Linux | `mawam_linux_amd64.AppImage` (GTK3/WebKitGTK 4.1 baseline; FUSE or extract fallback) | `mawam_linux_amd64` |
+| Intel macOS | `mawam_darwin_amd64.dmg` containing `Masih Awam Workspace.app` | `mawam_darwin_amd64` |
+
+All six assets plus real SHA-256 `checksums.txt` ship in the same release. The previous `v0.1.0` release contains only the three CLI assets; desktop links stay honestly unavailable on the landing page until a release that contains them exists.
 
 ```bash
-# Download latest Linux AMD64 release + real SHA-256 manifest
+# Standalone Linux CLI (headless, CGO_ENABLED=0, no GTK/WebKit needed)
 curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64
 curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/checksums.txt
 sha256sum -c checksums.txt
@@ -49,16 +60,22 @@ chmod +x mawam_linux_amd64
 ./mawam_linux_amd64 doctor
 ./mawam_linux_amd64 start --open
 
-# Or install directly with Go (1.27+)
+# Native desktop package (latest release that includes desktop assets)
+curl -fL -O https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/latest/download/mawam_linux_amd64.AppImage
+chmod +x mawam_linux_amd64.AppImage
+./mawam_linux_amd64.AppImage          # desktop window (CLI: ./mawam_linux_amd64.AppImage cli version)
+
+# Or install CLI directly with Go (1.27+)
 go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest
 ```
 
-- Default URL: `http://localhost:8787` (bound to `127.0.0.1` by default; see [docs/cli-and-env.md](docs/cli-and-env.md))
+- Default origin: `http://localhost:8787` bound to `127.0.0.1`; desktop attaches only to a verified compatible loopback runtime for the same profile (`mawam.instance.json` owner/ACL/process-identity checks plus a fresh HMAC challenge-response, never sending the metadata secret over HTTP), or starts the bundled shared daemon. `mawam desktop` launches/focuses the installed native window and fails clearly when desktop components are missing.
+- External links and Nexus/GitHub sign-in open in the system browser (RFC 8252) and complete through the trusted loopback origin; browser and WebView cookies are never copied. See [docs/desktop.md](docs/desktop.md).
 - First-run admin setup:
   - **Default (interactive)**: when neither `ADMIN_PASSWORD` nor `ADMIN_PASSWORD_FILE` is set, open the Web UI to enter your administrator email and create a password.
   - **Preconfigured (headless/automated)**: set `ADMIN_EMAIL` and `ADMIN_PASSWORD_FILE` (or `ADMIN_PASSWORD`) before first start to seed the administrator account automatically.
-- Platform support: releases publish native AMD64 executables for **Linux, Intel macOS, and Windows** (`mawam_linux_amd64`, `mawam_darwin_amd64`, `mawam_windows_amd64.exe`). Native sandbox Node.js provisioning and OS-level sandboxing (`bwrap` / Landlock / `sandbox-exec`) are supported on **Linux and macOS**; Windows runs the CLI natively but is not a native Windows project sandbox (WSL2 recommended). ARM64 is not released. The npm wrapper is only usable from a staged package carrying real bundled SHA-256 metadata; npm registry publication is not automated.
-- Exact version downloads: replace `/latest/download/` with `/download/v0.1.0/` (see [docs/ci-and-releases.md](docs/ci-and-releases.md)).
+- Platform support: releases publish native AMD64 (x64) packages and executables for **Linux, Intel macOS, and Windows**. Native sandbox Node.js provisioning and OS-level sandboxing (`bwrap` / Landlock / `sandbox-exec`) are supported on **Linux and macOS**; Windows runs the desktop/CLI natively but is not a native Windows project sandbox (WSL2 recommended) and launching the GUI does not require WSL2. ARM64 is not released. Windows/macOS packages are unsigned (expect OS warnings). The npm wrapper is only usable from a staged package carrying real bundled SHA-256 metadata; npm registry publication is not automated.
+- Exact version downloads: replace `/latest/download/` with `/download/v0.1.1/` (see [docs/ci-and-releases.md](docs/ci-and-releases.md)).
 
 ### Option B — Build & Run From Source
 
@@ -81,7 +98,7 @@ flowchart LR
   D -- "dev (optional validation)" --> V["Build/verify AMD64 assets only; no publish"]
   D -- "main" --> G{"All checks and assets pass?"}
   G -- No --> X["No tag or release"]
-  G -- Yes --> R["Next patch tag v0.1.x + 3 AMD64 assets + checksums.txt -> latest release"]
+  G -- Yes --> R["Next patch tag v0.1.x + 6 AMD64 assets (desktop + CLI) + checksums.txt -> latest release"]
 ```
 
 - One manual workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), `workflow_dispatch` only) owns every actual check and native release; pushes/PRs/merges/tags/schedules never trigger CI. `Frontend Fast Check` and `Backend Fast Check` are preserved as CI job names only; there are no required branch status checks, no commit-status reporter, and no `statuses: write` permission.
@@ -122,8 +139,9 @@ flowchart LR
 | [docs/mcp-architecture.md](docs/mcp-architecture.md) | Go MCP server (`stdio` + Streamable HTTP), Studio parity, SSE live sync & Agent Skills |
 | [docs/projects-and-workflow.md](docs/projects-and-workflow.md) | Prompt → Frontend / Backend / Full-stack → 1-Click Publish workflow |
 | [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based output trees, agnostic `ui-*` runtime & infra standards |
-| [docs/cli-and-env.md](docs/cli-and-env.md) | `mawam` CLI downloads/install, XDG paths, OS sandbox drivers & env vars |
-| [docs/ci-and-releases.md](docs/ci-and-releases.md) | Manual CI workflow, AMD64 native releases, patch versioning, checksums, retry/latest behavior |
+| [docs/cli-and-env.md](docs/cli-and-env.md) | `mawam` CLI/downloads, `mawam desktop`, XDG paths, OS sandbox drivers & env vars |
+| [docs/desktop.md](docs/desktop.md) | Native desktop/CLI/web distribution, lifecycle, auth handoff, security, install/update/uninstall & troubleshooting |
+| [docs/ci-and-releases.md](docs/ci-and-releases.md) | Manual CI workflow, six-asset AMD64 desktop/CLI releases, patch versioning, checksums, retry/latest behavior |
 | [backend/README.md](backend/README.md) | Go server, OIDC PKCE, OS sandbox internals & DB connectors |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Mandatory public issue -> branch -> PR workflow for humans & agents |
 | [AGENTS.md](AGENTS.md) | Strict engineering rules for AI coding agents |
@@ -131,3 +149,8 @@ flowchart LR
 ## License
 
 Licensed under **GNU AGPL-3.0** (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for mandatory attribution and source disclosure requirements.
+
+
+## Dependency Provisioning
+
+Workspace Settings centralizes database connector, toolchain, language server and video provisioning with pinned reviewed manifests, real operation progress/logs and transactional activation. See [docs/dependency-provisioning.md](docs/dependency-provisioning.md) and [docs/cli-and-env.md](docs/cli-and-env.md).

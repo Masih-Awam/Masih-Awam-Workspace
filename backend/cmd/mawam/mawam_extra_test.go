@@ -280,28 +280,34 @@ func TestMawamLifecycleBranches(t *testing.T) {
 	if err := runStatus(nil); err != nil {
 		t.Fatalf("runStatus alive+healthy: %v", err)
 	}
-	// runStart when already running returns nil immediately
-	if err := runStart([]string{"--port", u.Port()}); err != nil {
-		t.Fatalf("runStart already-running: %v", err)
+	// A legacy PID-only file is not trusted as an already-running runtime.
+	if err := runStart([]string{"--port", u.Port()}); err == nil || !strings.Contains(err.Error(), "no verifiable Workspace runtime metadata") {
+		t.Fatalf("runStart legacy unverified pid error = %v", err)
 	}
 	_ = os.Remove(paths.PIDFile)
 	if err := runStatus(nil); err != nil {
 		t.Fatalf("runStatus unmanaged+healthy: %v", err)
 	}
 
-	// runStop against a real child process
+	// runStop refuses an unverified legacy PID rather than signalling it.
 	cmd := exec.Command("sleep", "30")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(paths.PIDFile, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600)
-	go func() { _ = cmd.Wait() }()
-	if err := runStop(nil); err != nil {
-		t.Fatalf("runStop failed: %v", err)
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waited) }()
+	if err := runStop(nil); err == nil || !strings.Contains(err.Error(), "unverified Workspace pid") {
+		t.Fatalf("runStop legacy pid error = %v", err)
 	}
-	if _, err := os.Stat(paths.PIDFile); !os.IsNotExist(err) {
-		t.Fatal("expected PIDFile removed after runStop")
+	select {
+	case <-waited:
+		t.Fatal("unverified legacy process was signalled")
+	default:
 	}
+	_ = cmd.Process.Kill()
+	<-waited
+	_ = os.Remove(paths.PIDFile)
 }
 
 func TestMawamMainDispatch(t *testing.T) {

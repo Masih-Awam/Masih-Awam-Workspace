@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 )
 
@@ -68,37 +69,62 @@ func (s *server) ssoCallback(c *fiber.Ctx) error {
 	tx, ok := s.readOIDCTransaction(c)
 	state := strings.TrimSpace(c.Query("state"))
 	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(tx.State)) != 1 || time.Now().UTC().After(tx.ExpiresAt) {
-		return c.Redirect("/login?auth_error=invalid_state", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "invalid_state")
 	}
 
 	// RFC 9700 Mix-Up Defense: verify iss query param if the provider included it.
 	if iss := strings.TrimSpace(c.Query("iss")); iss != "" && strings.TrimRight(iss, "/") != s.oidcRP.Config().Issuer {
-		return c.Redirect("/login?auth_error=issuer_mismatch", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "issuer_mismatch")
 	}
 
 	if errCode := strings.TrimSpace(c.Query("error")); errCode != "" {
-		return c.Redirect("/login?auth_error="+url.QueryEscape(errCode), fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, sanitizeAuthCode(errCode))
 	}
 
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {
-		return c.Redirect("/login?auth_error=missing_code", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "missing_code")
 	}
 
 	sess, err := s.oidcRP.ExchangeAndVerify(c.UserContext(), code, tx.Verifier, tx.Nonce)
 	if err != nil {
-		return c.Redirect("/login?auth_error=callback_failed", fiber.StatusSeeOther)
+		return s.ssoAuthFailure(c, tx.DesktopTxID, "callback_failed")
 	}
 
+	if tx.DesktopTxID != "" {
+		if !s.desktopAuth.complete(tx.DesktopTxID, sess) {
+			return s.message(c, fiber.StatusBadRequest, "Sign-in could not be completed", "This sign-in request is no longer valid. Return to the Masih Awam Workspace desktop window and try again.")
+		}
+		return s.message(c, fiber.StatusOK, "Signed in", "You can close this browser tab and return to the Masih Awam Workspace desktop window.")
+	}
+
+	if _, err := s.setSSOSessionCookie(c, sess); err != nil {
+		return s.ssoAuthFailure(c, "", "callback_failed")
+	}
+	return c.Redirect(oidcclient.SafeReturnTo(tx.ReturnTo), fiber.StatusSeeOther)
+}
+
+func (s *server) ssoAuthFailure(c *fiber.Ctx, desktopTxID, code string) error {
+	if desktopTxID != "" {
+		s.desktopAuth.fail(desktopTxID, code)
+		return s.message(c, fiber.StatusOK, "Sign-in not completed", "Return to the Masih Awam Workspace desktop window and try again.")
+	}
+	return c.Redirect("/login?auth_error="+url.QueryEscape(code), fiber.StatusSeeOther)
+}
+
+func (s *server) sealSSOSessionCookie(sess *oidcclient.AuthSession) (sealed, sessionHash string, err error) {
 	rawSess, err := json.Marshal(sess)
 	if err != nil {
-		return c.Redirect("/login?auth_error=callback_failed", fiber.StatusSeeOther)
+		return "", "", err
 	}
-	sealed, err := s.oidcRP.Seal(rawSess)
+	sealed, err = s.oidcRP.Seal(rawSess)
 	if err != nil {
-		return c.Redirect("/login?auth_error=callback_failed", fiber.StatusSeeOther)
+		return "", "", err
 	}
+	return sealed, githubsvc.HashSessionToken(sealed), nil
+}
 
+func (s *server) setSSOSessionCookieValue(c *fiber.Ctx, sealed string) {
 	c.Cookie(&fiber.Cookie{
 		Name:     ssoSessionCookie,
 		Value:    sealed,
@@ -108,25 +134,57 @@ func (s *server) ssoCallback(c *fiber.Ctx) error {
 		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
 		SameSite: s.sessionCookieSameSite(),
 	})
-	return c.Redirect(oidcclient.SafeReturnTo(tx.ReturnTo), fiber.StatusSeeOther)
+}
+
+func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession) (string, error) {
+	sealed, sessionHash, err := s.sealSSOSessionCookie(sess)
+	if err != nil {
+		return "", err
+	}
+	s.setSSOSessionCookieValue(c, sealed)
+	return sessionHash, nil
 }
 
 func (s *server) apiLogout(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
-	if s.github != nil {
-		if sessHash := s.activeSessionHash(c); sessHash != "" {
-			s.github.CancelDeviceFlowsForSession(sessHash)
-		}
+	s.desktopAuthTxMu.Lock()
+	defer s.desktopAuthTxMu.Unlock()
+	desktopCreds, hasDesktopInstance := s.desktopInstance(c)
+	sess, hasSSOSession := s.readSSOSession(c)
+	desktopSession := hasSSOSession && sess.Desktop != nil
+	desktopRequest := hasDesktopInstance || c.Cookies(desktopInstanceCookie) != "" || desktopSession
+	sessHash := s.activeSessionHash(c)
+	if s.github != nil && sessHash != "" {
+		s.github.CancelDeviceFlowsForSession(sessHash)
+	}
+	instanceID := ""
+	if hasDesktopInstance {
+		instanceID = desktopCreds.InstanceID
+	} else if desktopSession {
+		instanceID = sess.Desktop.InstanceID
+	}
+	if instanceID != "" {
+		s.desktopAuth.cancelInstance(instanceID, "")
+		s.desktopGitHub.cancelInstance(instanceID)
+		s.desktopSessions.revoke(instanceID)
 	}
 	var idTokenHint string
-	if sess, ok := s.readSSOSession(c); ok {
+	if hasSSOSession {
 		idTokenHint = sess.IDToken
+	}
+	if desktopRequest {
+		s.clearDesktopInstanceCookie(c)
 	}
 	s.clearCookie(c, ssoSessionCookie, "/")
 	if raw := c.Cookies(sessionCookie); raw != "" {
 		_ = s.svc.EndSession(c.UserContext(), raw)
 		s.clearCookie(c, sessionCookie, "/")
+	}
+	if desktopRequest {
+		// The desktop WebView ends its local session without redirecting to the
+		// provider and never receives an id_token_hint-bearing logout URL.
+		return c.JSON(fiber.Map{"desktop": true})
 	}
 	endSessionURL := s.oidcRP.BuildEndSessionURL(c.UserContext(), idTokenHint)
 	return c.JSON(fiber.Map{
@@ -148,6 +206,14 @@ func (s *server) readOIDCTransaction(c *fiber.Ctx) (oidcclient.Transaction, bool
 		return oidcclient.Transaction{}, false
 	}
 	return tx, true
+}
+
+func (s *server) ssoSessionHash(c *fiber.Ctx) string {
+	raw := c.Cookies(ssoSessionCookie)
+	if raw == "" {
+		return ""
+	}
+	return githubsvc.HashSessionToken(raw)
 }
 
 func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {

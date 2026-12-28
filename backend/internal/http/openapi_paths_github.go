@@ -14,6 +14,10 @@ func openapiPathsGitHub() map[string]any {
 	p["/api/v1/github/callback"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "Handle GitHub App OAuth callback", "security": sec, "responses": oaMap{"303": oaMap{"description": "Redirect back to Workspace."}}}}
 	p["/api/v1/github/device/start"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Start GitHub App Device Flow", "security": sec, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/github/device/poll"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Poll GitHub App Device Flow status", "security": sec, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/github/desktop/start"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Start GitHub OAuth handoff bound to the authenticated desktop instance", "security": sec, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/github/desktop/authorize"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "System-browser GitHub authorization entry for a desktop handoff", "parameters": []oaMap{oaQueryParam("handoff", "Desktop handoff id.", true, oaMap{"type": "string"})}, "responses": oaMap{"303": oaRedirect("Redirect to GitHub authorization."), "400": oaHTML("Expired or unknown handoff.")}}}
+	p["/api/v1/github/desktop/status"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Poll desktop GitHub authorization completion", "security": sec, "requestBody": objBody, "responses": okJSON}}
+	p["/api/v1/github/desktop/cancel"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Cancel a desktop GitHub authorization handoff", "security": sec, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/github/disconnect"] = oaMap{"post": oaMap{"tags": []string{"GitHub"}, "summary": "Disconnect GitHub account", "security": sec, "requestBody": objBody, "responses": okJSON}}
 	p["/api/v1/github/installations"] = oaMap{"get": oaMap{"tags": []string{"GitHub"}, "summary": "List accessible GitHub App installations", "security": sec, "responses": okJSON}}
 	p["/api/v1/github/repositories"] = oaMap{

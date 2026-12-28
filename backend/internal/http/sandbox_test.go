@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
@@ -33,6 +35,33 @@ type fakeSandbox struct {
 }
 
 func (f *fakeSandbox) List(context.Context) ([]projectdb.Item, error) { return f.items, f.err }
+func (f *fakeSandbox) RecheckConnectors(ctx context.Context) ([]projectdb.Item, error) {
+	return f.List(ctx)
+}
+func (f *fakeSandbox) RecheckToolchains(ctx context.Context) ([]toolchain.Item, error) {
+	return f.ListToolchains(ctx)
+}
+func (f *fakeSandbox) StartDependencyOperation(_ context.Context, req dependency.Request) (dependency.Operation, error) {
+	op := dependency.Operation{ID: "op-fake", Kind: req.Kind, TargetID: req.TargetID, Action: req.Action, RequestedProfiles: req.Profiles, Status: dependency.StatusQueued, Phase: dependency.PhasePreflight, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	return op, f.err
+}
+func (f *fakeSandbox) ListDependencyOperations(_ context.Context, _ dependency.Kind, _ string, _ int) ([]dependency.Operation, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []dependency.Operation{}, nil
+}
+func (f *fakeSandbox) GetDependencyOperation(_ context.Context, id string, _ int64) (dependency.Operation, error) {
+	if f.err != nil {
+		return dependency.Operation{}, f.err
+	}
+	return dependency.Operation{ID: id, Status: dependency.StatusSucceeded, Phase: dependency.PhaseComplete}, nil
+}
+func (f *fakeSandbox) RetryDependencyOperation(ctx context.Context, id string) (dependency.Operation, error) {
+	op, err := f.StartDependencyOperation(ctx, dependency.Request{Kind: dependency.KindConnector, TargetID: "postgres", Action: dependency.ActionRepair})
+	op.PreviousOperationID = id
+	return op, err
+}
 func (f *fakeSandbox) Install(_ context.Context, engine string) (projectdb.Item, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

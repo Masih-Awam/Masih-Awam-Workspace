@@ -3,10 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-const { mockUseAuthStore, mockFetchAuthStatus, mockStartNexusLogin } = vi.hoisted(() => ({
+const {
+  mockUseAuthStore,
+  mockFetchAuthStatus,
+  mockStartNexusLogin,
+  mockIsDesktopMode,
+  mockStartDesktopLogin,
+  mockPollDesktopLogin,
+  mockCancelDesktopLogin,
+  mockOpenExternalUrl,
+} = vi.hoisted(() => ({
   mockUseAuthStore: vi.fn(),
   mockFetchAuthStatus: vi.fn(),
   mockStartNexusLogin: vi.fn(),
+  mockIsDesktopMode: vi.fn(),
+  mockStartDesktopLogin: vi.fn(),
+  mockPollDesktopLogin: vi.fn(),
+  mockCancelDesktopLogin: vi.fn(),
+  mockOpenExternalUrl: vi.fn(),
 }));
 
 vi.mock("@/store/auth-store", () => ({
@@ -17,6 +31,14 @@ vi.mock("@/store/auth-store", () => ({
 vi.mock("@/adapters/auth-api", () => ({
   fetchAuthStatus: () => mockFetchAuthStatus(),
   startNexusLogin: (returnTo?: string) => mockStartNexusLogin(returnTo),
+}));
+
+vi.mock("@/adapters/desktop-api", () => ({
+  isDesktopMode: () => mockIsDesktopMode(),
+  startDesktopLogin: (...args: unknown[]) => mockStartDesktopLogin(...args),
+  pollDesktopLogin: (...args: unknown[]) => mockPollDesktopLogin(...args),
+  cancelDesktopLogin: (...args: unknown[]) => mockCancelDesktopLogin(...args),
+  openExternalUrl: (...args: unknown[]) => mockOpenExternalUrl(...args),
 }));
 
 vi.mock("@/components/theme-toggle", () => ({
@@ -40,6 +62,9 @@ function setAuthState(state: AuthState) {
 describe("LoginPage Nexus SSO", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsDesktopMode.mockReturnValue(false);
+    mockCancelDesktopLogin.mockResolvedValue(undefined);
+    mockOpenExternalUrl.mockReturnValue(true);
     window.sessionStorage.removeItem(SSO_LOGGED_OUT_KEY);
   });
 
@@ -143,5 +168,90 @@ describe("LoginPage Nexus SSO", () => {
     const aside = screen.getByRole("complementary", { name: "Workspace highlights" });
     expect(aside.className).not.toContain("col-span-6");
     expect(aside.parentElement?.className).toContain("lg:grid-cols-[minmax(440px,1.05fr)_1fr]");
+  });
+
+  it("desktop mode starts external-browser sign-in, shows waiting/cancel state, and completes via polling", async () => {
+    mockIsDesktopMode.mockReturnValue(true);
+    mockFetchAuthStatus.mockResolvedValue({
+      status: "ok",
+      issuer: "https://masihawam.com/oidc",
+      loginUrl: "/api/v1/auth/login",
+    });
+    const check = vi.fn().mockResolvedValue(undefined);
+    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check });
+    mockStartDesktopLogin.mockResolvedValue({
+      transactionId: "tx-desktop-1",
+      browserUrl: "http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-1",
+    });
+    mockPollDesktopLogin.mockResolvedValue({ status: "pending" });
+
+    render(
+      <MemoryRouter initialEntries={["/login?return_to=%2Fprojects%2Fp1"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText(/Finish signing in with Nexus in your browser/i);
+    expect(mockStartDesktopLogin).toHaveBeenCalledWith("/projects/p1");
+    expect(mockStartNexusLogin).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Open browser again/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Open browser again/i }));
+    expect(mockOpenExternalUrl).toHaveBeenCalledWith("http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-1");
+
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/i }));
+    await waitFor(() => expect(mockCancelDesktopLogin).toHaveBeenCalledWith("tx-desktop-1"));
+    expect(screen.queryByText(/Finish signing in with Nexus in your browser/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /Continue with Nexus/i })).toBeTruthy();
+  });
+
+  it("desktop mode reports provider denial and allows retry", async () => {
+    mockIsDesktopMode.mockReturnValue(true);
+    mockFetchAuthStatus.mockResolvedValue({
+      status: "ok",
+      issuer: "https://masihawam.com/oidc",
+      loginUrl: "/api/v1/auth/login",
+    });
+    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn() });
+    mockStartDesktopLogin.mockResolvedValue({
+      transactionId: "tx-desktop-2",
+      browserUrl: "http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-2",
+    });
+    mockPollDesktopLogin.mockResolvedValue({ status: "error", error: "access_denied" });
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert").textContent).toContain("canceled or denied");
+    expect(screen.getByRole("button", { name: /Try again/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
+    await waitFor(() => expect(mockStartDesktopLogin).toHaveBeenCalledTimes(2));
+  });
+
+  it("desktop mode completes sign-in and transitions to the app", async () => {
+    mockIsDesktopMode.mockReturnValue(true);
+    mockFetchAuthStatus.mockResolvedValue({
+      status: "ok",
+      issuer: "https://masihawam.com/oidc",
+      loginUrl: "/api/v1/auth/login",
+    });
+    const check = vi.fn().mockResolvedValue(undefined);
+    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check });
+    mockStartDesktopLogin.mockResolvedValue({
+      transactionId: "tx-desktop-3",
+      browserUrl: "http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-3",
+    });
+    mockPollDesktopLogin.mockResolvedValue({ status: "complete" });
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
   });
 });
