@@ -82,6 +82,24 @@ describe("HeroCarousel v7 layered feature carousel", () => {
     ).toEqual(["AI & Agents", "Code", "Visual Studio", "Git", "Data", "Media"]);
   });
 
+  it("fades side panels progressively toward the edges to focus the active card", () => {
+    render(<HeroCarousel inView={false} />);
+    const active = parseFloat(panelByLabel("Design visually").style.getPropertyValue("--opacity"));
+    const adjacentLeft = parseFloat(panelByLabel("Develop in code").style.getPropertyValue("--opacity"));
+    const adjacentRight = parseFloat(panelByLabel("Model data & logic").style.getPropertyValue("--opacity"));
+    const outerLeft = parseFloat(panelByLabel("Plan with AI").style.getPropertyValue("--opacity"));
+    const outerRight = parseFloat(panelByLabel("Media preview").style.getPropertyValue("--opacity"));
+    expect(active).toBe(1);
+    expect(adjacentLeft).toBeLessThan(0.7);
+    expect(adjacentRight).toBeLessThan(0.7);
+    expect(outerLeft).toBeLessThan(adjacentLeft);
+    expect(outerRight).toBeLessThan(adjacentRight);
+    expect(outerLeft).toBeLessThan(0.35);
+    expect(outerRight).toBeLessThan(0.35);
+    expect(parseFloat(panelByLabel("Develop in code").style.getPropertyValue("--dim"))).toBeLessThan(1);
+    expect(parseFloat(panelByLabel("Model data & logic").style.getPropertyValue("--dim"))).toBeLessThan(1);
+  });
+
   it("autoplays after 1.8s on load and then every 5.2s", () => {
     vi.useFakeTimers();
     render(<HeroCarousel inView />);

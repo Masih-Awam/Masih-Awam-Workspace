@@ -93,7 +93,7 @@
 .journey-windows {
   display: grid;
   grid-template-columns: 1fr 1.2fr 1fr;
-  align-items: start;
+  align-items: stretch;
   gap: clamp(14px, 1.8vw, 26px);
   position: relative;
   z-index: 2;
@@ -102,29 +102,22 @@
 .journey-unit {
   min-width: 0;
   position: relative;
-  transform: translateY(13px);
-  transition:
-    transform 0.8s var(--ease),
-    opacity 0.8s;
+  display: flex;
+  flex-direction: column;
+  transform: none;
   opacity: 1;
 }
 
-.journey-unit:nth-child(2) {
-  transform: translateY(-14px);
-}
-
-.journey-unit.selected {
-  transform: translateY(-7px);
-  opacity: 1;
-}
-
+.journey-unit:nth-child(2),
+.journey-unit.selected,
 .journey-unit:nth-child(2).selected {
-  transform: translateY(-25px);
+  transform: none;
 }
 
 .journey-window {
   height: auto;
   min-height: 320px;
+  flex: 1;
   display: flex;
   flex-direction: column;
   border: 1px solid #ffffff29;

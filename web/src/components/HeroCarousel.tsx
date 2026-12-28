@@ -14,6 +14,8 @@ interface PanelStyle extends CSSProperties {
   "--roll": string;
   "--scale": string;
   "--opacity": string;
+  "--dim": string;
+  "--saturate": string;
 }
 
 function useIsMobile(): boolean {
@@ -41,7 +43,9 @@ function panelStyle(
   const depthStep = isMobile ? 90 : 83;
   const yawStep = isMobile ? 15 : 17;
   const rollStep = isMobile ? 2 : 2.1;
-  const opacity = distance >= 3 ? 0 : distance === 2 ? 0.64 : distance === 1 ? 0.88 : 1;
+  const opacity = distance >= 3 ? 0 : distance === 2 ? 0.22 : distance === 1 ? 0.58 : 1;
+  const dim = distance === 0 ? 1 : distance === 1 ? 0.82 : 0.66;
+  const saturate = distance === 0 ? 1 : distance === 1 ? 0.86 : 0.68;
   return {
     "--x": `${offset * spread}%`,
     "--y": `${distance * yStep}px`,
@@ -50,6 +54,8 @@ function panelStyle(
     "--roll": `${-offset * rollStep}deg`,
     "--scale": `${1 - distance * 0.025}`,
     "--opacity": `${opacity}`,
+    "--dim": `${dim}`,
+    "--saturate": `${saturate}`,
     zIndex: layer,
   };
 }
