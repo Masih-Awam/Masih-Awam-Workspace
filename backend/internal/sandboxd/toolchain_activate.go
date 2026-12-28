@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -50,13 +51,40 @@ func syncDirDefault(path string) error {
 }
 
 func isUnsupportedDirSyncError(err error) bool {
-	if runtime.GOOS == "windows" {
-		// Windows does not provide POSIX directory fsync semantics; file data is flushed separately.
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) ||
+		errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, os.ErrInvalid) || errors.Is(err, errors.ErrUnsupported) {
 		return true
 	}
-	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) ||
-		errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) ||
-		errors.Is(err, os.ErrInvalid)
+	if runtime.GOOS == "windows" {
+		// Windows has no POSIX directory fsync; FlushFileBuffers on a directory handle reports
+		// these known unsupported-directory errors. Actual I/O failures (e.g. EIO) are not masked.
+		return errors.Is(err, syscall.Errno(1)) || // ERROR_INVALID_FUNCTION
+			errors.Is(err, syscall.Errno(5)) || // ERROR_ACCESS_DENIED from directory flush handles
+			errors.Is(err, syscall.Errno(6)) // ERROR_INVALID_HANDLE
+	}
+	return false
+}
+
+// syncDurabilityDirs confirms both the state directory and activation directories are durable
+// before reconciliation retires retained backups or superseded revisions.
+func syncDurabilityDirs(stateDir string, activationDirs ...string) error {
+	seen := map[string]bool{}
+	dirs := append([]string{stateDir}, activationDirs...)
+	for _, dir := range dirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		clean := filepath.Clean(dir)
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		if err := syncDir(clean); err != nil {
+			return fmt.Errorf("sync %s: %w", clean, err)
+		}
+	}
+	return nil
 }
 
 func writeRevisionMetaAtomic(dir, version string, profiles []string, revision string, verified bool, probeVersion, checkedAt string) error {
@@ -290,9 +318,20 @@ func (s *ToolchainStore) reconcileStackBackups(m map[string]toolchainState) bool
 		activeMeta, activeOK := readRevisionMeta(target)
 		activeCommitted := activeOK && revisionMatchesState(st, activeMeta) && s.onDiskHealthyInDir(stack, st, target)
 		if activeCommitted {
-			// Active revision is committed, metadata-verified and actually intact: retire the backup.
-			_ = removeAllForce(backupPath)
-			_ = syncDir(root)
+			// Active files/metadata are healthy, but a restart is not a durability barrier:
+			// confirm state + activation directory sync before retiring the retained backup.
+			if err := syncDurabilityDirs(s.dir, root); err != nil {
+				slog.Warn("retaining toolchain backup until directory durability sync succeeds",
+					"stack", stack, "backup", backupPath, "err", err)
+				continue
+			}
+			if err := removeAllForce(backupPath); err != nil {
+				slog.Warn("failed to retire verified toolchain backup", "stack", stack, "backup", backupPath, "err", err)
+				continue
+			}
+			if err := syncDir(root); err != nil {
+				slog.Warn("toolchain backup retired but activation directory sync failed", "stack", stack, "err", err)
+			}
 			continue
 		}
 
@@ -325,7 +364,9 @@ func (s *ToolchainStore) reconcileStackBackups(m map[string]toolchainState) bool
 			}
 			continue
 		}
-		_ = syncDir(root)
+		if err := syncDir(root); err != nil {
+			slog.Warn("toolchain backup restored but activation directory sync failed", "stack", stack, "err", err)
+		}
 		if failedPath != "" {
 			_ = removeAllForce(failedPath)
 		}

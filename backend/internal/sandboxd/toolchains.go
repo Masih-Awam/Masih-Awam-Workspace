@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -413,11 +414,28 @@ func (s *ToolchainStore) cleanupSupersededNodeRevisions(activeRevID string) {
 	if err != nil {
 		return
 	}
+	// Confirm state and activation (toolchains root + revisions directory) durability before
+	// retiring superseded Node.js revisions, including during startup reconciliation.
+	if err := syncDurabilityDirs(s.dir, filepath.Join(s.dir, "toolchains"), revRoot); err != nil {
+		slog.Warn("retaining superseded Node.js revisions until directory durability sync succeeds",
+			"activeRevision", activeRevID, "err", err)
+		return
+	}
+	removed := false
 	for _, e := range entries {
 		if e.Name() == activeRevID {
 			continue
 		}
-		_ = os.RemoveAll(filepath.Join(revRoot, e.Name()))
+		if err := removeAllForce(filepath.Join(revRoot, e.Name())); err != nil {
+			slog.Warn("failed to retire superseded Node.js revision", "revision", e.Name(), "err", err)
+			continue
+		}
+		removed = true
+	}
+	if removed {
+		if err := syncDir(revRoot); err != nil {
+			slog.Warn("Node.js revisions retired but revisions directory sync failed", "err", err)
+		}
 	}
 }
 

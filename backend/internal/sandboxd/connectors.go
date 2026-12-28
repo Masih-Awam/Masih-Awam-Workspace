@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -253,8 +254,17 @@ func (s *Store) reconcileFiles() {
 			st, hasState := m[engine]
 			committed := !damaged && hasState && st.Installed != "" && st.SHA256 != "" && destExists && destSHA == st.SHA256
 			if committed {
-				if rmErr := removeAllForce(backup); rmErr == nil {
-					_ = syncDir(engineDir)
+				if err := syncDurabilityDirs(s.dir, engineDir); err != nil {
+					slog.Warn("retaining connector backup until directory durability sync succeeds",
+						"engine", engine, "backup", backup, "err", err)
+					continue
+				}
+				if rmErr := removeAllForce(backup); rmErr != nil {
+					slog.Warn("failed to retire verified connector backup", "engine", engine, "backup", backup, "err", rmErr)
+					continue
+				}
+				if err := syncDir(engineDir); err != nil {
+					slog.Warn("connector backup retired but activation directory sync failed", "engine", engine, "err", err)
 				}
 				continue
 			}
@@ -275,7 +285,9 @@ func (s *Store) reconcileFiles() {
 				// Backup remains intact at backup path for the next reconciliation attempt.
 				continue
 			}
-			_ = syncDir(engineDir)
+			if err := syncDir(engineDir); err != nil {
+				slog.Warn("connector backup restored but activation directory sync failed", "engine", engine, "err", err)
+			}
 			if failedPath != "" {
 				_ = removeAllForce(failedPath)
 			}

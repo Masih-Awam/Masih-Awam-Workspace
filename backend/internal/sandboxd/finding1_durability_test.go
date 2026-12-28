@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -571,8 +572,15 @@ func TestSyncDirDistinguishesUnsupportedErrorsFromIOFailure(t *testing.T) {
 	if isUnsupportedDirSyncError(syscall.EIO) {
 		t.Fatal("actual directory fsync I/O failure must not be suppressed as unsupported")
 	}
-	if !isUnsupportedDirSyncError(syscall.EINVAL) || !isUnsupportedDirSyncError(syscall.ENOTSUP) {
+	if !isUnsupportedDirSyncError(syscall.EINVAL) || !isUnsupportedDirSyncError(syscall.ENOTSUP) || !isUnsupportedDirSyncError(errors.ErrUnsupported) {
 		t.Fatal("unsupported directory fsync errors should be recognized")
+	}
+	if runtime.GOOS == "windows" {
+		if !isUnsupportedDirSyncError(syscall.Errno(1)) || !isUnsupportedDirSyncError(syscall.Errno(5)) {
+			t.Fatal("known Windows directory flush unsupported errors should be recognized")
+		}
+	} else if isUnsupportedDirSyncError(syscall.Errno(1)) || isUnsupportedDirSyncError(syscall.Errno(5)) {
+		t.Fatal("POSIX errno 1/5 are permission/IO failures and must not be treated as Windows unsupported errors")
 	}
 	if err := syncDirDefault(t.TempDir()); err != nil {
 		t.Fatalf("directory fsync on a normal temp directory failed: %v", err)
