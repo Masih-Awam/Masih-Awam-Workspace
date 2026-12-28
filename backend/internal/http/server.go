@@ -78,10 +78,12 @@ type Options struct {
 	GitHub *githubsvc.Service
 	// Governance optionally overrides the default live-research governance service (used in tests).
 	Governance *governance.Service
-	// RuntimeIdentity, when set with RuntimeToken, enables the token-authenticated
+	// RuntimeIdentity, when set with RuntimeToken, enables the challenge-response
 	// local identity probe used by desktop/runtime launch verification.
 	RuntimeIdentity *launch.IdentityPayload
 	RuntimeToken    string
+	// RuntimeShutdown is invoked by the authenticated local shutdown endpoint.
+	RuntimeShutdown func()
 }
 
 type server struct {
@@ -95,23 +97,24 @@ type server struct {
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
-	uploadLocks   sync.Map
-	events        *studio.EventBus
-	sourceFiles   *sourcefiles.Service
-	execBroker    *execbroker.Broker
-	lspManager    *execbroker.LSPManager
-	grants        *execbroker.GrantStore
-	previewMgr    *execbroker.PreviewManager
-	annotations   *execbroker.AnnotationStore
-	mediaMgr      *execbroker.MediaManager
-	artifacts     *execbroker.ArtifactRegistry
-	verifySvc     *execbroker.VerifyService
-	github        *githubsvc.Service
-	githubGrants  *execbroker.GitHubGrantStore
-	governance    *governance.Service
-	mcpHTTP       http.Handler
-	desktopAuth   *desktopAuthManager
-	desktopGitHub *desktopGitHubManager
+	uploadLocks     sync.Map
+	events          *studio.EventBus
+	sourceFiles     *sourcefiles.Service
+	execBroker      *execbroker.Broker
+	lspManager      *execbroker.LSPManager
+	grants          *execbroker.GrantStore
+	previewMgr      *execbroker.PreviewManager
+	annotations     *execbroker.AnnotationStore
+	mediaMgr        *execbroker.MediaManager
+	artifacts       *execbroker.ArtifactRegistry
+	verifySvc       *execbroker.VerifyService
+	github          *githubsvc.Service
+	githubGrants    *execbroker.GitHubGrantStore
+	governance      *governance.Service
+	mcpHTTP         http.Handler
+	desktopAuth     *desktopAuthManager
+	desktopGitHub   *desktopGitHubManager
+	desktopSessions *desktopSessionRegistry
 }
 
 func (s *server) lockProjectPublish(projectID string) func() {
@@ -202,25 +205,26 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		govSvc = governance.NewService(nil)
 	}
 	s := &server{
-		svc:           svc,
-		oidcRP:        oidcRP,
-		opt:           opt,
-		tpl:           template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:        events,
-		sourceFiles:   srcSvc,
-		execBroker:    execBroker,
-		lspManager:    lspManager,
-		grants:        grants,
-		previewMgr:    previewMgr,
-		annotations:   annotations,
-		mediaMgr:      mediaMgr,
-		artifacts:     artifactReg,
-		verifySvc:     verifySvc,
-		github:        opt.GitHub,
-		githubGrants:  githubGrants,
-		governance:    govSvc,
-		desktopAuth:   newDesktopAuthManager(),
-		desktopGitHub: newDesktopGitHubManager(),
+		svc:             svc,
+		oidcRP:          oidcRP,
+		opt:             opt,
+		tpl:             template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:          events,
+		sourceFiles:     srcSvc,
+		execBroker:      execBroker,
+		lspManager:      lspManager,
+		grants:          grants,
+		previewMgr:      previewMgr,
+		annotations:     annotations,
+		mediaMgr:        mediaMgr,
+		artifacts:       artifactReg,
+		verifySvc:       verifySvc,
+		github:          opt.GitHub,
+		githubGrants:    githubGrants,
+		governance:      govSvc,
+		desktopAuth:     newDesktopAuthManager(),
+		desktopGitHub:   newDesktopGitHubManager(),
+		desktopSessions: newDesktopSessionRegistry(),
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -411,6 +415,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Get("/projects/:project/runtime/status", s.getRuntimeStatus)
 	v1.Get("/runtimes", s.listRuntimeStatuses)
 	v1.Get("/runtime/identity", s.runtimeIdentity)
+	v1.Post("/runtime/shutdown", s.runtimeShutdown)
 	v1.All("/runtime/:project", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.All("/runtime/:project/*", runtimeIsolationMiddleware, s.proxyRuntime)
 	v1.Post("/projects/:project/tests/run", s.sameOriginJSON, projectLimit, s.runGeneratedTests)

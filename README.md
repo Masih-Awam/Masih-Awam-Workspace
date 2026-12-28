@@ -69,7 +69,7 @@ chmod +x mawam_linux_amd64.AppImage
 go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest
 ```
 
-- Default origin: `http://localhost:8787` bound to `127.0.0.1`; desktop attaches only to a verified compatible runtime for the same profile (`mawam.instance.json` ownership/token/version checks), or starts the bundled shared daemon. `mawam desktop` launches/focuses the installed native window and fails clearly when desktop components are missing.
+- Default origin: `http://localhost:8787` bound to `127.0.0.1`; desktop attaches only to a verified compatible loopback runtime for the same profile (`mawam.instance.json` owner/ACL/process-identity checks plus a fresh HMAC challenge-response, never sending the metadata secret over HTTP), or starts the bundled shared daemon. `mawam desktop` launches/focuses the installed native window and fails clearly when desktop components are missing.
 - External links and Nexus/GitHub sign-in open in the system browser (RFC 8252) and complete through the trusted loopback origin; browser and WebView cookies are never copied. See [docs/desktop.md](docs/desktop.md).
 - First-run admin setup:
   - **Default (interactive)**: when neither `ADMIN_PASSWORD` nor `ADMIN_PASSWORD_FILE` is set, open the Web UI to enter your administrator email and create a password.

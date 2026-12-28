@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -14,17 +15,18 @@ import (
 )
 
 type desktopGitHubHandoff struct {
-	ID          string
-	InstanceID  string
-	TxID        string
-	UserID      string
-	SessionHash string
-	Bearer      string
-	ReturnTo    string
-	AuthURL     string
-	ExpiresAt   time.Time
-	Status      string // pending, completed, failed, cancelled
-	ErrorCode   string
+	ID                 string
+	InstanceID         string
+	InstanceGeneration string
+	TxID               string
+	UserID             string
+	SessionHash        string
+	Bearer             string
+	ReturnTo           string
+	AuthURL            string
+	ExpiresAt          time.Time
+	Status             string // pending, committing, completed, failed, cancelled
+	ErrorCode          string
 }
 
 type desktopGitHubManager struct {
@@ -87,19 +89,6 @@ func (m *desktopGitHubManager) pendingForBrowser(id string) (desktopGitHubHandof
 	return *item, true
 }
 
-func (m *desktopGitHubManager) complete(id string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	item, ok := m.items[id]
-	if !ok || item.Status != "pending" || !m.now().Before(item.ExpiresAt) {
-		return false
-	}
-	item.Status = "completed"
-	item.Bearer = ""
-	item.ExpiresAt = m.now().Add(desktopCompletionTTL)
-	return true
-}
-
 func (m *desktopGitHubManager) fail(id, code string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -113,7 +102,7 @@ func (m *desktopGitHubManager) fail(id, code string) {
 	item.ExpiresAt = m.now().Add(desktopCompletionTTL)
 }
 
-func (m *desktopGitHubManager) cancel(id, instanceID, userID string) (found, allowed bool) {
+func (m *desktopGitHubManager) cancel(id, instanceID, generation, sessionHash, userID string) (found, allowed bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -121,16 +110,41 @@ func (m *desktopGitHubManager) cancel(id, instanceID, userID string) (found, all
 	if !ok || !now.Before(item.ExpiresAt) {
 		return false, false
 	}
-	if item.InstanceID != instanceID || item.UserID != userID {
+	if item.InstanceID != instanceID || item.InstanceGeneration != generation || item.SessionHash != sessionHash || item.UserID != userID {
 		return true, false
 	}
-	item.Status = "cancelled"
-	item.Bearer = ""
-	item.ExpiresAt = now.Add(desktopCompletionTTL)
+	if item.Status == "pending" || item.Status == "committing" {
+		item.Status = "cancelled"
+		item.Bearer = ""
+		item.ErrorCode = ""
+		item.ExpiresAt = now.Add(desktopCompletionTTL)
+	}
 	return true, true
 }
 
-func (m *desktopGitHubManager) consume(id, instanceID, userID string) (status, code string, matched bool) {
+// cancelInstance invalidates pending/completed handoffs on logout or session
+// rotation. Completion/persistence and cancellation share commitMu so either a
+// callback wins completely or cancellation prevents any GitHub connection write.
+func (m *desktopGitHubManager) cancelInstance(instanceID string) {
+	if instanceID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	for _, item := range m.items {
+		if item.InstanceID != instanceID {
+			continue
+		}
+		if item.Status == "pending" || item.Status == "completed" || item.Status == "committing" {
+			item.Status = "cancelled"
+			item.Bearer = ""
+			item.ExpiresAt = now.Add(desktopCompletionTTL)
+		}
+	}
+}
+
+func (m *desktopGitHubManager) consume(id, instanceID, generation, sessionHash, userID string) (status, code string, matched bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -139,7 +153,7 @@ func (m *desktopGitHubManager) consume(id, instanceID, userID string) (status, c
 	if !ok {
 		return "expired", "", true
 	}
-	if item.InstanceID != instanceID || item.UserID != userID {
+	if item.InstanceID != instanceID || item.InstanceGeneration != generation || item.SessionHash != sessionHash || item.UserID != userID {
 		return "", "", false
 	}
 	if !now.Before(item.ExpiresAt) {
@@ -147,7 +161,7 @@ func (m *desktopGitHubManager) consume(id, instanceID, userID string) (status, c
 		return "expired", "", true
 	}
 	switch item.Status {
-	case "pending":
+	case "pending", "committing":
 		return "pending", "", true
 	case "completed":
 		delete(m.items, id)
@@ -165,18 +179,68 @@ func (m *desktopGitHubManager) consume(id, instanceID, userID string) (status, c
 	}
 }
 
-func (s *server) ensureDesktopInstance(c *fiber.Ctx) (string, error) {
-	if id := s.desktopInstanceID(c); id != "" {
-		return id, nil
+// beginCommit transitions a pending handoff to committing after verifying the
+// initiating live desktop session/generation. Cancellation/logout can still
+// mark the committing handoff cancelled while the exchange is in flight; the
+// caller must call commitAllowed before reporting success and roll back any
+// persisted connection when it returns false.
+func (m *desktopGitHubManager) beginCommit(id, instanceID, generation, sessionHash, userID string, active func() bool) (desktopGitHubHandoff, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	item, ok := m.items[id]
+	if !ok || item.Status != "pending" || !now.Before(item.ExpiresAt) ||
+		item.InstanceID != instanceID || item.InstanceGeneration != generation ||
+		item.SessionHash != sessionHash || item.UserID != userID {
+		return desktopGitHubHandoff{}, false
 	}
-	id, err := launch.RandomHex(24)
-	if err != nil {
-		return "", err
+	if active != nil && !active() {
+		item.Status = "cancelled"
+		item.Bearer = ""
+		item.ErrorCode = "session_invalid"
+		item.ExpiresAt = now.Add(desktopCompletionTTL)
+		return desktopGitHubHandoff{}, false
 	}
-	if err := s.setDesktopInstanceCookie(c, id); err != nil {
-		return "", err
+	item.Status = "committing"
+	return *item, true
+}
+
+// commitAllowed atomically checks that the handoff was not cancelled/logged out
+// and that the initiating session generation is still live. Only then does it
+// publish the completed result for the desktop WebView.
+func (m *desktopGitHubManager) commitAllowed(id string, active func() bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	item, ok := m.items[id]
+	if !ok || item.Status != "committing" || !now.Before(item.ExpiresAt) {
+		return false
 	}
-	return id, nil
+	if active != nil && !active() {
+		item.Status = "cancelled"
+		item.Bearer = ""
+		item.ErrorCode = "session_invalid"
+		item.ExpiresAt = now.Add(desktopCompletionTTL)
+		return false
+	}
+	item.Status = "completed"
+	item.ErrorCode = ""
+	item.Bearer = ""
+	item.ExpiresAt = now.Add(desktopCompletionTTL)
+	return true
+}
+
+func (m *desktopGitHubManager) failCommit(id, code string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	item, ok := m.items[id]
+	if !ok || item.Status != "committing" {
+		return
+	}
+	item.Status = "failed"
+	item.ErrorCode = sanitizeAuthCode(code)
+	item.Bearer = ""
+	item.ExpiresAt = m.now().Add(desktopCompletionTTL)
 }
 
 func (s *server) githubDesktopStart(c *fiber.Ctx) error {
@@ -195,9 +259,12 @@ func (s *server) githubDesktopStart(c *fiber.Ctx) error {
 	if sessHash == "" {
 		return writeProblem(c, fiber.StatusUnauthorized, "unauthenticated", "Active session required for GitHub OAuth.")
 	}
-	instanceID, err := s.ensureDesktopInstance(c)
+	creds, err := s.ensureDesktopInstance(c)
 	if err != nil {
 		return writeProblem(c, fiber.StatusInternalServerError, "desktop_auth_unavailable", "Could not start GitHub authorization.")
+	}
+	if !s.desktopSessions.bindOrRefresh(creds.InstanceID, creds.Generation, sessHash, user.ID, s.desktopSessionExpiry(c)) {
+		return writeProblem(c, fiber.StatusForbidden, "desktop_session_invalid", "This desktop session changed or was signed out. Sign in again before connecting GitHub.")
 	}
 	var body struct {
 		ReturnTo string `json:"returnTo"`
@@ -215,13 +282,14 @@ func (s *server) githubDesktopStart(c *fiber.Ctx) error {
 	tx.SessionHash = sessHash
 	tx = s.github.OAuthTxStore().Store(tx)
 	item, err := s.desktopGitHub.create(desktopGitHubHandoff{
-		InstanceID:  instanceID,
-		TxID:        tx.TxID,
-		UserID:      user.ID,
-		SessionHash: sessHash,
-		Bearer:      bearer,
-		ReturnTo:    tx.ReturnTo,
-		AuthURL:     authURL,
+		InstanceID:         creds.InstanceID,
+		InstanceGeneration: creds.Generation,
+		TxID:               tx.TxID,
+		UserID:             user.ID,
+		SessionHash:        sessHash,
+		Bearer:             bearer,
+		ReturnTo:           tx.ReturnTo,
+		AuthURL:            authURL,
 	})
 	if err != nil {
 		return writeProblem(c, fiber.StatusInternalServerError, "desktop_auth_unavailable", "Could not start GitHub authorization.")
@@ -259,6 +327,21 @@ func (s *server) githubDesktopAuthorize(c *fiber.Ctx) error {
 	return c.Redirect(item.AuthURL, fiber.StatusSeeOther)
 }
 
+func (s *server) githubDesktopLiveSession(c *fiber.Ctx, userID string) (desktopInstanceCreds, string, bool) {
+	creds, ok := s.desktopInstance(c)
+	if !ok {
+		return desktopInstanceCreds{}, "", false
+	}
+	sessHash := s.activeSessionHash(c)
+	if sessHash == "" {
+		return desktopInstanceCreds{}, "", false
+	}
+	if !s.desktopSessions.isActive(creds.InstanceID, creds.Generation, sessHash, userID) {
+		return desktopInstanceCreds{}, "", false
+	}
+	return creds, sessHash, true
+}
+
 func (s *server) githubDesktopStatus(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	user, ok, err := s.requireUser(c)
@@ -271,13 +354,13 @@ func (s *server) githubDesktopStatus(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil || len(body.HandoffID) != 64 {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "A GitHub authorization handoff is required.")
 	}
-	instanceID := s.desktopInstanceID(c)
-	if instanceID == "" {
-		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
+	creds, sessHash, live := s.githubDesktopLiveSession(c, user.ID)
+	if !live {
+		return writeProblem(c, fiber.StatusForbidden, "desktop_session_invalid", "This desktop session changed or was signed out.")
 	}
-	status, code, matched := s.desktopGitHub.consume(body.HandoffID, instanceID, user.ID)
+	status, code, matched := s.desktopGitHub.consume(body.HandoffID, creds.InstanceID, creds.Generation, sessHash, user.ID)
 	if !matched {
-		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_mismatch", "This GitHub authorization belongs to another desktop instance.")
+		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_mismatch", "This GitHub authorization belongs to another desktop instance or session.")
 	}
 	if status == "error" {
 		return c.JSON(fiber.Map{"status": "error", "error": code})
@@ -297,13 +380,13 @@ func (s *server) githubDesktopCancel(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil || len(body.HandoffID) != 64 {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "A GitHub authorization handoff is required.")
 	}
-	instanceID := s.desktopInstanceID(c)
-	if instanceID == "" {
-		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
+	creds, sessHash, live := s.githubDesktopLiveSession(c, user.ID)
+	if !live {
+		return writeProblem(c, fiber.StatusForbidden, "desktop_session_invalid", "This desktop session changed or was signed out.")
 	}
-	found, allowed := s.desktopGitHub.cancel(body.HandoffID, instanceID, user.ID)
+	found, allowed := s.desktopGitHub.cancel(body.HandoffID, creds.InstanceID, creds.Generation, sessHash, user.ID)
 	if found && !allowed {
-		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_mismatch", "This GitHub authorization belongs to another desktop instance.")
+		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_mismatch", "This GitHub authorization belongs to another desktop instance or session.")
 	}
 	return c.JSON(fiber.Map{"status": "cancelled"})
 }
@@ -318,6 +401,9 @@ func (s *server) githubDesktopCallback(c *fiber.Ctx, payload gitHubTxPayload, st
 		s.desktopGitHub.fail(item.ID, code)
 		return s.message(c, fiber.StatusOK, "GitHub authorization not completed", "Return to the Masih Awam Workspace desktop window and try again.")
 	}
+	if !s.desktopSessions.isActive(item.InstanceID, item.InstanceGeneration, item.SessionHash, item.UserID) {
+		return fail("session_invalid")
+	}
 	tx, valid := s.github.OAuthTxStore().Consume(payload.TxID, state, item.UserID, item.SessionHash)
 	if !valid || tx.State != state || time.Now().UTC().After(tx.ExpiresAt) {
 		return fail("invalid_state")
@@ -329,9 +415,26 @@ func (s *server) githubDesktopCallback(c *fiber.Ctx, payload gitHubTxPayload, st
 	if code == "" {
 		return fail("missing_code")
 	}
-	if _, err := s.github.CompleteOAuthWithBearer(c.UserContext(), item.UserID, item.Bearer, code, tx.Verifier); err != nil {
-		return fail("oauth_failed")
+	committed, started := s.desktopGitHub.beginCommit(item.ID, item.InstanceID, item.InstanceGeneration, item.SessionHash, item.UserID, func() bool {
+		return s.desktopSessions.isActive(item.InstanceID, item.InstanceGeneration, item.SessionHash, item.UserID)
+	})
+	if !started {
+		return s.message(c, fiber.StatusBadRequest, "GitHub authorization no longer valid", "Return to the Masih Awam Workspace desktop window and try again.")
 	}
-	s.desktopGitHub.complete(item.ID)
+	if _, err := s.github.CompleteOAuthWithBearer(c.UserContext(), committed.UserID, committed.Bearer, code, tx.Verifier); err != nil {
+		s.desktopGitHub.failCommit(committed.ID, "oauth_failed")
+		return s.message(c, fiber.StatusOK, "GitHub authorization not completed", "Return to the Masih Awam Workspace desktop window and try again.")
+	}
+	stillAllowed := s.desktopGitHub.commitAllowed(committed.ID, func() bool {
+		return s.desktopSessions.isActive(item.InstanceID, item.InstanceGeneration, item.SessionHash, item.UserID)
+	})
+	if !stillAllowed {
+		// Cancellation/logout/new login won while the exchange was in flight:
+		// remove any just-persisted connection so a cancelled flow leaves no credential.
+		if err := s.github.DisconnectWithBearer(c.UserContext(), committed.UserID, committed.Bearer); err != nil {
+			slog.Warn("roll back GitHub connection after cancelled desktop handoff failed", "err", err)
+		}
+		return s.message(c, fiber.StatusBadRequest, "GitHub authorization no longer valid", "Return to the Masih Awam Workspace desktop window and try again.")
+	}
 	return s.message(c, fiber.StatusOK, "GitHub connected", "You can close this browser tab and return to the Masih Awam Workspace desktop window.")
 }

@@ -33,6 +33,10 @@ export const EXPECTED_ASSETS = [
 export const LEGACY_CLI_ASSETS = RAW_CLI_ASSETS;
 export const CHECKSUMS_ASSET = "checksums.txt";
 export const MAIN_REF = "refs/heads/main";
+// Actual historical v0.1.0 release notes (published before desktop assets existed)
+// used this CLI-only body. New release notes always say "native Wails v3 desktop packages".
+const LEGACY_CLI_RELEASE_PHRASE = "Native Go `mawam` CLI release for AMD64 (x64).";
+const NEW_DESKTOP_RELEASE_PHRASE = "native Wails v3 desktop packages";
 
 export function parseArgs(argv) {
   const args = {};
@@ -152,10 +156,15 @@ export async function verifyPublishedRelease({
   }
   const assets = release.assets ?? [];
   const actualNames = assets.map((asset) => asset.name).sort();
-  const legacyInventory = expectedVersion === "0.1.0";
-  const expectedAssetList = legacyInventory && JSON.stringify(actualNames) === JSON.stringify([...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET].sort())
-    ? LEGACY_CLI_ASSETS
-    : EXPECTED_ASSETS;
+  const legacyNames = [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET].sort();
+  const body = typeof release.body === "string" ? release.body : "";
+  // Preserve the immutable historical three-CLI-asset v0.1.0 release by matching
+  // its actual CLI-only notes, not merely the version string. Any release created
+  // with the current notes template - including a first v0.1.0 - requires all six assets.
+  const legacyInventory = JSON.stringify(actualNames) === JSON.stringify(legacyNames) &&
+    body.includes(LEGACY_CLI_RELEASE_PHRASE) &&
+    !body.includes(NEW_DESKTOP_RELEASE_PHRASE);
+  const expectedAssetList = legacyInventory ? LEGACY_CLI_ASSETS : EXPECTED_ASSETS;
   const expectedNames = [...expectedAssetList, CHECKSUMS_ASSET].sort();
   if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) {
     throw new Error(`published release assets mismatch: expected ${expectedNames.join(", ")}, found ${actualNames.join(", ") || "(none)"}`);

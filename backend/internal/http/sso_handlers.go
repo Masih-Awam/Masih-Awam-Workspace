@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 )
 
@@ -97,7 +98,7 @@ func (s *server) ssoCallback(c *fiber.Ctx) error {
 		return s.message(c, fiber.StatusOK, "Signed in", "You can close this browser tab and return to the Masih Awam Workspace desktop window.")
 	}
 
-	if err := s.setSSOSessionCookie(c, sess); err != nil {
+	if _, err := s.setSSOSessionCookie(c, sess); err != nil {
 		return s.ssoAuthFailure(c, "", "callback_failed")
 	}
 	return c.Redirect(oidcclient.SafeReturnTo(tx.ReturnTo), fiber.StatusSeeOther)
@@ -111,14 +112,14 @@ func (s *server) ssoAuthFailure(c *fiber.Ctx, desktopTxID, code string) error {
 	return c.Redirect("/login?auth_error="+url.QueryEscape(code), fiber.StatusSeeOther)
 }
 
-func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession) error {
+func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession) (string, error) {
 	rawSess, err := json.Marshal(sess)
 	if err != nil {
-		return err
+		return "", err
 	}
 	sealed, err := s.oidcRP.Seal(rawSess)
 	if err != nil {
-		return err
+		return "", err
 	}
 	c.Cookie(&fiber.Cookie{
 		Name:     ssoSessionCookie,
@@ -129,25 +130,39 @@ func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession)
 		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
 		SameSite: s.sessionCookieSameSite(),
 	})
-	return nil
+	return githubsvc.HashSessionToken(sealed), nil
 }
 
 func (s *server) apiLogout(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
-	if s.github != nil {
-		if sessHash := s.activeSessionHash(c); sessHash != "" {
-			s.github.CancelDeviceFlowsForSession(sessHash)
-		}
+	desktopCreds, hasDesktopInstance := s.desktopInstance(c)
+	desktopRequest := hasDesktopInstance || c.Cookies(desktopInstanceCookie) != ""
+	sessHash := s.activeSessionHash(c)
+	if s.github != nil && sessHash != "" {
+		s.github.CancelDeviceFlowsForSession(sessHash)
+	}
+	if hasDesktopInstance {
+		s.desktopAuth.cancelInstance(desktopCreds.InstanceID, "")
+		s.desktopGitHub.cancelInstance(desktopCreds.InstanceID)
+		s.desktopSessions.revoke(desktopCreds.InstanceID)
 	}
 	var idTokenHint string
 	if sess, ok := s.readSSOSession(c); ok {
 		idTokenHint = sess.IDToken
 	}
+	if desktopRequest {
+		s.clearDesktopInstanceCookie(c)
+	}
 	s.clearCookie(c, ssoSessionCookie, "/")
 	if raw := c.Cookies(sessionCookie); raw != "" {
 		_ = s.svc.EndSession(c.UserContext(), raw)
 		s.clearCookie(c, sessionCookie, "/")
+	}
+	if desktopRequest {
+		// The desktop WebView ends its local session without redirecting to the
+		// provider and never receives an id_token_hint-bearing logout URL.
+		return c.JSON(fiber.Map{"desktop": true})
 	}
 	endSessionURL := s.oidcRP.BuildEndSessionURL(c.UserContext(), idTokenHint)
 	return c.JSON(fiber.Map{

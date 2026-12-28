@@ -599,7 +599,7 @@ test("validateAssetEnvelope rejects architecture and format spoofing for all six
 });
 
 test("published release verification keeps legacy v0.1.0 three-asset compatibility but requires six assets for new releases", async () => {
-  const makeRelease = async (version, assetNames) => {
+  const makeRelease = async (version, assetNames, { legacyBody = false } = {}) => {
     const contents = new Map();
     for (const name of assetNames) {
       if (name === CHECKSUMS_ASSET) continue;
@@ -613,7 +613,11 @@ test("published release verification keeps legacy v0.1.0 three-asset compatibili
       draft: false,
       prerelease: false,
       target_commitish: REVISION,
-      body: releaseMarker("7", REVISION),
+      body: legacyBody
+        ? `Native Go \`mawam\` CLI release for AMD64 (x64). First release is \`v0.1.0\`.
+
+${releaseMarker("7", REVISION)}`
+        : releaseMarker("7", REVISION),
       html_url: "https://github.test/releases/1",
       upload_url: "https://uploads.github.test/1",
       assets: [...contents.entries()].map(([name, bytes]) => ({ name, url: `https://assets.github.test/1/${name}`, size: bytes.length })),
@@ -625,8 +629,13 @@ test("published release verification keeps legacy v0.1.0 three-asset compatibili
     };
     return { api, release };
   };
-  const legacy = await makeRelease("0.1.0", [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET]);
+  const legacy = await makeRelease("0.1.0", [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET], { legacyBody: true });
   await assert.doesNotReject(() => verifyPublishedRelease({ api: legacy.api, release: legacy.release, expectedVersion: "0.1.0", revision: REVISION }));
+  const newStyleThreeAssets = await makeRelease("0.1.0", [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET]);
+  await assert.rejects(
+    () => verifyPublishedRelease({ api: newStyleThreeAssets.api, release: newStyleThreeAssets.release, expectedVersion: "0.1.0", revision: REVISION }),
+    /assets mismatch/,
+  );
   const missingDesktop = await makeRelease("0.1.1", [...LEGACY_CLI_ASSETS, CHECKSUMS_ASSET]);
   await assert.rejects(
     () => verifyPublishedRelease({ api: missingDesktop.api, release: missingDesktop.release, expectedVersion: "0.1.1", revision: REVISION }),
@@ -634,4 +643,6 @@ test("published release verification keeps legacy v0.1.0 three-asset compatibili
   );
   const complete = await makeRelease("0.1.1", [...EXPECTED_ASSETS, CHECKSUMS_ASSET]);
   await assert.doesNotReject(() => verifyPublishedRelease({ api: complete.api, release: complete.release, expectedVersion: "0.1.1", revision: REVISION }));
+  const firstComplete = await makeRelease("0.1.0", [...EXPECTED_ASSETS, CHECKSUMS_ASSET]);
+  await assert.doesNotReject(() => verifyPublishedRelease({ api: firstComplete.api, release: firstComplete.release, expectedVersion: "0.1.0", revision: REVISION }));
 });

@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"errors"
 	"net/url"
 	"strings"
 	"sync"
@@ -22,13 +21,14 @@ const (
 )
 
 type desktopAuthTxn struct {
-	ID         string
-	InstanceID string
-	ReturnTo   string
-	ExpiresAt  time.Time
-	Status     string // pending, completed, failed, cancelled
-	Session    *oidcclient.AuthSession
-	ErrorCode  string
+	ID                 string
+	InstanceID         string
+	InstanceGeneration string
+	ReturnTo           string
+	ExpiresAt          time.Time
+	Status             string // pending, completed, failed, cancelled
+	Session            *oidcclient.AuthSession
+	ErrorCode          string
 }
 
 type desktopAuthManager struct {
@@ -62,7 +62,7 @@ func (m *desktopAuthManager) cleanupLocked(now time.Time) {
 	}
 }
 
-func (m *desktopAuthManager) create(instanceID, returnTo string) (string, error) {
+func (m *desktopAuthManager) create(instanceID, generation, returnTo string) (string, error) {
 	id, err := launch.RandomHex(32)
 	if err != nil {
 		return "", err
@@ -72,11 +72,12 @@ func (m *desktopAuthManager) create(instanceID, returnTo string) (string, error)
 	now := m.now()
 	m.cleanupLocked(now)
 	m.txs[id] = &desktopAuthTxn{
-		ID:         id,
-		InstanceID: instanceID,
-		ReturnTo:   oidcclient.SafeReturnTo(returnTo),
-		ExpiresAt:  now.Add(desktopTxTTL),
-		Status:     "pending",
+		ID:                 id,
+		InstanceID:         instanceID,
+		InstanceGeneration: generation,
+		ReturnTo:           oidcclient.SafeReturnTo(returnTo),
+		ExpiresAt:          now.Add(desktopTxTTL),
+		Status:             "pending",
 	}
 	return id, nil
 }
@@ -124,7 +125,7 @@ func (m *desktopAuthManager) fail(id, code string) {
 	tx.ExpiresAt = m.now().Add(desktopCompletionTTL)
 }
 
-func (m *desktopAuthManager) cancel(id, instanceID string) (found bool, allowed bool) {
+func (m *desktopAuthManager) cancel(id, instanceID, generation string) (found bool, allowed bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -132,7 +133,7 @@ func (m *desktopAuthManager) cancel(id, instanceID string) (found bool, allowed 
 	if !ok || !now.Before(tx.ExpiresAt) {
 		return false, false
 	}
-	if tx.InstanceID != instanceID {
+	if tx.InstanceID != instanceID || tx.InstanceGeneration != generation {
 		return true, false
 	}
 	tx.Status = "cancelled"
@@ -142,9 +143,33 @@ func (m *desktopAuthManager) cancel(id, instanceID string) (found bool, allowed 
 	return true, true
 }
 
+// cancelInstance invalidates every pending/completed proof for a desktop
+// instance on logout or session rotation so callbacks cannot reauthenticate it.
+func (m *desktopAuthManager) cancelInstance(instanceID, exceptID string) {
+	if instanceID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	for id, tx := range m.txs {
+		if id == exceptID || tx.InstanceID != instanceID {
+			continue
+		}
+		if !now.Before(tx.ExpiresAt) {
+			delete(m.txs, id)
+			continue
+		}
+		tx.Status = "cancelled"
+		tx.Session = nil
+		tx.ErrorCode = ""
+		tx.ExpiresAt = now.Add(desktopCompletionTTL)
+	}
+}
+
 // consume atomically checks the initiating desktop instance and returns the
 // completed session exactly once. It never returns another instance's state.
-func (m *desktopAuthManager) consume(id, instanceID string) (status, code string, session *oidcclient.AuthSession, matched bool) {
+func (m *desktopAuthManager) consume(id, instanceID, generation string) (status, code string, session *oidcclient.AuthSession, matched bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -153,7 +178,7 @@ func (m *desktopAuthManager) consume(id, instanceID string) (status, code string
 	if !ok {
 		return "expired", "", nil, true
 	}
-	if tx.InstanceID != instanceID {
+	if tx.InstanceID != instanceID || tx.InstanceGeneration != generation {
 		return "", "", nil, false
 	}
 	if !now.Before(tx.ExpiresAt) {
@@ -199,50 +224,6 @@ func sanitizeAuthCode(code string) string {
 	return string(out)
 }
 
-func (s *server) desktopInstanceID(c *fiber.Ctx) string {
-	raw := c.Cookies(desktopInstanceCookie)
-	if raw == "" || s.oidcRP == nil {
-		return ""
-	}
-	plain, err := s.oidcRP.Open(raw)
-	if err != nil {
-		return ""
-	}
-	var payload struct {
-		InstanceID string `json:"instanceId"`
-	}
-	if err := json.Unmarshal(plain, &payload); err != nil || payload.InstanceID == "" || len(payload.InstanceID) < 32 {
-		return ""
-	}
-	return payload.InstanceID
-}
-
-func (s *server) setDesktopInstanceCookie(c *fiber.Ctx, instanceID string) error {
-	if s.oidcRP == nil {
-		return errors.New("oidc client unavailable")
-	}
-	raw, err := json.Marshal(struct {
-		InstanceID string `json:"instanceId"`
-	}{InstanceID: instanceID})
-	if err != nil {
-		return err
-	}
-	sealed, err := s.oidcRP.Seal(raw)
-	if err != nil {
-		return err
-	}
-	c.Cookie(&fiber.Cookie{
-		Name:     desktopInstanceCookie,
-		Value:    sealed,
-		Path:     "/api/v1",
-		MaxAge:   ssoSessionMaxAge,
-		HTTPOnly: true,
-		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
-		SameSite: "Lax",
-	})
-	return nil
-}
-
 func (s *server) desktopAuthStart(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	if s.origin == "" || !launch.IsLoopbackURL(s.origin) {
@@ -256,14 +237,11 @@ func (s *server) desktopAuthStart(c *fiber.Ctx) error {
 			return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "Invalid sign-in request body.")
 		}
 	}
-	instanceID := s.desktopInstanceID(c)
-	if instanceID == "" {
-		instanceID, _ = launch.RandomHex(24)
-		if err := s.setDesktopInstanceCookie(c, instanceID); err != nil {
-			return writeProblem(c, fiber.StatusInternalServerError, "desktop_auth_unavailable", "Could not start desktop sign-in.")
-		}
+	creds, err := s.ensureDesktopInstance(c)
+	if err != nil {
+		return writeProblem(c, fiber.StatusInternalServerError, "desktop_auth_unavailable", "Could not start desktop sign-in.")
 	}
-	txID, err := s.desktopAuth.create(instanceID, body.ReturnTo)
+	txID, err := s.desktopAuth.create(creds.InstanceID, creds.Generation, body.ReturnTo)
 	if err != nil {
 		return writeProblem(c, fiber.StatusInternalServerError, "desktop_auth_unavailable", "Could not start desktop sign-in.")
 	}
@@ -312,18 +290,30 @@ func (s *server) desktopAuthStatus(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil || len(body.TransactionID) != 64 {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "A desktop sign-in transaction is required.")
 	}
-	instanceID := s.desktopInstanceID(c)
-	if instanceID == "" {
+	creds, ok := s.desktopInstance(c)
+	if !ok {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
 	}
-	status, code, sess, matched := s.desktopAuth.consume(body.TransactionID, instanceID)
+	status, code, sess, matched := s.desktopAuth.consume(body.TransactionID, creds.InstanceID, creds.Generation)
 	if !matched {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_mismatch", "This sign-in transaction belongs to another desktop instance.")
 	}
 	if status == "complete" && sess != nil {
-		if err := s.setSSOSessionCookie(c, sess); err != nil {
+		sessHash, err := s.setSSOSessionCookie(c, sess)
+		if err != nil {
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
 		}
+		generation, err := s.desktopSessions.activate(creds.InstanceID, sessHash, sess.User.Sub, sess.ExpiresAt)
+		if err != nil {
+			s.clearCookie(c, ssoSessionCookie, "/")
+			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
+		}
+		if err := s.setDesktopInstanceCookie(c, desktopInstanceCreds{InstanceID: creds.InstanceID, Generation: generation}); err != nil {
+			s.clearCookie(c, ssoSessionCookie, "/")
+			s.desktopSessions.revoke(creds.InstanceID)
+			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
+		}
+		s.desktopAuth.cancelInstance(creds.InstanceID, "")
 		return c.JSON(fiber.Map{"status": "complete"})
 	}
 	if status == "error" {
@@ -340,11 +330,11 @@ func (s *server) desktopAuthCancel(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &body); err != nil || len(body.TransactionID) != 64 {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_request", "A desktop sign-in transaction is required.")
 	}
-	instanceID := s.desktopInstanceID(c)
-	if instanceID == "" {
+	creds, ok := s.desktopInstance(c)
+	if !ok {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
 	}
-	found, allowed := s.desktopAuth.cancel(body.TransactionID, instanceID)
+	found, allowed := s.desktopAuth.cancel(body.TransactionID, creds.InstanceID, creds.Generation)
 	if found && !allowed {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_mismatch", "This sign-in transaction belongs to another desktop instance.")
 	}

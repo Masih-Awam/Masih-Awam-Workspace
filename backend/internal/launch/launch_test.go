@@ -2,6 +2,7 @@ package launch
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,16 +20,32 @@ func TestInstanceMetadataPermissionsAndRuntimeProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var sawSecretHeader bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != IdentityPath || r.Header.Get(IdentityTokenHeader) != inst.Token {
+		challenge := r.Header.Get(IdentityChallengeHeader)
+		if r.URL.Path != IdentityPath || !ValidRuntimeChallenge(challenge) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(inst.Identity())
+		for _, values := range r.Header {
+			for _, value := range values {
+				if strings.Contains(value, inst.Token) {
+					sawSecretHeader = true
+				}
+			}
+		}
+		payload := inst.Identity()
+		payload.Proof = RuntimeIdentityProof(inst.Token, challenge, payload)
+		_ = json.NewEncoder(w).Encode(payload)
 	}))
 	defer srv.Close()
 	inst.Port = srv.URL[strings.LastIndex(srv.URL, ":")+1:]
 	inst.PID = os.Getpid()
+	processID, err := ProcessIdentity(inst.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.ProcessID = processID
 
 	path := filepath.Join(t.TempDir(), "instance.json")
 	if err := WriteInstance(path, inst); err != nil {
@@ -62,6 +79,33 @@ func TestInstanceMetadataPermissionsAndRuntimeProof(t *testing.T) {
 	if err := VerifyRuntime(inst, true); err != nil {
 		t.Fatalf("VerifyRuntime: %v", err)
 	}
+	if sawSecretHeader {
+		t.Fatal("runtime metadata secret was transmitted to the candidate listener")
+	}
+
+	// The challenge-response rejects a redirect to a listener that would answer validly.
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := inst.Identity()
+		payload.Proof = RuntimeIdentityProof(inst.Token, r.Header.Get(IdentityChallengeHeader), payload)
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	defer redirectTarget.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectTarget.URL+IdentityPath, http.StatusFound)
+	}))
+	defer redirector.Close()
+	redirected := inst
+	redirected.Port = redirector.URL[strings.LastIndex(redirector.URL, ":")+1:]
+	if err := VerifyRuntime(redirected, true); err == nil || !strings.Contains(err.Error(), "HTTP 302") {
+		t.Fatalf("redirecting listener must not verify, got %v", err)
+	}
+
+	// PID reuse is detected via OS process identity before contacting any listener.
+	reused := inst
+	reused.ProcessID = "different-process-start"
+	if err := VerifyRuntime(reused, true); err == nil || !strings.Contains(err.Error(), "PID reuse") {
+		t.Fatalf("expected PID reuse rejection, got %v", err)
+	}
 
 	// A listener returning HTTP 200 but not the metadata token is rejected.
 	spoof := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +126,24 @@ func TestInstanceMetadataPermissionsAndRuntimeProof(t *testing.T) {
 	wrong.InstanceID = "different-instance"
 	if err := VerifyRuntime(wrong, true); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("expected identity mismatch, got %v", err)
+	}
+	// A listener that returns metadata fields but cannot prove the secret is rejected.
+	wrongToken := inst
+	wrongToken.Token = strings.Repeat("f", 64)
+	if err := VerifyRuntime(wrongToken, true); err == nil || !strings.Contains(err.Error(), "challenge proof") {
+		t.Fatalf("expected challenge proof rejection, got %v", err)
+	}
+	// A listener whose metadata/identity is redirected or has a different challenge fails.
+	noChallenge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := inst.Identity()
+		payload.Proof = RuntimeIdentityProof(inst.Token, "wrong-challenge", payload)
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	defer noChallenge.Close()
+	badProof := inst
+	badProof.Port = noChallenge.URL[strings.LastIndex(noChallenge.URL, ":")+1:]
+	if err := VerifyRuntime(badProof, true); err == nil || !strings.Contains(err.Error(), "challenge proof") {
+		t.Fatalf("expected wrong-challenge proof rejection, got %v", err)
 	}
 
 	// Incompatible running version/revision is reported clearly when required.
@@ -111,6 +173,97 @@ func TestInstanceMetadataPermissionsAndRuntimeProof(t *testing.T) {
 	RemoveInstanceIfOwned(path, inst.InstanceID)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("matching cleanup did not delete metadata")
+	}
+}
+
+func TestLoopbackValidationAndAuthenticatedShutdown(t *testing.T) {
+	inst, err := NewInstance("profile-loop", "desktop:x", "http://localhost:8787", "0.0.0.0", "8787")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateLoopbackInstance(inst); err == nil {
+		t.Fatal("wildcard bind host must not pass desktop loopback validation")
+	}
+	if err := ValidateDesktopConfig(&config.Config{BindHost: "0.0.0.0", Port: "8787", Issuer: "http://localhost:8787"}); err == nil {
+		t.Fatal("desktop config with non-loopback bind must be rejected")
+	}
+	if err := ValidateDesktopConfig(&config.Config{BindHost: "127.0.0.1", Port: "8788", Issuer: "http://localhost:8787"}); err == nil {
+		t.Fatal("desktop issuer/listener port mismatch must be rejected")
+	}
+	if err := ValidateDesktopConfig(&config.Config{BindHost: "127.0.0.1", Port: "8787", Issuer: "https://workspace.example.com"}); err == nil {
+		t.Fatal("desktop non-loopback issuer must be rejected")
+	}
+
+	inst.BindHost = "127.0.0.1"
+	inst.PID = os.Getpid()
+	procID, err := ProcessIdentity(inst.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.ProcessID = procID
+	challengeToken := inst.Token
+	var shutdownCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case IdentityPath:
+			payload := inst.Identity()
+			payload.Proof = RuntimeIdentityProof(challengeToken, r.Header.Get(IdentityChallengeHeader), payload)
+			_ = json.NewEncoder(w).Encode(payload)
+		case RuntimeShutdownPath:
+			challenge := r.Header.Get(IdentityChallengeHeader)
+			want := RuntimeShutdownProof(challengeToken, challenge, inst.InstanceID)
+			if r.Header.Get(ShutdownProofHeader) != want || !ValidRuntimeChallenge(challenge) {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			shutdownCalls++
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"status":"shutting_down"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.URL[strings.LastIndex(srv.URL, "//")+2:])
+	inst.Port = port
+	inst.Issuer = "http://localhost:" + port
+	if err := RequestAuthenticatedShutdown(inst, true); err != nil {
+		t.Fatalf("authenticated shutdown: %v", err)
+	}
+	if shutdownCalls != 1 {
+		t.Fatalf("shutdown calls = %d, want 1", shutdownCalls)
+	}
+	bad := inst
+	bad.Token = strings.Repeat("e", 64)
+	if err := RequestAuthenticatedShutdown(bad, true); err == nil {
+		t.Fatal("shutdown with wrong token proof must fail")
+	}
+}
+
+func TestInstanceMetadataRejectsSymlinkAndInsecureFile(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.json")
+	inst, err := NewInstance("profile-symlink", "cli", "http://localhost:8787", "127.0.0.1", "8787")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteInstance(real, inst); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := ReadInstance(link); err == nil {
+		t.Fatal("symlink instance metadata must be rejected")
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(real, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadInstance(real); err == nil || !strings.Contains(err.Error(), "permissions") {
+			t.Fatalf("open instance metadata mode must be rejected, got %v", err)
+		}
 	}
 }
 
@@ -153,6 +306,61 @@ func TestValidateExternalURLAndBridgeMessage(t *testing.T) {
 	}
 	if IsAllowedBridgeOrigin("http://localhost:8787", "http://localhost:8787/x", "https://evil.example", false, false) {
 		t.Fatal("untrusted top origin must be rejected")
+	}
+}
+
+func TestTrustedWebViewNavigationPolicyHelpers(t *testing.T) {
+	origin := "http://localhost:8787"
+	for _, raw := range []string{"http://localhost:8787/", "http://localhost:8787/projects/1?tab=data", "HTTP://LOCALHOST:8787/login"} {
+		if !IsTrustedMainFrameURL(origin, raw) {
+			t.Fatalf("trusted main-frame URL rejected: %q", raw)
+		}
+	}
+	for _, raw := range []string{
+		"https://example.com/", "http://localhost:8788/", "http://127.0.0.1:8787/",
+		"javascript:alert(1)", "file:///etc/passwd", "http://user:pass@localhost:8787/",
+		"data:text/html,<script>alert(1)</script>", "about:blank", "",
+	} {
+		if IsTrustedMainFrameURL(origin, raw) {
+			t.Fatalf("non-first-party main-frame URL allowed: %q", raw)
+		}
+	}
+	if !IsTrustedSubframeURL(origin, "about:blank") || !IsTrustedSubframeURL(origin, "about:srcdoc") ||
+		!IsTrustedSubframeURL(origin, "blob:http://localhost:8787/abc") ||
+		!IsTrustedSubframeURL(origin, "data:text/html,ok") ||
+		!IsTrustedSubframeURL(origin, "http://localhost:8787/api/v1/runtime/p1/") {
+		t.Fatal("valid preview frame URL rejected")
+	}
+	if IsTrustedSubframeURL(origin, "https://evil.example/") || IsTrustedSubframeURL(origin, "javascript:alert(1)") {
+		t.Fatal("untrusted subframe URL allowed")
+	}
+}
+
+func TestBridgeMessageOriginPolicyRejectsPreviewAndForeignFrames(t *testing.T) {
+	origin := "http://localhost:8787"
+	if !BridgeMessageOriginAllowed("darwin", origin, origin+"/", "", true) {
+		t.Fatal("trusted macOS main frame should be accepted")
+	}
+	if BridgeMessageOriginAllowed("darwin", origin, origin+"/", "", false) {
+		t.Fatal("macOS preview/subframe message must be rejected")
+	}
+	if BridgeMessageOriginAllowed("windows", origin, "http://localhost:8788/", origin+"/projects", false) {
+		t.Fatal("Windows untrusted posting frame must be rejected even with trusted top origin")
+	}
+	if BridgeMessageOriginAllowed("windows", origin, "about:blank", origin+"/projects", false) {
+		t.Fatal("Windows preview about:blank frame must be rejected")
+	}
+	if BridgeMessageOriginAllowed("windows", origin, "https://evil.example/", origin+"/", false) {
+		t.Fatal("Windows external frame must be rejected")
+	}
+	if !BridgeMessageOriginAllowed("windows", origin, origin+"/", origin+"/projects", true) {
+		t.Fatal("Windows trusted main frame should be accepted")
+	}
+	if BridgeMessageOriginAllowed("windows", origin, origin+"/", "", true) {
+		t.Fatal("Windows message without top-level source must be rejected")
+	}
+	if BridgeMessageOriginAllowed("linux", origin, origin+"/", "", true) {
+		t.Fatal("Linux generic Wails raw bridge must be rejected")
 	}
 }
 
@@ -200,4 +408,23 @@ func TestProfileIDAndLoopbackIssuer(t *testing.T) {
 	if IsLoopbackURL("https://workspace.example.com") || IsLoopbackURL("http://localhost.evil.example") {
 		t.Fatal("non-loopback issuers must be rejected")
 	}
+}
+
+func TestDesktopSingleWindowLockIsNonBlockingAndReusable(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "mawam.desktop.lock")
+	release, acquired, err := TryAcquireDesktopLock(lockPath)
+	if err != nil || !acquired {
+		t.Fatalf("first desktop lock acquired=%v, err=%v", acquired, err)
+	}
+	secondRelease, secondAcquired, err := TryAcquireDesktopLock(lockPath)
+	if err != nil || secondAcquired {
+		t.Fatalf("second desktop lock acquired=%v err=%v, want busy", secondAcquired, err)
+	}
+	secondRelease()
+	release()
+	thirdRelease, thirdAcquired, err := TryAcquireDesktopLock(lockPath)
+	if err != nil || !thirdAcquired {
+		t.Fatalf("desktop lock after release acquired=%v err=%v", thirdAcquired, err)
+	}
+	thirdRelease()
 }

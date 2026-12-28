@@ -115,10 +115,13 @@ func runServeWithContext(ctx context.Context, args []string) error {
 		},
 		OnStart: onStart,
 		Runtime: &appserver.RuntimeOptions{
-			InstanceFile: paths.InstanceFile,
-			PIDFile:      paths.PIDFile,
-			ProfileID:    profileID,
-			Owner:        owner,
+			InstanceFile:      paths.InstanceFile,
+			PIDFile:           paths.PIDFile,
+			LockFile:          paths.LockFile,
+			ProfileID:         profileID,
+			Owner:             owner,
+			RequireLoopback:   os.Getenv(launch.RequireLoopbackEnv) == "1",
+			LauncherHoldsLock: os.Getenv(launch.DaemonLauncherEnv) != "",
 		},
 	})
 }

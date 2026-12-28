@@ -129,10 +129,10 @@ func openapiPathsCore() map[string]any {
 	}
 	logoutOp := oaMap{
 		"tags":        []string{"Session"},
-		"summary":     "Sign out and build Nexus RP-Initiated Logout URL",
+		"summary":     "Sign out and build Nexus RP-Initiated Logout URL (desktop returns no provider logout URL)",
 		"security":    sec,
 		"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
-		"responses":   oaMap{"200": oaMap{"description": "Signed out; returns end_session_url.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"end_session_url": oaMap{"type": "string"}}})}},
+		"responses":   oaMap{"200": oaMap{"description": "Browser logout returns end_session_url; desktop logout returns {desktop:true} after clearing local session and pending handoffs without exposing id_token_hint.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"end_session_url": oaMap{"type": "string"}, "desktop": oaMap{"type": "boolean"}}})}},
 	}
 	p["/api/v1/auth/logout"] = oaMap{"post": logoutOp}
 	p["/api/v1/logout"] = oaMap{"post": logoutOp}

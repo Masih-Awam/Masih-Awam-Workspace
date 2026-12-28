@@ -3,6 +3,7 @@
 package launch
 
 import (
+	"errors"
 	"os/exec"
 
 	"golang.org/x/sys/windows"
@@ -13,8 +14,12 @@ func ConfigureDetached(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS}
 }
 
-// TerminatePID terminates the process.
-func TerminatePID(pid int, _ bool) error {
+// TerminatePID only performs forced termination after callers have verified the
+// exact process identity and attempted the authenticated graceful shutdown API.
+func TerminatePID(pid int, force bool) error {
+	if !force {
+		return errors.New("graceful Windows shutdown requires the authenticated runtime control endpoint")
+	}
 	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
 	if err != nil {
 		return err

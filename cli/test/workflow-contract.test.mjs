@@ -95,6 +95,18 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
   assert.equal((text.match(/^          digest-mismatch: error$/gm) ?? []).length, 3);
   assert.equal(/pattern: release-\*/.test(text), false);
   assert.equal(/merge-multiple: true/.test(text), false);
+  for (const step of [
+    "go vet -tags \"production,gtk3\" ./...",
+    "go test -race -tags \"production,gtk3\" ./...",
+    "govulncheck@latest -tags=production,gtk3 ./...",
+    "working-directory: backend/cmd/mawam-desktop",
+    "--platform windows --artifact \"dist-release/mawam_windows_amd64_setup.exe\"",
+    "--platform darwin --artifact \"dist-release/mawam_darwin_amd64.dmg\"",
+  ]) {
+    assert.ok(text.includes(step), `workflow missing nested/desktop native verification step: ${step}`);
+  }
+  assert.equal(text.includes("--capability-only"), false, "release build must not use capability-only desktop smoke");
+  assert.equal(text.includes("--allow-headless-skip"), false, "release build must not skip headless GUI launch");
 });
 
 test("build matrix contains exactly Linux, Windows, and macOS AMD64 targets", () => {

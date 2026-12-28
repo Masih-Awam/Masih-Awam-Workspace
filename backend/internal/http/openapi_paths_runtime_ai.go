@@ -87,13 +87,24 @@ func openapiPathsRuntimeAndAI() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Statuses list.", "content": oaJSON(oaArrayRef("RuntimeStatus"))}},
 		},
 	}
+	challengeHeader := oaMap{"name": "X-Mawam-Runtime-Challenge", "in": "header", "required": true, "description": "Fresh 64-hex-character client challenge.", "schema": oaMap{"type": "string"}}
+	proofHeader := oaMap{"name": "X-Mawam-Runtime-Proof", "in": "header", "required": true, "description": "HMAC-SHA256 proof computed from the mode-0600 metadata secret; the secret itself is never sent.", "schema": oaMap{"type": "string"}}
 	p["/api/v1/runtime/identity"] = oaMap{
 		"get": oaMap{
 			"tags":        []string{"System"},
-			"summary":     "Token-authenticated local runtime ownership identity probe",
-			"description": "Requires the per-launch token from mode-0600 instance metadata in the X-Mawam-Runtime-Token header; returns 404 otherwise.",
-			"parameters":  []oaMap{{"name": "X-Mawam-Runtime-Token", "in": "header", "required": true, "description": "Runtime metadata token.", "schema": oaMap{"type": "string"}}},
-			"responses":   oaMap{"200": oaMap{"description": "Runtime identity payload.", "content": oaJSON(oaMap{"type": "object"})}, "404": oaProblem("Runtime identity is not enabled or the token is invalid.")},
+			"summary":     "Challenge-response local runtime ownership identity probe",
+			"description": "Accepts a fresh client challenge and returns instance metadata with an HMAC proof derived from the mode-0600 metadata secret; never requires transmitting the secret. Returns 404 for missing/invalid challenges.",
+			"parameters":  []oaMap{challengeHeader},
+			"responses":   oaMap{"200": oaMap{"description": "Runtime identity payload with proof.", "content": oaJSON(oaMap{"type": "object"})}, "404": oaProblem("Runtime identity is not enabled or the challenge is invalid.")},
+		},
+	}
+	p["/api/v1/runtime/shutdown"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"System"},
+			"summary":     "Authenticated graceful local runtime shutdown",
+			"description": "Requires a fresh challenge and HMAC proof for the exact runtime instance; returns 404 for invalid proof and 202 when graceful shutdown is scheduled.",
+			"parameters":  []oaMap{challengeHeader, proofHeader},
+			"responses":   oaMap{"202": oaMap{"description": "Shutdown scheduled.", "content": oaJSON(oaMap{"type": "object"})}, "404": oaProblem("Runtime control is not enabled or proof is invalid.")},
 		},
 	}
 	p["/api/v1/runtime/{project}/{proxyPath}"] = oaMap{

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/appserver"
@@ -107,11 +108,14 @@ func TestLifecycleStartRestartLogsAndServeErrors(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "config"))
 	paths := config.ResolveXDGPaths()
 
-	// runStart when already running (write current PID)
+	// A legacy PID-only file is never trusted or signalled, even when its PID is alive.
 	_ = os.MkdirAll(filepath.Dir(paths.PIDFile), 0o755)
 	_ = os.WriteFile(paths.PIDFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
-	if err := runStart([]string{"--port", "3999"}); err != nil {
-		t.Fatalf("runStart already running: %v", err)
+	if err := runStart([]string{"--port", "3999"}); err == nil || !strings.Contains(err.Error(), "no verifiable Workspace runtime metadata") {
+		t.Fatalf("runStart legacy unverified pid error = %v", err)
+	}
+	if err := runStop(nil); err == nil || !strings.Contains(err.Error(), "unverified Workspace pid") {
+		t.Fatalf("runStop legacy unverified pid error = %v", err)
 	}
 	_ = os.Remove(paths.PIDFile)
 

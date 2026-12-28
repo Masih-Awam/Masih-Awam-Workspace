@@ -80,7 +80,7 @@ Desktop shell source/module boundary: `backend/cmd/mawam-desktop` (`go.mod` pins
 | **MCP (Streamable HTTP)** | `/mcp` (`POST` JSON-RPC / SSE, `GET` notifications, OAuth 2.1 + PKCE) |
 | **Connectors & Data** | `/api/connectors`, `/api/connectors/{engine}/{install,skip}`, `/api/db/test`, `/api/projects/{id}/{connection,data}` |
 | **Runtime** | `/api/runtime/{project}/{start,stop,status,logs}` & `/api/runtime/{project}/*` |
-| **Health & runtime ownership** | `/healthz` (version/revision headers), token-authenticated `/api/v1/runtime/identity`; mode-`0600` `mawam.instance.json` + `mawam.lock` under XDG/`MAWAM_HOME` state |
+| **Health & runtime ownership** | `/healthz` (version/revision headers), challenge-response `/api/v1/runtime/identity`, HMAC-authenticated `POST /api/v1/runtime/shutdown`; mode-`0600`/ACL-verified `mawam.instance.json` (owner, PID+process identity, profile, listener) + serialized `mawam.lock` under XDG/`MAWAM_HOME` state |
 
 ## Checks
 

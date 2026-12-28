@@ -2,11 +2,13 @@ package appserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -40,10 +42,13 @@ type ServeOptions struct {
 
 // RuntimeOptions configures shared runtime ownership metadata for a serve process.
 type RuntimeOptions struct {
-	InstanceFile string
-	PIDFile      string
-	ProfileID    string
-	Owner        string
+	InstanceFile      string
+	PIDFile           string
+	LockFile          string
+	ProfileID         string
+	Owner             string
+	RequireLoopback   bool
+	LauncherHoldsLock bool
 }
 
 // SetupLogger configures the default structured JSON logger with ISO 8601 UTC timestamps
@@ -74,15 +79,51 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		}
 	}
 
+	if opts.Runtime != nil && opts.Runtime.RequireLoopback {
+		if err := launch.ValidateDesktopConfig(cfg); err != nil {
+			return err
+		}
+	}
+	var releaseLifecycleLock func()
+	if opts.Runtime != nil && opts.Runtime.InstanceFile != "" && !opts.Runtime.LauncherHoldsLock {
+		lockFile := opts.Runtime.LockFile
+		if lockFile == "" {
+			lockFile = filepath.Join(filepath.Dir(opts.Runtime.InstanceFile), "mawam.lock")
+		}
+		release, err := launch.AcquireStartLock(lockFile)
+		if err != nil {
+			return fmt.Errorf("acquire runtime lifecycle lock: %w", err)
+		}
+		releaseLifecycleLock = release
+	}
+	defer func() {
+		if releaseLifecycleLock != nil {
+			releaseLifecycleLock()
+		}
+	}()
+
 	if opts.Runtime != nil && opts.Runtime.InstanceFile != "" {
 		if existing, readErr := launch.ReadInstance(opts.Runtime.InstanceFile); readErr == nil {
-			if launch.ProcessAlive(existing.PID) {
-				if verifyErr := launch.VerifyRuntime(existing, false); verifyErr == nil {
+			alive := launch.ProcessAlive(existing.PID)
+			sameProcess := false
+			if alive && existing.ProcessID != "" {
+				if currentID, idErr := launch.ProcessIdentity(existing.PID); idErr == nil && currentID == existing.ProcessID {
+					sameProcess = true
+				}
+			}
+			if alive && sameProcess {
+				if verifyErr := launch.VerifyRuntimeWithOptions(existing, launch.VerifyOptions{RequireLoopback: opts.Runtime.RequireLoopback}); verifyErr == nil {
 					return fmt.Errorf("Workspace is already running (pid %d) at %s", existing.PID, existing.Issuer)
 				}
 				return fmt.Errorf("a Workspace runtime (pid %d) already owns this profile state but could not be verified; run `mawam status` or `mawam stop` before starting another server", existing.PID)
 			}
 			launch.RemoveInstanceIfOwned(opts.Runtime.InstanceFile, existing.InstanceID)
+			launch.RemovePIDIfOwned(opts.Runtime.PIDFile, existing.PID)
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return fmt.Errorf("existing runtime metadata is invalid or insecure: %w", readErr)
+		}
+		if pid, alive := launch.ReadPID(opts.Runtime.PIDFile); alive {
+			return fmt.Errorf("refusing to start: pid %d has no verifiable Workspace runtime metadata", pid)
 		}
 	}
 
@@ -158,6 +199,9 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		runtimeIdentity = &identity
 		runtimeToken = runtimeInst.Token
 	}
+	shutdownCh := make(chan struct{})
+	var shutdownOnce sync.Once
+	requestShutdown := func() { shutdownOnce.Do(func() { close(shutdownCh) }) }
 	app := httpapi.New(svc, httpapi.Options{
 		SecureCookies:      cfg.SecureCookies(),
 		WebDir:             opts.WebDir,
@@ -173,6 +217,7 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		GitHub:             ghSvc,
 		RuntimeIdentity:    runtimeIdentity,
 		RuntimeToken:       runtimeToken,
+		RuntimeShutdown:    requestShutdown,
 	})
 
 	purgeInterval := opts.PurgeInterval
@@ -204,10 +249,16 @@ func Run(ctx context.Context, opts ServeOptions) error {
 	if opts.Runtime != nil {
 		if host, port, splitErr := net.SplitHostPort(ln.Addr().String()); splitErr == nil {
 			runtimeInst.Port = port
-			if runtimeInst.BindHost == "" {
+			if host != "" {
 				runtimeInst.BindHost = host
 			}
 			*runtimeIdentity = runtimeInst.Identity()
+		}
+		if opts.Runtime.RequireLoopback {
+			if err := launch.ValidateLoopbackInstance(runtimeInst); err != nil {
+				_ = ln.Close()
+				return err
+			}
 		}
 		if err := launch.WriteInstance(opts.Runtime.InstanceFile, runtimeInst); err != nil {
 			_ = ln.Close()
@@ -225,6 +276,10 @@ func Run(ctx context.Context, opts ServeOptions) error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- app.Listener(ln) }()
+	if releaseLifecycleLock != nil {
+		releaseLifecycleLock()
+		releaseLifecycleLock = nil
+	}
 
 	logAttrs := []any{
 		"event", "service.start",
@@ -251,6 +306,9 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		return err
 	case <-ctx.Done():
 		slog.Info("shutting down")
+		return app.ShutdownWithTimeout(shutdownTimeout)
+	case <-shutdownCh:
+		slog.Info("shutting down", "trigger", "authenticated-runtime-request")
 		return app.ShutdownWithTimeout(shutdownTimeout)
 	}
 }

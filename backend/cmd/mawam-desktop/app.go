@@ -1,12 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -16,8 +18,9 @@ import (
 )
 
 var (
-	appRefMu sync.RWMutex
-	appRef   *application.App
+	appRefMu       sync.RWMutex
+	appRef         *application.App
+	focusRequested atomic.Bool
 )
 
 func currentApp() *application.App {
@@ -31,14 +34,16 @@ func focusMainWindow() {
 	if app == nil {
 		return
 	}
-	app.Show()
-	if window, ok := app.Window.GetByName("main"); ok {
-		if window.IsMinimised() {
-			window.UnMinimise()
-		}
-		window.Show()
-		window.Focus()
+	window, ok := app.Window.GetByName("main")
+	if !ok || window == nil {
+		// Second launch arrived during startup before the window was registered.
+		// Focus once the native window has completed loading.
+		focusRequested.Store(true)
+		return
 	}
+	window.Show()
+	window.UnMinimise()
+	window.Focus()
 }
 
 func menuApplicationID(profileID string) string {
@@ -87,7 +92,7 @@ func newDesktopApplication(state *desktopState, paths config.XDGPaths, profileID
 			ExitCode: 0,
 		},
 		RawMessageHandler: func(window application.Window, message string, originInfo *application.OriginInfo) {
-			handleRawMessage(state, app, message, originInfo)
+			handleRawMessage(state, app, window, message, originInfo)
 		},
 		ShouldQuit: func() bool { return true },
 		OnShutdown: func() {
@@ -102,15 +107,20 @@ func newDesktopApplication(state *desktopState, paths config.XDGPaths, profileID
 	return app
 }
 
-func handleRawMessage(state *desktopState, app *application.App, message string, originInfo *application.OriginInfo) {
-	if app == nil || originInfo == nil || state.origin == "" {
+func handleRawMessage(state *desktopState, app *application.App, window application.Window, message string, originInfo *application.OriginInfo) {
+	if app == nil || originInfo == nil || state == nil || state.origin == "" {
 		return
 	}
-	requireMain := runtime.GOOS == "darwin"
-	if runtime.GOOS == "windows" && originInfo.TopOrigin == "" {
+	// Linux uses a dedicated top-frame-only WebKit message channel with a
+	// per-launch secret channel name; its Wails generic bridge is rejected.
+	if runtime.GOOS == "linux" {
 		return
 	}
-	if !launch.IsAllowedBridgeOrigin(state.origin, originInfo.Origin, originInfo.TopOrigin, originInfo.IsMainFrame, requireMain) {
+	if !state.nativeSecurityReady() || !nativeBridgeMessageAllowed(window, state) {
+		slog.Warn("rejected desktop bridge message before native security was ready")
+		return
+	}
+	if !bridgeOriginAllowed(state.origin, originInfo) {
 		slog.Warn("rejected desktop bridge message from untrusted origin")
 		return
 	}
@@ -123,19 +133,31 @@ func handleRawMessage(state *desktopState, app *application.App, message string,
 	}
 }
 
-func desktopBridgeScript(nonce, origin string) string {
+func bridgeOriginAllowed(expectedOrigin string, originInfo *application.OriginInfo) bool {
+	if originInfo == nil {
+		return false
+	}
+	return launch.BridgeMessageOriginAllowed(runtime.GOOS, expectedOrigin, originInfo.Origin, originInfo.TopOrigin, originInfo.IsMainFrame)
+}
+
+func desktopBridgeScript(nonce, origin, channel string) string {
 	quotedNonce := jsString(nonce)
 	quotedOrigin := jsString(origin)
+	sendImpl := `try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) { window.webkit.messageHandlers.external.postMessage(msg); return; } } catch (e) {}
+    try { if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) { window.chrome.webview.postMessage(msg); return; } } catch (e) {}`
+	if channel != "" {
+		quotedChannel := jsString(channel)
+		sendImpl = `try { var handlers = window.webkit && window.webkit.messageHandlers; var h = handlers && handlers[` + quotedChannel + `]; if (h && typeof h.postMessage === "function") { h.postMessage(msg); } } catch (e) {}`
+	}
 	return `(function(){
   if (window.top !== window) return;
+  var origin = ` + quotedOrigin + `;
+  if (location.origin !== origin) return;
   if (window.__mawamDesktop) return;
   try { window.name = "mawam-desktop"; } catch (e) {}
   var nonce = ` + quotedNonce + `;
-  var origin = ` + quotedOrigin + `;
   function send(msg) {
-    try { if (window._wails && typeof window._wails.invoke === "function") { window._wails.invoke(msg); return; } } catch (e) {}
-    try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) { window.webkit.messageHandlers.external.postMessage(msg); return; } } catch (e) {}
-    try { if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) { window.chrome.webview.postMessage(msg); return; } } catch (e) {}
+    ` + sendImpl + `
   }
   var api = Object.freeze({
     openExternal: function(url) {
@@ -181,7 +203,6 @@ func desktopBridgeScript(nonce, origin string) string {
     var u = safeURL(action);
     if (!u || u.origin !== origin) e.preventDefault();
   }, true);
-  var nativeOpen = window.open;
   window.open = function(raw) {
     if (!raw) return null;
     var u = safeURL(raw);
@@ -190,7 +211,6 @@ func desktopBridgeScript(nonce, origin string) string {
     api.openExternal(u.href);
     return null;
   };
-  void nativeOpen;
 })();`
 }
 
@@ -198,11 +218,46 @@ func jsString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(s) + `"`
 }
 
-func injectBridge(window *application.WebviewWindow, state *desktopState) {
+func onWindowSecurityReady(window *application.WebviewWindow, state *desktopState, app *application.App) {
 	if window == nil || state == nil {
 		return
 	}
-	window.ExecJS(desktopBridgeScript(state.bridgeNonce, state.origin))
+	if err := installNativeSecurity(window, state, app); err != nil {
+		failWindowSecurity(window, state, fmt.Errorf("install native WebView security: %w", err))
+		return
+	}
+	state.markNativeSecurityReady()
+	if err := nativeVerifyAndInject(window, state); err != nil {
+		// A still-loading document will be injected by the native load-finished hook.
+		slog.Debug("desktop bridge injection deferred", "err", err)
+	}
+	if focusRequested.Swap(false) {
+		focusMainWindow()
+	}
+}
+
+func onWindowNavigationFinished(window *application.WebviewWindow, state *desktopState, app *application.App) {
+	if window == nil || state == nil {
+		return
+	}
+	if !state.nativeSecurityReady() {
+		if err := installNativeSecurity(window, state, app); err != nil {
+			failWindowSecurity(window, state, fmt.Errorf("install native WebView security: %w", err))
+			return
+		}
+		state.markNativeSecurityReady()
+	}
+	if err := nativeVerifyAndInject(window, state); err != nil {
+		slog.Debug("desktop bridge injection skipped for untrusted or loading frame", "err", err)
+	}
+}
+
+func failWindowSecurity(window *application.WebviewWindow, state *desktopState, err error) {
+	slog.Error("desktop native security failed; closing window fail-closed", "err", err)
+	state.fail(err)
+	if window != nil {
+		window.Close()
+	}
 }
 
 func createMainWindow(app *application.App, state *desktopState, windowURL string, inst launch.Instance) *application.WebviewWindow {
@@ -240,9 +295,9 @@ func createMainWindow(app *application.App, state *desktopState, windowURL strin
 	if window == nil {
 		return nil
 	}
-	inject := func(_ *application.WindowEvent) { injectBridge(window, state) }
-	window.OnWindowEvent(events.Linux.WindowLoadFinished, inject)
-	window.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, inject)
-	window.OnWindowEvent(events.Windows.WebViewNavigationCompleted, inject)
+	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
+		onWindowSecurityReady(window, state, app)
+	})
+	registerNativeNavigationEvents(window, state, app)
 	return window
 }

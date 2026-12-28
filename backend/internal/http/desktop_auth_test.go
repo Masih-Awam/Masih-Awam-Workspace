@@ -313,10 +313,13 @@ func TestDesktopAuthExternalBrowserHandoffPositiveAndNegative(t *testing.T) {
 	if afterLogout.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("desktop /me after logout = %d, want 401", afterLogout.StatusCode)
 	}
-	// Replaying the proof fails and cannot issue another cookie.
+	// Replaying the proof fails and cannot issue another session cookie.
 	replay := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/auth/desktop/status", `{"transactionId":"`+txID+`"}`, map[string]string{"Origin": desktopIssuer})
-	if replay.StatusCode != http.StatusOK || decodeJSON(t, readBody(replay))["status"] == "complete" {
+	if replay.StatusCode == http.StatusOK && decodeJSON(t, readBody(replay))["status"] == "complete" {
 		t.Fatalf("replayed proof was accepted")
+	}
+	if replay.StatusCode != http.StatusOK && replay.StatusCode != http.StatusForbidden {
+		t.Fatalf("unexpected replay status %d", replay.StatusCode)
 	}
 	for _, c := range replay.Cookies() {
 		if c.Name == "mawam_sso_session" {

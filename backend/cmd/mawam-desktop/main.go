@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
@@ -22,6 +23,8 @@ import (
 
 //go:embed assets/appicon.png
 var appIconPNG []byte
+
+var errDesktopAlreadyRunning = errors.New("Masih Awam Workspace desktop is already running for this profile; focus the existing window (native single-instance focus is unavailable in this session)")
 
 type desktopOptions struct {
 	port   string
@@ -69,12 +72,50 @@ type desktopState struct {
 	startedByUs bool
 	origin      string
 	bridgeNonce string
+
+	securityMu      sync.Mutex
+	nativeInstalled bool
+	securityErr     error
+	cleanupOnce     sync.Once
 }
 
 func (s *desktopState) cleanup() {
-	if s.startedByUs && s.owner != "" && s.instanceID != "" {
-		_, _ = launch.StopOwned(s.paths, s.owner, s.instanceID)
+	s.cleanupOnce.Do(func() {
+		if s.startedByUs && s.owner != "" && s.instanceID != "" {
+			if _, err := launch.StopOwned(s.paths, s.owner, s.instanceID, true); err != nil {
+				slog.Warn("desktop runtime cleanup refused or failed", "err", err)
+			}
+		}
+	})
+}
+
+func (s *desktopState) markNativeSecurityReady() {
+	s.securityMu.Lock()
+	s.nativeInstalled = true
+	s.securityMu.Unlock()
+}
+
+func (s *desktopState) nativeSecurityReady() bool {
+	s.securityMu.Lock()
+	defer s.securityMu.Unlock()
+	return s.nativeInstalled
+}
+
+func (s *desktopState) fail(err error) {
+	if err == nil {
+		return
 	}
+	s.securityMu.Lock()
+	if s.securityErr == nil {
+		s.securityErr = err
+	}
+	s.securityMu.Unlock()
+}
+
+func (s *desktopState) failure() error {
+	s.securityMu.Lock()
+	defer s.securityMu.Unlock()
+	return s.securityErr
 }
 
 func resolveCLIExecutable() (string, error) {
@@ -138,8 +179,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if !launch.IsLoopbackURL(cfg.Issuer) {
-		return fmt.Errorf("the desktop app requires a loopback Workspace origin (http://localhost:<port>); configured issuer is %q", cfg.Issuer)
+	if err := launch.ValidateDesktopConfig(cfg); err != nil {
+		return err
 	}
 	origin, err := launch.OriginOf(cfg.Issuer)
 	if err != nil {
@@ -166,6 +207,22 @@ func run() error {
 		bridgeNonce: nonce,
 	}
 
+	// The per-profile desktop lock guarantees at most one native window even
+	// when Wails' native single-instance facility is unavailable (for example a
+	// bare Linux session without a D-Bus session bus). If another desktop owns
+	// it, application.New still attempts native single-instance focus where
+	// supported and exits; otherwise we return an explicit error without creating
+	// a second window.
+	releaseDesktopLock, acquired, err := launch.TryAcquireDesktopLock(filepath.Join(paths.StateDir, "mawam.desktop.lock"))
+	if err != nil {
+		return fmt.Errorf("acquire desktop single-window lock: %w", err)
+	}
+	if !acquired {
+		_ = newDesktopApplication(state, paths, profileID)
+		return errDesktopAlreadyRunning
+	}
+	defer releaseDesktopLock()
+
 	app := newDesktopApplication(state, paths, profileID)
 
 	res, err := launch.Start(context.Background(), launch.StartOptions{
@@ -174,6 +231,7 @@ func run() error {
 		ServeArgs:       serveArgs(o),
 		Owner:           state.owner,
 		RequireVerified: true,
+		RequireLoopback: true,
 		Out:             os.Stderr,
 	})
 	if err != nil {
@@ -192,12 +250,17 @@ func run() error {
 			}
 		}
 	}
-	if res.URL != "" {
-		if attachedOrigin, originErr := launch.OriginOf(res.URL); originErr == nil {
-			state.origin = attachedOrigin
-		}
+	if err := launch.ValidateLoopbackInstance(res.Instance); err != nil {
+		state.cleanup()
+		return fmt.Errorf("verified runtime endpoint is not a safe loopback origin: %w", err)
 	}
-	windowURL, err := buildWindowURL(res.URL)
+	attachedOrigin, err := launch.OriginOf(res.Instance.Issuer)
+	if err != nil || attachedOrigin != state.origin {
+		state.cleanup()
+		return fmt.Errorf("verified runtime origin %q does not match configured desktop origin %q", res.Instance.Issuer, origin)
+	}
+	state.origin = attachedOrigin
+	windowURL, err := buildWindowURL(res.Instance.Issuer)
 	if err != nil {
 		state.cleanup()
 		return err
@@ -212,13 +275,19 @@ func run() error {
 		state.cleanup()
 		return err
 	}
+	if err := state.failure(); err != nil {
+		state.cleanup()
+		return err
+	}
 	return nil
 }
 
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "mawam-desktop: %v\n", err)
-		showFatalDialog("Masih Awam Workspace", err.Error())
+		if !errors.Is(err, errDesktopAlreadyRunning) {
+			showFatalDialog("Masih Awam Workspace", err.Error())
+		}
 		os.Exit(1)
 	}
 }
