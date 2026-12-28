@@ -133,6 +133,9 @@ func buildSandbox(ctx context.Context, cfg *config.Config, paths config.XDGPaths
 	stateDir := envOr("SANDBOX_STATE_DIR", paths.SandboxStateDir)
 	toolchainsDir := envOr("SANDBOX_TOOLCHAINS_DIR", stateDir)
 	projectDBDir := envOr("PROJECT_DB_DIR", paths.ProjectDBDir)
+	if err := os.MkdirAll(projectDBDir, 0o750); err != nil {
+		return nil, fmt.Errorf("create project database root: %w", err)
+	}
 
 	var bundled map[string]sandboxd.Bundled
 	var err error
@@ -155,6 +158,10 @@ func buildSandbox(ctx context.Context, cfg *config.Config, paths config.XDGPaths
 	storeConn, err := sandboxd.NewStore(stateDir, bundled)
 	if err != nil {
 		return nil, err
+	}
+	storeConn.ConnectorEnv = []string{
+		"PROJECT_DB_HOSTS=" + os.Getenv("PROJECT_DB_HOSTS"),
+		"PROJECT_DB_DIR=" + projectDBDir,
 	}
 	if err := storeConn.InstallAllBuiltin(); err != nil {
 		return nil, fmt.Errorf("enable builtin connectors: %w", err)
@@ -180,6 +187,9 @@ func buildSandbox(ctx context.Context, cfg *config.Config, paths config.XDGPaths
 		},
 	}, storeConn, conns)
 	daemon.SetToolchains(tcStore)
+	if _, err := daemon.Operations(); err != nil {
+		return nil, fmt.Errorf("initialize dependency operations: %w", err)
+	}
 	return sandboxd.NewLocalSandbox(daemon), nil
 }
 

@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/protocol"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -35,6 +37,8 @@ type Daemon struct {
 	toolchains *ToolchainStore
 	runtime    *RuntimeManager
 	slots      chan struct{}
+	ops        *dependency.Manager
+	opsMu      sync.Mutex
 }
 
 // SetToolchains attaches an optional on-demand language toolchain store to the sandbox daemon.
@@ -62,6 +66,10 @@ func (d *Daemon) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /v1/connectors", d.list)
+	mux.HandleFunc("POST /v1/operations", d.startOperation)
+	mux.HandleFunc("GET /v1/operations", d.listOperations)
+	mux.HandleFunc("GET /v1/operations/{id}", d.getOperation)
+	mux.HandleFunc("POST /v1/operations/{id}/retry", d.retryOperation)
 	mux.HandleFunc("POST /v1/connectors/{engine}/install", d.install)
 	mux.HandleFunc("POST /v1/connectors/{engine}/skip", d.skip)
 	mux.HandleFunc("POST /v1/db/test", d.dbTest)
@@ -119,21 +127,50 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (d *Daemon) list(w http.ResponseWriter, _ *http.Request) {
-	items, err := d.store.List()
+func (d *Daemon) list(w http.ResponseWriter, r *http.Request) {
+	var items []Item
+	var err error
+	if r.URL.Query().Get("recheck") == "1" {
+		items, err = d.store.Recheck(r.Context())
+	} else {
+		items, err = d.store.List()
+	}
 	if err != nil {
-		d.serverError(w, err)
+		writeDependencyError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
 }
 
 func (d *Daemon) install(w http.ResponseWriter, r *http.Request) {
-	item, err := d.store.Install(r.PathValue("engine"))
-	d.reply(w, item, err)
-	if err == nil {
-		slog.Info("connector installed", "engine", item.Engine, "version", item.Installed)
+	engine := r.PathValue("engine")
+	m, mErr := d.Operations()
+	if mErr != nil {
+		writeDependencyError(w, mErr)
+		return
 	}
+	op, derr := m.SubmitAndWait(r.Context(), dependency.Request{Kind: dependency.KindConnector, TargetID: engine, Action: dependency.ActionInstall})
+	if derr != nil {
+		writeDependencyError(w, derr)
+		return
+	}
+	item := Item{}
+	items, listErr := d.store.List()
+	if listErr == nil {
+		for _, it := range items {
+			if it.Engine == engine {
+				item = it
+				break
+			}
+		}
+	}
+	if item.Engine == "" || item.Installed == "" || !item.Healthy {
+		writeDependencyError(w, dependency.New(dependency.CodeHealthCheckFailed, dependency.PhaseHealth, "Connector operation finished without a verified healthy connector.", "Inspect the operation log and run Repair.", true, nil))
+		return
+	}
+	_ = op
+	slog.Info("connector installed", "engine", item.Engine, "version", item.Installed)
+	writeJSON(w, http.StatusOK, item)
 }
 
 func (d *Daemon) skip(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +187,7 @@ func (d *Daemon) reply(w http.ResponseWriter, item Item, err error) {
 	case errors.Is(err, ErrNothingToSkip):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "nothing_to_skip"})
 	default:
-		d.serverError(w, err)
+		writeDependencyError(w, err)
 	}
 }
 
@@ -281,14 +318,20 @@ func (d *Daemon) runFailed(w http.ResponseWriter, engine string, status int, err
 	}
 }
 
-func (d *Daemon) listToolchains(w http.ResponseWriter, _ *http.Request) {
+func (d *Daemon) listToolchains(w http.ResponseWriter, r *http.Request) {
 	if d.toolchains == nil {
 		writeJSON(w, http.StatusOK, []toolchain.Item{})
 		return
 	}
-	items, err := d.toolchains.List()
+	var items []toolchain.Item
+	var err error
+	if r.URL.Query().Get("recheck") == "1" {
+		items, err = d.toolchains.Recheck(r.Context())
+	} else {
+		items, err = d.toolchains.List()
+	}
 	if err != nil {
-		d.serverError(w, err)
+		writeDependencyError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
@@ -349,27 +392,39 @@ func (d *Daemon) installToolchain(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	item, err := d.toolchains.InstallWithProfiles(r.Context(), r.PathValue("stack"), req.Profiles)
-	switch {
-	case err == nil:
-		slog.Info("toolchain installed", "stack", item.Stack, "version", item.Installed, "profiles", item.Profiles)
-		writeJSON(w, http.StatusOK, item)
-	case errors.Is(err, ErrUnknownToolchain):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
-	case errors.Is(err, toolchain.ErrUnknownProfile):
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_profile", "message": err.Error()})
-	case errors.Is(err, ErrToolchainEgress):
-		slog.Warn("toolchain egress failed", "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "sandbox_egress_unavailable"})
-	case errors.Is(err, ErrToolchainChecksum):
-		slog.Warn("toolchain checksum failed", "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "toolchain_checksum_mismatch"})
-	case errors.Is(err, ErrToolchainDownload):
-		slog.Warn("toolchain download failed", "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "toolchain_download_failed"})
-	default:
-		d.serverError(w, err)
+	m, mErr := d.Operations()
+	if mErr != nil {
+		writeDependencyError(w, mErr)
+		return
 	}
+	stack := r.PathValue("stack")
+	_, runErr := m.SubmitAndWait(r.Context(), dependency.Request{Kind: dependency.KindToolchain, TargetID: stack, Action: dependency.ActionInstall, Profiles: req.Profiles})
+	if runErr != nil {
+		if de := dependency.AsError(runErr); de != nil && de.Code == dependency.CodeUnknownTarget {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown_toolchain"})
+			return
+		}
+		writeDependencyError(w, runErr)
+		return
+	}
+	items, listErr := d.toolchains.List()
+	if listErr != nil {
+		writeDependencyError(w, listErr)
+		return
+	}
+	var item toolchain.Item
+	for _, it := range items {
+		if it.Stack == stack {
+			item = it
+			break
+		}
+	}
+	if item.Stack == "" || item.Installed == "" || !item.Healthy {
+		writeDependencyError(w, dependency.New(dependency.CodeHealthCheckFailed, dependency.PhaseHealth, "Toolchain operation finished without verified health metadata.", "Inspect the operation log and run Repair.", true, nil))
+		return
+	}
+	slog.Info("toolchain installed", "stack", item.Stack, "version", item.Installed, "profiles", item.Profiles)
+	writeJSON(w, http.StatusOK, item)
 }
 
 func (d *Daemon) verifyToolchain(w http.ResponseWriter, r *http.Request) {

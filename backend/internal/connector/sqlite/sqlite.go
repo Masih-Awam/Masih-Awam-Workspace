@@ -63,6 +63,9 @@ func (c *Connector) ensureDatabaseParent(path string) (string, error) {
 	if err != nil || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", errors.New("database parent is outside the projects directory")
 	}
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return "", err
+	}
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
 		return "", err

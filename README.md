@@ -149,3 +149,8 @@ flowchart LR
 ## License
 
 Licensed under **GNU AGPL-3.0** (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for mandatory attribution and source disclosure requirements.
+
+
+## Dependency Provisioning
+
+Workspace Settings centralizes database connector, toolchain, language server and video provisioning with pinned reviewed manifests, real operation progress/logs and transactional activation. See [docs/dependency-provisioning.md](docs/dependency-provisioning.md) and [docs/cli-and-env.md](docs/cli-and-env.md).

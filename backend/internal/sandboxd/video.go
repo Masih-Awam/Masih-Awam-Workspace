@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -48,32 +49,6 @@ const require = createRequire(import.meta.url);
 const videoRoot = process.env.VIDEO_TOOLCHAIN_DIR;
 const { chromium } = require(path.join(videoRoot, "node_modules", "playwright-core"));
 
-function findExecutable(rootDir, names) {
-  if (!rootDir || !fs.existsSync(rootDir)) return null;
-  const stack = [rootDir];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    let entries = [];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(full);
-      } else if (names.includes(entry.name)) {
-        try {
-          fs.accessSync(full, fs.constants.X_OK);
-          return full;
-        } catch {}
-      }
-    }
-  }
-  return null;
-}
-
 const jobDir = process.env.JOB_DIR;
 const width = Number(process.env.VIDEO_WIDTH || "1280");
 const height = Number(process.env.VIDEO_HEIGHT || "720");
@@ -83,14 +58,14 @@ const isAlpha = format === "webm-alpha";
 const audioPath = process.env.AUDIO_PATH || "";
 const scenes = JSON.parse(fs.readFileSync(path.join(jobDir, "scenes.json"), "utf8"));
 
-const chromePath =
-  findExecutable(path.join(videoRoot, ".cache"), ["chrome-headless-shell", "chrome", "chromium"]) ||
-  findExecutable(path.join(videoRoot, "node_modules"), ["chrome-headless-shell", "chrome", "chromium"]);
-const ffmpegPath =
-  findExecutable(path.join(videoRoot, "node_modules"), ["ffmpeg"]) || "ffmpeg";
-
-if (!chromePath) {
-  console.error("Chromium binary not found in video toolchain");
+const chromePath = process.env.BROWSER_EXECUTABLE || "";
+const ffmpegPath = process.env.FFMPEG_PATH || "";
+if (!chromePath || !fs.existsSync(chromePath)) {
+  console.error("Pinned Chrome Headless Shell executable is missing from the video toolchain");
+  process.exit(2);
+}
+if (!ffmpegPath || !fs.existsSync(ffmpegPath)) {
+  console.error("Pinned FFmpeg executable is missing from the video toolchain");
   process.exit(2);
 }
 
@@ -144,8 +119,6 @@ const browser = await chromium.launch({
   executablePath: chromePath,
   headless: true,
   args: [
-    "--no-sandbox",
-    "--disable-setuid-sandbox",
     "--disable-dev-shm-usage",
     "--use-gl=angle",
     "--use-angle=swiftshader",
@@ -398,6 +371,18 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 	nodeBin := filepath.Join(toolchains.stackDir("nodejs"), "runtime", "bin", "node")
 	videoRoot := toolchains.stackDir("video")
 	sysrootDir := filepath.Join(videoRoot, "sysroot")
+	goos, goarch := toolchains.currentPlatform()
+	videoPaths, pathsErr := videoExecutablePaths(videoRoot, goos, goarch)
+	if pathsErr != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "toolchain_not_installed", "stack": "video", "message": pathsErr.Error()})
+		return
+	}
+	for _, required := range []string{videoPaths.Browser, videoPaths.FFmpeg} {
+		if info, statErr := os.Stat(required); statErr != nil || info.IsDir() {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "toolchain_not_installed", "stack": "video", "message": "video toolchain runtime is incomplete; run Repair in Workspace Settings"})
+			return
+		}
+	}
 
 	renderCtx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
 	defer cancel()
@@ -409,15 +394,24 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 	var outBuf bytes.Buffer
 	cmd := exec.CommandContext(renderCtx, nodeBin, scriptPath)
 	cmd.Dir = jobDir
+	sysrootReady := false
+	if info, err := os.Stat(filepath.Join(sysrootDir, "usr", "lib")); err == nil && info.IsDir() {
+		sysrootReady = true
+	}
+	ldPath := filepath.Dir(videoPaths.FFmpeg)
+	if sysrootReady {
+		ldPath = ldPath + ":" + videoSysrootLDLibraryPath(sysrootDir)
+	}
 	cmd.Env = []string{
-		"PATH=" + filepath.Join(toolchains.stackDir("nodejs"), "runtime", "bin") + ":/usr/local/bin:/usr/bin:/bin",
+		"PATH=" + filepath.Join(toolchains.stackDir("nodejs"), "runtime", "bin"),
 		"HOME=" + homeDir,
 		"TMPDIR=" + tmpDir,
 		"TEMP=" + tmpDir,
 		"TMP=" + tmpDir,
-		"LD_LIBRARY_PATH=" + videoSysrootLDLibraryPath(sysrootDir),
-		"FONTCONFIG_PATH=" + filepath.Join(sysrootDir, "etc", "fonts"),
-		"FONTCONFIG_SYSROOT=" + sysrootDir,
+		"LD_LIBRARY_PATH=" + ldPath,
+		"BROWSER_EXECUTABLE=" + videoPaths.Browser,
+		"FFMPEG_PATH=" + videoPaths.FFmpeg,
+		"FFPROBE_PATH=" + videoPaths.FFprobe,
 		"VIDEO_TOOLCHAIN_DIR=" + videoRoot,
 		"JOB_DIR=" + jobDir,
 		"VIDEO_WIDTH=" + strconv.Itoa(req.Width),
@@ -425,6 +419,9 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		"VIDEO_FPS=" + strconv.Itoa(req.FPS),
 		"VIDEO_FORMAT=" + format,
 		"AUDIO_PATH=" + audioPath,
+	}
+	if runtime.GOOS == "linux" && sysrootReady {
+		cmd.Env = append(cmd.Env, videoSysrootFontEnv(sysrootDir)...)
 	}
 	cleanup, isoErr := prepareIsolatedWorkloadWithOptions("video:"+filepath.Base(jobDir), jobDir, cmd, SandboxOptions{
 		ToolchainDir:   toolchains.stackDir("nodejs"),

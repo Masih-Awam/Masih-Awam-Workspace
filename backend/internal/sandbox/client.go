@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -77,7 +78,142 @@ func (c *Client) bearer() (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-// do sends a request and decodes the answer into out (when it is not nil). Status codes become the errors above.
+type remoteProblem struct {
+	Error       string `json:"error"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
+	Detail      string `json:"detail"`
+	Remediation string `json:"remediation"`
+	Retryable   bool   `json:"retryable"`
+	Phase       string `json:"phase"`
+}
+
+func sentinelForRemoteCode(code string) error {
+	switch code {
+	case dependency.CodeChecksumMismatch, "toolchain_checksum_mismatch":
+		return ErrToolchainChecksum
+	case dependency.CodeDownloadFailed, "toolchain_download_failed":
+		return ErrToolchainDownload
+	case dependency.CodeEgressDenied, "sandbox_egress_unavailable":
+		return ErrEgressUnavailable
+	case dependency.CodeNotInstalled:
+		return ErrNotInstalled
+	case "toolchain_not_installed":
+		return ErrToolchainNotInstalled
+	case "unknown_engine":
+		return ErrUnknownEngine
+	case "unknown_toolchain", dependency.CodeUnknownTarget:
+		return ErrUnknownToolchain
+	case "nothing_to_skip":
+		return ErrNothingToSkip
+	case "no_connection":
+		return ErrNoConnection
+	case "invalid_request", "invalid_body":
+		return ErrBadRequest
+	}
+	return nil
+}
+
+func canonicalCode(code string) string {
+	if code == "" {
+		return ""
+	}
+	switch code {
+	case "toolchain_checksum_mismatch":
+		return dependency.CodeChecksumMismatch
+	case "toolchain_download_failed":
+		return dependency.CodeDownloadFailed
+	case "sandbox_egress_unavailable":
+		return dependency.CodeEgressDenied
+	case "unknown_engine", "unknown_toolchain":
+		return dependency.CodeUnknownTarget
+	}
+	return code
+}
+
+func decodeRemoteError(status int, raw []byte) error {
+	var p remoteProblem
+	_ = json.Unmarshal(raw, &p)
+	code := p.Code
+	if code == "" {
+		code = p.Error
+	}
+	msg := strings.TrimSpace(p.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(p.Detail)
+	}
+	if msg == "" {
+		msg = strings.TrimSpace(p.Error)
+	}
+	// Preserve legacy sentinel compatibility for every pre-existing status branch.
+	var sentinel error
+	switch status {
+	case http.StatusNotFound:
+		if p.Error == "unknown_toolchain" || code == "unknown_toolchain" {
+			sentinel = ErrUnknownToolchain
+		} else {
+			sentinel = ErrUnknownEngine
+		}
+	case http.StatusConflict:
+		switch p.Error {
+		case "nothing_to_skip":
+			sentinel = ErrNothingToSkip
+		case "no_connection":
+			sentinel = ErrNoConnection
+		case "toolchain_not_installed":
+			sentinel = ErrToolchainNotInstalled
+		default:
+			sentinel = ErrNotInstalled
+		}
+	case http.StatusBadRequest:
+		sentinel = ErrBadRequest
+	case http.StatusPreconditionFailed:
+		if p.Error == "toolchain_not_installed" {
+			sentinel = ErrToolchainNotInstalled
+		} else {
+			sentinel = ErrFailed
+		}
+	case http.StatusBadGateway:
+		switch p.Error {
+		case "sandbox_egress_unavailable":
+			sentinel = ErrEgressUnavailable
+		case "toolchain_checksum_mismatch":
+			sentinel = ErrToolchainChecksum
+		case "toolchain_download_failed":
+			sentinel = ErrToolchainDownload
+		}
+		if sentinel == nil {
+			if s := sentinelForRemoteCode(canonicalCode(code)); s != nil {
+				sentinel = s
+			} else {
+				sentinel = ErrFailed
+			}
+		}
+	default:
+		sentinel = sentinelForRemoteCode(canonicalCode(code))
+		if sentinel == nil {
+			sentinel = ErrFailed
+		}
+	}
+	canon := canonicalCode(code)
+	if canon == "" {
+		if sentinel != nil {
+			return sentinel
+		}
+		return ErrFailed
+	}
+	phase := dependency.Phase(strings.TrimSpace(p.Phase))
+	de := dependency.New(canon, phase, msg, p.Remediation, p.Retryable, sentinel)
+	if de.Message == "" {
+		de.Message = strings.ReplaceAll(canon, "_", " ")
+	}
+	if sentinel != nil {
+		return fmt.Errorf("%w: %w", sentinel, de)
+	}
+	return de
+}
+
+// do sends a request and decodes the answer into out (when it is not nil). Status codes become typed errors.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	if c.base == "" {
 		return ErrNotConfigured
@@ -104,91 +240,37 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return ErrUnavailable
+		return fmt.Errorf("%w: %w", ErrUnavailable, dependency.New(dependency.CodeSandboxUnavailable, dependency.PhasePreflight, "The sandbox service is not reachable.", "Check `mawam doctor` or the remote sandbox service, then retry.", true, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, toolchain.MaxBuildPayload))
 	if err != nil {
-		return ErrUnavailable
+		return fmt.Errorf("%w: %w", ErrUnavailable, dependency.New(dependency.CodeSandboxUnavailable, dependency.PhasePreflight, "The sandbox response could not be read.", "Retry the request.", true, err))
 	}
 	switch resp.StatusCode {
-	case http.StatusOK:
-		if out == nil {
+	case http.StatusOK, http.StatusCreated, http.StatusAccepted, http.StatusNoContent:
+		if out == nil || resp.StatusCode == http.StatusNoContent {
 			return nil
 		}
 		if err := json.Unmarshal(raw, out); err != nil {
 			return ErrFailed
 		}
 		return nil
-	case http.StatusNotFound:
-		var e struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &e)
-		if e.Error == "unknown_toolchain" {
-			return ErrUnknownToolchain
-		}
-		return ErrUnknownEngine
-	case http.StatusConflict:
-		var e struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &e)
-		switch e.Error {
-		case "nothing_to_skip":
-			return ErrNothingToSkip
-		case "no_connection":
-			return ErrNoConnection
-		case "toolchain_not_installed":
-			return ErrToolchainNotInstalled
-		}
-		return ErrNotInstalled
-	case http.StatusBadRequest:
-		var e struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(raw, &e)
-		detail := strings.TrimSpace(e.Message)
-		if detail == "" {
-			detail = strings.TrimSpace(e.Error)
-		}
-		if detail != "" {
-			return fmt.Errorf("%w: %s", ErrBadRequest, detail)
-		}
-		return ErrBadRequest
-	case http.StatusPreconditionFailed:
-		var e struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &e)
-		if e.Error == "toolchain_not_installed" {
-			return ErrToolchainNotInstalled
-		}
-		return ErrFailed
-	case http.StatusBadGateway:
-		var e struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &e)
-		switch e.Error {
-		case "sandbox_egress_unavailable":
-			return ErrEgressUnavailable
-		case "toolchain_checksum_mismatch":
-			return ErrToolchainChecksum
-		case "toolchain_download_failed":
-			return ErrToolchainDownload
-		}
-		return ErrFailed
-	case http.StatusNoContent:
-		return nil
 	}
-	return ErrFailed
+	return decodeRemoteError(resp.StatusCode, raw)
 }
 
 func (c *Client) List(ctx context.Context) ([]projectdb.Item, error) {
 	items := []projectdb.Item{}
 	if err := c.do(ctx, http.MethodGet, "/v1/connectors", nil, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (c *Client) RecheckConnectors(ctx context.Context) ([]projectdb.Item, error) {
+	items := []projectdb.Item{}
+	if err := c.do(ctx, http.MethodGet, "/v1/connectors?recheck=1", nil, &items); err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -244,6 +326,58 @@ func (c *Client) ListToolchains(ctx context.Context) ([]toolchain.Item, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+func (c *Client) RecheckToolchains(ctx context.Context) ([]toolchain.Item, error) {
+	items := []toolchain.Item{}
+	if err := c.do(ctx, http.MethodGet, "/v1/toolchains?recheck=1", nil, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (c *Client) StartDependencyOperation(ctx context.Context, req dependency.Request) (dependency.Operation, error) {
+	var op dependency.Operation
+	err := c.do(ctx, http.MethodPost, "/v1/operations", req, &op)
+	return op, err
+}
+
+func (c *Client) ListDependencyOperations(ctx context.Context, kind dependency.Kind, targetID string, limit int) ([]dependency.Operation, error) {
+	vals := url.Values{}
+	if kind != "" {
+		vals.Set("kind", string(kind))
+	}
+	if targetID != "" {
+		vals.Set("targetId", targetID)
+	}
+	if limit > 0 {
+		vals.Set("limit", fmt.Sprintf("%d", limit))
+	}
+	path := "/v1/operations"
+	if encoded := vals.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	items := []dependency.Operation{}
+	if err := c.do(ctx, http.MethodGet, path, nil, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (c *Client) GetDependencyOperation(ctx context.Context, id string, after int64) (dependency.Operation, error) {
+	var op dependency.Operation
+	path := "/v1/operations/" + url.PathEscape(id)
+	if after > 0 {
+		path += fmt.Sprintf("?after=%d", after)
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &op)
+	return op, err
+}
+
+func (c *Client) RetryDependencyOperation(ctx context.Context, id string) (dependency.Operation, error) {
+	var op dependency.Operation
+	err := c.do(ctx, http.MethodPost, "/v1/operations/"+url.PathEscape(id)+"/retry", nil, &op)
+	return op, err
 }
 
 func (c *Client) Readiness(ctx context.Context) (toolchain.ReadinessStatus, error) {

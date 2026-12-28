@@ -38,7 +38,13 @@ func (s *server) listToolchains(c *fiber.Ctx) error {
 	if _, ok, err := s.requireUser(c); !ok {
 		return err
 	}
-	items, err := s.opt.Sandbox.ListToolchains(c.UserContext())
+	var items []toolchain.Item
+	var err error
+	if c.Query("recheck") == "1" {
+		items, err = s.opt.Sandbox.RecheckToolchains(c.UserContext())
+	} else {
+		items, err = s.opt.Sandbox.ListToolchains(c.UserContext())
+	}
 	if err != nil {
 		return sandboxProblem(c, err)
 	}

@@ -326,6 +326,10 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Post("/connectors/:engine/skip", s.sameOriginJSON, s.connectorSkip)
 	v1.Get("/toolchains", s.listToolchains)
 	v1.Post("/toolchains/:stack/install", s.sameOriginJSON, s.installToolchain)
+	v1.Post("/dependencies/operations", s.sameOriginJSON, byIP(opt.ProjectLimit), s.startDependencyOperation)
+	v1.Get("/dependencies/operations", s.listDependencyOperations)
+	v1.Get("/dependencies/operations/:id", s.getDependencyOperation)
+	v1.Post("/dependencies/operations/:id/retry", s.sameOriginJSON, byIP(opt.ProjectLimit), s.retryDependencyOperation)
 	// A test makes the sandbox open a connection for the user, so it needs a session, the same-origin guard and a limit.
 	v1.Post("/db/test", s.sameOriginJSON, byIP(opt.DBTestLimit), s.dbTest)
 	projectLimit := byIP(opt.ProjectLimit)

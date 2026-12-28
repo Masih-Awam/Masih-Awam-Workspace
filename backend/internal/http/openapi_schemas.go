@@ -125,16 +125,46 @@ func openapiSchemas() map[string]any {
 		"ConnectorItem": oaMap{
 			"type": "object",
 			"properties": oaMap{
-				"engine":  str,
-				"name":    str,
-				"status":  str,
-				"bundled": str,
+				"engine": str, "name": str, "driver": str, "status": str, "bundled": str,
+				"driverVersion": str, "installedVersion": str, "targetVersion": str, "source": str,
+				"healthy": boolT, "state": str, "installable": boolT, "updatable": boolT, "repairable": boolT,
+				"blockedReason": str, "errorCode": str,
 			},
 			"additionalProperties": true,
 		},
 		"ToolchainItem": oaMap{
-			"type":                 "object",
-			"properties":           oaMap{"stack": str, "name": str, "installed": boolT, "version": str},
+			"type": "object",
+			"properties": oaMap{
+				"stack": str, "name": str, "installed": boolT, "version": str, "bundled": str,
+				"installedVersion": str, "targetVersion": str, "source": str, "releaseTag": str,
+				"healthy": boolT, "state": str, "installable": boolT, "updatable": boolT, "repairable": boolT,
+				"blockedReason": str, "errorCode": str, "platformOs": str, "platformArch": str,
+			},
+			"additionalProperties": true,
+		},
+		"DependencyOperationRequest": oaMap{
+			"type":     "object",
+			"required": []string{"kind", "targetId", "action"},
+			"properties": oaMap{
+				"kind":     oaMap{"type": "string", "enum": []string{"connector", "toolchain"}},
+				"targetId": oaMap{"type": "string"},
+				"action":   oaMap{"type": "string", "enum": []string{"install", "update", "repair"}},
+				"profiles": oaMap{"type": "array", "items": str},
+			},
+		},
+		"DependencyOperation": oaMap{
+			"type":     "object",
+			"required": []string{"id", "kind", "targetId", "action", "status", "os", "arch", "createdAt", "updatedAt", "retryable", "latestSequence"},
+			"properties": oaMap{
+				"id": str, "kind": str, "targetId": str, "action": str, "status": str, "phase": str,
+				"requestedVersion": str, "resolvedVersion": str, "requestedProfiles": oaMap{"type": "array", "items": str},
+				"resolvedProfiles": oaMap{"type": "array", "items": str}, "os": str, "arch": str,
+				"createdAt": str, "startedAt": str, "updatedAt": str, "finishedAt": str,
+				"bytesDone": intT, "bytesTotal": intT, "retryable": boolT, "latestSequence": intT,
+				"previousOperationId": str, "logsTruncated": boolT,
+				"error":  oaMap{"type": "object", "properties": oaMap{"code": str, "phase": str, "message": str, "remediation": str, "retryable": boolT}},
+				"events": oaMap{"type": "array", "items": oaMap{"type": "object", "properties": oaMap{"sequence": intT, "timestamp": str, "phase": str, "level": str, "message": str}}},
+			},
 			"additionalProperties": true,
 		},
 		"DBTestRequest": oaMap{

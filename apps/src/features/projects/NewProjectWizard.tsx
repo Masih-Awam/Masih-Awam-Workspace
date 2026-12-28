@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bot, CheckCircle2, Code2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, ShieldCheck, Terminal, Upload, Wrench, X } from "lucide-react";
-import { fetchToolchainsApi, installToolchainApi, type FetchToolchainsResult, type ToolchainItem } from "@/adapters/codegen-api";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Bot, CheckCircle2, Code2, Database, Globe, Layers, Loader2, Palette, RotateCw, Server, Settings2, ShieldCheck, Terminal, Upload, Wrench, X } from "lucide-react";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -24,6 +23,8 @@ import { DatabaseForm } from "./DatabaseForm";
 import { ProjectIcon } from "./ProjectIcon";
 import { BrandLogo } from "./BrandLogo";
 import { OptionCard } from "./OptionCard";
+import { useDependenciesStore } from "@/store/dependencies-store";
+import { openWorkspaceSettings } from "@/store/settings-store";
 
 const KIND_ICONS = { general: Code2, frontend: Globe, backend: Server, fullstack: Layers, database: Database, design: Palette } as const;
 
@@ -63,38 +64,17 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   const [createError, setCreateError] = useState<string | null>(null);
   const [partialCreated, setPartialCreated] = useState<{ projectId: string; message: string } | null>(null);
   const [retryingConnection, setRetryingConnection] = useState(false);
-  const [toolchains, setToolchains] = useState<ToolchainItem[]>([]);
-  const [toolchainStatus, setToolchainStatus] = useState<"loading" | "ready" | "unavailable">("loading");
-  const [toolchainCatalogError, setToolchainCatalogError] = useState<string | null>(null);
-  const [installingStack, setInstallingStack] = useState<string | null>(null);
-  const [toolchainError, setToolchainError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-
-  const applyToolchainsResult = (res: FetchToolchainsResult) => {
-    if (!res.ok) {
-      setToolchains([]);
-      setToolchainStatus("unavailable");
-      setToolchainCatalogError(res.message);
-      return;
-    }
-    setToolchains(res.items);
-    setToolchainStatus("ready");
-  };
-
-  const toolchainGenRef = useRef(0);
-  const toolchainAbortRef = useRef<AbortController | null>(null);
-
-  const loadToolchains = async () => {
-    const gen = ++toolchainGenRef.current;
-    toolchainAbortRef.current?.abort();
-    const ac = new AbortController();
-    toolchainAbortRef.current = ac;
-    setToolchainStatus("loading");
-    setToolchainCatalogError(null);
-    const res = await fetchToolchainsApi(ac.signal);
-    if (ac.signal.aborted || gen !== toolchainGenRef.current) return;
-    applyToolchainsResult(res);
-  };
+  const toolchains = useDependenciesStore((state) => state.toolchains);
+  const sharedToolchainStatus = useDependenciesStore((state) => state.toolchainsStatus);
+  const toolchainCatalogError = useDependenciesStore((state) => state.toolchainsError);
+  const loadToolchains = useDependenciesStore((state) => state.loadToolchains);
+  const toolchainStatus: "loading" | "ready" | "unavailable" =
+    sharedToolchainStatus === "ready"
+      ? "ready"
+      : sharedToolchainStatus === "error"
+        ? "unavailable"
+        : "loading";
 
   const hasDatabase = authoringMode === "highcode" ? highCodeUseDb : kind !== null && kind !== "frontend" && kind !== "design";
   const steps =
@@ -110,44 +90,25 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
   const current = steps[step];
   const needsNodeToolchain = authoringMode === "lowcode" && (stackId === "nodejs" || kind === "frontend" || kind === "fullstack");
 
-  const cancelToolchains = useCallback(() => {
-    toolchainGenRef.current++;
-    toolchainAbortRef.current?.abort();
-    toolchainAbortRef.current = null;
-  }, []);
-
   useEffect(() => {
-    if (!open || current !== "Stack" || !needsNodeToolchain || toolchainStatus === "ready") return;
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) void loadToolchains();
-    });
-    return () => {
-      cancelled = true;
-      cancelToolchains();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, current, needsNodeToolchain, cancelToolchains]);
+    if (current !== "Stack" || !needsNodeToolchain) return;
+    if (useDependenciesStore.getState().toolchainsStatus !== "idle") return;
+    const ac = new AbortController();
+    void loadToolchains(ac.signal);
+    return () => ac.abort();
+  }, [current, needsNodeToolchain, loadToolchains]);
 
   const retryToolchains = async () => {
     await loadToolchains();
   };
 
   const nodeToolchain = toolchains.find((t) => t.stack === "nodejs");
-  const installToolchain = async (stack: string, profiles?: string[]) => {
-    setInstallingStack(stack);
-    setToolchainError(null);
-    const res = await installToolchainApi(stack, profiles);
-    setInstallingStack(null);
-    if (!res.ok) {
-      setToolchainError(res.message);
-      return;
-    }
-    setToolchains((prev) =>
-      prev.some((t) => t.stack === stack)
-        ? prev.map((t) => (t.stack === stack ? res.item : t))
-        : [...prev, res.item],
-    );
+  const openNodeSettings = () => {
+    openWorkspaceSettings({
+      tab: "toolchains",
+      itemId: "toolchain:nodejs",
+      requestedProfiles: requiredNodeProfiles,
+    });
   };
 
   const pickLogo = (file: File | undefined) => {
@@ -195,8 +156,8 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
           (!needsNodeToolchain ||
             (toolchainStatus === "ready" &&
               Boolean(nodeToolchain?.installed) &&
-              !needsProfileInstall &&
-              installingStack === null))
+              nodeToolchain?.healthy !== false &&
+              !needsProfileInstall))
         : current === "Database"
           ? (authoringMode === "highcode" && !highCodeUseDb) || Object.keys(validateConnection(database)).length === 0
           : name.trim() !== "";
@@ -503,25 +464,17 @@ export function NewProjectWizard({ onCreate, onRetryConnection, onOpenProject, o
                       {nodeToolchain.compatibilityNote ?? "This toolchain is not supported in the current environment."}
                     </span>
                   )}
-                  {toolchainError && <span className="text-destructive">{toolchainError}</span>}
                 </div>
               </div>
-              {(!nodeToolchain?.installed || needsNodeVersionUpdate || needsProfileInstall) && (
+              {(!nodeToolchain?.installed || needsNodeVersionUpdate || needsProfileInstall || nodeToolchain?.supported === false) && (
                 <Button
                   type="button"
                   size="xs"
                   variant="outline"
-                  disabled={installingStack !== null || nodeToolchain?.supported === false}
-                  onClick={() => void installToolchain("nodejs", requiredNodeProfiles)}
+                  onClick={openNodeSettings}
                 >
-                  {installingStack === "nodejs" && <Loader2 className="size-3.5 animate-spin" />}
-                  {installingStack === "nodejs"
-                    ? nodeToolchain?.installed
-                      ? "Updating..."
-                      : "Installing..."
-                    : nodeToolchain?.installed
-                      ? "Update Node.js"
-                      : "Install Node.js"}
+                  <Settings2 className="size-3.5" />
+                  Open Workspace Settings
                 </Button>
               )}
             </div>

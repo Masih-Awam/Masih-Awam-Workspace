@@ -22,7 +22,6 @@ import {
 import {
   codegenDownloadUrl,
   getLatestCodegenApi,
-  installToolchainApi,
   runCodegenApi,
   type CodegenArtifact,
 } from "@/adapters/codegen-api";
@@ -38,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
 import { useProjectsStore } from "@/store/projects-store";
+import { openWorkspaceSettings } from "@/store/settings-store";
 
 interface FileTreeNode {
   name: string;
@@ -117,12 +117,10 @@ export function CodegenPublishPanel({
   publishLog,
   codegenTrigger,
   externalPublish,
-  onRetryAppPublish,
   onMigrateDb,
 }: Props) {
   const saveProject = useProjectsStore((state) => state.saveProject);
   const [running, setRunning] = useState(false);
-  const [installingToolchain, setInstallingToolchain] = useState(false);
   const [needsToolchain, setNeedsToolchain] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [artifact, setArtifact] = useState<CodegenArtifact | null>(null);
@@ -310,21 +308,8 @@ export function CodegenPublishPanel({
     return () => clearTimeout(timer);
   }, [codegenTrigger, supportsCodegen, executeCodegen]);
 
-  const installAndRetry = async () => {
-    setInstallingToolchain(true);
-    setError(null);
-    const res = await installToolchainApi("nodejs");
-    setInstallingToolchain(false);
-    if (!res.ok) {
-      setError(res.message);
-      return;
-    }
-    setNeedsToolchain(false);
-    if (((project.kind === "frontend" && project.stackId === "react") || (project.kind === "fullstack" && project.stackId === "nextjs")) && onRetryAppPublish) {
-      onRetryAppPublish();
-      return;
-    }
-    await executeCodegen();
+  const openToolchainSettings = () => {
+    openWorkspaceSettings({ tab: "toolchains", itemId: "toolchain:nodejs" });
   };
 
   if (!supportsCodegen) {
@@ -492,11 +477,10 @@ export function CodegenPublishPanel({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
           <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
             <Wrench className="size-4 shrink-0" />
-            <span>Node.js 26 toolchain not installed.</span>
+            <span>Node.js 26 toolchain is not ready. Install or repair it in Workspace Settings, then retry Publish.</span>
           </div>
-          <Button size="xs" onClick={() => void installAndRetry()} disabled={installingToolchain}>
-            {installingToolchain && <Loader2 className="size-3.5 animate-spin" />}
-            {installingToolchain ? "Installing..." : "Install Node.js"}
+          <Button size="xs" variant="outline" onClick={openToolchainSettings}>
+            Open Workspace Settings
           </Button>
         </div>
       )}

@@ -118,6 +118,8 @@ sequenceDiagram
 
 ## Troubleshooting
 
+> Dependency installation, update, repair and diagnostics are centralized in **Workspace Settings → Databases / Toolchains & LSP**. The desktop shell and CLI share the same Go operation history/logs under `%LOCALAPPDATA%\mawam` / XDG state. Native Windows managed toolchains remain unsupported; builtin connectors work natively and WSL2 or `SANDBOX_URL` is required for managed toolchains. See [dependency-provisioning.md](dependency-provisioning.md).
+
 | Symptom | Action |
 | --- | --- |
 | `mawam desktop` says desktop components are not installed | Install the desktop package for the OS, or set `MAWAM_DESKTOP_BIN` to the installed `mawam-desktop` executable. For browser mode use `mawam start --open`; desktop never substitutes a browser window. |

@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +37,9 @@ func setupFakeVideoToolchain(t *testing.T, ts *ToolchainStore, nodeScript string
 		filepath.Join(vdir, "node_modules", ".bin"),
 		filepath.Join(vdir, "node_modules", "playwright-core"),
 		filepath.Join(vdir, "node_modules", "remotion"),
+		filepath.Join(vdir, "node_modules", "@remotion", "renderer"),
+		filepath.Join(vdir, "node_modules", "@remotion", "compositor-linux-x64-gnu"),
+		filepath.Join(vdir, ".browser", "chrome-headless-shell-linux64"),
 		filepath.Join(vdir, ".cache"),
 		filepath.Join(vdir, "sysroot"),
 	} {
@@ -45,14 +47,19 @@ func setupFakeVideoToolchain(t *testing.T, ts *ToolchainStore, nodeScript string
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(vdir, "node_modules", ".bin", "remotion"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vdir, "node_modules", "playwright-core", "package.json"), []byte(`{"name":"playwright-core"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vdir, "node_modules", "remotion", "package.json"), []byte(`{"version":"4.0.99"}`), 0o644); err != nil {
-		t.Fatal(err)
+	for rel, body := range map[string]string{
+		"node_modules/.bin/remotion":                                   "#!/bin/sh\n",
+		"node_modules/playwright-core/package.json":                    `{"name":"playwright-core"}`,
+		"node_modules/remotion/package.json":                           `{"version":"4.0.99"}`,
+		"node_modules/@remotion/renderer/package.json":                 `{"version":"4.0.99"}`,
+		"node_modules/@remotion/compositor-linux-x64-gnu/ffmpeg":       "#!/bin/sh\n",
+		"node_modules/@remotion/compositor-linux-x64-gnu/ffprobe":      "#!/bin/sh\n",
+		".browser/chrome-headless-shell-linux64/chrome-headless-shell": "#!/bin/sh\n",
+		".revision.json": `{"version":"4.0.99","revision":"rev-test","verified":true,"probeVersion":"4.0.99"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(vdir, filepath.FromSlash(rel)), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	markToolchainInstalled(t, ts, "nodejs", nodeJSVersion)
 	markToolchainInstalled(t, ts, "video", "4.0.99")
@@ -109,7 +116,7 @@ func TestEgressClientHelpersAndChecksum(t *testing.T) {
 		t.Fatalf("expected disallowed redirect host, got %v", err)
 	}
 
-	// Test verifyNodeTarballChecksum with mock HTTP transport
+	// Reviewed Node.js pins are embedded; no checksum manifest is fetched from the download origin.
 	tmpArchive := filepath.Join(t.TempDir(), "node.tar.xz")
 	payload := []byte("node-binary-archive-bytes")
 	if err := os.WriteFile(tmpArchive, payload, 0o644); err != nil {
@@ -117,41 +124,32 @@ func TestEgressClientHelpersAndChecksum(t *testing.T) {
 	}
 	sum := sha256.Sum256(payload)
 	hexSum := hex.EncodeToString(sum[:])
-
-	clientFor := func(fn roundTripFunc) *http.Client {
-		return &http.Client{Transport: fn}
-	}
+	clientFor := func(fn roundTripFunc) *http.Client { return &http.Client{Transport: fn} }
 	ctx := context.Background()
-
-	if err := verifyNodeTarballChecksum(ctx, clientFor(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("network down")
-	}), "26.15.0", "node.tar.xz", tmpArchive); !errors.Is(err, ErrToolchainEgress) {
-		t.Fatalf("egress error: got %v", err)
+	if err := verifyNodeTarballChecksum(ctx, clientFor(func(*http.Request) (*http.Response, error) { return nil, errors.New("network down") }), "26.15.0", "node.tar.xz", tmpArchive); !errors.Is(err, ErrTrustPinMissing) {
+		t.Fatalf("unreviewed version must fail closed with missing trust pin: %v", err)
 	}
-	if err := verifyNodeTarballChecksum(ctx, clientFor(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("missing"))}, nil
-	}), "26.15.0", "node.tar.xz", tmpArchive); !errors.Is(err, ErrToolchainDownload) {
-		t.Fatalf("404 status: got %v", err)
+	if err := verifyNodeTarballChecksum(ctx, clientFor(nil), nodeJSVersion, "other.tar.xz", tmpArchive); !errors.Is(err, ErrTrustPinMissing) {
+		t.Fatalf("unreviewed asset must fail closed with missing trust pin: %v", err)
 	}
-	if err := verifyNodeTarballChecksum(ctx, clientFor(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("abc other.tar.xz\n"))}, nil
-	}), "26.15.0", "node.tar.xz", tmpArchive); !errors.Is(err, ErrToolchainChecksum) {
-		t.Fatalf("missing entry: got %v", err)
+	original := nodeArchivePins["linux/amd64/tar.xz"]
+	t.Cleanup(func() { nodeArchivePins["linux/amd64/tar.xz"] = original })
+	pin := original
+	pin.Name = "node-fixture.tar.xz"
+	pin.SHA256 = "zzzz"
+	nodeArchivePins["linux/amd64/tar.xz"] = pin
+	if err := verifyNodeTarballChecksum(ctx, clientFor(nil), nodeJSVersion, "node-fixture.tar.xz", tmpArchive); !errors.Is(err, ErrInvalidChecksumManifest) {
+		t.Fatalf("malformed manifest pin: %v", err)
 	}
-	if err := verifyNodeTarballChecksum(ctx, clientFor(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(strings.Repeat("z", 64) + " node.tar.xz\n"))}, nil
-	}), "26.15.0", "node.tar.xz", tmpArchive); !errors.Is(err, ErrToolchainChecksum) {
-		t.Fatalf("invalid hex: got %v", err)
+	pin.SHA256 = strings.Repeat("0", 64)
+	nodeArchivePins["linux/amd64/tar.xz"] = pin
+	if err := verifyNodeTarballChecksum(ctx, clientFor(nil), nodeJSVersion, "node-fixture.tar.xz", tmpArchive); !errors.Is(err, ErrToolchainChecksum) {
+		t.Fatalf("digest mismatch: %v", err)
 	}
-	if err := verifyNodeTarballChecksum(ctx, clientFor(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(strings.Repeat("0", 64) + " node.tar.xz\n"))}, nil
-	}), "26.15.0", "node.tar.xz", tmpArchive); !errors.Is(err, ErrToolchainChecksum) {
-		t.Fatalf("mismatch hex: got %v", err)
-	}
-	if err := verifyNodeTarballChecksum(ctx, clientFor(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(hexSum + " node.tar.xz\n"))}, nil
-	}), "26.15.0", "node.tar.xz", tmpArchive); err != nil {
-		t.Fatalf("valid checksum failed: %v", err)
+	pin.SHA256 = hexSum
+	nodeArchivePins["linux/amd64/tar.xz"] = pin
+	if err := verifyNodeTarballChecksum(ctx, clientFor(nil), nodeJSVersion, "node-fixture.tar.xz", tmpArchive); err != nil {
+		t.Fatalf("valid embedded checksum failed: %v", err)
 	}
 }
 
@@ -404,10 +402,9 @@ func TestToolchainStoreAndRuntimeEdgeBranches(t *testing.T) {
 		t.Fatalf("videoSysrootFontEnv: %v", got)
 	}
 
-	// resolveTargetVersion cache branch
-	ts.latestCache["nodejs"] = cachedVersion{version: "26.99.0", fetchedAt: time.Now()}
-	if got := ts.resolveTargetVersion(context.Background(), "nodejs", toolchainCatalog["nodejs"]); got != "26.99.0" {
-		t.Fatalf("cached version: %q", got)
+	// resolveTargetVersion always returns the reviewed catalog target, never a floating remote version.
+	if got := ts.resolveTargetVersion(context.Background(), "nodejs", toolchainCatalog["nodejs"]); got != nodeJSVersion {
+		t.Fatalf("target version: %q", got)
 	}
 
 	// RuntimeManager helpers: appendLog, ListStatuses, Start/launchProcess/Stop, resolveReactPublicEnv

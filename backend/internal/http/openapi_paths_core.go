@@ -260,6 +260,86 @@ func openapiPathsCore() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Toolchain status.", "content": oaJSON(oaRef("ToolchainItem"))}, "401": oaProblem("Not signed in."), "502": oaProblem("Install failed.")},
 		},
 	}
+	p["/api/v1/dependencies/operations"] = oaMap{
+		"get": oaMap{
+			"tags":     []string{"Sandbox"},
+			"summary":  "List recent dependency operations",
+			"security": sec,
+			"parameters": []oaMap{
+				oaQueryParam("kind", "Filter by connector or toolchain.", false, oaMap{"type": "string", "enum": []string{"connector", "toolchain"}}),
+				oaQueryParam("targetId", "Filter by catalog item id.", false, oaMap{"type": "string"}),
+				oaQueryParam("limit", "Bounded number of operations to return (default 20, max 50).", false, oaMap{"type": "integer", "minimum": 1, "maximum": 50}),
+			},
+			"responses": oaMap{
+				"200": oaMap{"description": "Recent operation summaries, newest first.", "content": oaJSON(oaArrayRef("DependencyOperation"))},
+				"401": oaProblem("Not signed in."),
+				"500": oaProblem("Internal error."),
+			},
+		},
+		"post": oaMap{
+			"tags":        []string{"Sandbox"},
+			"summary":     "Start an asynchronous dependency install, update or repair operation",
+			"security":    sec,
+			"requestBody": oaMap{"required": true, "content": oaJSON(oaRef("DependencyOperationRequest"))},
+			"responses": oaMap{
+				"202": oaMap{"description": "Operation accepted or deduplicated; poll the status URL.", "headers": oaMap{"Location": oaMap{"description": "Operation status URL.", "schema": oaMap{"type": "string"}}}, "content": oaJSON(oaRef("DependencyOperation"))},
+				"400": oaProblem("Invalid dependency operation request."),
+				"401": oaProblem("Not signed in."),
+				"403": oaProblem("Cross-origin request refused."),
+				"404": oaProblem("Unknown catalog item."),
+				"409": oaProblem("Conflicting operation or unavailable action."),
+				"413": oaProblem("Request body too large."),
+				"415": oaProblem("JSON required."),
+				"422": oaProblem("Blocked by platform, prerequisite or trust policy."),
+				"429": oaProblemRetry("Too many requests."),
+				"500": oaProblem("Internal error."),
+				"502": oaProblem("Dependency operation failed."),
+				"503": oaProblemRetry("Sandbox unavailable."),
+			},
+		},
+	}
+	p["/api/v1/dependencies/operations/{id}"] = oaMap{
+		"get": oaMap{
+			"tags":     []string{"Sandbox"},
+			"summary":  "Get dependency operation status and incremental bounded events",
+			"security": sec,
+			"parameters": []oaMap{
+				oaPathParam("id", "Opaque dependency operation ID."),
+				oaQueryParam("after", "Return only events with sequence greater than this cursor.", false, oaMap{"type": "integer", "minimum": 0}),
+			},
+			"responses": oaMap{
+				"200": oaMap{"description": "Operation state, latest sequence and incremental events.", "content": oaJSON(oaRef("DependencyOperation"))},
+				"400": oaProblem("Invalid sequence cursor."),
+				"401": oaProblem("Not signed in."),
+				"404": oaProblem("Operation not found."),
+				"500": oaProblem("Internal error."),
+			},
+		},
+	}
+	p["/api/v1/dependencies/operations/{id}/retry"] = oaMap{
+		"post": oaMap{
+			"tags":        []string{"Sandbox"},
+			"summary":     "Retry a retryable dependency operation with the same normalized target/action/profiles",
+			"security":    sec,
+			"parameters":  []oaMap{oaPathParam("id", "Opaque dependency operation ID to retry.")},
+			"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
+			"responses": oaMap{
+				"202": oaMap{"description": "Linked retry operation accepted.", "headers": oaMap{"Location": oaMap{"description": "New operation status URL.", "schema": oaMap{"type": "string"}}}, "content": oaJSON(oaRef("DependencyOperation"))},
+				"401": oaProblem("Not signed in."),
+				"403": oaProblem("Cross-origin request refused."),
+				"404": oaProblem("Operation not found."),
+				"409": oaProblem("Operation is still active or not retryable."),
+				"413": oaProblem("Request body too large."),
+				"415": oaProblem("JSON required."),
+				"422": oaProblem("Retry blocked by platform, prerequisite or trust policy."),
+				"429": oaProblemRetry("Too many requests."),
+				"500": oaProblem("Internal error."),
+				"502": oaProblem("Dependency operation failed."),
+				"503": oaProblemRetry("Sandbox unavailable."),
+			},
+		},
+	}
+
 	p["/api/v1/db/test"] = oaMap{
 		"post": oaMap{
 			"tags":        []string{"Sandbox"},

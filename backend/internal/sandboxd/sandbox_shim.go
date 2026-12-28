@@ -16,21 +16,22 @@ const (
 )
 
 type shimSpec struct {
-	Target           string         `json:"target"`
-	Args             []string       `json:"args"`
-	WorkDir          string         `json:"workDir,omitempty"`
-	TmpDir           string         `json:"tmpDir,omitempty"`
-	SocketBindDir    string         `json:"socketBindDir,omitempty"`
-	OutputBindDir    string         `json:"outputBindDir,omitempty"`
-	ReadOnlyWorkDir  bool           `json:"readOnlyWorkDir,omitempty"`
-	TmpfsSizeBytes   int64          `json:"tmpfsSizeBytes,omitempty"`
-	QuotaScratchDirs []string       `json:"quotaScratchDirs,omitempty"`
-	ToolchainDir     string         `json:"toolchainDir,omitempty"`
-	ExtraReadPaths   []string       `json:"extraReadPaths,omitempty"`
-	IsolateNet       bool           `json:"isolateNet,omitempty"`
-	BindPort         int            `json:"bindPort,omitempty"`
-	Limits           WorkloadLimits `json:"limits"`
-	ApplyLandlock    bool           `json:"applyLandlock,omitempty"`
+	Target                  string         `json:"target"`
+	Args                    []string       `json:"args"`
+	WorkDir                 string         `json:"workDir,omitempty"`
+	TmpDir                  string         `json:"tmpDir,omitempty"`
+	SocketBindDir           string         `json:"socketBindDir,omitempty"`
+	OutputBindDir           string         `json:"outputBindDir,omitempty"`
+	ReadOnlyWorkDir         bool           `json:"readOnlyWorkDir,omitempty"`
+	TmpfsSizeBytes          int64          `json:"tmpfsSizeBytes,omitempty"`
+	QuotaScratchDirs        []string       `json:"quotaScratchDirs,omitempty"`
+	ToolchainDir            string         `json:"toolchainDir,omitempty"`
+	ExtraReadPaths          []string       `json:"extraReadPaths,omitempty"`
+	IsolateNet              bool           `json:"isolateNet,omitempty"`
+	AllowProvisioningEgress bool           `json:"allowProvisioningEgress,omitempty"`
+	BindPort                int            `json:"bindPort,omitempty"`
+	Limits                  WorkloadLimits `json:"limits"`
+	ApplyLandlock           bool           `json:"applyLandlock,omitempty"`
 }
 
 func init() {
@@ -97,21 +98,22 @@ func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLand
 		}
 	}
 	return shimSpec{
-		Target:           target,
-		Args:             args,
-		WorkDir:          absOrEmpty(workDir),
-		TmpDir:           absOrEmpty(opts.TmpDir),
-		SocketBindDir:    absOrEmpty(opts.SocketBindDir),
-		OutputBindDir:    absOrEmpty(opts.OutputBindDir),
-		ReadOnlyWorkDir:  opts.ReadOnlyWorkDir,
-		TmpfsSizeBytes:   opts.TmpfsSizeBytes,
-		QuotaScratchDirs: append([]string(nil), opts.QuotaScratchDirs...),
-		ToolchainDir:     absOrEmpty(opts.ToolchainDir),
-		ExtraReadPaths:   extraRead,
-		IsolateNet:       opts.IsolateNet,
-		BindPort:         opts.BindPort,
-		Limits:           opts.Limits,
-		ApplyLandlock:    applyLandlock,
+		Target:                  target,
+		Args:                    args,
+		WorkDir:                 absOrEmpty(workDir),
+		TmpDir:                  absOrEmpty(opts.TmpDir),
+		SocketBindDir:           absOrEmpty(opts.SocketBindDir),
+		OutputBindDir:           absOrEmpty(opts.OutputBindDir),
+		ReadOnlyWorkDir:         opts.ReadOnlyWorkDir,
+		TmpfsSizeBytes:          opts.TmpfsSizeBytes,
+		QuotaScratchDirs:        append([]string(nil), opts.QuotaScratchDirs...),
+		ToolchainDir:            absOrEmpty(opts.ToolchainDir),
+		ExtraReadPaths:          extraRead,
+		IsolateNet:              opts.IsolateNet,
+		AllowProvisioningEgress: opts.AllowProvisioningEgress,
+		BindPort:                opts.BindPort,
+		Limits:                  opts.Limits,
+		ApplyLandlock:           applyLandlock,
 	}, nil
 }
 

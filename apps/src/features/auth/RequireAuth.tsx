@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { AlertTriangle, RotateCw } from "lucide-react";
 import { PageShellSkeleton } from "@/components/PageSkeletons";
+import { WorkspaceSettingsHost } from "@/components/WorkspaceSettingsHost";
 import { Button } from "@/components/ui/button";
 import { safeReturnTo } from "@/domain/auth";
 import { useAuthStore } from "@/store/auth-store";
@@ -18,7 +19,12 @@ export function RequireAuth() {
   }, [checked, check]);
 
   if (user) {
-    return <Outlet />;
+    return (
+      <>
+        <Outlet />
+        <WorkspaceSettingsHost />
+      </>
+    );
   }
   if (!checked) return <PageShellSkeleton />;
   if (sessionStatus === "unreachable") {

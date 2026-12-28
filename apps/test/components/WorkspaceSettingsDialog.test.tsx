@@ -19,7 +19,9 @@ vi.mock("@/adapters/mcp-api", () => ({
 }));
 
 import { WorkspaceSettingsDialog } from "@/components/WorkspaceSettingsDialog";
+import { WorkspaceSettingsHost } from "@/components/WorkspaceSettingsHost";
 import { UserMenu } from "@/components/user-menu";
+import { useSettingsStore } from "@/store/settings-store";
 
 describe("WorkspaceSettingsDialog", () => {
   const originalExecCommand = document.execCommand;
@@ -56,9 +58,11 @@ describe("WorkspaceSettingsDialog", () => {
     Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
+    useSettingsStore.setState({ open: false, tab: "agent", itemId: null, requestedProfiles: [], intentVersion: 0, returnFocus: null });
     render(
       <MemoryRouter>
         <UserMenu />
+        <WorkspaceSettingsHost />
       </MemoryRouter>,
     );
 

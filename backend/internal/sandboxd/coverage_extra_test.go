@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func markToolchainInstalled(t *testing.T, ts *ToolchainStore, stack, ver string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m[stack] = toolchainState{Installed: ver}
+	m[stack] = toolchainState{Installed: ver, Verified: true, ProbeVersion: ver, PlatformOS: runtime.GOOS, PlatformArch: runtime.GOARCH, HealthCheckedAt: "2026-12-28T00:00:00Z"}
 	if err := ts.save(m); err != nil {
 		t.Fatal(err)
 	}

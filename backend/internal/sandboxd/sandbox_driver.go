@@ -66,18 +66,19 @@ func (c SandboxCapabilities) StrictReady() bool {
 
 // SandboxOptions configures OS-level isolation for a single workload command.
 type SandboxOptions struct {
-	ToolchainDir     string
-	ExtraReadPaths   []string
-	TmpDir           string
-	SocketBindDir    string
-	OutputBindDir    string
-	ReadOnlyWorkDir  bool
-	TmpfsSizeBytes   int64
-	QuotaScratchDirs []string
-	IsolateNet       bool
-	BindPort         int
-	Limits           WorkloadLimits
-	Driver           SandboxDriver
+	ToolchainDir            string
+	ExtraReadPaths          []string
+	TmpDir                  string
+	SocketBindDir           string
+	OutputBindDir           string
+	ReadOnlyWorkDir         bool
+	TmpfsSizeBytes          int64
+	QuotaScratchDirs        []string
+	IsolateNet              bool
+	AllowProvisioningEgress bool
+	BindPort                int
+	Limits                  WorkloadLimits
+	Driver                  SandboxDriver
 }
 
 // DetectCapabilities probes the host OS for supported unprivileged sandboxing features

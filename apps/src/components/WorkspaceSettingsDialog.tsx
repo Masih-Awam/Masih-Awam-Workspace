@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Check, Copy, GitBranch, KeyRound, ShieldCheck, Trash2, Wrench } from "lucide-react";
+import { Bot, Check, Copy, Database, GitBranch, KeyRound, ShieldCheck, Trash2, Wrench } from "lucide-react";
 import { ensureMcpToken, revokeMcpToken, type McpTokenState } from "@/adapters/mcp-api";
 import { InlineStatusSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { buildAgentSkillInstallPrompt, normalizeWorkspaceOrigin } from "@/domain/agent-skill-setup";
 import { useAuthStore } from "@/store/auth-store";
+import type { WorkspaceSettingsTab } from "@/store/settings-store";
 
 const ScopedGrantsCard = lazy(() =>
   import("@/components/ScopedGrantsCard").then((m) => ({ default: m.ScopedGrantsCard })),
@@ -23,6 +24,9 @@ const WorkspaceGitHubTab = lazy(() =>
 );
 const WorkspaceToolchainsTab = lazy(() =>
   import("@/components/WorkspaceToolchainsTab").then((m) => ({ default: m.WorkspaceToolchainsTab })),
+);
+const WorkspaceDatabasesTab = lazy(() =>
+  import("@/components/WorkspaceDatabasesTab").then((m) => ({ default: m.WorkspaceDatabasesTab })),
 );
 
 function maskBearerToken(token: string): string {
@@ -37,20 +41,33 @@ function formatExpiry(iso?: string): string {
   return `Expires ${d.toLocaleString()}`;
 }
 
-export type WorkspaceSettingsTab = "agent" | "github" | "toolchains" | "security";
+export type { WorkspaceSettingsTab } from "@/store/settings-store";
 
 export function WorkspaceSettingsDialog({
   open,
   initialTab = "agent",
+  tab,
+  itemId = null,
+  requestedProfiles = [],
+  onTabChange,
   onClose,
 }: {
   open: boolean;
   initialTab?: WorkspaceSettingsTab;
+  /** Controlled active tab when opened by the app-level Settings store. */
+  tab?: WorkspaceSettingsTab;
+  itemId?: string | null;
+  requestedProfiles?: string[];
+  onTabChange?: (tab: WorkspaceSettingsTab) => void;
   onClose: () => void;
 }) {
   const [tabOverride, setTabOverride] = useState<WorkspaceSettingsTab | null>(null);
-  const activeTab = tabOverride ?? initialTab;
-  const setActiveTab = setTabOverride;
+  const controlled = tab !== undefined;
+  const activeTab = controlled ? tab : (tabOverride ?? initialTab);
+  const setActiveTab = (next: WorkspaceSettingsTab) => {
+    if (!controlled) setTabOverride(next);
+    onTabChange?.(next);
+  };
   const handleClose = () => {
     setTabOverride(null);
     onClose();
@@ -182,12 +199,12 @@ export function WorkspaceSettingsDialog({
         <DialogHeader className="min-w-0">
           <DialogTitle className="text-base">Workspace Settings</DialogTitle>
           <DialogDescription>
-            Manage your AI coding agent connection and account security.
+            Manage workspace connections, dependencies and security.
           </DialogDescription>
         </DialogHeader>
 
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as WorkspaceSettingsTab)} className="min-w-0">
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-5">
             <TabsTrigger value="agent" className="gap-1.5 text-xs">
               <Bot className="size-3.5" />
               Agent &amp; MCP
@@ -195,6 +212,10 @@ export function WorkspaceSettingsDialog({
             <TabsTrigger value="github" className="gap-1.5 text-xs">
               <GitBranch className="size-3.5" />
               GitHub
+            </TabsTrigger>
+            <TabsTrigger value="databases" className="gap-1.5 text-xs">
+              <Database className="size-3.5" />
+              Databases
             </TabsTrigger>
             <TabsTrigger value="toolchains" className="gap-1.5 text-xs">
               <Wrench className="size-3.5" />
@@ -321,9 +342,15 @@ export function WorkspaceSettingsDialog({
             </Suspense>
           </TabsContent>
 
+          <TabsContent value="databases" className="mt-3">
+            <Suspense fallback={<PanelListSkeleton rows={4} label="Loading databases..." />}>
+              <WorkspaceDatabasesTab itemId={itemId} />
+            </Suspense>
+          </TabsContent>
+
           <TabsContent value="toolchains" className="mt-3">
-            <Suspense fallback={<PanelListSkeleton rows={4} label="Loading toolchains..." />}>
-              <WorkspaceToolchainsTab />
+            <Suspense fallback={<PanelListSkeleton rows={5} label="Loading toolchains..." />}>
+              <WorkspaceToolchainsTab itemId={itemId} requestedProfiles={requestedProfiles} />
             </Suspense>
           </TabsContent>
 

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
@@ -108,7 +109,7 @@ func TestDaemonReadinessTruthfulStates(t *testing.T) {
 
 	t.Run("installed toolchain is executionReady", func(t *testing.T) {
 		dir := t.TempDir()
-		manifest := `{"nodejs":{"installed":"26.14.0"}}`
+		manifest := `{"nodejs":{"installed":"` + toolchain.NodeJSVersion + `","verified":true,"probeVersion":"` + toolchain.NodeJSVersion + `","healthCheckedAt":"2026-12-28T00:00:00Z","platformOs":"` + runtime.GOOS + `","platformArch":"` + runtime.GOARCH + `"}}`
 		if err := os.WriteFile(filepath.Join(dir, "toolchains.json"), []byte(manifest), 0o600); err != nil {
 			t.Fatalf("write manifest: %v", err)
 		}

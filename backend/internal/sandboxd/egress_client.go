@@ -1,15 +1,10 @@
 package sandboxd
 
 import (
-	"bufio"
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -34,6 +29,7 @@ var allowedToolchainHosts = map[string]bool{
 	"github.com":                           true,
 	"release-assets.githubusercontent.com": true,
 	"objects.githubusercontent.com":        true,
+	"storage.googleapis.com":               true,
 }
 
 // isSafePublicIP rejects loopback, private (RFC 1918 / ULA), link-local, metadata, CGNAT,
@@ -317,56 +313,24 @@ func isConfiguredProxyPeer(host, address string, proxy *url.URL, resolved []net.
 	return false
 }
 
-func verifyNodeTarballChecksum(ctx context.Context, client *http.Client, version, filename, archivePath string) error {
-	shasumsURL := fmt.Sprintf("https://nodejs.org/dist/v%s/SHASUMS256.txt", version)
-	if err := isAllowedToolchainURL(shasumsURL); err != nil {
-		return err
+func verifyNodeTarballChecksum(_ context.Context, _ *http.Client, version, filename, archivePath string) error {
+	if version != nodeJSVersion {
+		return fmt.Errorf("%w: no reviewed Node.js pin for version %s (expected %s)", ErrTrustPinMissing, version, nodeJSVersion)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, shasumsURL, nil)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrToolchainDownload, err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: fetch SHASUMS256.txt: %w", ErrToolchainEgress, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%w: SHASUMS256.txt returned status %d", ErrToolchainDownload, resp.StatusCode)
-	}
-
-	var expectedHex string
-	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 256*1024))
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) == 2 && fields[1] == filename {
-			expectedHex = strings.ToLower(fields[0])
+	var pin pinnedAsset
+	found := false
+	for _, candidate := range nodeArchivePins {
+		if candidate.Name == filename {
+			pin = candidate
+			found = true
 			break
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("%w: read SHASUMS256.txt: %w", ErrToolchainDownload, err)
+	if !found {
+		return fmt.Errorf("%w: no reviewed Node.js archive pin for %s", ErrTrustPinMissing, filename)
 	}
-	if len(expectedHex) != 64 {
-		return fmt.Errorf("%w: checksum entry missing for %s", ErrToolchainChecksum, filename)
+	if !validSHA256Hex(pin.SHA256) {
+		return fmt.Errorf("%w: malformed Node.js checksum pin for %s", ErrInvalidChecksumManifest, filename)
 	}
-	expectedBytes, err := hex.DecodeString(expectedHex)
-	if err != nil {
-		return fmt.Errorf("%w: invalid checksum hex", ErrToolchainChecksum)
-	}
-
-	f, err := os.Open(archivePath)
-	if err != nil {
-		return fmt.Errorf("%w: open archive: %w", ErrToolchainDownload, err)
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return fmt.Errorf("%w: hash archive: %w", ErrToolchainDownload, err)
-	}
-	actualBytes := h.Sum(nil)
-	if subtle.ConstantTimeCompare(actualBytes, expectedBytes) != 1 {
-		return fmt.Errorf("%w: %s SHA-256 mismatch", ErrToolchainChecksum, filename)
-	}
-	return nil
+	return verifyFileSHA256(archivePath, pin.SHA256)
 }

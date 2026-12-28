@@ -84,6 +84,10 @@ func writeSeatbeltProfile(spec shimSpec) (string, error) {
 	}
 	if spec.IsolateNet {
 		b.WriteString("(deny network*)\n")
+	} else if spec.AllowProvisioningEgress {
+		b.WriteString("(allow network-bind (local ip \"localhost:*\"))\n")
+		b.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")
+		b.WriteString("(allow network-outbound)\n")
 	} else {
 		b.WriteString("(allow network-bind (local ip \"localhost:*\"))\n")
 		b.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")

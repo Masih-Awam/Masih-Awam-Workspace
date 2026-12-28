@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
@@ -172,24 +173,32 @@ func toolchainInstallLimits() WorkloadLimits {
 // isolation (where available) while preserving registry egress for npm downloads (MA-13).
 // When strict OS sandbox isolation is required, driver/policy failures are propagated immediately.
 func applyNpmInstallIsolation(workDir, cacheDir, runtimeDir string, cmd *exec.Cmd) (func(), error) {
+	return applyProvisioningIsolation(workDir, cacheDir, runtimeDir, trustedNpmCAReadPaths(), cmd)
+}
+
+// applyProvisioningIsolation applies process containment and OS isolation to a trusted installer
+// process (npm ci / Go module verification/build). Only this narrow installer path may reach its
+// allowlisted registry; generated projects and workloads keep their existing isolation policy.
+func applyProvisioningIsolation(workDir, cacheDir, toolchainDir string, extraRead []string, cmd *exec.Cmd) (func(), error) {
 	contain(cmd)
 	caps := DetectCapabilities()
 	strictRequired := strings.EqualFold(strings.TrimSpace(os.Getenv("WORKLOAD_REQUIRE_OS_SANDBOX")), "true")
 	if strictRequired && !caps.StrictReady() {
 		return nil, fmt.Errorf("%w: WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec (active driver: %s)", ErrToolchainIsolationRequired, caps.ActiveDriver)
 	}
-	cleanup, err := prepareIsolatedWorkloadWithOptions("toolchain-npm-install", workDir, cmd, SandboxOptions{
-		ToolchainDir:   runtimeDir,
-		TmpDir:         cacheDir,
-		IsolateNet:     false,
-		ExtraReadPaths: trustedNpmCAReadPaths(),
-		Limits:         toolchainInstallLimits(),
+	cleanup, err := prepareIsolatedWorkloadWithOptions("toolchain-provisioning", workDir, cmd, SandboxOptions{
+		ToolchainDir:            toolchainDir,
+		TmpDir:                  cacheDir,
+		IsolateNet:              false,
+		AllowProvisioningEgress: true,
+		ExtraReadPaths:          extraRead,
+		Limits:                  toolchainInstallLimits(),
 	})
 	if err != nil {
 		if strictRequired || !caps.StrictReady() {
 			return nil, fmt.Errorf("%w: %w", ErrToolchainIsolationRequired, err)
 		}
-		slog.Warn("OS sandbox unavailable for toolchain npm command; falling back to process-group containment",
+		slog.Warn("OS sandbox unavailable for toolchain provisioning command; falling back to process-group containment",
 			"driver", caps.ActiveDriver,
 			"err", err,
 		)
@@ -221,13 +230,21 @@ func downloadBoundedFile(ctx context.Context, client *http.Client, tarURL string
 			_ = resp.Body.Close()
 			dlErr = fmt.Errorf("%w: download node.js: unexpected status %d", ErrToolchainDownload, resp.StatusCode)
 		} else {
-			n, copyErr := io.Copy(dst, io.LimitReader(resp.Body, maxBytes+1))
+			total := resp.ContentLength
+			body := io.Reader(resp.Body)
+			if total > 0 {
+				body = &progressReader{r: resp.Body, ctx: ctx, total: total}
+			}
+			n, copyErr := io.Copy(dst, io.LimitReader(body, maxBytes+1))
 			_ = resp.Body.Close()
 			if copyErr != nil {
 				dlErr = fmt.Errorf("%w: save node.js archive: %w", ErrToolchainDownload, copyErr)
 			} else if n > maxBytes {
 				return fmt.Errorf("%w: archive exceeded limit of %d bytes", ErrToolchainDownloadTooLarge, maxBytes)
+			} else if total > 0 && n != total {
+				return fmt.Errorf("%w: archive download truncated (%d of %d bytes)", ErrToolchainDownload, n, total)
 			} else {
+				dependency.ReportProgress(ctx, n, total)
 				return nil
 			}
 		}
@@ -241,6 +258,22 @@ func downloadBoundedFile(ctx context.Context, client *http.Client, tarURL string
 		}
 	}
 	return dlErr
+}
+
+type progressReader struct {
+	r     io.Reader
+	ctx   context.Context
+	total int64
+	done  int64
+}
+
+func (p *progressReader) Read(buf []byte) (int, error) {
+	n, err := p.r.Read(buf)
+	if n > 0 {
+		p.done += int64(n)
+		dependency.ReportProgress(p.ctx, p.done, p.total)
+	}
+	return n, err
 }
 
 // extractTarSafely extracts a tar stream into dstDir while rejecting path traversal,
@@ -444,9 +477,12 @@ func atomicActivateNodeRevision(
 	}
 	revID := fmt.Sprintf("rev-%d-%s", time.Now().UnixNano(), randHex(4))
 	metaBytes, err := json.MarshalIndent(nodeRevisionMeta{
-		Version:  targetVer,
-		Profiles: profiles,
-		Revision: revID,
+		Version:         targetVer,
+		Profiles:        profiles,
+		Revision:        revID,
+		Verified:        true,
+		ProbeVersion:    targetVer,
+		HealthCheckedAt: nowRFC3339(),
 	}, "", "  ")
 	if err != nil {
 		return "", err
@@ -519,68 +555,11 @@ func (s *ToolchainStore) lookupLockfile(profiles []string) ([]byte, error) {
 	return toolchain.LockfileForProfiles(profiles)
 }
 
-func defaultLookupLatestVersion(ctx context.Context, stack string) (string, error) {
-	lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	client := newToolchainHTTPClient(4 * time.Second)
-
-	switch stack {
-	case "nodejs":
-		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://nodejs.org/dist/index.json", nil)
-		if err != nil {
-			return "", err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("nodejs index status %d", resp.StatusCode)
-		}
-		var releases []struct {
-			Version string `json:"version"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
-			return "", err
-		}
-		for _, r := range releases {
-			if strings.HasPrefix(r.Version, "v26.") {
-				return strings.TrimPrefix(r.Version, "v"), nil
-			}
-		}
-		return "", fmt.Errorf("no v26.x release found")
-	case "video":
-		req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://registry.npmjs.org/remotion/latest", nil)
-		if err != nil {
-			return "", err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("npm registry status %d", resp.StatusCode)
-		}
-		var pkg struct {
-			Version string `json:"version"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pkg); err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(pkg.Version) == "" {
-			return "", fmt.Errorf("empty remotion version")
-		}
-		return strings.TrimSpace(pkg.Version), nil
-	default:
-		return "", fmt.Errorf("no upstream lookup for %s", stack)
-	}
-}
-
 // installNodeDeps installs npm dependencies into stagingDir strictly using the shipped reviewed
 // package-lock.json and frozen `npm ci --ignore-scripts` from the very first clean install (MA-12, MA-13).
 func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagingDir, npmCacheDir, pkgJSON string, profiles, installedPkgs []string) error {
+	dependency.ReportPhase(ctx, dependency.PhaseDependencies)
+	dependency.ReportEvent(ctx, "info", "Installing reviewed npm profile packages with frozen lockfile and ignore-scripts.")
 	if err := os.WriteFile(filepath.Join(stagingDir, "package.json"), []byte(pkgJSON), 0o644); err != nil {
 		return err
 	}
@@ -617,7 +596,7 @@ func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagin
 	runErr := npmCmd.Run()
 	cleanup()
 	if runErr != nil {
-		return fmt.Errorf("npm %s toolchain deps: %w (%s)", args[0], runErr, npmOut.String())
+		return depErr(dependency.CodeDependencyInstallFailed, dependency.PhaseDependencies, "npm ci failed for the reviewed toolchain profile lock.", "Inspect the operation log, verify registry egress, then retry.", true, fmt.Errorf("npm %s toolchain deps: %w (%s)", args[0], runErr, boundOutput(npmOut.String())))
 	}
 
 	// Only explicitly allowlisted packages may run lifecycle scripts via `npm rebuild <pkg>` (MA-13).
@@ -658,20 +637,19 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 		return "", fmt.Errorf("%w: %s", ErrToolchainUnsupportedPlatform, note)
 	}
 
-	arch := "x64"
-	if goarch == "arm64" {
-		arch = "arm64"
-	}
-	var osName, ext string
-	switch goos {
-	case "darwin":
-		osName = "darwin"
+	ext := "tar.xz"
+	if goos == "darwin" {
 		ext = "tar.gz"
-	case "linux":
-		osName = "linux"
-		ext = "tar.xz"
-	default:
+	}
+	if goos != "linux" && goos != "darwin" {
 		return "", fmt.Errorf("%w: unsupported OS %s for Node.js toolchain", ErrToolchainUnsupportedPlatform, goos)
+	}
+	if targetVer != nodeJSVersion {
+		return "", fmt.Errorf("%w: target %s is not the reviewed pinned Node.js %s", ErrTrustPinMissing, targetVer, nodeJSVersion)
+	}
+	pin, err := nodeArchivePin(goos, goarch, ext)
+	if err != nil {
+		return "", err
 	}
 
 	pkgJSON, installedPkgs, err := buildNodeToolchainPackageJSON(profiles)
@@ -683,23 +661,26 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 		return "", err
 	}
 
-	tarFileName := fmt.Sprintf("node-v%s-%s-%s.%s", targetVer, osName, arch, ext)
-	tarURL := fmt.Sprintf("https://nodejs.org/dist/v%s/%s", targetVer, tarFileName)
+	tarFileName := pin.Name
+	tarURL := pin.URL
 
-	installCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	installCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
+	dependency.ReportPhase(ctx, dependency.PhaseSource)
+	dependency.ReportEvent(ctx, "info", "Using reviewed Node.js archive pin from nodejs.org: "+tarFileName)
 
 	scratchRoot := filepath.Join(s.dir, "tmp")
 	if err := os.MkdirAll(scratchRoot, 0o755); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	tmpFile, err := os.CreateTemp(scratchRoot, "node-*."+ext)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	tmpTarPath := tmpFile.Name()
 	defer func() { _ = os.Remove(tmpTarPath) }()
 
+	dependency.ReportPhase(ctx, dependency.PhaseDownload)
 	dlClient := s.downloadHTTPClient()
 	if err := downloadBoundedFile(installCtx, dlClient, tarURL, tmpFile, s.maxTarballSize()); err != nil {
 		_ = tmpFile.Close()
@@ -708,9 +689,11 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 	if err := tmpFile.Close(); err != nil {
 		return "", err
 	}
+	dependency.ReportPhase(ctx, dependency.PhaseChecksum)
 	if err := verifyNodeTarballChecksum(installCtx, dlClient, targetVer, tarFileName, tmpTarPath); err != nil {
 		return "", err
 	}
+	dependency.ReportEvent(ctx, "info", "Verified SHA-256 for "+tarFileName)
 
 	toolchainsRoot := filepath.Join(s.dir, "toolchains")
 	stagingDir := filepath.Join(toolchainsRoot, fmt.Sprintf(".staging-nodejs-%s", randHex(6)))
@@ -724,9 +707,10 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 		}
 	}()
 
+	dependency.ReportPhase(ctx, dependency.PhaseExtract)
 	runtimeDir := filepath.Join(stagingDir, "runtime")
 	if err := extractNodeArchive(installCtx, tmpTarPath, ext, runtimeDir, s.maxExtractSize()); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrToolchainExtract, err)
 	}
 	_ = os.Remove(tmpTarPath)
 
@@ -740,10 +724,15 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 		return "", err
 	}
 
+	dependency.ReportPhase(ctx, dependency.PhaseHealth)
 	if err := s.verifyStaging(installCtx, "nodejs", stagingDir, targetVer); err != nil {
-		return "", err
+		if dependency.AsError(err) != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %w", ErrToolchainVerify, err)
 	}
 
+	dependency.ReportPhase(ctx, dependency.PhaseActivate)
 	activeLink := s.stackDir("nodejs")
 	revID, err := s.activateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer, profiles)
 	if err != nil {
@@ -768,4 +757,12 @@ func (s *ToolchainStore) verifyStaging(ctx context.Context, stack, stagingDir, e
 		return verifyNodeJSStaging(ctx, stagingDir, expectedVer)
 	}
 	return nil
+}
+
+func boundOutput(s string) string {
+	s = dependency.SanitizeText(s)
+	if len(s) > 4096 {
+		return s[:4096] + "… (truncated)"
+	}
+	return s
 }

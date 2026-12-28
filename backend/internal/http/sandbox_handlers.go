@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
@@ -37,6 +38,12 @@ type Sandbox interface {
 	RuntimeStatus(ctx context.Context, project string) (toolchain.RuntimeStatus, error)
 	ListRuntimeStatuses(ctx context.Context) ([]toolchain.RuntimeStatus, error)
 	ProxyRuntime(ctx context.Context, project, method, tailPath, rawQuery string, headers http.Header, body []byte) (*http.Response, error)
+	RecheckConnectors(ctx context.Context) ([]projectdb.Item, error)
+	RecheckToolchains(ctx context.Context) ([]toolchain.Item, error)
+	StartDependencyOperation(ctx context.Context, req dependency.Request) (dependency.Operation, error)
+	ListDependencyOperations(ctx context.Context, kind dependency.Kind, targetID string, limit int) ([]dependency.Operation, error)
+	GetDependencyOperation(ctx context.Context, id string, after int64) (dependency.Operation, error)
+	RetryDependencyOperation(ctx context.Context, id string) (dependency.Operation, error)
 }
 
 // requireUser finds the signed-in user. When there is none it has already answered 401 and ok is false, so the
@@ -51,6 +58,9 @@ func (s *server) requireUser(c *fiber.Ctx) (user *domain.User, ok bool, err erro
 
 // sandboxProblem turns a sandbox error into an RFC 9457 Problem Details response.
 func sandboxProblem(c *fiber.Ctx, err error) error {
+	if de := dependency.AsError(err); de != nil {
+		return writeDependencyProblem(c, de, "")
+	}
 	switch {
 	case errors.Is(err, sandbox.ErrNotInstalled):
 		return writeProblem(c, fiber.StatusConflict, "not_installed", "The requested database connector is not installed.")
@@ -99,7 +109,13 @@ func (s *server) connectors(c *fiber.Ctx) error {
 	if _, ok, err := s.requireUser(c); !ok {
 		return err
 	}
-	items, err := s.opt.Sandbox.List(c.UserContext())
+	var items []projectdb.Item
+	var err error
+	if c.Query("recheck") == "1" {
+		items, err = s.opt.Sandbox.RecheckConnectors(c.UserContext())
+	} else {
+		items, err = s.opt.Sandbox.List(c.UserContext())
+	}
 	if err != nil {
 		return sandboxProblem(c, err)
 	}

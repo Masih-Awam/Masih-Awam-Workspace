@@ -14,6 +14,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/protocol"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
 
 func TestParseServeFlags(t *testing.T) {
@@ -135,5 +136,68 @@ func TestBuildDoctorReport(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.Paths.DataDir, home) {
 		t.Fatalf("expected XDG data dir under MAWAM_HOME %q, got %q", home, r.Paths.DataDir)
+	}
+}
+
+func TestBuiltinSQLiteProtocolFixture(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "mawam-sqlite-smoke")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build mawam failed: %v\n%s", err, out)
+	}
+	dbRoot := t.TempDir()
+	run := func(req protocol.Request) protocol.Response {
+		t.Helper()
+		raw, _ := json.Marshal(req)
+		cmd := exec.Command(bin, "_connector", "sqlite")
+		cmd.Env = []string{"PROJECT_DB_DIR=" + dbRoot, "PROJECT_DB_HOSTS="}
+		cmd.Stdin = strings.NewReader(string(raw))
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("connector protocol run failed: %v", err)
+		}
+		var resp protocol.Response
+		if err := json.Unmarshal(out, &resp); err != nil {
+			t.Fatalf("invalid protocol response %q: %v", out, err)
+		}
+		return resp
+	}
+	testResp := run(protocol.Request{Op: "test", Test: &projectdb.Request{Engine: "sqlite", Database: "data/app.db"}})
+	if testResp.Test == nil || !testResp.Test.OK {
+		t.Fatalf("sqlite test failed: %+v", testResp)
+	}
+	applyResp := run(protocol.Request{Op: "data", Data: &projectdb.DataRequest{
+		Action:     projectdb.ActionApply,
+		Connection: projectdb.Request{Engine: "sqlite", Database: "data/app.db"},
+		Tables:     []projectdb.Table{{Name: "Items", Columns: []projectdb.Column{{Name: "Title", Type: "text", Mandatory: true}}}},
+	}})
+	if applyResp.Data == nil || !applyResp.Data.OK || !applyResp.Data.Applied {
+		t.Fatalf("sqlite apply failed: %+v", applyResp)
+	}
+	insertResp := run(protocol.Request{Op: "data", Data: &projectdb.DataRequest{
+		Action:     projectdb.ActionInsert,
+		Connection: projectdb.Request{Engine: "sqlite", Database: "data/app.db"},
+		Table:      "Items",
+		Values:     map[string]string{"Title": "hello fixture"},
+	}})
+	if insertResp.Data == nil || !insertResp.Data.OK || insertResp.Data.ID == "" {
+		t.Fatalf("sqlite insert failed: %+v", insertResp)
+	}
+	listResp := run(protocol.Request{Op: "data", Data: &projectdb.DataRequest{
+		Action:     projectdb.ActionList,
+		Connection: projectdb.Request{Engine: "sqlite", Database: "data/app.db"},
+		Table:      "Items",
+	}})
+	if listResp.Data == nil || !listResp.Data.OK || len(listResp.Data.Rows) != 1 || listResp.Data.Rows[0][1] == nil || *listResp.Data.Rows[0][1] != "hello fixture" {
+		t.Fatalf("sqlite list failed: %+v", listResp)
+	}
+	queryResp := run(protocol.Request{Op: "data", Data: &projectdb.DataRequest{
+		Action:     projectdb.ActionQuery,
+		Connection: projectdb.Request{Engine: "sqlite", Database: "data/app.db"},
+		SQL:        "SELECT Title FROM Items",
+		ReadOnly:   true,
+	}})
+	if queryResp.Data == nil || !queryResp.Data.OK || len(queryResp.Data.Rows) != 1 || queryResp.Data.Rows[0][0] == nil || *queryResp.Data.Rows[0][0] != "hello fixture" {
+		t.Fatalf("sqlite query failed: %+v", queryResp)
 	}
 }

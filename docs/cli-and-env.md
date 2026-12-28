@@ -97,6 +97,22 @@ npm run build
 
 Set `WORKLOAD_REQUIRE_OS_SANDBOX` (defaults to `true`) to fail closed unless `bwrap`, Landlock, or `sandbox-exec` is active (and fail closed on `IsolateNet` workloads when `WORKLOAD_REQUIRE_OS_SANDBOX=true` if the active driver lacks `networkIsolation`). Set `WORKLOAD_ALLOW_UNSAFE_BASIC=true` only for explicit local development opt-in.
 
+## Workspace Dependency Management (`#74`)
+
+All Workspace-managed connector, toolchain, language-server and video dependency installation lives in **Workspace Settings** (Databases / Toolchains & LSP). It is backed by one Go operation lifecycle and persisted under `<XDG state>/sandbox/dependency-operations.json`.
+
+```mermaid
+flowchart LR
+  UI["Workspace Settings / API"] --> OPS["/api/v1/dependencies/operations"]
+  OPS --> SBX["Go sandboxd: catalog, staging, checksum, health, atomic activation"]
+  SBX --> ITEMS["Connectors + Node.js + Rust Analyzer + TS LSP + gopls + Video"]
+```
+
+- Operations use authenticated session routes, same-origin JSON CSRF guard, and RFC 9457 typed Problem Details; legacy connector/toolchain endpoints remain compatible through the same service.
+- Logs/events are bounded (`64 KiB` per operation, last 20 terminal operations, 7 days), sanitized/redacted and visible without a terminal; `mawam logs -f` remains the daemon log stream.
+- Toolchain/LSP/video provisioning is supported on Linux AMD64 and Intel macOS AMD64 with strict OS isolation/prerequisites. Native Windows managed toolchains remain unsupported (builtin native connectors and CLI still work; use WSL2 or a configured remote sandbox).
+- See [docs/dependency-provisioning.md](dependency-provisioning.md) for exact pins/provenance, platform boundaries, operation API, security controls, recovery and troubleshooting.
+
 ## Desktop Lifecycle & Ownership
 
 - Desktop and CLI share XDG/`MAWAM_HOME` state and one loopback origin (default `http://localhost:8787` on `127.0.0.1`). No second server/port is started.
