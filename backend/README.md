@@ -59,7 +59,8 @@ Or run `go -C backend run ./cmd/mawam serve` during backend development.
 | --- | --- | --- |
 | `MAWAM_HOME` | unset (uses XDG) | Optional single root overriding XDG data/state/config dirs |
 | `BIND_HOST` / `PORT` | `127.0.0.1` / `8787` | Listen host & port |
-| `ISSUER` | `http://localhost:8787` | Public origin & OIDC issuer (`https://` enables `Secure` cookies) |
+| `ISSUER` | `http://localhost:8787` | Local Workspace public origin & local OIDC/MCP provider issuer (`https://` enables `Secure` cookies) |
+| `OIDC_ISSUER` / `NEXUS_OIDC_ISSUER` | `https://masihawam.com/oidc` | Upstream Nexus SSO issuer for Workspace sign-in (PKCE `S256`, `workspace` public client; override explicitly for local Nexus dev) |
 | `WEB_DIR` | unset (embedded SPA) | Optional built SPA directory on disk overriding `go:embed` |
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG SQLite DB | Primary DB (`sqlite`, `postgres`, `mysql`, `mariadb`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD*` | `admin@masihawam.com` / auto | First-boot admin (`*_FILE` overrides env var) |

@@ -204,3 +204,97 @@ func TestOIDCFlowExchangeAndVerify(t *testing.T) {
 		t.Fatalf("unexpected end session URL: %s", endURL)
 	}
 }
+
+func TestLoadConfigFromEnvDefaultIssuer(t *testing.T) {
+	t.Run("unset env uses official HTTPS issuer and defaults", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "")
+		t.Setenv("NEXUS_OIDC_ISSUER", "")
+		t.Setenv("OIDC_CLIENT_ID", "")
+		t.Setenv("NEXUS_OIDC_CLIENT_ID", "")
+		t.Setenv("OIDC_CLIENT_SECRET", "")
+		t.Setenv("NEXUS_OIDC_CLIENT_SECRET", "")
+		t.Setenv("OIDC_REDIRECT_URI", "")
+		t.Setenv("NEXUS_OIDC_REDIRECT_URI", "")
+
+		cfg := LoadConfigFromEnv("")
+		if cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer https://masihawam.com/oidc, got %q", cfg.Issuer)
+		}
+		if cfg.ClientID != "workspace" {
+			t.Fatalf("expected default client_id workspace, got %q", cfg.ClientID)
+		}
+		if cfg.ClientSecret != "" {
+			t.Fatalf("expected empty default client_secret, got %q", cfg.ClientSecret)
+		}
+		if cfg.RedirectURI != "http://localhost:8787/api/v1/auth/callback" {
+			t.Fatalf("expected default redirect_uri http://localhost:8787/api/v1/auth/callback, got %q", cfg.RedirectURI)
+		}
+	})
+
+	t.Run("blank whitespace and slash-only fall back to default", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "   ")
+		t.Setenv("NEXUS_OIDC_ISSUER", "\t\n")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer for blank env, got %q", cfg.Issuer)
+		}
+
+		t.Setenv("OIDC_ISSUER", "///")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer for slash-only env, got %q", cfg.Issuer)
+		}
+	})
+
+	t.Run("precedence OIDC_ISSUER over NEXUS_OIDC_ISSUER and normalization", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "  ")
+		t.Setenv("NEXUS_OIDC_ISSUER", "  https://auth.example.com/oidc/  ")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "https://auth.example.com/oidc" {
+			t.Fatalf("expected NEXUS_OIDC_ISSUER fallback, got %q", cfg.Issuer)
+		}
+
+		t.Setenv("OIDC_ISSUER", " http://localhost:8790/oidc/ ")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "http://localhost:8790/oidc" {
+			t.Fatalf("expected OIDC_ISSUER precedence, got %q", cfg.Issuer)
+		}
+	})
+
+	t.Run("custom publicOrigin updates redirectURI without changing default issuer", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "")
+		t.Setenv("NEXUS_OIDC_ISSUER", "")
+		t.Setenv("OIDC_REDIRECT_URI", "")
+		t.Setenv("NEXUS_OIDC_REDIRECT_URI", "")
+
+		cfg := LoadConfigFromEnv("https://workspace.example.com/")
+		if cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer https://masihawam.com/oidc, got %q", cfg.Issuer)
+		}
+		if cfg.RedirectURI != "https://workspace.example.com/api/v1/auth/callback" {
+			t.Fatalf("expected redirect_uri https://workspace.example.com/api/v1/auth/callback, got %q", cfg.RedirectURI)
+		}
+	})
+}
+
+func TestDiscoverRejectsIssuerMismatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(DiscoveryDoc{
+			Issuer:                "https://evil.example/oidc",
+			AuthorizationEndpoint: "https://evil.example/oidc/auth",
+			TokenEndpoint:         "https://evil.example/oidc/token",
+			JWKSURI:               "https://evil.example/oidc/jwks",
+		})
+	}))
+	defer srv.Close()
+
+	client, err := NewClient(Config{
+		Issuer:       srv.URL + "/oidc",
+		ClientID:     "workspace",
+		RedirectURI:  "http://localhost:8787/api/v1/auth/callback",
+		PublicOrigin: "http://localhost:8787",
+	}, srv.Client())
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	if _, err := client.Discover(context.Background()); err == nil {
+		t.Fatal("expected Discover to reject mismatched discovery issuer")
+	}
+}

@@ -26,7 +26,8 @@ flowchart TD
 
 End users and routine Workspace deployment operators do **not** create GitHub Apps, copy client IDs/secrets, generate PATs, or configure SSH keys.
 
-- **Default Broker Mode**: When `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` are not set, Workspace automatically discovers the centralized product OAuth broker from `GITHUB_CONNECTOR_BROKER_URL`, `NEXUS_URL`, or `OIDC_ISSUER` (stripping `/oidc`).
+- **Default Device Flow Mode**: When `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and `GITHUB_CONNECTOR_BROKER_URL` are unset (unless `GITHUB_APP_DISABLE_DEFAULT=1`), Workspace uses the built-in public-client GitHub App Device Flow (RFC 8628, `DefaultGitHubAppClientID` / `DefaultGitHubAppSlug`) with no client secret or central broker required.
+- **Explicit Broker Mode**: Centralized OAuth broker mode is enabled only when `GITHUB_CONNECTOR_BROKER_URL` is explicitly set (and direct App credentials are not configured); it is **not** automatically derived from `NEXUS_URL` or `OIDC_ISSUER`.
 - **One-Time Product Bootstrap**: The official `Masih-Awam` GitHub App is registered once by an authorized organization owner (using GitHub's App Manifest Registration Flow). Currently Nexus requests `Metadata: read`, `Contents: write`, and `Pull requests: write`; live GitHub issue writes (`github_create_issue`, `github_update_issue`, `github_close_issue`, `github_reopen_issue`, `github_comment_issue`, `github_edit_issue_comment`) require an upstream Nexus manifest addition of `Issues: write`.
 - **Independent Core Workspace**: When the centralized connector is unreachable or disabled, Workspace honestly reports `unavailable` while local editing, preview, and local MCP remain fully functional.
 - **Optional Direct Override**: Dedicated isolated deployments may still supply `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` (or `GITHUB_APP_CLIENT_SECRET_FILE`), `GITHUB_APP_SLUG`, and `GITHUB_APP_CALLBACK_URL`.

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
@@ -78,11 +80,48 @@ describe("AppErrorBoundary", () => {
 describe("BrandMark", () => {
   afterEach(cleanup);
 
-  it("renders svg with default and custom className", () => {
+  it("renders canonical rounded-square 0...n svg and matches web and brand/ assets", () => {
     const { container, rerender } = render(<BrandMark />);
-    expect(container.querySelector("svg")?.getAttribute("class")).toContain("h-8 w-8");
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("class")).toContain("h-8 w-8");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 32 32");
+    expect(svg?.getAttribute("aria-hidden")).toBe("true");
+
+    const spec = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, "../../../brand/brand-mark.json"), "utf8"),
+    ) as {
+      viewBox: string;
+      rect: { x: string; y: string; width: string; height: string; rx: string; strokeWidth: string };
+      text: { x: string; y: string; fontSize: string; fontWeight: string; letterSpacing: string; label: string };
+    };
+    expect(svg?.getAttribute("viewBox")).toBe(spec.viewBox);
+
+    const rect = svg?.querySelector("rect");
+    expect(rect?.getAttribute("x")).toBe(spec.rect.x);
+    expect(rect?.getAttribute("y")).toBe(spec.rect.y);
+    expect(rect?.getAttribute("width")).toBe(spec.rect.width);
+    expect(rect?.getAttribute("height")).toBe(spec.rect.height);
+    expect(rect?.getAttribute("rx")).toBe(spec.rect.rx);
+    expect(rect?.getAttribute("stroke-width")).toBe(spec.rect.strokeWidth);
+
+    const text = svg?.querySelector("text");
+    expect(text?.textContent).toBe(spec.text.label);
+    expect(text?.getAttribute("x")).toBe(spec.text.x);
+    expect(text?.getAttribute("y")).toBe(spec.text.y);
+    expect(text?.getAttribute("font-size")).toBe(spec.text.fontSize);
+    expect(text?.getAttribute("font-weight")).toBe(spec.text.fontWeight);
+    expect(text?.getAttribute("letter-spacing")).toBe(spec.text.letterSpacing);
+
     rerender(<BrandMark className="size-10" />);
     expect(container.querySelector("svg")?.getAttribute("class")).toContain("size-10");
+
+    const canonicalFavicon = fs.readFileSync(path.resolve(__dirname, "../../../brand/favicon.svg"), "utf8");
+    const appsFavicon = fs.readFileSync(path.resolve(__dirname, "../../public/favicon.svg"), "utf8");
+    expect(appsFavicon).toBe(canonicalFavicon);
+
+    const appsMark = fs.readFileSync(path.resolve(__dirname, "../../src/components/BrandMark.tsx"), "utf8");
+    const webMark = fs.readFileSync(path.resolve(__dirname, "../../../web/src/components/BrandMark.tsx"), "utf8");
+    expect(appsMark).toBe(webMark);
   });
 });
 

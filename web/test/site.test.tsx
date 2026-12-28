@@ -1,5 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import brandMarkSpec from "../../brand/brand-mark.json";
+import canonicalFavicon from "../../brand/favicon.svg?raw";
+import webFavicon from "../public/favicon.svg?raw";
 import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,14 +37,23 @@ describe("web utilities, data, BrandMark, SparkMark, and Button", () => {
     expect(FAQS.length).toBeGreaterThanOrEqual(4);
   });
 
-  it("renders BrandMark with default and custom className", () => {
+  it("renders BrandMark with canonical rounded-square 0...n svg and favicon parity", () => {
     const { container, rerender } = render(<BrandMark />);
     const svg = container.querySelector("svg");
     expect(svg).toHaveClass("h-8 w-8");
     expect(svg).toHaveAttribute("aria-hidden", "true");
 
+    expect(svg).toHaveAttribute("viewBox", brandMarkSpec.viewBox);
+    const rect = svg?.querySelector("rect");
+    expect(rect).toHaveAttribute("rx", brandMarkSpec.rect.rx);
+    expect(rect).toHaveAttribute("stroke-width", brandMarkSpec.rect.strokeWidth);
+    const text = svg?.querySelector("text");
+    expect(text?.textContent).toBe(brandMarkSpec.text.label);
+
     rerender(<BrandMark className="size-10 text-mint" />);
     expect(container.querySelector("svg")).toHaveClass("size-10 text-mint");
+
+    expect(webFavicon).toBe(canonicalFavicon);
   });
 
   it("renders Button variants, sizes, and asChild slot", () => {

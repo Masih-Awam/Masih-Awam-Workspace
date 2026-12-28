@@ -247,3 +247,64 @@ func TestNexusSSOBFFFlow(t *testing.T) {
 		t.Fatalf("expected deep-link redirect /projects/p1?tab=data, got %q", deepCbResp.Header.Get("Location"))
 	}
 }
+
+func TestDefaultNexusOIDCConfigAndLocalProviderSeparation(t *testing.T) {
+	t.Setenv("OIDC_ISSUER", "")
+	t.Setenv("NEXUS_OIDC_ISSUER", "")
+	t.Setenv("OIDC_CLIENT_ID", "")
+	t.Setenv("NEXUS_OIDC_CLIENT_ID", "")
+	t.Setenv("OIDC_REDIRECT_URI", "")
+	t.Setenv("NEXUS_OIDC_REDIRECT_URI", "")
+
+	app := newEnv(t, httpapi.Options{}).app
+
+	stReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
+	stReq.Host = "localhost"
+	stResp, err := app.Test(stReq, -1)
+	if err != nil {
+		t.Fatalf("GET /api/v1/auth/status: %v", err)
+	}
+	if stResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/auth/status = %d", stResp.StatusCode)
+	}
+	var stBody map[string]any
+	if err := json.NewDecoder(stResp.Body).Decode(&stBody); err != nil {
+		t.Fatalf("decode auth status: %v", err)
+	}
+	if stBody["sso"] != true || stBody["provider"] != "nexus" || stBody["issuer"] != "https://masihawam.com/oidc" || stBody["loginUrl"] != "/api/v1/auth/login" {
+		t.Fatalf("unexpected default auth status: %+v", stBody)
+	}
+
+	discReq := httptest.NewRequest(http.MethodGet, "/.well-known/openid-configuration", nil)
+	discReq.Host = "localhost"
+	discResp, err := app.Test(discReq, -1)
+	if err != nil {
+		t.Fatalf("GET /.well-known/openid-configuration: %v", err)
+	}
+	if discResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /.well-known/openid-configuration = %d", discResp.StatusCode)
+	}
+	var discBody map[string]any
+	if err := json.NewDecoder(discResp.Body).Decode(&discBody); err != nil {
+		t.Fatalf("decode local discovery: %v", err)
+	}
+	if discBody["issuer"] != "http://idp.test" {
+		t.Fatalf("expected local Workspace provider issuer http://idp.test, got %+v", discBody["issuer"])
+	}
+
+	t.Setenv("OIDC_ISSUER", "http://localhost:8790/oidc/")
+	overrideApp := newEnv(t, httpapi.Options{}).app
+	ovReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
+	ovReq.Host = "localhost"
+	ovResp, err := overrideApp.Test(ovReq, -1)
+	if err != nil {
+		t.Fatalf("GET /api/v1/auth/status (override): %v", err)
+	}
+	var ovBody map[string]any
+	if err := json.NewDecoder(ovResp.Body).Decode(&ovBody); err != nil {
+		t.Fatalf("decode override auth status: %v", err)
+	}
+	if ovBody["issuer"] != "http://localhost:8790/oidc" {
+		t.Fatalf("expected override issuer http://localhost:8790/oidc, got %+v", ovBody["issuer"])
+	}
+}

@@ -95,7 +95,10 @@ By default, state lives under standard XDG directories (`~/.local/share/mawam`, 
 | --- | --- | --- |
 | `MAWAM_HOME` | unset (uses XDG) | Overrides data, state, config, projects, and sandbox directories under one root |
 | `BIND_HOST` / `PORT` | `127.0.0.1` / `8787` | Listen address & single HTTP port |
-| `ISSUER` | `http://localhost:8787` | Public origin & OIDC issuer (`https://` enables `Secure` cookies) |
+| `ISSUER` | `http://localhost:8787` | Local Workspace public origin & local OIDC/MCP provider issuer (`https://` enables `Secure` cookies). Do not point this at Nexus. |
+| `OIDC_ISSUER` / `NEXUS_OIDC_ISSUER` | `https://masihawam.com/oidc` | Upstream Masih Awam Nexus OIDC issuer for Workspace sign-in (PKCE `S256`, public client `workspace`, no client secret required). `OIDC_ISSUER` takes precedence over `NEXUS_OIDC_ISSUER`; set explicitly (e.g. `http://localhost:8790/oidc`) for local Nexus dev. |
+| `OIDC_CLIENT_ID` / `NEXUS_OIDC_CLIENT_ID` | `workspace` | Upstream OIDC relying-party client ID (`OIDC_CLIENT_ID` takes precedence) |
+| `OIDC_REDIRECT_URI` / `NEXUS_OIDC_REDIRECT_URI` | `<ISSUER>/api/v1/auth/callback` | Upstream OIDC callback URI (`OIDC_REDIRECT_URI` takes precedence). Hosted non-localhost callback URIs require explicit registration with the upstream OIDC provider. |
 | `WEB_DIR` | unset (uses embedded SPA) | Override built SPA directory on disk |
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG SQLite DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD*` | `admin@masihawam.com` / unset | **Default (unset)**: interactive first-run setup in the Web UI (enter email and create password). **Preconfigured**: set `ADMIN_EMAIL` and `ADMIN_PASSWORD_FILE` (or `ADMIN_PASSWORD`) before first start (`*_FILE` takes precedence in server startup; conflicting sources are rejected in `reset-admin-password`). |
