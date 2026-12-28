@@ -171,6 +171,7 @@ button:disabled {
 }
 
 .btn.primary:hover {
+  color: #102017;
   background: #e1f0e5;
   box-shadow: 0 4px 20px #0004;
 }

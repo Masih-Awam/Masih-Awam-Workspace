@@ -185,7 +185,7 @@
 }
 
 .release-links a:hover,
-.download-actions > a:hover {
+.download-actions > a:not(.btn):hover {
   color: var(--mint);
 }
 
