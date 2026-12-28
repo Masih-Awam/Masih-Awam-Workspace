@@ -41,12 +41,21 @@ func newDesktopSessionRegistry() *desktopSessionRegistry {
 }
 
 func (r *desktopSessionRegistry) activate(instanceID, expectedGeneration, sessionHash, userID string, expiresAt time.Time) (string, bool, error) {
-	if instanceID == "" || expectedGeneration == "" || sessionHash == "" || userID == "" {
-		return "", false, nil
-	}
 	generation, err := launch.RandomHex(24)
 	if err != nil {
 		return "", false, err
+	}
+	return r.activateGeneration(instanceID, expectedGeneration, generation, sessionHash, userID, expiresAt)
+}
+
+// activateGeneration activates a login whose sealed session already binds the
+// supplied next generation, so rotation remains atomic with session issuance.
+func (r *desktopSessionRegistry) activateGeneration(instanceID, expectedGeneration, nextGeneration, sessionHash, userID string, expiresAt time.Time) (string, bool, error) {
+	if instanceID == "" || expectedGeneration == "" || nextGeneration == "" || sessionHash == "" || userID == "" {
+		return "", false, nil
+	}
+	if nextGeneration == expectedGeneration {
+		return "", false, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -65,12 +74,12 @@ func (r *desktopSessionRegistry) activate(instanceID, expectedGeneration, sessio
 		expiresAt = now.Add(ssoSessionMaxAge * time.Second)
 	}
 	r.items[instanceID] = desktopSessionRecord{
-		Generation:  generation,
+		Generation:  nextGeneration,
 		SessionHash: sessionHash,
 		UserID:      userID,
 		ExpiresAt:   expiresAt,
 	}
-	return generation, true, nil
+	return nextGeneration, true, nil
 }
 
 // canActivate checks whether the presented desktop instance generation may

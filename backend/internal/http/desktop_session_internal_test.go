@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 )
 
@@ -82,6 +83,9 @@ func newDesktopAuthInternalTestApp(t *testing.T) (*server, *fiber.App) {
 			return c.SendStatus(fiber.StatusUnauthorized)
 		}
 		return c.SendString(user.ID)
+	})
+	app.Get("/test/hash", func(c *fiber.Ctx) error {
+		return c.SendString(s.activeSessionHash(c))
 	})
 	return s, app
 }
@@ -273,4 +277,134 @@ func TestDesktopLoginCompletionAndLogoutAreAtomic(t *testing.T) {
 	if !s.desktopSessions.isRevoked(creds2.InstanceID) {
 		t.Fatal("late poll revived a revoked instance")
 	}
+}
+
+func completeInternalDesktopLogin(t *testing.T, s *server, app *fiber.App, creds desktopInstanceCreds, desktopCookie string, sess *oidcclient.AuthSession) internalTestResponse {
+	t.Helper()
+	txID, err := s.desktopAuth.create(creds.InstanceID, creds.Generation, "/projects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.desktopAuth.complete(txID, sess) {
+		t.Fatal("complete desktop login transaction")
+	}
+	resp := doInternalTestRequest(app, http.MethodPost, "/api/v1/auth/desktop/status", `{"transactionId":"`+txID+`"}`, map[string]string{desktopInstanceCookie: desktopCookie})
+	if resp.err != nil || resp.status != http.StatusOK || !strings.Contains(resp.body, `"status":"complete"`) {
+		t.Fatalf("desktop login status = %+v", resp)
+	}
+	return resp
+}
+
+func cookiesFromInternalResponse(resp internalTestResponse) map[string]string {
+	cookies := map[string]string{}
+	for _, cookie := range resp.cookies {
+		if cookie.Value != "" && cookie.MaxAge >= 0 {
+			cookies[cookie.Name] = cookie.Value
+		}
+	}
+	return cookies
+}
+
+func TestDesktopSessionCredentialBindingAndRevocation(t *testing.T) {
+	s, app := newDesktopAuthInternalTestApp(t)
+	sess := &oidcclient.AuthSession{
+		User:      oidcclient.AuthUser{Sub: "user-bound", Email: "bound@example.com", Name: "Bound"},
+		IDToken:   "secret-id-token",
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}
+
+	// Active desktop session with only the sealed SSO credential (no companion
+	// instance cookie) is validated by its embedded desktop binding.
+	creds := desktopInstanceCreds{InstanceID: "desktop-instance-bound-1234567890", Generation: "desktop-auth-generation-bound-1234567890"}
+	desktopCookie := sealDesktopCredsForTest(t, s, creds)
+	login := completeInternalDesktopLogin(t, s, app, creds, desktopCookie, sess)
+	loginCookies := cookiesFromInternalResponse(login)
+	ssoOnly := map[string]string{ssoSessionCookie: loginCookies[ssoSessionCookie]}
+	if me := doInternalTestRequest(app, http.MethodGet, "/test/me", "", ssoOnly); me.status != http.StatusOK || me.body != "user-bound" {
+		t.Fatalf("active desktop sealed session alone did not authenticate: %+v", me)
+	}
+	malformedCompanion := map[string]string{
+		ssoSessionCookie:      loginCookies[ssoSessionCookie],
+		desktopInstanceCookie: "malformed-desktop-instance-cookie",
+	}
+	if me := doInternalTestRequest(app, http.MethodGet, "/test/me", "", malformedCompanion); me.status != http.StatusUnauthorized {
+		t.Fatalf("malformed companion cookie with active desktop session = %d", me.status)
+	}
+
+	// Logout using the sealed desktop session alone still detects its desktop
+	// binding, revokes the registry generation, and never returns a provider URL.
+	logout := doInternalTestRequest(app, http.MethodPost, "/api/v1/logout", `{}`, ssoOnly)
+	if logout.status != http.StatusOK || !strings.Contains(logout.body, `"desktop":true`) || strings.Contains(logout.body, "end_session_url") || strings.Contains(logout.body, "id_token") {
+		t.Fatalf("desktop-session-only logout = %+v", logout)
+	}
+	if !s.desktopSessions.isRevoked(creds.InstanceID) {
+		t.Fatal("desktop-session-only logout did not revoke the bound instance")
+	}
+	for name, cookies := range map[string]map[string]string{
+		"session alone after logout":            ssoOnly,
+		"old desktop cookie after logout":       {ssoSessionCookie: loginCookies[ssoSessionCookie], desktopInstanceCookie: loginCookies[desktopInstanceCookie]},
+		"malformed desktop cookie after logout": {ssoSessionCookie: loginCookies[ssoSessionCookie], desktopInstanceCookie: "malformed"},
+	} {
+		if me := doInternalTestRequest(app, http.MethodGet, "/test/me", "", cookies); me.status != http.StatusUnauthorized {
+			t.Fatalf("%s authenticated: status=%d body=%s", name, me.status, me.body)
+		}
+	}
+
+	// Stale generation replay on the same instance is rejected after a valid
+	// generation rotation, even if the old sealed session is presented alone.
+	rotateCreds := desktopInstanceCreds{InstanceID: "desktop-instance-stale-1234567890", Generation: "desktop-auth-generation-stale-1234567890"}
+	rotateCookie := sealDesktopCredsForTest(t, s, rotateCreds)
+	first := cookiesFromInternalResponse(completeInternalDesktopLogin(t, s, app, rotateCreds, rotateCookie, sess))
+	firstCreds := decodeDesktopCredsForTest(t, s, first[desktopInstanceCookie])
+	second := cookiesFromInternalResponse(completeInternalDesktopLogin(t, s, app, firstCreds, first[desktopInstanceCookie], sess))
+	if second[desktopInstanceCookie] == first[desktopInstanceCookie] || second[ssoSessionCookie] == first[ssoSessionCookie] {
+		t.Fatal("same-instance re-login must rotate desktop and sealed session credentials")
+	}
+	if me := doInternalTestRequest(app, http.MethodGet, "/test/me", "", map[string]string{ssoSessionCookie: second[ssoSessionCookie]}); me.status != http.StatusOK {
+		t.Fatalf("current rotated desktop session = %d", me.status)
+	}
+	for name, cookies := range map[string]map[string]string{
+		"stale sealed session alone":           {ssoSessionCookie: first[ssoSessionCookie]},
+		"stale sealed session + new companion": {ssoSessionCookie: first[ssoSessionCookie], desktopInstanceCookie: second[desktopInstanceCookie]},
+		"new sealed session + stale companion": {ssoSessionCookie: second[ssoSessionCookie], desktopInstanceCookie: first[desktopInstanceCookie]},
+	} {
+		if me := doInternalTestRequest(app, http.MethodGet, "/test/me", "", cookies); me.status != http.StatusUnauthorized {
+			t.Fatalf("%s authenticated: status=%d body=%s", name, me.status, me.body)
+		}
+	}
+
+	// Ordinary web-issued SSO session has no desktop binding and keeps existing
+	// behavior, including when an unrelated/malformed desktop cookie is present.
+	webSess := &oidcclient.AuthSession{
+		User:      oidcclient.AuthUser{Sub: "web-user", Email: "web@example.com", Name: "Web"},
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}
+	webSealed, webHash, err := s.sealSSOSessionCookie(webSess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webCookies := map[string]string{ssoSessionCookie: webSealed, desktopInstanceCookie: "malformed"}
+	if me := doInternalTestRequest(app, http.MethodGet, "/test/me", "", webCookies); me.status != http.StatusOK || me.body != "web-user" {
+		t.Fatalf("ordinary web session regressed: %+v", me)
+	}
+	competing := map[string]string{ssoSessionCookie: webSealed, sessionCookie: "competing-legacy-cookie"}
+	if got := doInternalTestRequest(app, http.MethodGet, "/test/hash", "", competing); got.status != http.StatusOK || got.body != webHash {
+		t.Fatalf("activeSessionHash used competing legacy cookie: status=%d got=%q want=%q", got.status, got.body, webHash)
+	}
+	if want := githubsvc.HashSessionToken(webSealed); webHash != want {
+		t.Fatalf("sealed SSO session hash mismatch")
+	}
+}
+
+func decodeDesktopCredsForTest(t *testing.T, s *server, sealed string) desktopInstanceCreds {
+	t.Helper()
+	plain, err := s.oidcRP.Open(sealed)
+	if err != nil {
+		t.Fatalf("open desktop instance cookie: %v", err)
+	}
+	var creds desktopInstanceCreds
+	if err := json.Unmarshal(plain, &creds); err != nil {
+		t.Fatalf("decode desktop instance cookie: %v", err)
+	}
+	return creds
 }

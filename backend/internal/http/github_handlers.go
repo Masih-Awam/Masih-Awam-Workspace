@@ -36,10 +36,12 @@ func (s *server) githubStatus(c *fiber.Ctx) error {
 }
 
 func (s *server) activeSessionHash(c *fiber.Ctx) string {
-	if raw := c.Cookies(sessionCookie); raw != "" {
-		return githubsvc.HashSessionToken(raw)
+	if _, ok := s.readSSOSession(c); ok {
+		if raw := c.Cookies(ssoSessionCookie); raw != "" {
+			return githubsvc.HashSessionToken(raw)
+		}
 	}
-	if raw := c.Cookies(ssoSessionCookie); raw != "" {
+	if raw := c.Cookies(sessionCookie); raw != "" {
 		return githubsvc.HashSessionToken(raw)
 	}
 	return ""

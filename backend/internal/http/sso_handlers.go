@@ -151,18 +151,26 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	s.desktopAuthTxMu.Lock()
 	defer s.desktopAuthTxMu.Unlock()
 	desktopCreds, hasDesktopInstance := s.desktopInstance(c)
-	desktopRequest := hasDesktopInstance || c.Cookies(desktopInstanceCookie) != ""
+	sess, hasSSOSession := s.readSSOSession(c)
+	desktopSession := hasSSOSession && sess.Desktop != nil
+	desktopRequest := hasDesktopInstance || c.Cookies(desktopInstanceCookie) != "" || desktopSession
 	sessHash := s.activeSessionHash(c)
 	if s.github != nil && sessHash != "" {
 		s.github.CancelDeviceFlowsForSession(sessHash)
 	}
+	instanceID := ""
 	if hasDesktopInstance {
-		s.desktopAuth.cancelInstance(desktopCreds.InstanceID, "")
-		s.desktopGitHub.cancelInstance(desktopCreds.InstanceID)
-		s.desktopSessions.revoke(desktopCreds.InstanceID)
+		instanceID = desktopCreds.InstanceID
+	} else if desktopSession {
+		instanceID = sess.Desktop.InstanceID
+	}
+	if instanceID != "" {
+		s.desktopAuth.cancelInstance(instanceID, "")
+		s.desktopGitHub.cancelInstance(instanceID)
+		s.desktopSessions.revoke(instanceID)
 	}
 	var idTokenHint string
-	if sess, ok := s.readSSOSession(c); ok {
+	if hasSSOSession {
 		idTokenHint = sess.IDToken
 	}
 	if desktopRequest {
@@ -198,6 +206,14 @@ func (s *server) readOIDCTransaction(c *fiber.Ctx) (oidcclient.Transaction, bool
 		return oidcclient.Transaction{}, false
 	}
 	return tx, true
+}
+
+func (s *server) ssoSessionHash(c *fiber.Ctx) string {
+	raw := c.Cookies(ssoSessionCookie)
+	if raw == "" {
+		return ""
+	}
+	return githubsvc.HashSessionToken(raw)
 }
 
 func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {

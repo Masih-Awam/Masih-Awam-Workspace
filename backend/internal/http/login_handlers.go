@@ -8,6 +8,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/security"
 )
 
@@ -45,7 +46,7 @@ func (s *server) currentUser(c *fiber.Ctx) (*domain.User, error) {
 			Email: sess.User.Email,
 			Name:  sess.User.Name,
 		}
-		if err := s.validateDesktopSessionUser(c, user.ID); err != nil {
+		if err := s.validateDesktopSSOSession(c, user.ID, sess.Desktop); err != nil {
 			return nil, err
 		}
 		return user, nil
@@ -59,16 +60,39 @@ func (s *server) currentUser(c *fiber.Ctx) (*domain.User, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.validateDesktopSessionUser(c, user.ID); err != nil {
+	if err := s.validateLegacyDesktopSessionUser(c, user.ID); err != nil {
 		return nil, err
 	}
 	return user, nil
 }
 
-// validateDesktopSessionUser ties desktop-cookie authenticated requests to the
-// authoritative live generation. Web requests without a desktop cookie keep
-// their existing semantics unchanged.
-func (s *server) validateDesktopSessionUser(c *fiber.Ctx, userID string) error {
+// validateDesktopSSOSession requires registry validation for every
+// desktop-issued sealed session, independent of the optional companion cookie.
+// Ordinary web-issued SSO sessions have no desktop binding and retain their
+// existing behavior.
+func (s *server) validateDesktopSSOSession(c *fiber.Ctx, userID string, binding *oidcclient.DesktopSessionBinding) error {
+	if binding == nil {
+		return nil
+	}
+	if binding.InstanceID == "" || binding.Generation == "" {
+		return domain.ErrNotFound
+	}
+	if rawDesktop := c.Cookies(desktopInstanceCookie); rawDesktop != "" {
+		creds, ok := s.desktopInstance(c)
+		if !ok || creds.InstanceID != binding.InstanceID || creds.Generation != binding.Generation {
+			return domain.ErrNotFound
+		}
+	}
+	sessHash := s.ssoSessionHash(c)
+	if sessHash == "" || !s.desktopSessions.isActive(binding.InstanceID, binding.Generation, sessHash, userID) {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// validateLegacyDesktopSessionUser preserves the existing optional companion
+// cookie validation for legacy internal-provider sessions.
+func (s *server) validateLegacyDesktopSessionUser(c *fiber.Ctx, userID string) error {
 	creds, ok := s.desktopInstance(c)
 	if !ok {
 		return nil

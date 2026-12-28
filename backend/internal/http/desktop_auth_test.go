@@ -356,6 +356,36 @@ func TestDesktopAuthExternalBrowserHandoffPositiveAndNegative(t *testing.T) {
 	}
 }
 
+func TestDesktopSessionAloneAfterLogoutRejected(t *testing.T) {
+	nexus := newFakeNexus(t)
+	app := newDesktopHTTPEnv(t, nexus, httpapi.Options{})
+	desktopJar := cookieJar{}
+	completeDesktopLogin(t, app, nexus, desktopJar)
+	oldSSO := desktopJar["mawam_sso_session"]
+	oldDesktop := desktopJar["mawam_desktop_instance"]
+	ssoOnly := cookieJar{"mawam_sso_session": oldSSO}
+	if me := requestApp(t, app, ssoOnly, http.MethodGet, "/api/v1/me", "", nil); me.StatusCode != http.StatusOK {
+		t.Fatalf("active desktop sealed session alone /me = %d", me.StatusCode)
+	}
+	malformed := cookieJar{"mawam_sso_session": oldSSO, "mawam_desktop_instance": "malformed"}
+	if me := requestApp(t, app, malformed, http.MethodGet, "/api/v1/me", "", nil); me.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("malformed desktop companion /me = %d, want 401", me.StatusCode)
+	}
+	logout := requestApp(t, app, desktopJar, http.MethodPost, "/api/v1/logout", `{}`, map[string]string{"Origin": desktopIssuer})
+	if logout.StatusCode != http.StatusOK || decodeJSON(t, readAll(t, logout))["desktop"] != true {
+		t.Fatalf("desktop logout = %d", logout.StatusCode)
+	}
+	for name, jar := range map[string]cookieJar{
+		"desktop session alone":              {"mawam_sso_session": oldSSO},
+		"desktop session + old instance":     {"mawam_sso_session": oldSSO, "mawam_desktop_instance": oldDesktop},
+		"desktop session + malformed cookie": {"mawam_sso_session": oldSSO, "mawam_desktop_instance": "malformed"},
+	} {
+		if me := requestApp(t, app, jar, http.MethodGet, "/api/v1/me", "", nil); me.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s /me after logout = %d, want 401", name, me.StatusCode)
+		}
+	}
+}
+
 func TestDesktopAuthRejectedCallbackAndProviderDenial(t *testing.T) {
 	nexus := newFakeNexus(t)
 	app := newDesktopHTTPEnv(t, nexus, httpapi.Options{})

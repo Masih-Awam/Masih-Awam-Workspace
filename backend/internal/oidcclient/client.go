@@ -43,11 +43,19 @@ type AuthUser struct {
 	EmailVerified bool   `json:"emailVerified"`
 }
 
+// DesktopSessionBinding binds a desktop-issued sealed session to the
+// authoritative desktop instance/generation registry. Web-issued sessions omit it.
+type DesktopSessionBinding struct {
+	InstanceID string `json:"instanceId"`
+	Generation string `json:"generation"`
+}
+
 // AuthSession holds the server-side sealed BFF session state.
 type AuthSession struct {
-	User      AuthUser  `json:"user"`
-	IDToken   string    `json:"idToken"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	User      AuthUser               `json:"user"`
+	IDToken   string                 `json:"idToken"`
+	ExpiresAt time.Time              `json:"expiresAt"`
+	Desktop   *DesktopSessionBinding `json:"desktop,omitempty"`
 }
 
 // Config holds the OIDC relying-party settings for Masih Awam Nexus.

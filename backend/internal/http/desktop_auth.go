@@ -309,11 +309,20 @@ func (s *server) desktopAuthStatus(c *fiber.Ctx) error {
 		if s.testDesktopAfterConsumed != nil {
 			s.testDesktopAfterConsumed()
 		}
-		sealed, sessHash, err := s.sealSSOSessionCookie(sess)
+		nextGeneration, err := launch.RandomHex(24)
 		if err != nil {
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
 		}
-		generation, activated, err := s.desktopSessions.activate(creds.InstanceID, creds.Generation, sessHash, sess.User.Sub, sess.ExpiresAt)
+		boundSession := *sess
+		boundSession.Desktop = &oidcclient.DesktopSessionBinding{
+			InstanceID: creds.InstanceID,
+			Generation: nextGeneration,
+		}
+		sealed, sessHash, err := s.sealSSOSessionCookie(&boundSession)
+		if err != nil {
+			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
+		}
+		generation, activated, err := s.desktopSessions.activateGeneration(creds.InstanceID, creds.Generation, nextGeneration, sessHash, sess.User.Sub, sess.ExpiresAt)
 		if err != nil {
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
 		}
