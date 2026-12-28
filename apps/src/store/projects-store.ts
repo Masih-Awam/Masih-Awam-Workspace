@@ -67,7 +67,7 @@ interface ProjectsState {
   /** Fetches the latest server version number and saves local edits on top of it. */
   forceSaveProject: (projectId: string) => Promise<ProjectResult>;
   /** Fetches the latest server version, applying it only when no local draft overlaps it. */
-  reconcileRemoteProject: (projectId: string) => Promise<"synced" | "conflict">;
+  reconcileRemoteProject: (projectId: string, expectedVersion?: number) => Promise<"synced" | "conflict" | "skipped">;
   /** Applies an incoming SSE project event without clobbering dirty edits or other projects' pending state. */
   handleRemoteProjectEvent: (projectId: string, evt: RemoteProjectEvent) => Promise<"synced" | "conflict" | void>;
   /** Reconciles the authorized project catalog while preserving local drafts and pending edits. */
@@ -377,15 +377,15 @@ export const useProjectsStore = create<ProjectsState>()(
         });
         return result;
       },
-      reconcileRemoteProject: async (projectId) => {
+      reconcileRemoteProject: async (projectId, expectedVersion) => {
         const current = get().projects.find((project) => project.id === projectId);
-        if (!current) return "synced";
+        if (!current) return "skipped";
         const result = await fetchProject(projectId);
         if (!result.ok) {
           withoutUndo(() => set((state) => remoteFailureState(state, projectId, result.message)));
           throw new Error(result.message);
         }
-        const { next, outcome } = applyRemoteProjectSnapshot(get(), projectId, result.project);
+        const { next, outcome } = applyRemoteProjectSnapshot(get(), projectId, result.project, expectedVersion);
         if (outcome === "behind") {
           const message = "The latest project revision is not available yet.";
           withoutUndo(() => set((state) => remoteFailureState(state, projectId, message)));

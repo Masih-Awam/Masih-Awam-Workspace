@@ -2,7 +2,6 @@ import type {
   ProjectSyncEvent,
   ProjectSyncHead,
   SourceSyncBatch,
-  SyncApplyResult,
 } from "@/domain/sync";
 import {
   setProjectSyncHead,
@@ -26,17 +25,25 @@ import {
   type ProjectSyncHandlers,
   type Subscriber,
   type SyncHandlerResult,
+  type SyncResourceResults,
 } from "./project-sync-types";
 
 interface Acc {
   applied: boolean;
   hasError: boolean;
   hasConflict: boolean;
+  hasPending: boolean;
   error?: string;
 }
 
+interface Invocation {
+  result?: unknown;
+  error?: unknown;
+  threw: boolean;
+}
+
 function newAcc(): Acc {
-  return { applied: false, hasError: false, hasConflict: false };
+  return { applied: false, hasError: false, hasConflict: false, hasPending: false };
 }
 
 function recordError(acc: Acc, error: unknown): void {
@@ -44,24 +51,49 @@ function recordError(acc: Acc, error: unknown): void {
   if (!acc.error) acc.error = error instanceof Error ? error.message : String(error);
 }
 
-function recordResult(acc: Acc, result: SyncApplyResult | undefined, outcome: Outcome): void {
+function recordOutcomeResult(acc: Acc, outcome: Outcome): void {
   if (outcome.state === "error") {
     recordError(acc, new Error(outcome.error || "Sync handler returned an invalid result."));
   } else if (outcome.state === "conflict") {
     acc.applied = true;
     acc.hasConflict = true;
+  } else if (outcome.state === "pending") {
+    acc.hasPending = true;
   } else if (outcome.state === "synced") {
     acc.applied = true;
-  } else if (result !== "skipped" && result !== undefined) {
-    recordError(acc, new Error("Sync handler returned an invalid result."));
   }
 }
 
-function outcomeFromResult(result: SyncApplyResult | undefined): Outcome {
-  if (result === "synced") return { state: "synced" };
-  if (result === "conflict") return { state: "conflict" };
-  if (result === "skipped" || result === undefined) return { state: "skipped" };
+function outcomeFromValue(value: unknown): Outcome {
+  if (value === "synced") return { state: "synced" };
+  if (value === "conflict") return { state: "conflict" };
+  if (value === "skipped" || value === undefined) return { state: "skipped" };
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { state?: unknown }).state === "error" &&
+    typeof (value as { error?: unknown }).error === "string"
+  ) {
+    return { state: "error", error: (value as { error: string }).error || "Sync handler failed." };
+  }
   return { state: "error", error: "Sync handler returned an invalid result." };
+}
+
+function isResultMap(value: unknown): value is SyncResourceResults {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function outcomeFromResourceResult(result: unknown, resource: string): Outcome {
+  if (isResultMap(result)) {
+    return outcomeFromValue(Object.prototype.hasOwnProperty.call(result, resource) ? result[resource] : undefined);
+  }
+  return outcomeFromValue(result);
+}
+
+function outcomeFromInvocation(invocation: Invocation, resource: string): Outcome {
+  return invocation.threw
+    ? outcomeFromError(invocation.error)
+    : outcomeFromResourceResult(invocation.result, resource);
 }
 
 function outcomeFromError(error: unknown): Outcome {
@@ -71,6 +103,7 @@ function outcomeFromError(error: unknown): Outcome {
 function toOutcome(acc: Acc): Outcome {
   if (acc.hasError) return { state: "error", error: acc.error || "Sync handler failed." };
   if (acc.hasConflict) return { state: "conflict" };
+  if (acc.hasPending) return { state: "pending" };
   if (acc.applied) return { state: "synced" };
   return { state: "skipped" };
 }
@@ -121,6 +154,7 @@ function resourcesFor(handlers: ProjectSyncHandlers, kind: ProjectSyncCallbackKi
 function aggregateOutcomes(state: CoordinatedResourceState): Outcome | null {
   let error: string | undefined;
   let conflict = false;
+  let pending = false;
   let synced = false;
   for (const [subscriber, outcome] of state.outcomes) {
     if (!subscriber.active || outcome.token !== state.token) continue;
@@ -128,12 +162,15 @@ function aggregateOutcomes(state: CoordinatedResourceState): Outcome | null {
       if (error === undefined) error = outcome.error || "Sync handler failed.";
     } else if (outcome.state === "conflict") {
       conflict = true;
+    } else if (outcome.state === "pending") {
+      pending = true;
     } else {
       synced = true;
     }
   }
   if (error !== undefined) return { state: "error", error };
   if (conflict) return { state: "conflict" };
+  if (pending) return { state: "pending" };
   if (synced) return { state: "synced" };
   return null;
 }
@@ -202,12 +239,11 @@ export function applyOutcome(session: ProjectSession, resource: string, outcome:
 async function invokeSubscriber(
   handlers: ProjectSyncHandlers,
   call: (handlers: ProjectSyncHandlers) => SyncHandlerResult | undefined,
-): Promise<{ result: SyncApplyResult | undefined; outcome: Outcome }> {
+): Promise<Invocation> {
   try {
-    const result = await call(handlers);
-    return { result, outcome: outcomeFromResult(result) };
+    return { result: await call(handlers), threw: false };
   } catch (error) {
-    return { result: undefined, outcome: outcomeFromError(error) };
+    return { error, threw: true };
   }
 }
 
@@ -232,11 +268,12 @@ export async function invokeAll(
   }
 
   const overall = newAcc();
-  const results: Array<{ subscriber: Subscriber; outcome: Outcome }> = [];
+  const results: Array<{ subscriber: Subscriber; invocation: Invocation }> = [];
   for (const subscriber of subscribers) {
-    const { result, outcome } = await invokeSubscriber(subscriber.handlers, call);
-    recordResult(overall, result, outcome);
-    results.push({ subscriber, outcome });
+    if (!subscriber.active) continue;
+    const invocation = await invokeSubscriber(subscriber.handlers, call);
+    recordOutcomeResult(overall, outcomeFromInvocation(invocation, target));
+    results.push({ subscriber, invocation });
   }
   const overallOutcome = toOutcome(overall);
   if (!isCurrent(session) || currentResourceToken(session, target) !== targetToken) {
@@ -244,14 +281,14 @@ export async function invokeAll(
   }
 
   const appliedResources = new Set<string>();
-  for (const { subscriber, outcome } of results) {
+  for (const { subscriber, invocation } of results) {
     if (!subscriber.active) continue;
-    recordOutcome(session, subscriber, target, targetToken, outcome);
+    recordOutcome(session, subscriber, target, targetToken, outcomeFromInvocation(invocation, target));
     for (const resource of resourcesFor(subscriber.handlers, kind)) {
       if (resource === target) continue;
       const token = ownedTokens.get(resource);
       if (token === undefined || token !== currentResourceToken(session, resource)) continue;
-      if (recordOutcome(session, subscriber, resource, token, outcome)) {
+      if (recordOutcome(session, subscriber, resource, token, outcomeFromInvocation(invocation, resource))) {
         appliedResources.add(resource);
       }
     }
@@ -337,8 +374,23 @@ function mergeOutcome(current: Outcome, next: Outcome): Outcome {
     return current.state === "error" ? current : next;
   }
   if (current.state === "conflict" || next.state === "conflict") return { state: "conflict" };
+  if (current.state === "pending" || next.state === "pending") return { state: "pending" };
   if (current.state === "synced" || next.state === "synced") return { state: "synced" };
   return { state: "skipped" };
+}
+
+function toResourceResults(entries: Map<string, Outcome>): SyncResourceResults {
+  const results: SyncResourceResults = {};
+  for (const [resource, outcome] of entries) {
+    if (outcome.state === "error") {
+      results[resource] = { state: "error", error: outcome.error || "Sync handler failed." };
+    } else if (outcome.state === "conflict" || outcome.state === "synced") {
+      results[resource] = outcome.state;
+    } else {
+      results[resource] = "skipped";
+    }
+  }
+  return results;
 }
 
 function startConnectedRunner(session: ProjectSession): void {
@@ -359,28 +411,30 @@ function startConnectedRunner(session: ProjectSession): void {
         const token = currentResourceToken(session, "base");
         await withPending(session, "base", token, () =>
           invokeAll(session, "base", "connected", async (handlers) => {
-            let combined: Outcome = { state: "skipped" };
+            const keys = [...new Set(["base", ...resourcesFor(handlers, "connected")])];
+            const combined = new Map<string, Outcome>(keys.map((key) => [key, { state: "skipped" }]));
+            const absorb = (result: unknown) => {
+              for (const key of keys) {
+                combined.set(key, mergeOutcome(combined.get(key) ?? { state: "skipped" }, outcomeFromResourceResult(result, key)));
+              }
+            };
             let firstError: unknown;
             if (handlers.onConnected) {
               try {
-                const result = await handlers.onConnected(job.head, job.meta);
-                combined = mergeOutcome(combined, outcomeFromResult(result));
+                absorb(await handlers.onConnected(job.head, job.meta));
               } catch (error) {
                 firstError = error;
               }
             }
             if (handlers.onReconcile) {
               try {
-                const result = await handlers.onReconcile(job.head, reconcileReason);
-                combined = mergeOutcome(combined, outcomeFromResult(result));
+                absorb(await handlers.onReconcile(job.head, reconcileReason));
               } catch (error) {
                 if (firstError === undefined) firstError = error;
               }
             }
             if (firstError !== undefined) throw firstError;
-            if (combined.state === "error") throw new Error(combined.error);
-            // invokeAll handles string results; preserve conflict/skipped/synced.
-            return combined.state === "conflict" ? "conflict" : combined.state === "synced" ? "synced" : "skipped";
+            return toResourceResults(combined);
           }, token),
         );
       }
@@ -413,33 +467,42 @@ function refreshLateResource(session: ProjectSession, resource: string, token: n
   if (aggregate) publishOutcome(session, resource, aggregate);
 }
 
+function lateResources(handlers: ProjectSyncHandlers): string[] {
+  return [...new Set(["base", ...resourcesFor(handlers, "reconcile")])];
+}
+
+/** Marks only the newly mounted subscriber's required resources pending until its read settles. */
+export function noteLateSubscriberPending(session: ProjectSession, subscriber: Subscriber): void {
+  if (!subscriber.active || !isCurrent(session) || !subscriber.handlers.onReconcile) return;
+  for (const resource of lateResources(subscriber.handlers)) {
+    const state = getCoordinated(session, resource);
+    state.outcomes.set(subscriber, { token: state.token, state: "pending" });
+    refreshLateResource(session, resource, state.token);
+  }
+}
+
 export async function reconcileLateSubscriber(
   session: ProjectSession,
   subscriber: Subscriber,
   head: ProjectSyncHead,
 ): Promise<void> {
-  if (!subscriber.active || !isCurrent(session)) return;
-  const baseToken = currentResourceToken(session, "base");
-  const ownedTokens = new Map<string, number>();
-  for (const resource of resourcesFor(subscriber.handlers, "reconcile")) {
-    if (resource !== "base") ownedTokens.set(resource, currentResourceToken(session, resource));
-  }
-  let outcome: Outcome;
+  if (!subscriber.active || !isCurrent(session) || !subscriber.handlers.onReconcile) return;
+  noteLateSubscriberPending(session, subscriber);
+  const tokens = new Map(
+    lateResources(subscriber.handlers).map((resource) => [resource, currentResourceToken(session, resource)]),
+  );
+  let invocation: Invocation;
   try {
-    const result = await subscriber.handlers.onReconcile?.(head, "subscribed");
-    outcome = outcomeFromResult(result);
+    invocation = { result: await subscriber.handlers.onReconcile(head, "subscribed"), threw: false };
   } catch (error) {
-    outcome = outcomeFromError(error);
+    invocation = { error, threw: true };
   }
   if (!isCurrent(session) || !subscriber.active) return;
-  if (currentResourceToken(session, "base") !== baseToken) return;
-  if (recordOutcome(session, subscriber, "base", baseToken, outcome)) {
-    // Late subscriber success must not clear another active consumer's error/conflict.
-    refreshLateResource(session, "base", baseToken);
-  }
-  for (const [resource, token] of ownedTokens) {
+  for (const [resource, token] of tokens) {
+    if (!isCurrent(session) || !subscriber.active) return;
     if (token !== currentResourceToken(session, resource)) continue;
-    if (recordOutcome(session, subscriber, resource, token, outcome)) {
+    if (recordOutcome(session, subscriber, resource, token, outcomeFromInvocation(invocation, resource))) {
+      // A late subscriber must never clear another active consumer's error/conflict.
       refreshLateResource(session, resource, token);
     }
   }

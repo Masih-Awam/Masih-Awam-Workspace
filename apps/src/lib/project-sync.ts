@@ -13,6 +13,7 @@ import {
   scheduleSourceTimer,
   enqueueWork,
   reconcileLateSubscriber,
+  noteLateSubscriberPending,
   noteResourceInvalidation,
   removeSubscriberOutcomes,
 } from "./project-sync-dispatch";
@@ -485,6 +486,7 @@ export function subscribeProjectSync(projectId: string, handlers: ProjectSyncHan
   if (session.transport === "connected" && session.lastHead) {
     const head: ProjectSyncHead = session.lastHead;
     const current = session;
+    noteLateSubscriberPending(current, subscriber);
     void enqueueWork(current, async () => {
       if (!subscriber.active || !isCurrent(current)) return;
       try {

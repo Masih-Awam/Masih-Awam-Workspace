@@ -451,4 +451,103 @@ describe("truthful project sync outcomes", () => {
     await flush(60);
     expect(useSyncStore.getState().projects.optional.resources.dependencies).toEqual({ state: "synced" });
   });
+
+  it("keeps a deferred late remount pending, drops it on unmount, and ignores late completion", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const required = subscribeProjectSync("deferred-remount", { onReconcile: () => "synced" });
+    cleanups.push(required);
+    const source = FakeEventSource.instances[0];
+    source.emit("connected", head("deferred-remount"));
+    await flush();
+    expect(projectSyncPresentation(useSyncStore.getState().projects, "deferred-remount").label).toBe("Up to date");
+
+    let resolveLate: ((value: "synced") => void) | null = null;
+    const late = subscribeProjectSync("deferred-remount", {
+      ownedResources: ["dependencies"],
+      onReconcile: () =>
+        new Promise<"synced">((resolve) => {
+          resolveLate = resolve;
+        }),
+    });
+    expect(useSyncStore.getState().projects["deferred-remount"].resources.base).toEqual({ state: "pending" });
+    expect(useSyncStore.getState().projects["deferred-remount"].resources.dependencies).toEqual({ state: "pending" });
+    expect(projectSyncPresentation(useSyncStore.getState().projects, "deferred-remount").label).toBe("Syncing...");
+    await flush();
+    expect(resolveLate).not.toBeNull();
+    expect(useSyncStore.getState().projects["deferred-remount"].resources.dependencies).toEqual({ state: "pending" });
+
+    late();
+    await flush();
+    expect(useSyncStore.getState().projects["deferred-remount"].resources.base).toEqual({ state: "synced" });
+    expect(useSyncStore.getState().projects["deferred-remount"].resources.dependencies).toBeUndefined();
+    expect(projectSyncPresentation(useSyncStore.getState().projects, "deferred-remount").label).toBe("Up to date");
+    resolveLate!("synced");
+    await flush();
+    expect(useSyncStore.getState().projects["deferred-remount"].resources.dependencies).toBeUndefined();
+    expect(projectSyncPresentation(useSyncStore.getState().projects, "deferred-remount").label).toBe("Up to date");
+  });
+
+  it("preserves another consumer's error while a deferred late remount is pending", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const failing = subscribeProjectSync("deferred-error", {
+      ownedResources: ["dependencies"],
+      onReconcile: (_head, reason) => (reason === "subscribed" ? "synced" : Promise.reject(new Error("dependencies failed"))),
+    });
+    cleanups.push(failing);
+    const source = FakeEventSource.instances[0];
+    source.emit("connected", head("deferred-error"));
+    await flush();
+    expect(useSyncStore.getState().projects["deferred-error"].resources.dependencies).toEqual({
+      state: "error",
+      error: "dependencies failed",
+    });
+
+    let resolveLate: ((value: "synced") => void) | null = null;
+    const late = subscribeProjectSync("deferred-error", {
+      ownedResources: ["dependencies"],
+      onReconcile: () =>
+        new Promise<"synced">((resolve) => {
+          resolveLate = resolve;
+        }),
+    });
+    await flush();
+    expect(useSyncStore.getState().projects["deferred-error"].resources.dependencies).toEqual({
+      state: "error",
+      error: "dependencies failed",
+    });
+    resolveLate!("synced");
+    await flush();
+    expect(useSyncStore.getState().projects["deferred-error"].resources.dependencies).toEqual({
+      state: "error",
+      error: "dependencies failed",
+    });
+
+    failing();
+    await flush();
+    expect(useSyncStore.getState().projects["deferred-error"].resources.dependencies).toEqual({ state: "synced" });
+    late();
+  });
+
+  it("records per-resource outcomes without copying source success to a skipped model", async () => {
+    vi.useFakeTimers();
+    installEventSource();
+    const unsub = subscribeProjectSync("resource-map", {
+      ownedResources: ["source", "model"],
+      resourcesByCallback: { reconcile: ["source", "model"] },
+      onReconcile: async () => ({
+        base: "skipped" as const,
+        source: "synced" as const,
+        model: "skipped" as const,
+      }),
+    });
+    cleanups.push(unsub);
+    const source = FakeEventSource.instances[0];
+    source.emit("connected", head("resource-map"));
+    await flush();
+    expect(useSyncStore.getState().projects["resource-map"].resources.source).toEqual({ state: "synced" });
+    expect(useSyncStore.getState().projects["resource-map"].resources.model).not.toEqual({ state: "synced" });
+    expect(projectSyncPresentation(useSyncStore.getState().projects, "resource-map").label).not.toBe("Up to date");
+  });
 });

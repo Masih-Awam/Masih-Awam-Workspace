@@ -11,7 +11,12 @@ export interface ProjectSyncConnectedMeta {
   reconnected: boolean;
 }
 
-export type SyncHandlerResult = SyncApplyResult | Promise<SyncApplyResult>;
+export type SyncResourceErrorResult = { state: "error"; error: string };
+export type SyncResourceResult = SyncApplyResult | SyncResourceErrorResult;
+export type SyncResourceResults = Partial<Record<string, SyncResourceResult>>;
+export type SyncHandlerValue = SyncApplyResult | SyncResourceResults;
+export type SyncHandlerResult = SyncHandlerValue | Promise<SyncHandlerValue>;
+export type CatalogSyncHandlerResult = SyncApplyResult | Promise<SyncApplyResult>;
 
 export type ProjectSyncCallbackKind =
   | "connected"
@@ -34,9 +39,9 @@ export interface ProjectSyncHandlers {
 }
 
 export interface CatalogSyncHandlers {
-  onConnected?: (event: ProjectSyncEvent) => SyncHandlerResult;
-  onReconcile?: (reason: string, event?: ProjectSyncEvent) => SyncHandlerResult;
-  onUpdated?: (event: ProjectSyncEvent) => SyncHandlerResult;
+  onConnected?: (event: ProjectSyncEvent) => CatalogSyncHandlerResult;
+  onReconcile?: (reason: string, event?: ProjectSyncEvent) => CatalogSyncHandlerResult;
+  onUpdated?: (event: ProjectSyncEvent) => CatalogSyncHandlerResult;
 }
 
 export interface Subscriber {
@@ -46,7 +51,7 @@ export interface Subscriber {
 
 export interface ConsumerResourceOutcome {
   token: number;
-  state: "synced" | "conflict" | "error";
+  state: "pending" | "synced" | "conflict" | "error";
   error?: string;
 }
 
@@ -93,7 +98,7 @@ export interface HeadCheckJob {
 }
 
 export interface Outcome {
-  state: "synced" | "conflict" | "error" | "skipped";
+  state: "pending" | "synced" | "conflict" | "error" | "skipped";
   error?: string;
 }
 

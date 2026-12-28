@@ -10,6 +10,8 @@ import {
   getIdeLspDefinitionApi, getIdeLspDiagnosticsApi, getIdeLspHoverApi,
 } from "@/adapters/ide-api";
 import { subscribeProjectSync } from "@/lib/project-sync";
+import type { SyncResourceResult } from "@/lib/project-sync-types";
+import { combineProjectSyncOutcomes, reconcileIdeProjectModel, syncErrorResult } from "./ide-model-reconcile";
 import { CodeEditorSkeleton, PanelListSkeleton, StudioShellSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
@@ -35,7 +37,6 @@ import { useGitHubStore } from "@/store/github-store";
 import { useIdeStore } from "@/store/ide-store";
 import { useDependencyStore } from "@/store/dependency-store";
 import { useProjectsStore } from "@/store/projects-store";
-import { useSyncStore } from "@/store/sync-store";
 import { IdeFooter } from "./IdeFooter";
 import {
   GitHubConflictResolver,
@@ -182,17 +183,19 @@ export function ProjectIdePage() {
         projectUpdated: ["model"],
       },
       onReconcile: async (head, reason) => {
-        if (mode !== "highcode") return "skipped";
-        const sourceOutcome = await applyProjectHead(head, reason);
-        if (sourceOutcome !== "synced") return sourceOutcome;
-        const modelState = useSyncStore.getState().projects[activeProjectId]?.resources?.model;
-        const modelNeedsRetry = modelState?.state === "pending" || modelState?.state === "error" ||
-          modelState?.state === "conflict" || Boolean(useProjectsStore.getState().remoteError?.[activeProjectId]);
-        if (modelNeedsRetry) {
-          const modelOutcome = await useProjectsStore.getState().reconcileRemoteProject(activeProjectId);
-          if (modelOutcome === "conflict") return "conflict";
+        if (mode !== "highcode") return { base: "skipped", source: "skipped", model: "skipped" };
+        let sourceOutcome: SyncResourceResult;
+        try {
+          sourceOutcome = await applyProjectHead(head, reason);
+        } catch (error) {
+          sourceOutcome = syncErrorResult(error);
         }
-        return "synced";
+        const modelOutcome = await reconcileIdeProjectModel(activeProjectId, head, reason);
+        return {
+          base: combineProjectSyncOutcomes(sourceOutcome, modelOutcome),
+          source: sourceOutcome,
+          model: modelOutcome,
+        };
       },
       onProjectUpdated: async (event) => {
         if (typeof event.version !== "number") return "skipped";
