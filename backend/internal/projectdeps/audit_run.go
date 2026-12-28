@@ -8,6 +8,8 @@ import (
 	"sync"
 )
 
+const auditMaxAdvisoryLookups = 500
+
 func (s *Service) runAudit(record AuditRecord, cacheKey string, g Graph, coords []PackageCoord, instances map[string][]string, scopeResolved bool, slotAcquired bool) {
 	timeout := s.scanTimeout
 	if timeout <= 0 {
@@ -111,20 +113,18 @@ func (s *Service) runAudit(record AuditRecord, cacheKey string, g Graph, coords 
 		idList = append(idList, id)
 	}
 	sort.Strings(idList)
+	lookupIDs := idList
+	if len(lookupIDs) > auditMaxAdvisoryLookups {
+		lookupIDs = lookupIDs[:auditMaxAdvisoryLookups]
+		partialReason = "osv_advisory_cap"
+	}
 	details := map[string]OSVVuln{}
 	detailFailed := map[string]bool{}
-	if len(idList) > 0 {
-		if len(idList) > 500 {
-			partialReason = "osv_advisory_cap"
-		}
+	if len(lookupIDs) > 0 {
 		sem := make(chan struct{}, 2)
 		var mu sync.Mutex
 		var wg sync.WaitGroup
-		for _, id := range idList {
-			if len(details)+len(detailFailed) >= 500 {
-				partialReason = "osv_advisory_cap"
-				break
-			}
+		for _, id := range lookupIDs {
 			wg.Add(1)
 			go func(advisoryID string) {
 				defer wg.Done()
@@ -139,18 +139,18 @@ func (s *Service) runAudit(record AuditRecord, cacheKey string, g Graph, coords 
 				}
 				vuln, err := s.osv.FetchVuln(scanCtx, advisoryID)
 				mu.Lock()
-				defer mu.Unlock()
 				if err != nil {
 					detailFailed[advisoryID] = true
-					if partialReason == "" {
-						partialReason = "osv_detail_failed"
-					}
-					return
+				} else {
+					details[advisoryID] = vuln
 				}
-				details[advisoryID] = vuln
+				mu.Unlock()
 			}(id)
 		}
 		wg.Wait()
+		if len(detailFailed) > 0 && partialReason == "" {
+			partialReason = "osv_detail_failed"
+		}
 	}
 
 	// Map coordinates back to instances and normalize findings, deduping alias-linked advisories per coordinate.
