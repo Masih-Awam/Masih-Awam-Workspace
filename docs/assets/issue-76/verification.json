@@ -1,0 +1,103 @@
+{
+  "screenshots": [
+    "final-sidebar-dark.png",
+    "final-graph-dark.png",
+    "final-graph-inspector-dark.png",
+    "final-consent-dark.png",
+    "final-scanning-dark.png",
+    "final-findings-dark.png",
+    "final-findings-path-dark.png",
+    "final-compare-dark.png",
+    "final-failed-dark.png",
+    "final-dirty-dark.png",
+    "final-dirty-preserved.png",
+    "final-graph-light.png",
+    "final-graph-inspector-light.png",
+    "final-findings-light.png",
+    "final-compare-light.png",
+    "final-loading-sidebar-light.png",
+    "final-loading-tab-light.png",
+    "final-clean-findings-light.png",
+    "final-states-light.png",
+    "final-empty-light.png",
+    "final-1024-graph-light.png",
+    "final-1024-detail-light.png",
+    "final-390-list-light.png",
+    "final-390-detail-light.png",
+    "final-390-graph-light.png",
+    "final-highcode-explorer-dark.png",
+    "final-highcode-source-control-dark.png",
+    "final-highcode-history-dark.png",
+    "final-lowcode-flowcanvas-dark.png",
+    "final-lowcode-dependency-panel-dark.png",
+    "final-highcode-explorer-light.png",
+    "final-highcode-source-control-light.png",
+    "final-highcode-history-light.png",
+    "final-lowcode-flowcanvas-light.png",
+    "final-lowcode-dependency-panel-light.png",
+    "final-stale-dark.png"
+  ],
+  "checks": {
+    "noDependencyFetchOnIdeOpen": true,
+    "noOsvOnIdeOpen": true,
+    "noOsvRequestFromOpeningGraph": true,
+    "consentCopyPresent": true,
+    "scanningCopyPresent": true,
+    "findingsPartialNotGreen": true,
+    "findingsUnknownLast": true,
+    "copyAgentTaskPresent": true,
+    "compareSectionsPresent": true,
+    "failedCopyPresent": true,
+    "lastKnownFindingsPreserved": true,
+    "dirty": true,
+    "dirtyPreservedAcrossGraph": true,
+    "scrollPreserved": true,
+    "loadingCopyPresent": true,
+    "cleanCopyPresent": true,
+    "stateCopy": {
+      "missingLock": true,
+      "missingGoEvidence": true,
+      "unsupported": true
+    },
+    "emptyNotGreen": true,
+    "at1024InspectorUsesDialog": true,
+    "at1024NoOverflow": true,
+    "at390InitialList": true,
+    "at390NoOverflow": true,
+    "at390DialogInspect": true,
+    "at390GraphExplicitlyAccessible": true,
+    "staleCopyPresent": true,
+    "refreshAdvancesRevision": true
+  },
+  "consoleErrors": [],
+  "network": {
+    "initialRequestsBeforeDependencies": [],
+    "initialOsvRequests": [],
+    "osvBeforeScan": [],
+    "requestsSeen": 1745
+  },
+  "scrollEvidence": {
+    "scrollBefore": 520,
+    "afterClose": {
+      "hasUnsaved": true,
+      "dirty": true,
+      "scrollTop": 520,
+      "activeTab": "UNSAVED_DEP_BUFFER\nLine 1: Atlas Commerc"
+    }
+  },
+  "fixture": {
+    "type": "deterministic local fixture",
+    "projects": [
+      "hc-atlas (npm monorepo + Cargo workspace + Go module with agent evidence)",
+      "hc-clean",
+      "hc-states",
+      "hc-empty",
+      "lc-atlas"
+    ],
+    "osv": "local deterministic mock of api.osv.dev; no live dependency scan values claimed"
+  },
+  "baseline": {
+    "startingDevCommit": "761ddc8",
+    "note": "Issue text referenced d9b2d42; local dev head at start was 761ddc8. Baseline Source Control GitHub graph was unavailable without a linked GitHub repository and was not fabricated."
+  }
+}

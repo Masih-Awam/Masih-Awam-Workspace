@@ -1,0 +1,107 @@
+package projectdeps
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+func (s *Service) auditDir(projectID string) string {
+	dataDir := s.projectDataDir(projectID)
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, "audits")
+}
+
+func (s *Service) saveAuditRecord(rec AuditRecord) {
+	dir := s.auditDir(rec.ProjectID)
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return
+	}
+	raw, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, rec.ID+".json"), append(raw, '\n'), 0o600)
+	s.enforceAuditRetention(dir)
+}
+
+func (s *Service) enforceAuditRetention(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= auditPersistLimit {
+		return
+	}
+	type fileInfo struct {
+		name string
+		mod  time.Time
+	}
+	files := make([]fileInfo, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			files = append(files, fileInfo{name: e.Name(), mod: info.ModTime()})
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
+	for i := auditPersistLimit; i < len(files); i++ {
+		_ = os.Remove(filepath.Join(dir, files[i].name))
+	}
+}
+
+func (s *Service) loadAuditRecord(projectID, id string) (AuditRecord, bool) {
+	dir := s.auditDir(projectID)
+	if dir == "" || strings.ContainsAny(id, `/\`) {
+		return AuditRecord{}, false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, id+".json"))
+	if err != nil || len(raw) > 8<<20 {
+		return AuditRecord{}, false
+	}
+	var rec AuditRecord
+	if err := json.Unmarshal(raw, &rec); err != nil || rec.ID != id || rec.ProjectID != projectID {
+		return AuditRecord{}, false
+	}
+	return rec, true
+}
+
+func (s *Service) loadAllAudits(projectID string) []AuditRecord {
+	dir := s.auditDir(projectID)
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make([]AuditRecord, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(e.Name(), ".json")
+		if rec, ok := s.loadAuditRecord(projectID, id); ok {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// AttachAudit attaches the latest audit summary for the graph's exact revision when available.
+func (s *Service) AttachAudit(g *Graph) {
+	if g == nil {
+		return
+	}
+	if rec := s.LatestAudit(g.ProjectID, g.Revision, g.TreeDigest); rec != nil {
+		sum := rec.AuditSummary
+		g.Audit = &sum
+	}
+}

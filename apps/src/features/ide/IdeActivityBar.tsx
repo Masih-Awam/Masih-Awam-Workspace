@@ -1,4 +1,4 @@
-import { Files, GitBranch, History, Search } from "lucide-react";
+import { Files, GitBranch, History, Network, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AuthoringMode } from "@/domain/project";
 import type { IdeSidebarTab } from "@/store/ide-store";
@@ -62,6 +62,18 @@ export function IdeActivityBar({ sidebarTab, mode, changeCount = 0, onSelectTab 
       >
         <History className="size-4" />
       </Button>
+      {mode === "highcode" && (
+        <Button
+          type="button"
+          variant={sidebarTab === "dependencies" ? "secondary" : "ghost"}
+          size="icon-sm"
+          aria-label="Dependencies"
+          title="Dependencies"
+          onClick={() => onSelectTab("dependencies")}
+        >
+          <Network className="size-4" />
+        </Button>
+      )}
     </nav>
   );
 }

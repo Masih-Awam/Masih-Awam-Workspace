@@ -29,6 +29,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidc"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdeps"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandbox"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
@@ -79,6 +80,8 @@ type Options struct {
 	GitHub *githubsvc.Service
 	// Governance optionally overrides the default live-research governance service (used in tests).
 	Governance *governance.Service
+	// ProjectDeps optionally overrides the shared dependency graph service (used in tests/fixtures).
+	ProjectDeps *projectdeps.Service
 	// RuntimeIdentity, when set with RuntimeToken, enables the challenge-response
 	// local identity probe used by desktop/runtime launch verification.
 	RuntimeIdentity *launch.IdentityPayload
@@ -101,6 +104,7 @@ type server struct {
 	uploadLocks     sync.Map
 	events          *studio.EventBus
 	sourceFiles     *sourcefiles.Service
+	projectDeps     *projectdeps.Service
 	execBroker      *execbroker.Broker
 	lspManager      *execbroker.LSPManager
 	grants          *execbroker.GrantStore
@@ -175,8 +179,12 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	var artifactReg *execbroker.ArtifactRegistry
 	var verifySvc *execbroker.VerifyService
 	var githubGrants *execbroker.GitHubGrantStore
+	projectDeps := opt.ProjectDeps
 	if strings.TrimSpace(opt.ProjectsDir) != "" {
 		srcSvc = sourcefiles.NewService(opt.ProjectsDir, events)
+		if projectDeps == nil {
+			projectDeps = projectdeps.NewService(srcSvc, opt.ProjectsDir)
+		}
 		execRoot := filepath.Join(opt.ProjectsDir, ".execbroker")
 		execBroker = execbroker.NewBroker(srcSvc, execRoot)
 		lspManager = execbroker.NewLSPManager(srcSvc, execRoot, execBroker.CacheCoordinator())
@@ -216,6 +224,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		tpl:             template.Must(template.ParseFS(templateFS, "templates/*.html")),
 		events:          events,
 		sourceFiles:     srcSvc,
+		projectDeps:     projectDeps,
 		execBroker:      execBroker,
 		lspManager:      lspManager,
 		grants:          grants,
@@ -255,6 +264,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 			ReferenceInspect:    s.inspectReferenceURL,
 			Publish:             s.runMCPPublish,
 			AuditDependencies:   s.auditProjectDependencies,
+			ProjectDeps:         projectDeps,
 		})
 	}
 	if u, err := url.Parse(svc.Issuer()); err == nil {
@@ -354,6 +364,12 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	v1.Delete("/projects/:project/assets/:file", s.sameOriginMultipart, projectLimit, s.deleteProjectAsset)
 	v1.Get("/projects/:project/migrations", s.listMigrations)
 	v1.Get("/projects/:project/dependencies", s.getProjectDependencies)
+	v1.Get("/projects/:project/dependencies/graph", s.getProjectDependenciesGraph)
+	v1.Get("/projects/:project/dependencies/explain", s.explainProjectDependency)
+	v1.Get("/projects/:project/dependencies/diff", s.diffProjectDependencies)
+	v1.Post("/projects/:project/dependencies/audits", s.sameOriginJSON, projectLimit, s.startProjectDependencyAudit)
+	v1.Get("/projects/:project/dependencies/audits/:id", s.getProjectDependencyAudit)
+	v1.Post("/projects/:project/dependencies/evidence", s.sameOriginJSON, projectLimit, s.submitProjectDependencyEvidence)
 	v1.Put("/projects/:project/dependencies/overrides", s.sameOriginJSON, projectLimit, s.updateProjectDependencyOverrides)
 	v1.Post("/projects/:project/publish", s.sameOriginJSON, projectLimit, s.publishProject)
 	v1.Post("/projects/:project/codegen", s.sameOriginJSON, projectLimit, s.runCodegen)

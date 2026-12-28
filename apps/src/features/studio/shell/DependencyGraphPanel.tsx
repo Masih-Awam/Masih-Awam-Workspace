@@ -191,18 +191,23 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
         <div className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/25 px-2.5 py-2">
           <div className="flex items-center justify-between gap-2">
             {report ? (
-              vulnTotal === 0 ? (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-emerald-400">
-                  <ShieldCheck className="size-3.5 shrink-0" />0 Vulnerabilities
-                </span>
-              ) : (
+              vulnTotal > 0 ? (
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-destructive">
                   <ShieldAlert className="size-3.5 shrink-0" />
                   {vulnTotal} Vulnerabilities
                 </span>
+              ) : report.ok && !report.error ? (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-success">
+                  <ShieldCheck className="size-3.5 shrink-0" />No known vulnerabilities
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-warning">
+                  <ShieldAlert className="size-3.5 shrink-0" />
+                  {report.error ? "Scan failed" : "Not scanned"}
+                </span>
               )
             ) : (
-              <span className="text-xs text-muted-foreground">{loading ? "Scanning..." : "Unavailable"}</span>
+              <span className="text-xs text-muted-foreground">{loading ? "Loading dependencies..." : "Unavailable"}</span>
             )}
           </div>
           {report && (
@@ -230,7 +235,7 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
                 filter === tab ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              {tab === "vulns" ? `Vulns (${vulnTotal})` : tab}
+              {tab === "vulns" ? `Findings (${vulnTotal})` : tab}
             </button>
           ))}
         </div>
@@ -238,6 +243,14 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col divide-y divide-border/60 p-2">
+          {report?.error && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-xs text-destructive">
+              <span>{report.error}</span>
+              {!report.ok && vulnTotal === 0 ? (
+                <Button type="button" size="xs" variant="ghost" onClick={() => void loadGraph()}>Retry</Button>
+              ) : null}
+            </div>
+          )}
           {error && (
             <div role="alert" className="flex items-center justify-between gap-2 rounded-md bg-destructive/10 p-2.5 text-xs text-destructive">
               <span>{error}</span>
@@ -246,7 +259,7 @@ export function DependencyGraphPanel({ project, onClose }: { project: Project; o
               </Button>
             </div>
           )}
-          {loading && !report && <PanelListSkeleton rows={5} label="Scanning dependencies..." />}
+          {loading && !report && <PanelListSkeleton rows={5} label="Loading dependencies..." />}
           {!loading && !error && filteredNodes.length === 0 && (
             <div className="p-4 text-center text-xs text-muted-foreground">No matching dependencies found.</div>
           )}

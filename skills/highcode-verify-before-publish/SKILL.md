@@ -24,3 +24,4 @@ Every **High-Code** (`authoringMode: "highcode"`) project separates **agent-owne
 ## 2. Explicit Trusted Publication (Separate User-Requested Operation)
 
 - `source_verify` (`TRUSTED_VERIFIED`, `publishReady: true`) is a separate, explicitly invoked server-side operation with fail-closed security, SBOM, and attestation boundaries. Never claim `AGENT_REPORTED` equals `TRUSTED_VERIFIED`, and never invoke `source_verify` automatically as a development prerequisite when unprovisioned.
+- Dependency graph inspection, OSV audit results and `source_dependency_evidence_submit` metadata are informational evidence only; they do not constitute SBOM validation, reachability proof, or `TRUSTED_VERIFIED` attestation. Re-scan only with explicit consent after a new revision and never claim a clean result from partial/failed/stale coverage.

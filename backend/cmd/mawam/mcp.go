@@ -15,6 +15,8 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/mcpserver"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdeps"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
@@ -88,10 +90,14 @@ func runMCPWithOptions(ctx context.Context, args []string, gov *governance.Servi
 	if gov == nil {
 		gov = governance.NewService(nil)
 	}
+	events := studio.NewEventBus()
+	srcSvc := sourcefiles.NewService(projectsDir, events)
 	deps := mcpserver.Dependencies{
 		Projects:          fileProjects,
-		Events:            studio.NewEventBus(),
+		Events:            events,
 		ProjectsDir:       projectsDir,
+		SourceFiles:       srcSvc,
+		ProjectDeps:       projectdeps.NewService(srcSvc, projectsDir),
 		Governance:        gov,
 		EnforceGovernance: true,
 		Version:           buildinfo.Revision,
