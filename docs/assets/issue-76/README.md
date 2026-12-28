@@ -1,4 +1,6 @@
 # Issue #76 Browser Evidence
+
+> **Note:** Legacy PNG screenshot binaries referenced below were pruned during the Issue #77 documentation cleanup per owner direction. This historical summary, superseded labels, and JSON verification records (`verification.json`, `native-verification.json`, `consent-ui-verification.json`, `sidebar/verification.json`) are preserved intact.
 > **Current acceptance evidence (sidebar-only correction):** see [Revised Sidebar-Only Acceptance (Current)](#revised-sidebar-only-acceptance-current) and [`sidebar/verification.json`](sidebar/verification.json) with screenshots in [`sidebar/`](sidebar/). The older `final/` dedicated-tab screenshots and the top-level `verification.json` / `consent-ui-verification.json` are **superseded historical pre-correction evidence** kept only for traceability. `native-verification.json` remains valid live native verification and is preserved unchanged.
 
 ## Revised Sidebar-Only Acceptance (Current)

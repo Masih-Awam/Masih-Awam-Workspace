@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 360" width="920" height="360" role="img" aria-labelledby="br-title br-desc">
+  <title id="br-title">Go backend runtime topology</title>
+  <desc id="br-desc">A single mawam Go binary hosts the embedded Studio SPA, REST and OIDC API, SSE live sync, and MCP server, backed by the app database and isolated sandboxd connectors.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .bin { fill: #edf4f0; stroke: #0c6b4d; }
+    .mod { fill: #ffffff; stroke: #9fbeb0; }
+    .ext { fill: #ffffff; stroke: #c5d4cd; }
+    .sbx { fill: #e2f3ec; stroke: #0c6b4d; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .line { stroke: #5f726a; fill: none; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .arr { fill: #5f726a; }
+    .a-arr { fill: #0c6b4d; }
+    .tag { fill: #0c6b4d; }
+    .tag-t { fill: #ffffff; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .bin { fill: #14201b; stroke: #81c9a8; }
+      .mod { fill: #121916; stroke: #315043; }
+      .ext { fill: #121916; stroke: #2b3d35; }
+      .sbx { fill: #152b22; stroke: #81c9a8; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .line { stroke: #7f9a8e; }
+      .a-line { stroke: #81c9a8; }
+      .arr { fill: #7f9a8e; }
+      .a-arr { fill: #81c9a8; }
+      .tag { fill: #81c9a8; }
+      .tag-t { fill: #0b100e; }
+    }
+  </style>
+  <defs>
+    <marker id="br-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="br-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="918" height="358" rx="18" stroke-width="1.5"/>
+
+  <!-- Single Binary Enclosure -->
+  <rect class="bin" x="34" y="34" width="600" height="292" rx="16" stroke-width="2"/>
+  <rect class="tag" x="56" y="18" width="160" height="30" rx="15"/>
+  <text class="tag-t mono" x="136" y="38" text-anchor="middle" font-size="13.5" font-weight="700">mawam binary</text>
+
+  <!-- Modules Row 1 -->
+  <g transform="translate(60,72)">
+    <rect class="mod" width="166" height="82" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="83" y="36" text-anchor="middle" font-size="14.5" font-weight="650">Embedded SPA</text>
+    <text class="muted mono" x="83" y="58" text-anchor="middle" font-size="12.5">go:embed</text>
+  </g>
+
+  <g transform="translate(250,72)">
+    <rect class="mod" width="166" height="82" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="83" y="36" text-anchor="middle" font-size="14.5" font-weight="650">REST &amp; OIDC</text>
+    <text class="muted mono" x="83" y="58" text-anchor="middle" font-size="12.5">Fiber · :8787</text>
+  </g>
+
+  <g transform="translate(440,72)">
+    <rect class="mod" width="166" height="82" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="83" y="36" text-anchor="middle" font-size="14.5" font-weight="650">MCP server</text>
+    <text class="muted mono" x="83" y="58" text-anchor="middle" font-size="12.5">HTTP · stdio</text>
+  </g>
+
+  <!-- Core Domain Row 2 -->
+  <g transform="translate(60,186)">
+    <rect class="mod" width="260" height="112" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="130" y="36" text-anchor="middle" font-size="15" font-weight="700">Domain engines</text>
+    <text class="muted" x="130" y="60" text-anchor="middle" font-size="13">Studio IR · Codegen</text>
+    <text class="muted" x="130" y="80" text-anchor="middle" font-size="13">Source revisions · Deps</text>
+    <text class="muted" x="130" y="100" text-anchor="middle" font-size="13">EventBus · Watcher</text>
+  </g>
+
+  <g transform="translate(346,186)">
+    <rect class="sbx" width="260" height="112" rx="12" stroke-width="1.8"/>
+    <path class="a-line" d="M 60 32 L 74 37 V 48 C 74 56 67 61 60 64 C 53 61 46 56 46 48 V 37 Z" stroke-width="2"/>
+    <text class="ink" x="92" y="45" font-size="15" font-weight="700">OS Sandbox</text>
+    <text class="muted mono" x="92" y="66" font-size="12.5">sandboxd</text>
+    <text class="muted" x="130" y="96" text-anchor="middle" font-size="13">bwrap · Landlock · Seatbelt</text>
+  </g>
+
+  <!-- Arrows internal -->
+  <path class="line" d="M 333 154 V 184" stroke-width="1.8" marker-end="url(#br-m)"/>
+  <path class="line" d="M 523 154 V 184" stroke-width="1.8" marker-end="url(#br-m)"/>
+  <path class="a-line" d="M 320 242 H 344" stroke-width="1.8" marker-end="url(#br-a)"/>
+
+  <!-- Right Column: External / Storage -->
+  <path class="line" d="M 634 114 H 684" stroke-width="2" marker-end="url(#br-m)"/>
+  <path class="a-line" d="M 606 242 H 684" stroke-width="2" marker-end="url(#br-a)"/>
+
+  <g transform="translate(692,58)">
+    <rect class="ext" width="194" height="106" rx="14" stroke-width="1.5"/>
+    <ellipse class="ext" cx="44" cy="40" rx="18" ry="7" stroke-width="1.6"/>
+    <path class="ext" d="M 26 40 V 60 C 26 64 34 67 44 67 C 54 67 62 64 62 60 V 40" stroke-width="1.6"/>
+    <text class="ink" x="78" y="48" font-size="14.5" font-weight="650">App DB</text>
+    <text class="muted" x="78" y="68" font-size="12.5">SQLite WAL</text>
+    <text class="muted" x="97" y="92" text-anchor="middle" font-size="12.5">Postgres · MySQL</text>
+  </g>
+
+  <g transform="translate(692,190)">
+    <rect class="ext" width="194" height="106" rx="14" stroke-width="1.5"/>
+    <text class="ink" x="97" y="42" text-anchor="middle" font-size="14.5" font-weight="650">Connectors</text>
+    <text class="muted mono" x="97" y="64" text-anchor="middle" font-size="12.5">_connector</text>
+    <text class="muted" x="97" y="88" text-anchor="middle" font-size="12.5">Isolated multicall</text>
+  </g>
+</svg>

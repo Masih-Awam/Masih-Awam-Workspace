@@ -1,166 +1,116 @@
-# Masih Awam Workspace
+<p align="center">
+  <img src="web/public/favicon.svg" alt="Masih Awam Workspace logo" width="44" height="44">
+</p>
 
-Agentic coding workspace with **two authoring modes** in one native Go runtime: **Low-Code** visual Studio projects and **High-Code** canonical source projects, driven from the Desktop window, CLI, browser SPA, or MCP agents.
+<h1 align="center">Masih Awam Workspace</h1>
 
-> **AI coding agents — read [`AGENTS.md`](AGENTS.md) first.** It is the canonical rulebook (Workspace app vs Workspace projects, Go backend policy, focused verification, 800-line limit, security standards, and contribution workflow).
+<p align="center">
+  Build software with visual editors, source code, and AI agents in one local Go runtime.
+</p>
 
-![Masih Awam Workspace product overview: Desktop, CLI, browser and MCP surfaces over one Go runtime with canonical project storage](docs/assets/overview.svg)
+<p align="center">
+  <a href="https://github.com/Masih-Awam/Masih-Awam-Workspace/releases">Releases</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="AGENTS.md">Agent Rules</a>
+</p>
 
-## What You Can Build
+<p align="center">
+  <img src="docs/assets/showcase/landing-hero.png" alt="Masih Awam Workspace landing page hero showing visual studio, source editor, and Git surfaces" width="100%">
+</p>
 
-| Authoring mode | Canonical authority | Primary workflow |
-| --- | --- | --- |
-| **Low-Code** | Workspace project model (`model.yaml`, `layout.json`, `.revision.json`) | Visual Studio (`Data => Logic => Interface`) or MCP semantic tools; codegen to React/Vite, Node.js, or Next.js; explicit 1-Click Publish verification |
-| **High-Code** | Immutable committed source revisions (`source/.revision.json`, `treeDigest`) | IDE explorer/editor/preview/LSP, or agent `source_checkout` → edit in agent compute → `source_checkpoint` / `source_apply_changeset`; explicit trusted verification |
+## Downloads
 
-Both modes share one Go backend, project catalog, OS sandbox, dependency provisioning, and authenticated realtime sync. Routine agent checks run in **agent-owned compute**, not the Workspace sandbox or owner infrastructure.
+Latest published release: **`v0.1.0`** (CLI binaries + `checksums.txt`). Desktop packages are part of the planned six-asset AMD64 contract and are not published yet. Verify available assets with `gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`.
 
-## Surfaces & Realtime Sync
+| Platform | CLI (`v0.1.0`) | Desktop (planned) | Notes |
+| --- | --- | --- | --- |
+| **Windows AMD64** | [`mawam_windows_amd64.exe`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_windows_amd64.exe) | `setup.exe` (not published) | WSL2 for OS sandbox |
+| **Linux AMD64** | [`mawam_linux_amd64`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_linux_amd64) | `AppImage` (not published) | `bwrap` or Landlock |
+| **Intel macOS AMD64** | [`mawam_darwin_amd64`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_darwin_amd64) | `dmg` (not published) | Seatbelt · Intel only |
 
-| Surface | What it provides |
-| --- | --- |
-| **Desktop** (Wails v3.2.0) | Native window over the same loopback runtime; external links and SSO open in the system browser (RFC 8252) |
-| **CLI** (`mawam`) | Headless server/daemon, stdio MCP, desktop launcher, doctor, logs, admin reset; pure-Go `CGO_ENABLED=0` binaries |
-| **Web SPA** | Same-origin React Studio served from `:8787`; no second origin or port |
-| **MCP** | Streamable HTTP (`/mcp`, Bearer token or session) and `mawam mcp` stdio; shared canonical domain engine |
-| **Realtime sync** | Authenticated SSE invalidation streams + lightweight authoritative heads, cross-process committed-marker observer, and one shared frontend coordinator per project/catalog. Events carry metadata, never source contents or secrets; visible state converges from authoritative reads without page reload, while hidden panels stay lazy and drafts/conflicts are preserved. See [docs/realtime-sync.md](docs/realtime-sync.md). |
+ARM64 / Apple Silicon builds are not released. Always verify [`checksums.txt`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/checksums.txt) using the [fail-closed recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset) before running a binary.
 
-## Capabilities
+## Two Modes, One Workspace
 
-| Capability | Summary |
-| --- | --- |
-| **Generated stacks** | Frontend React + Vite + Tailwind + shadcn/ui; Backend Node.js Express / Fastify / NestJS / Hapi + OpenAPI 3.1.0 + Scalar `/docs`; Full-stack Next.js App Router + TypeScript + Native SQL; Database PostgreSQL / MySQL / MariaDB / SQLite migrations. |
-| **Design systems** | 7 presets (`shadcn`, `fluent`, `material`, `apple`, `linear`, `brutalist`, `avalonia`), semantic light/dark tokens, native `<video>`/`<svg>`/3D/GSAP media. |
-| **Workspace provisioning** | Reviewed catalog for database connectors, Node.js toolchains, TS/Rust/Go language servers, and video renderer, with operations API, bounded logs, atomic activation, and recovery. See [docs/dependency-provisioning.md](docs/dependency-provisioning.md). |
-| **High-Code dependencies** | Revision-bound dependency graph, explicit user-approved OSV consent, diff/explain, and `AGENT_REPORTED` remediation evidence; sidebar-only UI sharing Low-Code primitives. See [docs/high-code-dependencies.md](docs/high-code-dependencies.md). |
-| **GitHub integration** | Per-user GitHub App Device Flow (default), direct App, or explicit broker OAuth; encrypted tokens; Low-Code bundle and High-Code source sync. See [docs/github-integration.md](docs/github-integration.md). |
-| **Explicit publication/verification** | Low-Code 1-Click Publish / `project_verify_publish` runs validation (0 errors/warnings), codegen, build, lint, critical tests with meaningful assertions, security/browser gates; numerical coverage is diagnostic only. High-Code `source_verify` stays fail-closed on `trusted_evidence_boundary` until an external attestation verifier exists. Publishing is manual-only. |
+<table>
+  <tr>
+    <th width="50%">Low-Code Studio</th>
+    <th width="50%">High-Code IDE</th>
+  </tr>
+  <tr>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/lowcode-dark.png">
+        <img src="docs/assets/showcase/lowcode-light.png" alt="Masih Awam Workspace Low-Code visual flow Studio">
+      </picture>
+      <br>Model data, logic, and UI visually with code generation. <a href="docs/projects-and-workflow.md">Workflow guide →</a>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/highcode-dark.png">
+        <img src="docs/assets/showcase/highcode-light.png" alt="Masih Awam Workspace High-Code IDE with sidebar Dependencies">
+      </picture>
+      <br>Edit canonical source revisions with LSP, Git, and live sync. <a href="docs/high-code-dependencies.md">Dependencies guide →</a>
+    </td>
+  </tr>
+</table>
+
+## Features
+
+- **Visual authoring:** Drag-and-drop Data, Logic, and shadcn/ui screens.
+- **Source editing:** Committed revisions, diff, history, and LSP diagnostics.
+- **AI agents (MCP):** Shared domain engine over Streamable HTTP or local `stdio`.
+- **Realtime sync:** Live UI updates after commits without reloading.
+- **GitHub:** Per-user Device Flow/OAuth with scoped write grants.
+- **Dependencies:** Pinned Workspace runtimes and consent-gated OSV scans.
+- **Preview & publish:** Manual verification gates; never triggered by sync.
 
 ## Quick Start
 
-### Release Availability (validated 2026-12-29)
+Verify your downloaded CLI first with the [checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset), then run:
 
-GitHub release `v0.1.0` is the latest published release and contains **three standalone CLI binaries plus `checksums.txt`**. Desktop packages are part of the planned six-asset AMD64 release contract but are **not published yet**; do not expect `mawam_linux_amd64.AppImage`, `mawam_windows_amd64_setup.exe`, or `mawam_darwin_amd64.dmg` downloads until a release includes them. Verify with `gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`.
+```bash
+chmod +x mawam_linux_amd64
+./mawam_linux_amd64 doctor
+./mawam_linux_amd64 start --open
+```
 
-### Option A — Standalone CLI (available now)
-
-Prerequisites: 64-bit Linux or Intel macOS for managed sandboxes (Windows CLI runs natively, but managed toolchains/sandboxing need WSL2 or a remote sandbox).
-
-Use the canonical fail-closed recipe in [Verify a downloaded release asset](docs/cli-and-env.md#verify-a-downloaded-release-asset) before `chmod` or executing any binary. Set `VERSION=v0.1.0` and `ASSET=mawam_linux_amd64` on Linux (or `mawam_darwin_amd64` on Intel macOS; Windows uses the PowerShell equivalent for `mawam_windows_amd64.exe`). The recipe downloads the asset and `checksums.txt` from the same pinned release tag (avoiding `/latest/` redirect races), verifies **only the downloaded filename** against its single unambiguous manifest entry, fails closed on missing/duplicate/invalid/mismatched entries, and only then marks it executable and runs `doctor`/`start --open`. The checksum comparison detects corruption/truncation, not independent publisher authentication.
-
-Verify exact asset names with `gh release view` and see [docs/cli-and-env.md](docs/cli-and-env.md#installation) for OS-specific notes, Go install (`go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest`), and the staged npm wrapper.
-
-**Desktop package (conditional)**: once a release includes desktop assets, install the matching `mawam_<os>_amd64` desktop package from that release page and launch it, or use `mawam desktop` with the installed `mawam-desktop`. Details and prerequisites are in [docs/desktop.md](docs/desktop.md).
-
-### Option B — Build From Source
-
-Prerequisites: Node.js 26 LTS and Go 1.27.5+ (matches `backend/go.mod`).
+Or build from source (Go 1.27.5+ and Node.js 26 LTS):
 
 ```bash
 npm --prefix apps ci --workspaces=false
 npm --prefix apps run build
 node scripts/sync-webui.mjs
 go -C backend build -o ../bin/mawam ./cmd/mawam
-./bin/mawam doctor
 ./bin/mawam serve
 ```
 
-For live development with the Go server serving `apps/dist` on port 3000: `npm run dev` (after installing app dependencies). Sign-in uses the configured Masih Awam Nexus OIDC SSO (`OIDC_ISSUER`); legacy local password login/setup routes are removed. `ADMIN_EMAIL` + `ADMIN_PASSWORD`/`ADMIN_PASSWORD_FILE` optionally seed an initial local provider admin. See [docs/cli-and-env.md](docs/cli-and-env.md#xdg-directories--environment-variables).
+## Overview
 
-## Platform & Sandbox Support
-
-| Platform | Desktop/CLI | OS sandbox | Managed toolchains & video |
-| --- | --- | --- | --- |
-| **Linux AMD64** | CLI available; desktop package in planned contract | `bwrap` or Linux Landlock + rlimits (fail-closed default) | Supported when required tools/prerequisites exist |
-| **Intel macOS AMD64** | CLI available; desktop package in planned contract | `sandbox-exec` Seatbelt + rlimits | Supported when required tools/prerequisites exist |
-| **Windows AMD64** | CLI available; desktop package in planned contract (WebView2 Evergreen required) | No native Windows project sandbox; use WSL2 or remote `SANDBOX_URL` | Unsupported natively; builtin connectors/CLI work |
-| **ARM64 / Apple Silicon** | Not released or claimed | — | — |
-
-Releases are unsigned; Windows SmartScreen and macOS Gatekeeper warn on first launch. See [docs/desktop.md](docs/desktop.md) and [docs/cli-and-env.md](docs/cli-and-env.md) for exact prerequisites, sandbox drivers, and lifecycle.
-
-## Development, Publication & Release Lanes
-
-| Lane | Trigger | Gate |
-| --- | --- | --- |
-| **Focused development** | Ordinary edits, commits, PRs to `dev` | Targeted tests/typecheck for the change; independent review; no automatic full suite, coverage, OSV, install, or build |
-| **Explicit project publication/verification** | User explicitly requests publish/verify for a Workspace project | Validation 0 errors/warnings, codegen, build, lint, critical tests with meaningful assertions, security/browser/attestation gates as applicable; numerical coverage diagnostic only |
-| **Owner-authorized repository CI & release** | Owner explicitly dispatches `.github/workflows/ci.yml` (`workflow_dispatch` only) | GitHub-hosted full checks + AMD64 asset build/smoke; publishes only after every check and six-asset verification passes on `main` |
-
-```mermaid
-flowchart LR
-  F["Focused dev checks + independent review"] --> M["Merge dev -> main via protected PR"]
-  M --> W{"Owner authorizes manual workflow_dispatch?"}
-  W -- No --> S["Stop; release not published"]
-  W -- "main dispatch" --> C["All CI checks + build/smoke six AMD64 assets"]
-  C --> P{"All checks and assets pass?"}
-  P -- No --> X["No tag or release"]
-  P -- Yes --> R["Publish next patch release + checksums.txt"]
-```
-
-## Commands
-
-### Build / run from source
-
-| Scope | Command | Purpose |
-| --- | --- | --- |
-| Root | `npm run build` | Setup build: build SPA, sync embedded Web UI/skills (requires `apps/dist`), compile `./bin/mawam` |
-| Root | `npm run dev` | Run Go `mawam serve` from source on port 3000 |
-| Web | `npm --prefix web run dev` | Landing/docs marketing site |
-
-### Focused development test examples (targeted checks only during edits)
-
-| Scope | Command | Purpose |
-| --- | --- | --- |
-| Backend | `cd backend && go test ./internal/mcpserver -run 'TestMCPToolsAndResourcesEndToEnd' -count=1` | Targeted Go package + `-run` test example (not a full suite) |
-| Apps | `cd apps && npm test -- test/domain/theme-presets.test.ts` | Targeted Vitest file example (not a full suite) |
-
-### Explicit owner-requested full gates only (not mandatory pre-merge)
-
-Run only when the owner explicitly requests full local verification (or inside the owner-authorized manual CI workflow). Bare `npm test` at the root, `npm --prefix apps test`, `npm --prefix web test`, and `npm --prefix cli test` run full suites.
-
-| Scope | Command |
-| --- | --- |
-| `apps/` | `npm --prefix apps audit`, `npm --prefix apps run lint` (`--max-warnings 0`), `npm --prefix apps run build`, `npm --prefix apps test` (full Vitest suite) |
-| `web/` if changed | `npm --prefix web audit`, `npm --prefix web run lint`, `npm --prefix web run build`, `npm --prefix web test` (full suite) |
-| `cli/` | `npm --prefix cli test` (full CLI suite) |
-| Root | `npm test` (full apps + CLI workspace suites) |
-| `backend/` | `cd backend && gofmt -l .` (must be empty), `go vet ./...`, `golangci-lint run`, `govulncheck ./...`, `go test -race ./...` (full race suite) |
-
-## Repository Layout
-
-```text
-├── apps/          React + Vite Studio SPA, IDE/Studio UI, domain, stores, shared sync coordinator, tests
-├── backend/       Go single binary & unified runtime (cmd/mawam, internal/, cmd/mawam-desktop/, test/)
-├── cli/           Thin npm binary shim + installer/release helper tests
-├── web/           Marketing landing page and docs
-├── docs/          Human guides + historical evidence under docs/assets/
-├── scripts/       Build, sync, max-lines, release/desktop helpers
-├── skills/        Canonical 24 bundled Agent Skills (mirrored to backend/internal/webui/skills/)
-├── CONTRIBUTING.md Human contribution workflow (owner + external)
-└── AGENTS.md      Canonical engineering rules for AI agents
-```
+![Masih Awam Workspace product overview: Desktop, CLI, Web browser, and MCP agents over one Go runtime powering Low-Code Studio and High-Code IDE](docs/assets/overview.svg)
 
 ## Documentation
 
-| Guide | Covers |
+| Guide | Topic |
 | --- | --- |
-| [docs/architecture.md](docs/architecture.md) | Runtime topology, authority/storage, auth, CSP/sandbox, realtime sync and compute boundaries |
-| [docs/realtime-sync.md](docs/realtime-sync.md) | Event contract, cross-process observation, shared frontend coordinator, outcomes, recovery and measured evidence |
-| [docs/mcp-architecture.md](docs/mcp-architecture.md) | MCP transports/auth, resources/tools inventory, parity matrix, Agent Skills and safety guarantees |
-| [docs/projects-and-workflow.md](docs/projects-and-workflow.md) | Low-Code and High-Code workflows, generated stacks, design system and publication gates |
-| [docs/generated-code-layout.md](docs/generated-code-layout.md) | Feature-based generated trees, Next.js full-stack layout, `ui-*` runtime and infra standards |
-| [docs/high-code-dependencies.md](docs/high-code-dependencies.md) | Sidebar-only dependency graph, consent flow, OSV states, limits and remediation |
-| [docs/dependency-provisioning.md](docs/dependency-provisioning.md) | Reviewed catalog, operations API, latest-activity UI, logs, recovery and platform boundaries |
-| [docs/github-integration.md](docs/github-integration.md) | Per-user GitHub auth, Low-Code bundles, High-Code sync, grants, limits and recovery |
-| [docs/cli-and-env.md](docs/cli-and-env.md) | CLI commands, install options, XDG paths, environment variables and sandbox drivers |
-| [docs/desktop.md](docs/desktop.md) | Desktop packages, prerequisites, native smoke evidence, ownership/lifecycle, auth handoff and troubleshooting |
-| [docs/ci-and-releases.md](docs/ci-and-releases.md) | Manual CI workflow, release jobs, versioning, publication safety, installer trust and branch protection |
-| [docs/standards-traceability.md](docs/standards-traceability.md) | External standards, implementation controls, verification evidence and MCP auth gap |
-| [docs/trusted-verification-provisioning.md](docs/trusted-verification-provisioning.md) | High-Code trusted-verification design, fail-closed boundary and deferred capability ledger |
-| [backend/README.md](backend/README.md) | Go server internals, routes, auth/OIDC, connectors, config and checks |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution flow, roles, public preflight, review/handoff and manual CI summary |
-| [AGENTS.md](AGENTS.md) | Canonical engineering, verification, security and documentation rules for AI agents |
+| [Projects & Workflow](docs/projects-and-workflow.md) | Low-Code and High-Code authoring |
+| [Architecture](docs/architecture.md) | Runtime layers, storage, trust boundaries |
+| [Realtime Sync](docs/realtime-sync.md) | Live updates, lazy tabs, conflict safety |
+| [MCP Architecture](docs/mcp-architecture.md) | HTTP/SSO vs local `stdio` agent paths |
+| [High-Code Dependencies](docs/high-code-dependencies.md) | Sidebar graph and OSV consent flow |
+| [Dependency Provisioning](docs/dependency-provisioning.md) | Settings installers and recovery |
+| [GitHub Integration](docs/github-integration.md) | Auth, grants, and repository sync |
+| [Generated Code Layout](docs/generated-code-layout.md) | Output trees and target stacks |
+| [CLI & Environment](docs/cli-and-env.md) | Install, checksums, commands, env vars |
+| [Desktop](docs/desktop.md) | Platform lifecycle and runtime ownership |
+| [CI & Releases](docs/ci-and-releases.md) | Manual CI, assets, patch versioning |
+| [Trusted Verification](docs/trusted-verification-provisioning.md) | Implemented vs deferred boundary |
+| [Backend README](backend/README.md) | Go entry points and quick start |
+| [Agent References](docs/agent-references/README.md) | Deep contracts, inventories, evidence |
 
-## License
+## Contributing & License
 
-Licensed under **GNU AGPL-3.0** (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for mandatory attribution and source-disclosure requirements.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [AGENTS.md](AGENTS.md) for canonical agent rules.
+
+Licensed under **GNU AGPL-3.0 (`AGPL-3.0-only`)**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

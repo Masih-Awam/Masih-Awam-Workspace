@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 340" width="920" height="340" role="img" aria-labelledby="do-title do-desc">
+  <title id="do-title">Desktop and CLI shared runtime ownership</title>
+  <desc id="do-desc">Desktop Wails shell and CLI share one loopback Go runtime and local state. External links and Nexus/GitHub sign-in open in the system browser via RFC 8252 handoff with separate cookie jars.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .zone { fill: #edf4f0; stroke: #9fbeb0; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .line { stroke: #5f726a; fill: none; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .arr { fill: #5f726a; }
+    .a-arr { fill: #0c6b4d; }
+    .chrome { fill: #e4ece8; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .zone { fill: #16211c; stroke: #315043; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .line { stroke: #7f9a8e; }
+      .a-line { stroke: #81c9a8; }
+      .arr { fill: #7f9a8e; }
+      .a-arr { fill: #81c9a8; }
+      .chrome { fill: #1c2823; }
+    }
+  </style>
+  <defs>
+    <marker id="do-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="do-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="918" height="338" rx="18" stroke-width="1.5"/>
+
+  <!-- Left: Desktop Wails Shell -->
+  <g transform="translate(36,42)">
+    <rect class="card" width="236" height="114" rx="14" stroke-width="1.5"/>
+    <path class="chrome" d="M 1 14 A 13 13 0 0 1 14 1 H 222 A 13 13 0 0 1 235 14 V 28 H 1 Z"/>
+    <text class="ink" x="118" y="60" text-anchor="middle" font-size="15" font-weight="700">Desktop shell</text>
+    <text class="muted" x="118" y="82" text-anchor="middle" font-size="13">Wails v3.2.0 WebView</text>
+    <text class="muted" x="118" y="100" text-anchor="middle" font-size="12">Inert bootstrap · native policy</text>
+  </g>
+
+  <!-- Left Bottom: CLI -->
+  <g transform="translate(36,184)">
+    <rect class="card" width="236" height="114" rx="14" stroke-width="1.5"/>
+    <text class="a-ink mono" x="118" y="42" text-anchor="middle" font-size="16" font-weight="700">$ mawam</text>
+    <text class="ink" x="118" y="68" text-anchor="middle" font-size="15" font-weight="700">CLI binary</text>
+    <text class="muted" x="118" y="92" text-anchor="middle" font-size="12.5">serve · start · stop · mcp</text>
+  </g>
+
+  <!-- Center: Shared Loopback Runtime -->
+  <g transform="translate(338,76)">
+    <rect class="accent" width="248" height="188" rx="16" stroke-width="2"/>
+    <text class="a-ink" x="124" y="42" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="0.06em">SHARED RUNTIME</text>
+    <text class="ink mono" x="124" y="72" text-anchor="middle" font-size="15" font-weight="700">127.0.0.1:8787</text>
+    <rect class="card" x="24" y="92" width="200" height="36" rx="8"/>
+    <text class="ink" x="124" y="115" text-anchor="middle" font-size="13" font-weight="600">HMAC attach &amp; lock</text>
+    <rect class="card" x="24" y="138" width="200" height="36" rx="8"/>
+    <text class="ink" x="124" y="161" text-anchor="middle" font-size="13" font-weight="600">Same XDG / MAWAM_HOME</text>
+  </g>
+
+  <!-- Connectors to runtime -->
+  <path class="a-line" d="M 272 99 H 304 V 140 H 330" stroke-width="2" marker-end="url(#do-a)"/>
+  <path class="a-line" d="M 272 241 H 304 V 200 H 330" stroke-width="2" marker-end="url(#do-a)"/>
+
+  <!-- Right: System Browser + Providers -->
+  <g transform="translate(652,76)">
+    <rect class="zone" width="232" height="188" rx="16" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text class="muted" x="116" y="34" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="0.05em">EXTERNAL BROWSER</text>
+    <rect class="card" x="22" y="54" width="188" height="50" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="116" y="76" text-anchor="middle" font-size="14" font-weight="650">Nexus OIDC SSO</text>
+    <text class="muted" x="116" y="94" text-anchor="middle" font-size="12">RFC 8252 handoff</text>
+    <rect class="card" x="22" y="118" width="188" height="50" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="116" y="140" text-anchor="middle" font-size="14" font-weight="650">GitHub OAuth</text>
+    <text class="muted" x="116" y="158" text-anchor="middle" font-size="12">Separate cookie jar</text>
+  </g>
+
+  <path class="line" d="M 586 170 H 644" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#do-m)"/>
+  <text class="muted" x="619" y="160" text-anchor="middle" font-size="11.5">auth</text>
+
+  <!-- Note at bottom -->
+  <text class="muted" x="460" y="316" text-anchor="middle" font-size="12.5">Closing Desktop stops only a desktop-owned daemon · CLI-owned runtimes stay alive</text>
+</svg>

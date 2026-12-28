@@ -1,91 +1,168 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 720" width="820" height="720" role="img" aria-labelledby="overview-title overview-desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
-  <title id="overview-title">Masih Awam Workspace product overview</title>
-  <desc id="overview-desc">Desktop, CLI, browser SPA and MCP agents connect to one loopback Go runtime. Low-Code models and High-Code source revisions are committed to canonical storage. Authenticated SSE invalidation and authoritative heads keep visible Studio and IDE views synchronized without page reloads. Routine checks run in agent-owned compute; publication and repository CI are explicit lanes.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 500" width="920" height="500" role="img" aria-labelledby="ov-title ov-desc">
+  <title id="ov-title">Masih Awam Workspace overview</title>
+  <desc id="ov-desc">Four surfaces (Desktop app, CLI terminal, Web browser, and MCP agents) connect to one shared Go runtime. That runtime powers two authoring modes, Low-Code Studio and High-Code IDE, backed by local canonical storage and an isolated sandbox.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .zone { fill: #edf4f0; stroke: #9fbeb0; }
+    .accent-box { fill: #e2f3ec; stroke: #0c6b4d; }
+    .accent-fill { fill: #0c6b4d; }
+    .accent-ink { fill: #0c6b4d; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .line { stroke: #5f726a; fill: none; }
+    .accent-line { stroke: #0c6b4d; fill: none; }
+    .chrome { fill: #e4ece8; }
+    .dot { fill: #9fb4aa; }
+    .btn-ink { fill: #ffffff; }
+    .db-fill { fill: #ffffff; stroke: #5f726a; }
+    .arrow { fill: #5f726a; }
+    .arrow-a { fill: #0c6b4d; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .zone { fill: #16211c; stroke: #315043; }
+      .accent-box { fill: #152b22; stroke: #81c9a8; }
+      .accent-fill { fill: #81c9a8; }
+      .accent-ink { fill: #81c9a8; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .line { stroke: #7f9a8e; }
+      .accent-line { stroke: #81c9a8; }
+      .chrome { fill: #1c2823; }
+      .dot { fill: #4c645a; }
+      .btn-ink { fill: #0b100e; }
+      .db-fill { fill: #121916; stroke: #7f9a8e; }
+      .arrow { fill: #7f9a8e; }
+      .arrow-a { fill: #81c9a8; }
+    }
+  </style>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    <marker id="ov-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arrow-a" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="ov-arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arrow" d="M 0 1 L 9 5 L 0 9 z"/>
     </marker>
   </defs>
-  <rect x="0" y="0" width="820" height="720" rx="16" fill="#f8fafc"/>
-  <rect x="0.5" y="0.5" width="819" height="719" rx="15.5" fill="none" stroke="#cbd5e1"/>
 
-  <text x="410" y="34" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Masih Awam Workspace</text>
-  <text x="410" y="57" text-anchor="middle" font-size="13" fill="#475569">One Go runtime · two authoring modes · Desktop, CLI, Web SPA and MCP agents</text>
+  <rect class="bg" x="1" y="1" width="918" height="498" rx="18" stroke-width="1.5"/>
 
-  <!-- Surfaces -->
-  <rect x="24" y="76" width="172" height="64" rx="10" fill="#ffffff" stroke="#94a3b8"/>
-  <text x="110" y="103" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Desktop</text>
-  <text x="110" y="124" text-anchor="middle" font-size="12" fill="#475569">Wails v3.2.0 shell</text>
-  <rect x="216" y="76" width="172" height="64" rx="10" fill="#ffffff" stroke="#94a3b8"/>
-  <text x="302" y="103" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">CLI · mawam</text>
-  <text x="302" y="124" text-anchor="middle" font-size="12" fill="#475569">serve · start · mcp</text>
-  <rect x="408" y="76" width="172" height="64" rx="10" fill="#ffffff" stroke="#94a3b8"/>
-  <text x="494" y="103" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Web SPA</text>
-  <text x="494" y="124" text-anchor="middle" font-size="12" fill="#475569">same origin · embedded</text>
-  <rect x="600" y="76" width="196" height="64" rx="10" fill="#ffffff" stroke="#94a3b8"/>
-  <text x="698" y="103" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">MCP agents</text>
-  <text x="698" y="124" text-anchor="middle" font-size="12" fill="#475569">Streamable HTTP / stdio</text>
+  <!-- Top Surfaces -->
+  <!-- 1. Desktop App Window -->
+  <g transform="translate(56,38)">
+    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+    <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 164 A 11 11 0 0 1 175 12 V 26 H 1 Z"/>
+    <circle class="dot" cx="16" cy="13.5" r="3.2"/>
+    <circle class="dot" cx="28" cy="13.5" r="3.2"/>
+    <circle class="dot" cx="40" cy="13.5" r="3.2"/>
+    <rect class="accent-box" x="22" y="40" width="44" height="36" rx="6" stroke-width="1.2"/>
+    <rect class="chrome" x="74" y="40" width="80" height="14" rx="4"/>
+    <rect class="chrome" x="74" y="60" width="60" height="14" rx="4"/>
+    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">Desktop app</text>
+  </g>
 
-  <path d="M 410 140 L 410 172" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <!-- 2. CLI Terminal -->
+  <g transform="translate(268,38)">
+    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+    <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 164 A 11 11 0 0 1 175 12 V 26 H 1 Z"/>
+    <circle class="dot" cx="16" cy="13.5" r="3.2"/>
+    <circle class="dot" cx="28" cy="13.5" r="3.2"/>
+    <text class="accent-ink mono" x="22" y="54" font-size="15" font-weight="700">$ mawam</text>
+    <rect class="dot" x="22" y="66" width="84" height="5" rx="2.5"/>
+    <rect class="dot" x="22" y="77" width="52" height="5" rx="2.5"/>
+    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">CLI</text>
+  </g>
 
-  <!-- Runtime -->
-  <rect x="24" y="176" width="772" height="132" rx="12" fill="#e8f1fb" stroke="#3b82f6"/>
-  <text x="42" y="200" font-size="14" font-weight="700" fill="#1e3a5f">Single Go runtime · loopback origin :8787</text>
-  <rect x="40" y="212" width="176" height="78" rx="8" fill="#ffffff" stroke="#93c5fd"/>
-  <text x="128" y="238" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Studio SPA</text>
-  <text x="128" y="256" text-anchor="middle" font-size="11.5" fill="#475569">REST + OIDC API</text>
-  <text x="128" y="273" text-anchor="middle" font-size="11.5" fill="#475569">embedded assets</text>
-  <rect x="228" y="212" width="176" height="78" rx="8" fill="#ffffff" stroke="#93c5fd"/>
-  <text x="316" y="238" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">MCP server</text>
-  <text x="316" y="256" text-anchor="middle" font-size="11.5" fill="#475569">tools + resources</text>
-  <text x="316" y="273" text-anchor="middle" font-size="11.5" fill="#475569">shared domain engine</text>
-  <rect x="416" y="212" width="176" height="78" rx="8" fill="#ffffff" stroke="#93c5fd"/>
-  <text x="504" y="238" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Realtime sync</text>
-  <text x="504" y="256" text-anchor="middle" font-size="11.5" fill="#475569">SSE invalidation + heads</text>
-  <text x="504" y="273" text-anchor="middle" font-size="11.5" fill="#475569">one shared coordinator</text>
-  <rect x="604" y="212" width="176" height="78" rx="8" fill="#ffffff" stroke="#93c5fd"/>
-  <text x="692" y="238" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Workspace sandbox</text>
-  <text x="692" y="256" text-anchor="middle" font-size="11.5" fill="#475569">sandboxd · connectors</text>
-  <text x="692" y="273" text-anchor="middle" font-size="11.5" fill="#475569">explicit runs only</text>
+  <!-- 3. Web Browser -->
+  <g transform="translate(480,38)">
+    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+    <rect class="chrome" x="14" y="12" width="148" height="18" rx="9"/>
+    <circle class="accent-fill" cx="26" cy="21" r="3.5"/>
+    <rect class="dot" x="36" y="19" width="70" height="4" rx="2"/>
+    <rect class="accent-box" x="16" y="40" width="66" height="38" rx="6" stroke-width="1.2"/>
+    <rect class="chrome" x="92" y="40" width="68" height="38" rx="6"/>
+    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">Web browser</text>
+  </g>
 
-  <!-- Arrows runtime/storage -->
-  <path d="M 250 308 L 250 344" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <text x="260" y="331" font-size="11.5" fill="#334155">atomic commit</text>
-  <path d="M 570 344 L 570 308" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <text x="462" y="331" font-size="11.5" fill="#334155">authoritative heads</text>
+  <!-- 4. MCP Agents -->
+  <g transform="translate(692,38)">
+    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+    <circle class="accent-box" cx="88" cy="40" r="17" stroke-width="1.5"/>
+    <circle class="accent-fill" cx="82" cy="39" r="2.6"/>
+    <circle class="accent-fill" cx="94" cy="39" r="2.6"/>
+    <path class="accent-line" d="M 88 23 V 16" stroke-width="1.8" stroke-linecap="round"/>
+    <circle class="accent-fill" cx="88" cy="14" r="2.8"/>
+    <path class="accent-line" d="M 62 72 Q 88 56 114 72" stroke-width="2" stroke-linecap="round"/>
+    <circle class="dot" cx="56" cy="74" r="4"/>
+    <circle class="dot" cx="120" cy="74" r="4"/>
+    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">MCP agents</text>
+  </g>
 
-  <!-- Canonical storage -->
-  <rect x="24" y="348" width="772" height="176" rx="12" fill="#f1f5f9" stroke="#64748b"/>
-  <text x="42" y="372" font-size="14" font-weight="700" fill="#0f172a">Canonical durable storage (authority, not SSE history)</text>
-  <rect x="40" y="386" width="364" height="56" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="54" y="408" font-size="12.5" font-weight="600" fill="#0f172a">Low-Code model + catalog</text>
-  <text x="54" y="427" font-size="11.5" fill="#475569">model.yaml · layout.json · .revision.json · .catalog.json</text>
-  <rect x="416" y="386" width="364" height="56" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="430" y="408" font-size="12.5" font-weight="600" fill="#0f172a">High-Code canonical source</text>
-  <text x="430" y="427" font-size="11.5" fill="#475569">source/.revision.json · committed treeDigest</text>
-  <rect x="40" y="452" width="364" height="56" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="54" y="474" font-size="12.5" font-weight="600" fill="#0f172a">Independent resources</text>
-  <text x="54" y="493" font-size="11.5" fill="#475569">dependencies · reports · handoff · artifacts fingerprints</text>
-  <rect x="416" y="452" width="364" height="56" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="430" y="474" font-size="12.5" font-weight="600" fill="#0f172a">App DB · auth + history</text>
-  <text x="430" y="493" font-size="11.5" fill="#475569">SQLite WAL / Postgres / MySQL / MariaDB</text>
+  <!-- Converging connectors into runtime -->
+  <path class="accent-line" d="M 144 166 V 192 H 460 V 210" stroke-width="2"/>
+  <path class="accent-line" d="M 356 166 V 192" stroke-width="2"/>
+  <path class="accent-line" d="M 568 166 V 192" stroke-width="2"/>
+  <path class="accent-line" d="M 780 166 V 192 H 460" stroke-width="2"/>
+  <path class="accent-line" d="M 460 192 V 212" stroke-width="2.2" marker-end="url(#ov-arr)"/>
 
-  <!-- Lanes -->
-  <rect x="24" y="542" width="372" height="154" rx="12" fill="#ffffff" stroke="#94a3b8"/>
-  <text x="42" y="566" font-size="13.5" font-weight="700" fill="#0f172a">Builder surfaces</text>
-  <text x="42" y="588" font-size="12" fill="#334155">Low-Code: Studio + MCP model tools</text>
-  <text x="42" y="607" font-size="12" fill="#334155">High-Code: IDE + agent checkout / checkpoint</text>
-  <text x="42" y="632" font-size="12" font-weight="600" fill="#0f172a">Generated stacks</text>
-  <text x="42" y="650" font-size="11.5" fill="#475569">React + Vite · Node.js (Express/Fastify/NestJS/Hapi)</text>
-  <text x="42" y="668" font-size="11.5" fill="#475569">Next.js App Router · PostgreSQL/MySQL/MariaDB/SQLite</text>
-  <text x="42" y="686" font-size="11.5" fill="#475569">7 design-system presets · OpenAPI 3.1 + Scalar /docs</text>
+  <!-- Shared Go Runtime Hub -->
+  <g transform="translate(150,218)">
+    <rect class="accent-box" width="620" height="86" rx="16" stroke-width="2"/>
+    <!-- Brand Mark 0...n -->
+    <rect class="card" x="26" y="18" width="50" height="50" rx="12" stroke-width="1.5"/>
+    <text class="ink mono" x="51" y="47" text-anchor="middle" font-size="13" font-weight="700">0...n</text>
 
-  <rect x="416" y="542" width="372" height="154" rx="12" fill="#ffffff" stroke="#94a3b8"/>
-  <text x="434" y="566" font-size="13.5" font-weight="700" fill="#0f172a">Three separate lanes</text>
-  <text x="434" y="588" font-size="12" fill="#334155">1. Focused development · agent-owned compute</text>
-  <text x="434" y="607" font-size="12" fill="#334155">2. Explicit publication / verification · project gate</text>
-  <text x="434" y="626" font-size="12" fill="#334155">3. Owner-authorized CI &amp; release · GitHub runners</text>
-  <text x="434" y="651" font-size="11.5" fill="#475569">Sync events are invalidation hints only: never install,</text>
-  <text x="434" y="669" font-size="11.5" fill="#475569">build, scan OSV, publish, or trigger CI automatically.</text>
-  <text x="434" y="686" font-size="11.5" fill="#475569">Drafts and conflicts are preserved on reconciliation.</text>
+    <text class="ink" x="96" y="40" font-size="18" font-weight="700">One Go runtime</text>
+    <text class="muted" x="96" y="62" font-size="13.5">Local server · API · MCP · Live sync</text>
+
+    <!-- Status pills -->
+    <rect class="accent-fill" x="456" y="29" width="136" height="28" rx="14"/>
+    <text class="btn-ink" x="524" y="48" text-anchor="middle" font-size="13" font-weight="650">Single port</text>
+  </g>
+
+  <!-- Branches to Two Modes & Storage -->
+  <path class="line" d="M 280 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
+  <path class="line" d="M 495 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
+  <path class="line" d="M 695 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
+
+  <!-- Mode 1: Low-Code Studio -->
+  <g transform="translate(56,350)">
+    <rect class="card" width="320" height="114" rx="14" stroke-width="1.5"/>
+    <!-- Visual flow glyph -->
+    <rect class="accent-box" x="24" y="28" width="54" height="28" rx="14" stroke-width="1.5"/>
+    <path class="accent-line" d="M 78 42 H 104" stroke-width="2" marker-end="url(#ov-arr)"/>
+    <rect class="chrome" x="108" y="26" width="58" height="32" rx="6"/>
+    <path class="accent-line" d="M 166 42 H 192" stroke-width="2" marker-end="url(#ov-arr)"/>
+    <rect class="accent-box" x="196" y="28" width="54" height="28" rx="14" stroke-width="1.5"/>
+    <text class="ink" x="24" y="84" font-size="16" font-weight="700">Low-Code Studio</text>
+    <text class="muted" x="24" y="102" font-size="13">Visual data, logic, UI</text>
+  </g>
+
+  <!-- Mode 2: High-Code IDE -->
+  <g transform="translate(402,350)">
+    <rect class="card" width="210" height="114" rx="14" stroke-width="1.5"/>
+    <!-- Code lines glyph -->
+    <rect class="accent-fill" x="24" y="26" width="44" height="6" rx="3"/>
+    <rect class="dot" x="24" y="40" width="94" height="6" rx="3"/>
+    <rect class="dot" x="38" y="54" width="68" height="6" rx="3"/>
+    <text class="ink" x="24" y="84" font-size="16" font-weight="700">High-Code IDE</text>
+    <text class="muted" x="24" y="102" font-size="13">Source files, git</text>
+  </g>
+
+  <!-- Local Storage + Sandbox -->
+  <g transform="translate(638,350)">
+    <rect class="zone" width="230" height="114" rx="14" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <!-- Database cylinder icon -->
+    <ellipse class="db-fill" cx="50" cy="30" rx="22" ry="8" stroke-width="1.6"/>
+    <path class="db-fill" d="M 28 30 V 52 C 28 56.4 37.8 60 50 60 C 62.2 60 72 56.4 72 52 V 30" stroke-width="1.6"/>
+    <path class="line" d="M 28 41 C 28 45.4 37.8 49 50 49 C 62.2 49 72 45.4 72 41" stroke-width="1.3"/>
+    <!-- Shield icon -->
+    <path class="accent-box" d="M 106 20 L 126 27 V 42 C 126 54 116 61 106 64 C 96 61 86 54 86 42 V 27 Z" stroke-width="1.6"/>
+    <path class="accent-line" d="M 99 42 L 104 47 L 114 36" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="ink" x="24" y="84" font-size="16" font-weight="700">Local storage</text>
+    <text class="muted" x="24" y="102" font-size="13">Isolated OS sandbox</text>
+  </g>
 </svg>

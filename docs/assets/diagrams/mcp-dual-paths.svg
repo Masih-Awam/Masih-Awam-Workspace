@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 340" width="920" height="340" role="img" aria-labelledby="md-title md-desc">
+  <title id="md-title">MCP dual transport paths</title>
+  <desc id="md-desc">Two distinct MCP paths connect AI agents to the shared Workspace domain engine and bundled Agent Skills: Streamable HTTP /mcp with Nexus SSO and Bearer token or session cookie, and local stdio mawam mcp with OS-user trust and codegen-only mode.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .zone { fill: #edf4f0; stroke: #9fbeb0; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .line { stroke: #5f726a; fill: none; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .arr { fill: #5f726a; }
+    .a-arr { fill: #0c6b4d; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .zone { fill: #16211c; stroke: #315043; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .line { stroke: #7f9a8e; }
+      .a-line { stroke: #81c9a8; }
+      .arr { fill: #7f9a8e; }
+      .a-arr { fill: #81c9a8; }
+    }
+  </style>
+  <defs>
+    <marker id="md-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="md-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="918" height="338" rx="18" stroke-width="1.5"/>
+
+  <!-- Top Track: Streamable HTTP + Nexus SSO -->
+  <g transform="translate(36,42)">
+    <rect class="zone" width="540" height="112" rx="14" stroke-width="1.5"/>
+    <text class="a-ink" x="22" y="28" font-size="11.5" font-weight="700" letter-spacing="0.06em">STREAMABLE HTTP PATH</text>
+    <rect class="card" x="22" y="42" width="136" height="54" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="90" y="66" text-anchor="middle" font-size="13.5" font-weight="650">Remote agent</text>
+    <text class="muted" x="90" y="84" text-anchor="middle" font-size="12">Cloud / IDE</text>
+    <path class="a-line" d="M 158 69 H 188" stroke-width="1.8" marker-end="url(#md-a)"/>
+    <rect class="card" x="194" y="42" width="144" height="54" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="266" y="66" text-anchor="middle" font-size="13.5" font-weight="650">Nexus SSO</text>
+    <text class="muted" x="266" y="84" text-anchor="middle" font-size="12">Bearer / session</text>
+    <path class="a-line" d="M 338 69 H 368" stroke-width="1.8" marker-end="url(#md-a)"/>
+    <rect class="accent" x="374" y="42" width="144" height="54" rx="10" stroke-width="1.6"/>
+    <text class="a-ink mono" x="446" y="66" text-anchor="middle" font-size="13.5" font-weight="700">POST /mcp</text>
+    <text class="muted" x="446" y="84" text-anchor="middle" font-size="12">Full verifier wired</text>
+  </g>
+
+  <!-- Bottom Track: Local stdio -->
+  <g transform="translate(36,184)">
+    <rect class="zone" width="540" height="112" rx="14" stroke-width="1.5"/>
+    <text class="muted" x="22" y="28" font-size="11.5" font-weight="700" letter-spacing="0.06em">LOCAL STDIO PATH (STANDALONE)</text>
+    <rect class="card" x="22" y="42" width="136" height="54" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="90" y="66" text-anchor="middle" font-size="13.5" font-weight="650">Local agent</text>
+    <text class="muted" x="90" y="84" text-anchor="middle" font-size="12">Claude / Cursor</text>
+    <path class="line" d="M 158 69 H 188" stroke-width="1.8" marker-end="url(#md-m)"/>
+    <rect class="card" x="194" y="42" width="144" height="54" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="266" y="66" text-anchor="middle" font-size="13.5" font-weight="650">OS-user trust</text>
+    <text class="muted" x="266" y="84" text-anchor="middle" font-size="12">No IdP call</text>
+    <path class="line" d="M 338 69 H 368" stroke-width="1.8" marker-end="url(#md-m)"/>
+    <rect class="card" x="374" y="42" width="144" height="54" rx="10" stroke-width="1.5"/>
+    <text class="ink mono" x="446" y="66" text-anchor="middle" font-size="13.5" font-weight="700">mawam mcp</text>
+    <text class="muted" x="446" y="84" text-anchor="middle" font-size="12">codegen_only</text>
+  </g>
+
+  <!-- Converge into Shared Domain Engine -->
+  <path class="a-line" d="M 576 98 H 612 V 146 H 644" stroke-width="2" marker-end="url(#md-a)"/>
+  <path class="line" d="M 576 240 H 612 V 194 H 644" stroke-width="2" marker-end="url(#md-m)"/>
+
+  <g transform="translate(652,72)">
+    <rect class="accent" width="232" height="196" rx="16" stroke-width="2"/>
+    <text class="a-ink" x="116" y="38" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="0.06em">SHARED CORE</text>
+    <rect class="card" x="22" y="54" width="188" height="38" rx="9"/>
+    <text class="ink" x="116" y="78" text-anchor="middle" font-size="13.5" font-weight="650">Domain engine</text>
+    <rect class="card" x="22" y="102" width="188" height="38" rx="9"/>
+    <text class="ink" x="116" y="126" text-anchor="middle" font-size="13.5" font-weight="650">116 tools · 15 resources</text>
+    <rect class="card" x="22" y="150" width="188" height="34" rx="9"/>
+    <text class="muted" x="116" y="172" text-anchor="middle" font-size="12.5">24 Agent Skills</text>
+  </g>
+</svg>

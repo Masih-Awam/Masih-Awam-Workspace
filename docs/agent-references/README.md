@@ -1,0 +1,14 @@
+# Agent References
+
+Detailed engineering contracts, tool inventories, parity matrices, branch-protection rulesets, and historical verification evidence relocated from human-facing docs so `README.md` and `docs/*.md` stay visual-first and concise.
+
+[`AGENTS.md`](../../AGENTS.md) remains the **canonical operational rulebook** for coding agents.
+
+| Reference | Contents | Primary human guide |
+| --- | --- | --- |
+| [contribution-and-release-policy.md](contribution-and-release-policy.md) | Ruleset IDs, issue/handoff/review templates, full local gates, artifact retry internals, installer trust boundary, reconciliation | [CONTRIBUTING.md](../../CONTRIBUTING.md) · [ci-and-releases.md](../ci-and-releases.md) |
+| [mcp-contracts-and-inventory.md](mcp-contracts-and-inventory.md) | 15 MCP resources, 116 registered tools (82 core + 34 GitHub), transport-separated parity matrix, LC-B01–LC-B12 findings, 24 Agent Skills | [mcp-architecture.md](../mcp-architecture.md) |
+| [realtime-sync-contracts.md](realtime-sync-contracts.md) | SSE event payload contract, ordering/backpressure invariants, cross-process watcher, coordinator state machine, domain matrix, Issue #77 browser evidence | [realtime-sync.md](../realtime-sync.md) |
+| [verification-and-platform-evidence.md](verification-and-platform-evidence.md) | Dependency provisioning catalog/API/recovery, High-Code dependency cache/API/limits/evidence, Linux native desktop smoke details, trusted verification deferred ledger | [dependency-provisioning.md](../dependency-provisioning.md) · [high-code-dependencies.md](../high-code-dependencies.md) · [desktop.md](../desktop.md) · [trusted-verification-provisioning.md](../trusted-verification-provisioning.md) |
+| [standards-traceability.md](../standards-traceability.md) | External standards-to-controls-to-evidence matrix, MCP OAuth 2.1 gap, mutation entry-point inventory | [architecture.md](../architecture.md) |
+| [issue-76/README.md](../assets/issue-76/README.md) | Current sidebar-only acceptance screenshots plus labeled historical pre-correction evidence | [high-code-dependencies.md](../high-code-dependencies.md) |

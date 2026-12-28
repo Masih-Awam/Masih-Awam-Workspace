@@ -1,0 +1,84 @@
+# Verification, Provisioning & Platform Evidence (Agent Reference)
+
+Detailed catalog pins, API contracts, desktop smoke evidence, High-Code dependency cache/limits, and trusted-verification deferred capability ledger relocated from human-facing guides.
+
+## 1. Dependency Provisioning Catalog & API
+
+All targets are server-owned, exact-pinned in code, and never read from the browser.
+
+| Component | Pinned target | Source / integrity | Prerequisites |
+| --- | --- | --- | --- |
+| Node.js | `26.15.1` | `nodejs.org/dist/v26.15.1` SHA-256 in `toolchain_manifest.go`; profile locks in `internal/toolchain/lockfiles/` | Linux or Intel macOS; OS isolation |
+| Rust Analyzer | Release `2026-12-21` (`0.3.3162`) | GitHub release asset + exact tag API SHA-256 | `rustc`/`cargo` + `rust-src` |
+| TypeScript LSP | `typescript-language-server@4.3.3` + `typescript@5.8.3` | `internal/sandboxd/manifests/ts-lsp/package-lock.json` | Managed Node.js |
+| Go LSP (`gopls`) | `golang.org/x/tools/gopls@v0.25.0` | `internal/sandboxd/manifests/gopls/go.{mod,sum}` via `sum.golang.org` + offline build | Verified Go `>= 1.27.0` (`MAWAM_GO_BIN` or canonical GOROOT; never arbitrary `PATH`) |
+| Video renderer | `remotion` `4.0.551`, `playwright-core` `1.66.1`, Chrome Headless Shell `158.0.8127.2` | `manifests/video/package-lock.json` + pinned Chrome SHA-256 + real render fixture | Managed Node.js; Linux apt/dpkg sysroot or host libs |
+
+Database connectors are multicall Go drivers inside the CLI (`_connector <engine> --info`): `sqlite` (`go-sqlite`), `postgres` (`pgx`), `mysql`/`mariadb` (`go-sql-driver/mysql`). `SANDBOX_BUNDLE_DIR` supports reviewed external bundles with stage-copy, SHA-256, identity probe, and rollback.
+
+| Method & path | Behavior |
+| --- | --- |
+| `POST /api/v1/dependencies/operations` | `{ kind: "connector"\|"toolchain", targetId, action: "install"\|"update"\|"repair", profiles?: string[] }` → `202` + `Location`; same-actor dedup; `409` on conflict |
+| `GET /api/v1/dependencies/operations?kind=&targetId=&limit=` | Bounded actor-private history (default 20, max 50) |
+| `GET /api/v1/dependencies/operations/{id}?after=<seq>` | Operation state, measured progress, typed RFC 9457 error, incremental events (`404` across actors) |
+| `POST /api/v1/dependencies/operations/{id}/retry` | Linked retry for retryable failed/blocked/interrupted op owned by actor |
+
+- State: `<state>/sandbox/dependency-operations.json` (`0600`); max 20 terminal ops, 7 days, max 2 concurrent, **64 KiB** redacted logs/op.
+- Actor scoping: `actorId` (`X-Mawam-Dependency-Actor` on remote sandbox boundary). Logout/account switch clears cached state.
+- Transactional activation: network-isolated staging/health checks; backups preserved until metadata commit; `rollback_failed` triggers startup reconciliation.
+- Phases: `preflight`, `resolve`, `source`, `download`, `checksum`, `extract`, `dependency_install`, `health_check`, `activation`, `persist`, `rollback`.
+
+## 2. High-Code Dependencies Cache, API & Limits
+
+- **REST:** `GET /api/v1/projects/:project/dependencies`, `/dependencies/graph`, `/dependencies/explain`, `/dependencies/diff`, `/dependencies/audit-preview`, `POST /dependencies/audit-consents`, `POST /dependencies/audits` (`consentId` + `confirm=true`), `GET /dependencies/audits/:id`, `POST /dependencies/evidence`; `PUT /dependencies/overrides` is Low-Code only (`highcode_use_changeset` on High-Code).
+- **MCP:** `project_dependency_graph`, `source_dependency_explain`, `source_dependency_audit`, `source_dependency_diff`, `source_dependency_evidence_submit`.
+- **Cache/consent keys:** `consentSnapshotKey` binds project, `SnapshotID`, revision, `treeDigest`, sorted evidence IDs/digests/revisions, and root; `scopeDigest` adds sorted exact public coordinates. Audit reuse key adds `scopeResolved`, evidence identity, scope digest, and coordinate digest.
+- **Bounds:** 64 roots · 16 MiB manifest · 20k nodes / 80k edges · 200 nodes / 800 edges per page · 200 list records/page · 50 preview coords/page · 100 exclusions shown · 4 MiB evidence · 100 OSV coords/batch · ≤500 advisory lookups · max 2 concurrent + 4 queued (`429 scan_queue_full`) · 30s timeout · consent 10m TTL (max 256) · audit 24h TTL · explain 10 paths / 20 hops.
+- **Assurance:** graph inspection and OSV audits are informational, never SBOM or `TRUSTED_VERIFIED`. Submitted evidence is stamped `AGENT_REPORTED`.
+- **Browser evidence:** [`../assets/issue-76/README.md`](../assets/issue-76/README.md) (sidebar-only acceptance + clearly labeled historical pre-correction evidence).
+
+```sh
+cd backend
+go test ./internal/projectdeps -count=1
+go test ./internal/sandboxd -run 'TestAuditNodeJS|TestBuildAudit|TestVerifyNodeJSUsesNextProductionBuildAndPreview' -count=1
+go test ./internal/http -run 'TestOpenAPIAndScalarContract|TestIDEAndHighCodeHTTPRoutes' -count=1
+cd ../apps
+node node_modules/typescript/bin/tsc -b
+node node_modules/eslint/bin/eslint.js src/features/ide src/domain/dependency-graph.ts src/store/dependency-store.ts src/adapters/dependencies-graph-api.ts --max-warnings 0
+```
+
+## 3. Desktop Native Smoke & Security Boundary Details
+
+- **Packaging pins:** Wails `v3.2.0` (`-tags production,gtk3` on Linux), `linuxdeploy` `1-alpha-20251107-1`, `appimagetool` `1.9.1`, NSIS `3.10`, macOS `hdiutil`/`codesign`.
+- **Runtime attach:** `mawam.instance.json` must be regular non-symlink, owner-only (`0600` Unix / restricted DACL Windows). Stores instance ID, random secret, PID + OS process-start identity, host/port, issuer, version/revision. Verifier checks PID liveness + start identity, sends fresh challenge to `/api/v1/runtime/identity` (no proxy/redirect), verifies HMAC-SHA256 proof.
+- **Shutdown:** Authenticated `POST /api/v1/runtime/shutdown` with challenge-bound HMAC proof; forced kill only after timeout and fresh proof check. Desktop-initiated daemons carry `owner=desktop:<launch-token>:<desktop-pid>` and stop on window close; CLI-owned daemons stay running.
+- **Single-instance lock:** `state/mawam.desktop.lock`. Linux uses Wails D-Bus session-bus lock; without a bus, second launch exits cleanly instead of opening a duplicate window.
+- **Auth handoff (RFC 8252):** 5-minute single-use transaction bound to `mawam_desktop_instance` sealed HttpOnly cookie + cookie generation. Login completion and logout serialize on one transition lock with permanent revocation tombstone. Desktop logout returns `{"desktop":true}` and never exposes provider `end_session_url` (`id_token_hint`) to JS. GitHub desktop handoff binds generation/session hash and checks under the same transition lock.
+- **Native WebView policy:** starts on inert scriptless `GET /api/v1/desktop/bootstrap` (`default-src 'none'`). Installs OS hooks (WebKitGTK `decide-policy`/`create`, macOS `WKNavigationDelegate`, WebView2 `NavigationStarting`/`NewWindowRequested` pinned adapter) before loading Studio. Bridge injected only on verified first-party main-frame origin; only token-bound `open-external:<http(s) URL>` is exposed. No Go services bound; `/wails/runtime.js` not served.
+- **Smoke script (`scripts/desktop/native-smoke.mjs`):** verifies `/healthz`, real native window (X11/Win32/CoreGraphics), controlled close/daemon cleanup, and security fixture (blocks early external redirects, untrusted top nav, native popups, spoofed iframe bridge messages; confirms external-browser handoff and file-input/download-attribute surface). Actual OS file-picker/save-dialog interaction is not automated.
+
+Historical Linux smoke PNG binary was pruned during the Issue #77 asset cleanup; smoke contract details remain documented above.
+
+## 4. Trusted Verification Deferred Capability Ledger (Issue #60)
+
+Current runtime: `execbroker.VerifyService` has optional `TrustedAttestationVerifier` (`verify_publish.go` / `verify_gates.go`). When `nil` (default), `trusted_evidence_boundary` fails closed (`status: "blocked"`, `provenance: "BLOCKED_UNVERIFIED"`). `DefaultCoverageThreshold = 0.0` (numerical coverage is diagnostic only).
+
+| Prerequisite (deferred, not provisioned) | Required binary / DB | Current state |
+| --- | --- | --- |
+| CycloneDX 1.6 JSON Schema | Pinned schema validator | Structural invariants only (`sbom_schema_conformance` blocked) |
+| Go vulnerability audit | `govulncheck` + offline `GOVULNDB` + `GOMODCACHE` | Not provisioned in offline sandbox |
+| TypeScript verification | `tsc` + instrumented `vitest`/`c8` + offline advisory DB | Not provisioned |
+| Rust verification | `cargo` + `cargo-llvm-cov`/`tarpaulin` + `cargo-audit` + RustSec | Not provisioned |
+| Web / Fullstack E2E | Sandboxed headless Chromium / Playwright | Not provisioned |
+| Media verification | Sandboxed media renderer / validator | Not provisioned |
+| SQL engine execution | Live DB migration execution | Blocked by `AGENTS.md` §6 |
+
+Planned (not deployed) attestation flow: read-only source snapshot + host-owned unwritable `GOCOVERDIR`/`NODE_V8_COVERAGE` → post-exit coverage + CycloneDX 1.6 digest + artifact SHA-256 → in-toto SLSA v1.2 statement (`https://in-toto.io/Statement/v1`) → DSSE envelope signed by host KMS/HSM → `TrustedAttestationVerifier.VerifyAttestation`.
+
+### Deferred Ledger (NOT Implemented / NOT Passed)
+
+- [ ] Independent trusted High-Code verification/instrumentation and artifact-bound attestation (positive + adversarial negative tests).
+- [ ] Fresh runtime/toolchain advisory evidence and offline dependency mirrors across Go/Node/TS/Rust/browser/media.
+- [ ] Positive verified High-Code publication across advertised stack matrix.
+- [ ] External client/provider smoke evidence where still missing (mocks are not live verification).
+- [ ] SQL execution remains restricted by `AGENTS.md` §6; no verifier daemon or KMS/HSM deployed.

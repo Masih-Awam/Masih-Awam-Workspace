@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" width="920" height="300" role="img" aria-labelledby="rs-title rs-desc">
+  <title id="rs-title">Realtime project synchronization flow</title>
+  <desc id="rs-desc">An agent or user mutation commits to canonical storage, which emits a lightweight metadata-only sync signal through the runtime to update visible UI views without reload, while preserving dirty drafts and keeping hidden tabs lazy.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .warn { fill: #fef3c7; stroke: #b45309; }
+    .pill { fill: #edf4f0; stroke: #c5d4cd; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .w-ink { fill: #92400e; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .line { stroke: #5f726a; fill: none; }
+    .a-arr { fill: #0c6b4d; }
+    .arr { fill: #5f726a; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .warn { fill: #2c2210; stroke: #fbbf24; }
+      .pill { fill: #1a2420; stroke: #31473d; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .w-ink { fill: #fbbf24; }
+      .a-line { stroke: #81c9a8; }
+      .line { stroke: #7f9a8e; }
+      .a-arr { fill: #81c9a8; }
+      .arr { fill: #7f9a8e; }
+    }
+  </style>
+  <defs>
+    <marker id="rs-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="rs-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="918" height="298" rx="18" stroke-width="1.5"/>
+
+  <!-- Main horizontal pipeline -->
+  <g transform="translate(36,68)">
+    <rect class="card" width="168" height="90" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="84" y="40" text-anchor="middle" font-size="14.5" font-weight="700">Agent commit</text>
+    <text class="muted" x="84" y="62" text-anchor="middle" font-size="12.5">HTTP / stdio / UI</text>
+  </g>
+  <path class="a-line" d="M 204 113 H 242" stroke-width="2" marker-end="url(#rs-a)"/>
+
+  <g transform="translate(248,68)">
+    <rect class="card" width="176" height="90" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="88" y="40" text-anchor="middle" font-size="14.5" font-weight="700">Canonical store</text>
+    <text class="muted" x="88" y="62" text-anchor="middle" font-size="12.5">Atomic revision</text>
+  </g>
+  <path class="a-line" d="M 424 113 H 462" stroke-width="2" marker-end="url(#rs-a)"/>
+
+  <g transform="translate(468,68)">
+    <rect class="accent" width="176" height="90" rx="12" stroke-width="1.8"/>
+    <!-- Signal waves -->
+    <path class="a-line" d="M 74 28 Q 88 18 102 28" stroke-width="2" stroke-linecap="round"/>
+    <text class="a-ink" x="88" y="52" text-anchor="middle" font-size="14.5" font-weight="700">Sync signal</text>
+    <text class="muted" x="88" y="72" text-anchor="middle" font-size="12.5">Metadata only</text>
+  </g>
+  <path class="a-line" d="M 644 113 H 682" stroke-width="2" marker-end="url(#rs-a)"/>
+
+  <g transform="translate(688,68)">
+    <rect class="accent" width="196" height="90" rx="12" stroke-width="1.8"/>
+    <text class="ink" x="98" y="40" text-anchor="middle" font-size="14.5" font-weight="700">Updated UI</text>
+    <text class="muted" x="98" y="62" text-anchor="middle" font-size="12.5">No page reload</text>
+  </g>
+
+  <!-- Secondary guardrails below -->
+  <path class="line" d="M 786 158 V 196" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#rs-m)"/>
+
+  <g transform="translate(36,204)">
+    <rect class="pill" width="268" height="58" rx="12" stroke-width="1.2"/>
+    <text class="ink" x="134" y="25" text-anchor="middle" font-size="13.5" font-weight="650">Hidden tabs stay lazy</text>
+    <text class="muted" x="134" y="44" text-anchor="middle" font-size="12">Load only when opened</text>
+  </g>
+
+  <g transform="translate(326,204)">
+    <rect class="warn" width="268" height="58" rx="12" stroke-width="1.2"/>
+    <text class="w-ink" x="134" y="25" text-anchor="middle" font-size="13.5" font-weight="650">Drafts preserved</text>
+    <text class="muted" x="134" y="44" text-anchor="middle" font-size="12">Conflict banner on overlap</text>
+  </g>
+
+  <g transform="translate(616,204)">
+    <rect class="pill" width="268" height="58" rx="12" stroke-width="1.2"/>
+    <text class="ink" x="134" y="25" text-anchor="middle" font-size="13.5" font-weight="650">Zero auto-execution</text>
+    <text class="muted" x="134" y="44" text-anchor="middle" font-size="12">No auto builds, scans, or CI</text>
+  </g>
+</svg>
