@@ -51,8 +51,8 @@ export interface IdeSidebarProps {
   onGenerateDraft: () => void;
   onOpenRevisionDiff: (fromRev: number, toRev: number) => void;
   onRevertRevision: (targetRev: number) => Promise<{ ok: boolean; message?: string }>;
-  onOpenDependencyGraph: () => void;
-  hideAside?: boolean;
+  onOpenFile: (path: string, line?: number) => void;
+  onSaveDirty?: () => void;
 }
 
 /**
@@ -95,8 +95,8 @@ export function IdeSidebar({
   onGenerateDraft,
   onOpenRevisionDiff,
   onRevertRevision,
-  onOpenDependencyGraph,
-  hideAside = false,
+  onOpenFile,
+  onSaveDirty,
 }: IdeSidebarProps) {
   return (
     <>
@@ -107,7 +107,6 @@ export function IdeSidebar({
         onSelectTab={onSelectTab}
       />
 
-      {!hideAside && (
       <aside style={{ width: sidebarWidth }} className="flex min-h-0 shrink-0 flex-col border-r border-border bg-card/40">
         {sidebarTab === "explorer" && (
           <IdeFileExplorer
@@ -150,7 +149,8 @@ export function IdeSidebar({
               revision={revision}
               dirty={dirty}
               sidebarWidth={sidebarWidth}
-              onOpenGraph={onOpenDependencyGraph}
+              onOpenFile={onOpenFile}
+              onSaveDirty={onSaveDirty}
             />
           </Suspense>
         )}
@@ -170,20 +170,17 @@ export function IdeSidebar({
           />
         )}
       </aside>
-      )}
 
-      {!hideAside && (
-        <PanelResizeHandle
-          side="left"
-          label="Resize file explorer"
-          width={sidebarWidth}
-          min={180}
-          max={480}
-          onResize={onResizeSidebar}
-          onCommit={onResizeSidebar}
-          onReset={onResetSidebarWidth}
-        />
-      )}
+      <PanelResizeHandle
+        side="left"
+        label="Resize file explorer"
+        width={sidebarWidth}
+        min={180}
+        max={480}
+        onResize={onResizeSidebar}
+        onCommit={onResizeSidebar}
+        onReset={onResetSidebarWidth}
+      />
     </>
   );
 }

@@ -4,8 +4,6 @@ import type {
   DependencyAuditPreview,
   DependencyAuditRecord,
   DependencyExplain,
-  DependencyGraphData,
-  DependencyRevisionDiff,
   DependencySummaryResponse,
 } from "@/domain/dependency-graph";
 
@@ -30,21 +28,6 @@ export async function getDependencySummaryApi(
   return fetchJSON<DependencySummaryResponse>(`${depsBase(projectId)}${suffix ? `?${suffix}` : ""}`, { signal });
 }
 
-export async function getDependencyGraphApi(
-  projectId: string,
-  params: { revision?: number; rootId?: string; nodeId?: string; depth?: number; cursor?: number } = {},
-  signal?: AbortSignal,
-): Promise<ApiResult<DependencySummaryResponse>> {
-  const q = new URLSearchParams();
-  if (params.revision && params.revision > 0) q.set("revision", String(params.revision));
-  if (params.rootId) q.set("rootId", params.rootId);
-  if (params.nodeId) q.set("nodeId", params.nodeId);
-  if (params.depth && params.depth > 0) q.set("depth", String(params.depth));
-  if (params.cursor && params.cursor > 0) q.set("cursor", String(params.cursor));
-  const suffix = q.toString();
-  return fetchJSON<DependencySummaryResponse>(`${depsBase(projectId)}/graph${suffix ? `?${suffix}` : ""}`, { signal });
-}
-
 export async function getDependencyExplainApi(
   projectId: string,
   nodeId: string,
@@ -54,18 +37,6 @@ export async function getDependencyExplainApi(
   const q = new URLSearchParams({ nodeId });
   if (revision && revision > 0) q.set("revision", String(revision));
   return fetchJSON<DependencyExplain>(`${depsBase(projectId)}/explain?${q.toString()}`, { signal });
-}
-
-export async function getDependencyDiffApi(
-  projectId: string,
-  fromRevision: number,
-  toRevision: number,
-  rootId?: string,
-  signal?: AbortSignal,
-): Promise<ApiResult<DependencyRevisionDiff>> {
-  const q = new URLSearchParams({ from: String(fromRevision), to: String(toRevision) });
-  if (rootId) q.set("rootId", rootId);
-  return fetchJSON<DependencyRevisionDiff>(`${depsBase(projectId)}/diff?${q.toString()}`, { signal });
 }
 
 export async function getDependencyAuditPreviewApi(
@@ -129,5 +100,3 @@ export async function getDependencyAuditApi(
     { signal },
   );
 }
-
-export type { DependencyGraphData };

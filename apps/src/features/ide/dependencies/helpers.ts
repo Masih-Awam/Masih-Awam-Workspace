@@ -11,16 +11,38 @@ export function findingsForCurrentSnapshot(
   lastKnownAudit: DependencyAuditRecord | null | undefined,
 ): { findings: DependencyFinding[]; isLastKnown: boolean; staleRevision?: number } {
   if (!summary) return { findings: [], isLastKnown: false };
+  const findingsOf = (record: DependencyAuditRecord | null | undefined): DependencyFinding[] =>
+    Array.isArray(record?.findings) ? record.findings : [];
   const matches = (a: DependencyAuditRecord | null | undefined) =>
     Boolean(a && a.revision === summary.revision && a.treeDigest === summary.treeDigest);
   if (matches(audit)) {
-    if (audit!.status === "failed" && audit!.findings.length === 0 && matches(lastKnownAudit)) {
-      return { findings: lastKnownAudit!.findings, isLastKnown: true };
+    const currentFindings = findingsOf(audit);
+    const previousFindings = findingsOf(lastKnownAudit);
+    if (audit!.status === "failed" && currentFindings.length === 0 && matches(lastKnownAudit)) {
+      return { findings: previousFindings, isLastKnown: true };
     }
-    return { findings: audit!.findings, isLastKnown: false };
+    if (
+      audit!.status === "scanning" &&
+      matches(lastKnownAudit) &&
+      previousFindings.length > 0
+    ) {
+      return { findings: previousFindings, isLastKnown: true };
+    }
+    return { findings: currentFindings, isLastKnown: false };
   }
   if (matches(lastKnownAudit) && lastKnownAudit!.status !== "scanning") {
-    return { findings: lastKnownAudit!.findings, isLastKnown: true };
+    return { findings: findingsOf(lastKnownAudit), isLastKnown: true };
+  }
+  const staleSource =
+    audit && audit.projectId === summary.projectId && audit.revision !== summary.revision
+      ? audit
+      : lastKnownAudit &&
+          lastKnownAudit.projectId === summary.projectId &&
+          lastKnownAudit.revision !== summary.revision
+        ? lastKnownAudit
+        : null;
+  if (staleSource) {
+    return { findings: [], isLastKnown: false, staleRevision: staleSource.revision };
   }
   return { findings: [], isLastKnown: false };
 }
@@ -28,17 +50,6 @@ export function findingsForCurrentSnapshot(
 export function nodeDisplayName(node: DependencyNode | undefined | null): string {
   if (!node) return "Unknown package";
   return node.version ? `${node.name}@${node.version}` : node.name;
-}
-
-export function pathText(nodeIds: readonly string[], lookup: ReadonlyMap<string, DependencyNode | string>): string {
-  return nodeIds
-    .map((id) => {
-      const n = lookup.get(id);
-      if (!n) return id;
-      if (typeof n === "string") return n;
-      return n.version ? `${n.name}@${n.version}` : n.name;
-    })
-    .join(" → ");
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  SEVERITY_FILTER_ORDER,
   auditStatusCopy,
   buildAgentTaskPrompt,
+  countFindingsBySeverity,
   filterDependencyNodes,
-  layoutDependencyGraph,
+  filterFindingsBySeverity,
   sortFindings,
-  type DependencyEdge,
   type DependencyFinding,
   type DependencyNode,
   type DependencySummaryResponse,
@@ -26,33 +27,22 @@ function node(overrides: Partial<DependencyNode> & { instanceId: string; name: s
   };
 }
 
-describe("dependency graph domain", () => {
-  it("lays out consumer to dependency deterministically with cycle components", () => {
-    const nodes = [
-      node({ instanceId: "root", name: "app", category: "root", direct: false }),
-      node({ instanceId: "a", name: "a", direct: true, category: "direct" }),
-      node({ instanceId: "b", name: "b" }),
-      node({ instanceId: "c", name: "c" }),
-    ];
-    const edges: DependencyEdge[] = [
-      { fromId: "root", toId: "a", kind: "runtime", requirement: "^1" },
-      { fromId: "a", toId: "b", kind: "runtime", requirement: "^1" },
-      { fromId: "b", toId: "a", kind: "runtime", requirement: "^1" },
-      { fromId: "b", toId: "c", kind: "optional", requirement: "^1", evidence: "package-lock.json" },
-    ];
-    const first = layoutDependencyGraph(nodes, edges);
-    const second = layoutDependencyGraph(nodes, edges);
-    expect(second.nodes.map((n) => [n.id, n.x, n.y])).toEqual(first.nodes.map((n) => [n.id, n.x, n.y]));
-    const byId = new Map(first.nodes.map((n) => [n.id, n]));
-    expect(byId.get("root")!.x).toBeLessThan(byId.get("a")!.x);
-    expect(byId.get("a")!.x).toBe(byId.get("b")!.x);
-    expect(byId.get("a")!.inCycle).toBe(true);
-    expect(byId.get("b")!.inCycle).toBe(true);
-    expect(byId.get("c")!.x).toBeGreaterThan(byId.get("b")!.x);
-    expect(first.cycles).toHaveLength(1);
-    expect(first.cycles[0].sort()).toEqual(["a@1.0.0", "b@1.0.0"]);
-  });
+function finding(
+  advisoryId: string,
+  severity: string,
+  pkg: { ecosystem: string; name: string; version: string } = { ecosystem: "npm", name: "p", version: "1.0.0" },
+): DependencyFinding {
+  return {
+    advisoryId,
+    summary: "x",
+    severity,
+    sourceUrl: `https://osv.dev/vulnerability/${advisoryId}`,
+    package: pkg,
+    instances: [{ nodeId: "n", rootId: "npm:.", name: pkg.name, version: pkg.version, ecosystem: pkg.ecosystem }],
+  };
+}
 
+describe("dependency graph domain", () => {
   it("filters by root, scope and unresolved while preserving explained path nodes", () => {
     const nodes = [
       node({ instanceId: "direct", name: "direct", direct: true, category: "direct", scope: "runtime" }),
@@ -77,20 +67,51 @@ describe("dependency graph domain", () => {
     ).toEqual(["dev"]);
   });
 
-  it("orders findings by severity with unknown last", () => {
-    const finding = (id: string, severity: string): DependencyFinding => ({
-      advisoryId: id,
-      summary: "x",
-      severity,
-      sourceUrl: `https://osv.dev/vulnerability/${id}`,
-      package: { ecosystem: "npm", name: "p", version: "1.0.0" },
-      instances: [{ nodeId: "n", rootId: "npm:.", name: "p", version: "1.0.0", ecosystem: "npm" }],
+  it("counts actual findings by normalized severity and filters packages by any matching advisory severity", () => {
+    const leftPad = { ecosystem: "npm", name: "left-pad", version: "1.0.0" };
+    const findings = [
+      finding("GHSA-high", "high", leftPad),
+      finding("GHSA-moderate", "moderate", leftPad),
+      finding("GHSA-medium", "medium"),
+      finding("GHSA-critical", "critical"),
+      finding("GHSA-unknown", "weird"),
+      finding("GHSA-low", "low"),
+    ];
+
+    expect(SEVERITY_FILTER_ORDER).toEqual(["critical", "high", "moderate", "low", "unknown"]);
+    expect(countFindingsBySeverity([])).toEqual({ critical: 0, high: 0, moderate: 0, low: 0, unknown: 0 });
+    expect(countFindingsBySeverity(findings)).toEqual({
+      critical: 1,
+      high: 1,
+      moderate: 2,
+      low: 1,
+      unknown: 1,
     });
-    const ordered = sortFindings([finding("z", "unknown"), finding("a", "low"), finding("b", "critical"), finding("c", "moderate")]);
-    expect(ordered.map((f) => f.severity)).toEqual(["critical", "moderate", "low", "unknown"]);
+
+    const moderate = filterFindingsBySeverity(findings, "moderate");
+    expect(moderate.map((f) => f.advisoryId)).toEqual(["GHSA-moderate", "GHSA-medium"]);
+    expect(moderate.map((f) => f.package.name)).toEqual(["left-pad", "p"]);
+    expect(moderate.some((f) => f.advisoryId === "GHSA-high")).toBe(false);
+    expect(filterFindingsBySeverity(findings, "high").map((f) => f.advisoryId)).toEqual(["GHSA-high"]);
+    expect(filterFindingsBySeverity(findings, "unknown").map((f) => f.advisoryId)).toEqual(["GHSA-unknown"]);
+    const all = filterFindingsBySeverity(findings, "all");
+    expect(all).toEqual(findings);
+    expect(all).not.toBe(findings);
   });
 
-  it("reports truthful audit state copy and keeps last known findings after failure", () => {
+  it("orders findings by severity with unknown last", () => {
+    const ordered = sortFindings([
+      finding("z", "unknown"),
+      finding("a", "low"),
+      finding("b", "critical"),
+      finding("c", "moderate"),
+      finding("d", "high"),
+      finding("e", "medium"),
+    ]);
+    expect(ordered.map((f) => f.severity)).toEqual(["critical", "high", "moderate", "medium", "low", "unknown"]);
+  });
+
+  it("reports truthful audit state copy and keeps last known findings while scanning or after failure", () => {
     const base = {
       id: "aud", projectId: "p", revision: 3, treeDigest: "d", snapshotId: "s", provider: "OSV",
       status: "completed", queried: 2, succeeded: 2, skipped: 0, failed: 0, eligible: 2,
@@ -108,19 +129,47 @@ describe("dependency graph domain", () => {
       coverage: { completeness: "resolved", truncated: false, hiddenNodes: 0, hiddenEdges: 0, totalNodes: 0, totalEdges: 0, page: 1, pageSize: 200, hasMore: false },
       evidence: [],
     };
-    const previous: DependencyFinding = {
-      advisoryId: "GHSA-1", summary: "Previous", severity: "high",
-      sourceUrl: "https://osv.dev/vulnerability/GHSA-1",
-      package: { ecosystem: "npm", name: "pkg", version: "1.0.0" },
-      instances: [{ nodeId: "n1", rootId: "npm:.", name: "pkg", version: "1.0.0", ecosystem: "npm" }],
-    };
-    const result = findingsForCurrentSnapshot(
+    const previous = finding("GHSA-1", "high");
+    const failed = findingsForCurrentSnapshot(
       summary,
       { ...base, status: "failed", findings: [], treeDigest: "d" },
       { ...base, status: "partial", findings: [previous], treeDigest: "d" },
     );
-    expect(result.isLastKnown).toBe(true);
-    expect(result.findings).toHaveLength(1);
+    expect(failed.isLastKnown).toBe(true);
+    expect(failed.findings).toEqual([previous]);
+
+    const scanning = findingsForCurrentSnapshot(
+      summary,
+      { ...base, id: "aud-next", status: "scanning", findings: [] },
+      { ...base, status: "partial", findings: [previous] },
+    );
+    expect(scanning.isLastKnown).toBe(true);
+    expect(scanning.findings).toEqual([previous]);
+
+    const partial = findingsForCurrentSnapshot(
+      summary,
+      { ...base, status: "partial", findings: [], findingCount: 0 },
+      null,
+    );
+    expect(partial.isLastKnown).toBe(false);
+    expect(partial.findings).toEqual([]);
+
+    const fallbackLastKnown = findingsForCurrentSnapshot(
+      summary,
+      { ...base, id: "aud-old", revision: 2, treeDigest: "old", findings: [] },
+      { ...base, status: "partial", findings: [previous], treeDigest: "d" },
+    );
+    expect(fallbackLastKnown.isLastKnown).toBe(true);
+    expect(fallbackLastKnown.findings).toEqual([previous]);
+
+    const stale = findingsForCurrentSnapshot(
+      summary,
+      { ...base, id: "aud-old", revision: 2, treeDigest: "old", findings: [previous] },
+      null,
+    );
+    expect(stale.findings).toEqual([]);
+    expect(stale.isLastKnown).toBe(false);
+    expect(stale.staleRevision).toBe(2);
   });
 
   it("builds an agent task with exact revision, untrusted advisory data, MCP tools and explicit no-fix wording", () => {
