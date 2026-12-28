@@ -28,6 +28,8 @@ import (
 	"time"
 )
 
+const DefaultIssuer = "https://masihawam.com/oidc"
+
 var (
 	ErrOIDCUnavailable  = errors.New("oidc provider unavailable")
 	ErrInvalidAuthState = errors.New("invalid or expired authentication state")
@@ -116,13 +118,16 @@ func envOr(primary, fallback, def string) string {
 	return def
 }
 
-// LoadConfigFromEnv reads OIDC settings from environment variables with local Nexus defaults.
+// LoadConfigFromEnv reads OIDC settings from environment variables with Masih Awam Nexus defaults.
 func LoadConfigFromEnv(publicOrigin string) Config {
 	origin := strings.TrimRight(strings.TrimSpace(publicOrigin), "/")
 	if origin == "" {
 		origin = "http://localhost:8787"
 	}
-	issuer := strings.TrimRight(envOr("OIDC_ISSUER", "NEXUS_OIDC_ISSUER", "http://localhost:8790/oidc"), "/")
+	issuer := strings.TrimRight(envOr("OIDC_ISSUER", "NEXUS_OIDC_ISSUER", DefaultIssuer), "/")
+	if issuer == "" {
+		issuer = DefaultIssuer
+	}
 	clientID := envOr("OIDC_CLIENT_ID", "NEXUS_OIDC_CLIENT_ID", "workspace")
 	clientSecret := envOr("OIDC_CLIENT_SECRET", "NEXUS_OIDC_CLIENT_SECRET", "")
 	redirectURI := envOr("OIDC_REDIRECT_URI", "NEXUS_OIDC_REDIRECT_URI", origin+"/api/v1/auth/callback")
@@ -254,7 +259,8 @@ func (c *Client) Discover(ctx context.Context) (*DiscoveryDoc, error) {
 		return cached, nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.cfg.Issuer, "/")+"/.well-known/openid-configuration", nil)
+	issuerURL := strings.TrimRight(c.cfg.Issuer, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, issuerURL+"/.well-known/openid-configuration", nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrOIDCUnavailable, err)
 	}
@@ -271,8 +277,11 @@ func (c *Client) Discover(ctx context.Context) (*DiscoveryDoc, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
 		return nil, fmt.Errorf("%w: invalid discovery JSON", ErrOIDCUnavailable)
 	}
-	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
+	if doc.Issuer == "" || doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
 		return nil, fmt.Errorf("%w: incomplete discovery metadata", ErrOIDCUnavailable)
+	}
+	if doc.Issuer != issuerURL {
+		return nil, fmt.Errorf("%w: discovery issuer mismatch", ErrOIDCUnavailable)
 	}
 
 	c.mu.Lock()

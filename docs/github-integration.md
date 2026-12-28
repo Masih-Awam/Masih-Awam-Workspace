@@ -1,16 +1,16 @@
 # GitHub Integration (Per-User OAuth & Source Control)
 
-First-party GitHub source control integration for both **Low-Code** and **High-Code** Workspace projects using a product-managed **GitHub App** with **per-user OAuth (PKCE S256)** and expiring user access tokens.
+First-party GitHub source control integration for both **Low-Code** and **High-Code** Workspace projects using the built-in public-client **GitHub App Device Flow (RFC 8628)** by default, with optional explicit centralized broker (`GITHUB_CONNECTOR_BROKER_URL`) or direct GitHub App OAuth (PKCE S256) modes and expiring user access tokens.
 
 ## Architecture & Flow
 
 ```mermaid
 flowchart TD
     U["Workspace User"] --> S["Settings -> GitHub -> Connect GitHub"]
-    S --> B["Centralized Product OAuth Broker (Nexus)"]
-    B --> O["GitHub App OAuth (PKCE S256 + single-use state)"]
-    O --> B
-    B -->|"One-time short-lived code"| C["AES-256-GCM Encrypted Per-User Connection (SQLite)"]
+    S -->|"Default"| DF["Built-in Public GitHub App Device Flow (RFC 8628)"]
+    S -.->|"Optional (GITHUB_CONNECTOR_BROKER_URL / Direct App)"| B["Explicit OAuth Broker or Direct GitHub App OAuth (PKCE S256)"]
+    DF --> C["AES-256-GCM Encrypted Per-User Connection (SQLite)"]
+    B -->|"One-time code / PKCE callback"| C
     W["New Project / Import / Studio / IDE"] --> G["Shared GitHub Sync Service"]
     A["Scoped MCP Agent"] -->|"Single-use GitHubGrant"| G
     C --> G
@@ -26,9 +26,10 @@ flowchart TD
 
 End users and routine Workspace deployment operators do **not** create GitHub Apps, copy client IDs/secrets, generate PATs, or configure SSH keys.
 
-- **Default Broker Mode**: When `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` are not set, Workspace automatically discovers the centralized product OAuth broker from `GITHUB_CONNECTOR_BROKER_URL`, `NEXUS_URL`, or `OIDC_ISSUER` (stripping `/oidc`).
-- **One-Time Product Bootstrap**: The official `Masih-Awam` GitHub App is registered once by an authorized organization owner (using GitHub's App Manifest Registration Flow). Currently Nexus requests `Metadata: read`, `Contents: write`, and `Pull requests: write`; live GitHub issue writes (`github_create_issue`, `github_update_issue`, `github_close_issue`, `github_reopen_issue`, `github_comment_issue`, `github_edit_issue_comment`) require an upstream Nexus manifest addition of `Issues: write`.
-- **Independent Core Workspace**: When the centralized connector is unreachable or disabled, Workspace honestly reports `unavailable` while local editing, preview, and local MCP remain fully functional.
+- **Default Device Flow Mode**: When `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and `GITHUB_CONNECTOR_BROKER_URL` are unset (unless `GITHUB_APP_DISABLE_DEFAULT=1`), Workspace uses the built-in public-client GitHub App Device Flow (RFC 8628, `DefaultGitHubAppClientID` / `DefaultGitHubAppSlug`) with no client secret or central broker required.
+- **Explicit Broker Mode**: Centralized OAuth broker mode is enabled only when `GITHUB_CONNECTOR_BROKER_URL` is explicitly set (and direct App credentials are not configured); it is **not** automatically derived from `NEXUS_URL` or `OIDC_ISSUER`.
+- **App Permissions**: Repository, pull-request, and issue operations require the corresponding permissions on the active GitHub App and user installation.
+- **Independent Core Workspace**: When GitHub connectivity is disabled (`GITHUB_APP_DISABLE_DEFAULT=1` without broker or direct credentials) or unreachable, Workspace honestly reports `unavailable` while local editing, preview, and local MCP remain fully functional.
 - **Optional Direct Override**: Dedicated isolated deployments may still supply `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` (or `GITHUB_APP_CLIENT_SECRET_FILE`), `GITHUB_APP_SLUG`, and `GITHUB_APP_CALLBACK_URL`.
 
 ## User Flow
@@ -72,4 +73,4 @@ Arbitrary source repositories without a valid `mawam-workspace.json`, `model.yam
 
 - **Partial repo creation failure**: If repository creation succeeds on GitHub but linking fails, Workspace returns the created repository metadata so you can link without duplicate creation.
 - **Protected branch push rejection**: Workspace preserves local and remote state and prompts creating a new branch and opening a Pull Request.
-- **Live provider verification**: Real GitHub.com OAuth and repository smoke tests require the centralized product OAuth broker (Nexus) provisioned with the official `Masih-Awam` GitHub App and dedicated disposable test repositories.
+- **Live provider verification**: Real GitHub.com authentication and repository smoke tests require an authorized GitHub App installation (via default Device Flow, an explicit `GITHUB_CONNECTOR_BROKER_URL` broker, or direct GitHub App credentials) and dedicated disposable test repositories.

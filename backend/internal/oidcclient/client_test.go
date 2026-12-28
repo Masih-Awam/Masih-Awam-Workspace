@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -202,5 +203,217 @@ func TestOIDCFlowExchangeAndVerify(t *testing.T) {
 	endURL := client.BuildEndSessionURL(context.Background(), sess.IDToken)
 	if !strings.Contains(endURL, "post_logout_redirect_uri=") || !strings.Contains(endURL, "id_token_hint=") {
 		t.Fatalf("unexpected end session URL: %s", endURL)
+	}
+}
+
+func TestLoadConfigFromEnvDefaultIssuer(t *testing.T) {
+	t.Run("unset env uses official HTTPS issuer and defaults", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "")
+		t.Setenv("NEXUS_OIDC_ISSUER", "")
+		t.Setenv("OIDC_CLIENT_ID", "")
+		t.Setenv("NEXUS_OIDC_CLIENT_ID", "")
+		t.Setenv("OIDC_CLIENT_SECRET", "")
+		t.Setenv("NEXUS_OIDC_CLIENT_SECRET", "")
+		t.Setenv("OIDC_REDIRECT_URI", "")
+		t.Setenv("NEXUS_OIDC_REDIRECT_URI", "")
+
+		cfg := LoadConfigFromEnv("")
+		if cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer https://masihawam.com/oidc, got %q", cfg.Issuer)
+		}
+		if cfg.ClientID != "workspace" {
+			t.Fatalf("expected default client_id workspace, got %q", cfg.ClientID)
+		}
+		if cfg.ClientSecret != "" {
+			t.Fatalf("expected empty default client_secret, got %q", cfg.ClientSecret)
+		}
+		if cfg.RedirectURI != "http://localhost:8787/api/v1/auth/callback" {
+			t.Fatalf("expected default redirect_uri http://localhost:8787/api/v1/auth/callback, got %q", cfg.RedirectURI)
+		}
+	})
+
+	t.Run("blank whitespace and slash-only fall back to default", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "   ")
+		t.Setenv("NEXUS_OIDC_ISSUER", "\t\n")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer for blank env, got %q", cfg.Issuer)
+		}
+
+		t.Setenv("OIDC_ISSUER", "///")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer for slash-only env, got %q", cfg.Issuer)
+		}
+	})
+
+	t.Run("precedence OIDC_ISSUER over NEXUS_OIDC_ISSUER and normalization", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "  ")
+		t.Setenv("NEXUS_OIDC_ISSUER", "  https://auth.example.com/oidc/  ")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "https://auth.example.com/oidc" {
+			t.Fatalf("expected NEXUS_OIDC_ISSUER fallback, got %q", cfg.Issuer)
+		}
+
+		t.Setenv("OIDC_ISSUER", " http://localhost:8790/oidc/ ")
+		if cfg := LoadConfigFromEnv(""); cfg.Issuer != "http://localhost:8790/oidc" {
+			t.Fatalf("expected OIDC_ISSUER precedence, got %q", cfg.Issuer)
+		}
+	})
+
+	t.Run("custom publicOrigin updates redirectURI without changing default issuer", func(t *testing.T) {
+		t.Setenv("OIDC_ISSUER", "")
+		t.Setenv("NEXUS_OIDC_ISSUER", "")
+		t.Setenv("OIDC_REDIRECT_URI", "")
+		t.Setenv("NEXUS_OIDC_REDIRECT_URI", "")
+
+		cfg := LoadConfigFromEnv("https://workspace.example.com/")
+		if cfg.Issuer != "https://masihawam.com/oidc" {
+			t.Fatalf("expected default issuer https://masihawam.com/oidc, got %q", cfg.Issuer)
+		}
+		if cfg.RedirectURI != "https://workspace.example.com/api/v1/auth/callback" {
+			t.Fatalf("expected redirect_uri https://workspace.example.com/api/v1/auth/callback, got %q", cfg.RedirectURI)
+		}
+	})
+}
+
+func TestDiscoverValidation(t *testing.T) {
+	newTestClient := func(t *testing.T, buildDoc func(baseURL string) DiscoveryDoc) (*Client, func()) {
+		t.Helper()
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(buildDoc(srv.URL))
+		}))
+		client, err := NewClient(Config{
+			Issuer:       srv.URL + "/oidc",
+			ClientID:     "workspace",
+			RedirectURI:  "http://localhost:8787/api/v1/auth/callback",
+			PublicOrigin: "http://localhost:8787",
+		}, srv.Client())
+		if err != nil {
+			srv.Close()
+			t.Fatalf("NewClient: %v", err)
+		}
+		return client, srv.Close
+	}
+
+	t.Run("exact issuer match succeeds", func(t *testing.T) {
+		client, closeSrv := newTestClient(t, func(baseURL string) DiscoveryDoc {
+			return DiscoveryDoc{
+				Issuer:                baseURL + "/oidc",
+				AuthorizationEndpoint: baseURL + "/oidc/auth",
+				TokenEndpoint:         baseURL + "/oidc/token",
+				JWKSURI:               baseURL + "/oidc/jwks",
+			}
+		})
+		defer closeSrv()
+
+		doc, err := client.Discover(context.Background())
+		if err != nil {
+			t.Fatalf("expected exact-match discovery to succeed, got %v", err)
+		}
+		if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
+			t.Fatalf("expected populated discovery endpoints, got %+v", doc)
+		}
+	})
+
+	negativeCases := []struct {
+		name     string
+		buildDoc func(baseURL string) DiscoveryDoc
+	}{
+		{
+			name: "missing or empty issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                "",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "trailing slash non-identical issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                baseURL + "/oidc/",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "whitespace padded non-identical issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                " " + baseURL + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "case variant non-identical issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                strings.ToUpper(baseURL) + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "different origin issuer",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                "https://evil.example/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "missing authorization_endpoint",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:        baseURL + "/oidc",
+					TokenEndpoint: baseURL + "/oidc/token",
+					JWKSURI:       baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "missing token_endpoint",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                baseURL + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					JWKSURI:               baseURL + "/oidc/jwks",
+				}
+			},
+		},
+		{
+			name: "missing jwks_uri",
+			buildDoc: func(baseURL string) DiscoveryDoc {
+				return DiscoveryDoc{
+					Issuer:                baseURL + "/oidc",
+					AuthorizationEndpoint: baseURL + "/oidc/auth",
+					TokenEndpoint:         baseURL + "/oidc/token",
+				}
+			},
+		},
+	}
+
+	for _, tc := range negativeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			client, closeSrv := newTestClient(t, tc.buildDoc)
+			defer closeSrv()
+
+			_, err := client.Discover(context.Background())
+			if !errors.Is(err, ErrOIDCUnavailable) {
+				t.Fatalf("expected ErrOIDCUnavailable for %s, got %v", tc.name, err)
+			}
+		})
 	}
 }

@@ -1,0 +1,21 @@
+{
+  "viewBox": "0 0 32 32",
+  "rect": {
+    "x": "1",
+    "y": "1",
+    "width": "30",
+    "height": "30",
+    "rx": "8",
+    "fillOpacity": "0.06",
+    "strokeOpacity": "0.38",
+    "strokeWidth": "1.5"
+  },
+  "text": {
+    "x": "16",
+    "y": "16.6",
+    "fontSize": "8.8",
+    "fontWeight": "700",
+    "letterSpacing": "-0.03em",
+    "label": "0...n"
+  }
+}
