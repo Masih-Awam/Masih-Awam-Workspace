@@ -115,7 +115,7 @@ export function verifyWindowsInstallDir(installDir, { version, revision }) {
   const desktopBytes = readFileSync(desktop);
   const cliBytes = readFileSync(cli);
   validateAssetEnvelope("mawam_windows_amd64.exe", cliBytes);
-  validateAssetEnvelope("mawam_windows_amd64_setup.exe", desktopBytes);
+  validateAssetEnvelope("mawam_windows_amd64.exe", desktopBytes);
   assert(parsePeSubsystem(desktopBytes) === 2, `mawam-desktop.exe must use the Windows GUI subsystem, got ${parsePeSubsystem(desktopBytes)}`);
   assert(parsePeSubsystem(cliBytes) === 3, `mawam.exe must use the console subsystem, got ${parsePeSubsystem(cliBytes)}`);
   const cliOut = run(cli, ["version"]);
