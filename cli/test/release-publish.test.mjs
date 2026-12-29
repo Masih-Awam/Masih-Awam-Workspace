@@ -593,9 +593,16 @@ test("validateAssetEnvelope rejects architecture and format spoofing for all six
   const dmg = syntheticAsset("mawam_darwin_amd64.dmg", "x");
   dmg.write("nope", dmg.length - 512, "ascii");
   assert.throws(() => validateAssetEnvelope("mawam_darwin_amd64.dmg", dmg), /UDIF/);
-  const exe = syntheticAsset("mawam_windows_amd64_setup.exe", "x");
-  exe.writeUInt16LE(0xaa64, exe.readUInt32LE(0x3c) + 4);
-  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64_setup.exe", exe), /AMD64/);
+  const setupExe = syntheticAsset("mawam_windows_amd64_setup.exe", "x");
+  setupExe.writeUInt16LE(0x014c, setupExe.readUInt32LE(0x3c) + 4);
+  assert.doesNotThrow(() => validateAssetEnvelope("mawam_windows_amd64_setup.exe", setupExe));
+  setupExe.writeUInt16LE(0xaa64, setupExe.readUInt32LE(0x3c) + 4);
+  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64_setup.exe", setupExe), /AMD64/);
+  const cliExe = syntheticAsset("mawam_windows_amd64.exe", "x");
+  cliExe.writeUInt16LE(0x014c, cliExe.readUInt32LE(0x3c) + 4);
+  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64.exe", cliExe), /AMD64/);
+  cliExe.writeUInt16LE(0xaa64, cliExe.readUInt32LE(0x3c) + 4);
+  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64.exe", cliExe), /AMD64/);
 });
 
 test("published release verification keeps legacy v0.1.0 three-asset compatibility but requires six assets for new releases", async () => {

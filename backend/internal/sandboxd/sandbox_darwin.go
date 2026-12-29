@@ -60,6 +60,15 @@ func applyOSSandbox(workDir string, cmd *exec.Cmd, opts SandboxOptions, driver S
 
 func writeSeatbeltProfile(spec shimSpec) (string, error) {
 	var b strings.Builder
+	allowSubpath := func(ops, p string) {
+		if p == "" {
+			return
+		}
+		fmt.Fprintf(&b, "(allow %s (subpath %q))\n", ops, p)
+		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != p {
+			fmt.Fprintf(&b, "(allow %s (subpath %q))\n", ops, resolved)
+		}
+	}
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default)\n")
 	b.WriteString("(allow process* signal sysctl-read mach-lookup ipc-posix-shm*)\n")
@@ -70,29 +79,19 @@ func writeSeatbeltProfile(spec shimSpec) (string, error) {
 	for _, exeDir := range []string{"/usr", "/bin", "/sbin", "/System", "/Library"} {
 		fmt.Fprintf(&b, "(allow file-map-executable (subpath %q))\n", exeDir)
 	}
-	if spec.ToolchainDir != "" {
-		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", spec.ToolchainDir)
-	}
+	allowSubpath("file-read* file-map-executable", spec.ToolchainDir)
 	for _, extra := range spec.ExtraReadPaths {
-		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", extra)
+		allowSubpath("file-read* file-map-executable", extra)
 	}
 	if spec.Target != "" {
-		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", filepath.Dir(spec.Target))
+		allowSubpath("file-read* file-map-executable", filepath.Dir(spec.Target))
 	}
 	if selfExe, selfErr := os.Executable(); selfErr == nil {
-		selfDir := filepath.Dir(selfExe)
-		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", selfDir)
-		if resolved, rerr := filepath.EvalSymlinks(selfDir); rerr == nil && resolved != selfDir {
-			fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", resolved)
-		}
+		allowSubpath("file-read* file-map-executable", filepath.Dir(selfExe))
 	}
 	b.WriteString("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\"))\n")
-	if spec.WorkDir != "" {
-		fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", spec.WorkDir)
-	}
-	if spec.TmpDir != "" {
-		fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", spec.TmpDir)
-	}
+	allowSubpath("file-read* file-write*", spec.WorkDir)
+	allowSubpath("file-read* file-write*", spec.TmpDir)
 	if spec.IsolateNet {
 		b.WriteString("(deny network*)\n")
 	} else if spec.AllowProvisioningEgress {

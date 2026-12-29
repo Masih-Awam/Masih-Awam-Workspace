@@ -92,6 +92,12 @@ export function validateAssetEnvelope(name, bytes) {
   }
   if (name.endsWith(".exe")) {
     const machine = peMachine(bytes);
+    if (name === "mawam_windows_amd64_setup.exe") {
+      if (machine !== 0x8664 && machine !== 0x014c) {
+        throw new Error(`${name} is not an AMD64 or PE32 x86 Windows PE installer executable`);
+      }
+      return;
+    }
     if (machine !== 0x8664) throw new Error(`${name} is not an AMD64 PE executable`);
     return;
   }
