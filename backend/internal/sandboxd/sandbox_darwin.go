@@ -63,23 +63,27 @@ func writeSeatbeltProfile(spec shimSpec) (string, error) {
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default)\n")
 	b.WriteString("(allow process* signal sysctl-read mach-lookup ipc-posix-shm*)\n")
+	b.WriteString("(allow file-read-metadata)\n")
 	for _, ro := range []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/dev"} {
 		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", ro)
 	}
+	for _, exeDir := range []string{"/usr", "/bin", "/sbin", "/System", "/Library"} {
+		fmt.Fprintf(&b, "(allow file-map-executable (subpath %q))\n", exeDir)
+	}
 	if spec.ToolchainDir != "" {
-		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", spec.ToolchainDir)
+		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", spec.ToolchainDir)
 	}
 	for _, extra := range spec.ExtraReadPaths {
-		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", extra)
+		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", extra)
 	}
 	if spec.Target != "" {
-		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", filepath.Dir(spec.Target))
+		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", filepath.Dir(spec.Target))
 	}
 	if selfExe, selfErr := os.Executable(); selfErr == nil {
 		selfDir := filepath.Dir(selfExe)
-		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", selfDir)
+		fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", selfDir)
 		if resolved, rerr := filepath.EvalSymlinks(selfDir); rerr == nil && resolved != selfDir {
-			fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", resolved)
+			fmt.Fprintf(&b, "(allow file-read* file-map-executable (subpath %q))\n", resolved)
 		}
 	}
 	b.WriteString("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\"))\n")
