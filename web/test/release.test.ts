@@ -32,8 +32,8 @@ describe("release metadata validation and shared cache", () => {
     expect(release.tag).toBe("v0.1.0");
     expect([...release.assets].sort()).toEqual([...V010_ASSETS].sort());
     expect(release.assets.has("other.bin")).toBe(false);
-    expect(pinnedAssetUrl("v0.1.0", "mawam_linux_amd64")).toBe(
-      `${GITHUB_URL}/releases/download/v0.1.0/mawam_linux_amd64`,
+    expect(pinnedAssetUrl("v0.1.0", "mawam-cli-linux-amd64")).toBe(
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam-cli-linux-amd64`,
     );
     expect(releaseNotesUrl("v0.1.0")).toBe(`${GITHUB_URL}/releases/tag/v0.1.0`);
   });
@@ -57,8 +57,8 @@ describe("release metadata validation and shared cache", () => {
       ...canonicalRelease(V010_ASSETS),
       assets: [
         {
-          name: "mawam_linux_amd64",
-          browser_download_url: "https://evil.example/mawam_linux_amd64",
+          name: "mawam-cli-linux-amd64",
+          browser_download_url: "https://evil.example/mawam-cli-linux-amd64",
         },
       ],
     };

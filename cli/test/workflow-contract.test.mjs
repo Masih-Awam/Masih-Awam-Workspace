@@ -100,8 +100,8 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
     "go test -race -tags \"production,gtk3\" ./...",
     "govulncheck@latest -tags=production,gtk3 ./...",
     "working-directory: backend/cmd/mawam-desktop",
-    "--platform windows --artifact \"dist-release/mawam_windows_amd64_setup.exe\"",
-    "--platform darwin --artifact \"dist-release/mawam_darwin_amd64.dmg\"",
+    "--platform windows --artifact \"dist-release/mawam-desktop-windows-amd64-setup.exe\"",
+    "--platform darwin --artifact \"dist-release/mawam-desktop-macos-amd64.dmg\"",
   ]) {
     assert.ok(text.includes(step), `workflow missing nested/desktop native verification step: ${step}`);
   }
@@ -111,16 +111,16 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
 
 test("build matrix contains exactly Linux, Windows, and macOS AMD64 targets", () => {
   const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
-  for (const asset of ["mawam_linux_amd64", "mawam_windows_amd64.exe", "mawam_darwin_amd64"]) {
+  for (const asset of ["mawam-cli-linux-amd64", "mawam-cli-windows-amd64.exe", "mawam-cli-macos-amd64"]) {
     assert.ok(text.includes(`asset: ${asset}`), `missing asset ${asset}`);
   }
   const assetLines = [...text.matchAll(/^\s+asset:\s+(\S+)$/gm)].map((match) => match[1]);
-  assert.deepEqual(assetLines.sort(), ["mawam_darwin_amd64", "mawam_linux_amd64", "mawam_windows_amd64.exe"]);
+  assert.deepEqual(assetLines.sort(), ["mawam-cli-linux-amd64", "mawam-cli-macos-amd64", "mawam-cli-windows-amd64.exe"]);
   const desktopAssetLines = [...text.matchAll(/^\s+desktop_asset:\s+(\S+)$/gm)].map((match) => match[1]);
   assert.deepEqual(desktopAssetLines.sort(), [
-    "mawam_darwin_amd64.dmg",
-    "mawam_linux_amd64.AppImage",
-    "mawam_windows_amd64_setup.exe",
+    "mawam-desktop-linux-amd64.AppImage",
+    "mawam-desktop-macos-amd64.dmg",
+    "mawam-desktop-windows-amd64-setup.exe",
   ]);
   assert.match(text, /^\s+os: macos-15-intel$/m);
   assert.match(text, /^\s+os: windows-latest$/m);

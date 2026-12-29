@@ -16,21 +16,26 @@ import {
   verifyAssetDigests,
 } from "./version.mjs";
 
-export const RAW_CLI_ASSETS = ["mawam_darwin_amd64", "mawam_linux_amd64", "mawam_windows_amd64.exe"];
+export const RAW_CLI_ASSETS = [
+  "mawam-cli-linux-amd64",
+  "mawam-cli-macos-amd64",
+  "mawam-cli-windows-amd64.exe",
+];
 export const DESKTOP_ASSETS = [
-  "mawam_darwin_amd64.dmg",
-  "mawam_linux_amd64.AppImage",
-  "mawam_windows_amd64_setup.exe",
+  "mawam-desktop-linux-amd64.AppImage",
+  "mawam-desktop-macos-amd64.dmg",
+  "mawam-desktop-windows-amd64-setup.exe",
 ];
 export const EXPECTED_ASSETS = [
-  "mawam_darwin_amd64",
-  "mawam_darwin_amd64.dmg",
-  "mawam_linux_amd64",
-  "mawam_linux_amd64.AppImage",
-  "mawam_windows_amd64.exe",
-  "mawam_windows_amd64_setup.exe",
+  "mawam-cli-linux-amd64",
+  "mawam-cli-macos-amd64",
+  "mawam-cli-windows-amd64.exe",
+  "mawam-desktop-linux-amd64.AppImage",
+  "mawam-desktop-macos-amd64.dmg",
+  "mawam-desktop-windows-amd64-setup.exe",
 ];
-export const LEGACY_CLI_ASSETS = RAW_CLI_ASSETS;
+// Historical v0.1.0 CLI-only asset names (kept solely to verify immutable v0.1.0).
+export const LEGACY_CLI_ASSETS = ["mawam_darwin_amd64", "mawam_linux_amd64", "mawam_windows_amd64.exe"];
 export const CHECKSUMS_ASSET = "checksums.txt";
 export const MAIN_REF = "refs/heads/main";
 // Actual historical v0.1.0 release notes (published before desktop assets existed)
@@ -71,7 +76,9 @@ function peMachine(bytes) {
 
 export function validateAssetEnvelope(name, bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length === 0) throw new Error(`release asset is empty: ${name}`);
-  if (!EXPECTED_ASSETS.includes(name)) throw new Error(`unexpected release asset: ${name}`);
+  if (!EXPECTED_ASSETS.includes(name) && !LEGACY_CLI_ASSETS.includes(name)) {
+    throw new Error(`unexpected release asset: ${name}`);
+  }
   if (name.endsWith(".AppImage")) {
     if (bytes.length < 64 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) {
       throw new Error(`${name} is not an ELF AppImage`);
@@ -92,7 +99,7 @@ export function validateAssetEnvelope(name, bytes) {
   }
   if (name.endsWith(".exe")) {
     const machine = peMachine(bytes);
-    if (name === "mawam_windows_amd64_setup.exe") {
+    if (name === "mawam-desktop-windows-amd64-setup.exe") {
       if (machine !== 0x8664 && machine !== 0x014c) {
         throw new Error(`${name} is not an AMD64 or PE32 x86 Windows PE installer executable`);
       }
@@ -101,13 +108,13 @@ export function validateAssetEnvelope(name, bytes) {
     if (machine !== 0x8664) throw new Error(`${name} is not an AMD64 PE executable`);
     return;
   }
-  if (name === "mawam_linux_amd64") {
+  if (name === "mawam-cli-linux-amd64" || name === "mawam_linux_amd64") {
     if (bytes.length < 64 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46 || bytes[4] !== 2 || bytes[5] !== 1 || bytes.readUInt16LE(18) !== 0x3e) {
       throw new Error(`${name} is not an ELF64 x86-64 executable`);
     }
     return;
   }
-  if (name === "mawam_darwin_amd64") {
+  if (name === "mawam-cli-macos-amd64" || name === "mawam_darwin_amd64") {
     if (bytes.length < 32) throw new Error(`${name} is not a Mach-O executable`);
     const magicLE = bytes.readUInt32LE(0);
     const magicBE = bytes.readUInt32BE(0);

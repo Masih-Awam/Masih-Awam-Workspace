@@ -22,8 +22,8 @@ export const DOWNLOAD_PLATFORMS: readonly DownloadPlatform[] = [
     arch: "x64",
     fullLabel: "Windows x64",
     icon: "windows",
-    cliAsset: "mawam_windows_amd64.exe",
-    desktopAsset: "mawam_windows_amd64_setup.exe",
+    cliAsset: "mawam-cli-windows-amd64.exe",
+    desktopAsset: "mawam-desktop-windows-amd64-setup.exe",
     browserNote: "Use WSL2 for isolated builds and previews.",
   },
   {
@@ -32,8 +32,8 @@ export const DOWNLOAD_PLATFORMS: readonly DownloadPlatform[] = [
     arch: "x64",
     fullLabel: "Linux x64",
     icon: "linux",
-    cliAsset: "mawam_linux_amd64",
-    desktopAsset: "mawam_linux_amd64.AppImage",
+    cliAsset: "mawam-cli-linux-amd64",
+    desktopAsset: "mawam-desktop-linux-amd64.AppImage",
     browserNote: "Check system requirements with mawam doctor.",
   },
   {
@@ -42,8 +42,8 @@ export const DOWNLOAD_PLATFORMS: readonly DownloadPlatform[] = [
     arch: "Intel",
     fullLabel: "Intel macOS",
     icon: "apple",
-    cliAsset: "mawam_darwin_amd64",
-    desktopAsset: "mawam_darwin_amd64.dmg",
+    cliAsset: "mawam-cli-macos-amd64",
+    desktopAsset: "mawam-desktop-macos-amd64.dmg",
     browserNote: "Intel Macs only. Check the release notes for installation requirements.",
   },
 ] as const;

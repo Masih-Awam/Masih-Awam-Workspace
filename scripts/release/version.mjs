@@ -88,44 +88,100 @@ export function parseReleaseMarker(body) {
   return { runId: match[1], revision: match[2] };
 }
 
+const ASSET_METADATA = new Map([
+  ["mawam-desktop-windows-amd64-setup.exe", { platform: "Windows x64", type: "Desktop App (GUI + bundled CLI)" }],
+  ["mawam-cli-windows-amd64.exe", { platform: "Windows x64", type: "Standalone CLI (headless/terminal)" }],
+  ["mawam-desktop-linux-amd64.AppImage", { platform: "Linux x64", type: "Desktop App (GUI + bundled CLI)" }],
+  ["mawam-cli-linux-amd64", { platform: "Linux x64", type: "Standalone CLI (headless/terminal)" }],
+  ["mawam-desktop-macos-amd64.dmg", { platform: "Intel macOS x64", type: "Desktop App (GUI + bundled CLI)" }],
+  ["mawam-cli-macos-amd64", { platform: "Intel macOS x64", type: "Standalone CLI (headless/terminal)" }],
+]);
+
 export function renderReleaseNotes({ tag, version, revision, assets, checksums, runId, repository = "Masih-Awam/Masih-Awam-Workspace" }) {
+  const assetOrder = [
+    "mawam-desktop-windows-amd64-setup.exe",
+    "mawam-cli-windows-amd64.exe",
+    "mawam-desktop-linux-amd64.AppImage",
+    "mawam-cli-linux-amd64",
+    "mawam-desktop-macos-amd64.dmg",
+    "mawam-cli-macos-amd64",
+  ];
+  const orderIndex = (name) => {
+    const idx = assetOrder.indexOf(name);
+    return idx === -1 ? assetOrder.length : idx;
+  };
   const assetRows = [...assets]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((asset) => `| \`${asset.name}\` | \`${asset.sha256}\` |`)
+    .sort((a, b) => orderIndex(a.name) - orderIndex(b.name) || a.name.localeCompare(b.name))
+    .map((asset) => {
+      const meta = ASSET_METADATA.get(asset.name) ?? { platform: "AMD64", type: "Binary" };
+      return `| ${meta.platform} | ${meta.type} | \`${asset.name}\` | \`${asset.sha256}\` |`;
+    })
     .join("\n");
   return `## Masih Awam Workspace ${tag}
 
 Masih Awam Workspace release for AMD64 (x64) with standalone headless \`mawam\` CLI binaries and native Wails v3 desktop packages sharing one embedded Studio runtime. First release is \`v0.1.0\`; each subsequent successful fresh \`main\` dispatch increments the patch version.
 
-- Version: \`${version}\`
-- Exact tested source SHA: \`${revision}\`
-- Download latest: https://github.com/${repository}/releases/latest/download/
-- Download exact version: https://github.com/${repository}/releases/download/${tag}/
+- **Version:** \`${version}\`
+- **Source commit:** \`${revision}\`
+- **Latest download base:** https://github.com/${repository}/releases/latest/download/
+- **Pinned version base:** https://github.com/${repository}/releases/download/${tag}/
 
-### Assets
+### Which file should I download?
 
-| Asset | SHA-256 |
-| --- | --- |
+- **Desktop App (\`mawam-desktop-*\`)** — Recommended for most users. Installs or runs the native GUI application and **already includes the matching \`mawam\` CLI** inside the package.
+- **Standalone CLI (\`mawam-cli-*\`)** — Portable headless binary for terminals, scripts, CI, or browser-only \`mawam start --open\` / \`mawam serve\` usage.
+
+Both share the same projects, database, credentials, daemon, and MCP state under XDG / \`MAWAM_HOME\`.
+
+### Downloads & SHA-256 Checksums
+
+| Platform | Type | Asset | SHA-256 |
+| --- | --- | --- | --- |
 ${assetRows}
 
-The same digests are published in \`checksums.txt\`. Verify before running:
+All SHA-256 digests are also published in \`checksums.txt\`.
+
+### Verify & Install
+
+**Linux x64**
 
 \`\`\`bash
-sha256sum -c checksums.txt              # Linux: macOS use shasum -a 256 -c checksums.txt
-chmod +x mawam_linux_amd64
-# Desktop: ./mawam_linux_amd64.AppImage   (CLI: ./mawam_linux_amd64.AppImage cli version)
-# macOS: open mawam_darwin_amd64.dmg; CLI inside Masih Awam Workspace.app/Contents/MacOS/mawam
-# Windows: mawam_windows_amd64_setup.exe (per-user install) or raw mawam_windows_amd64.exe; verify with Get-FileHash -Algorithm SHA256
+sha256sum -c checksums.txt --ignore-missing
+# Desktop App (GUI + bundled CLI)
+chmod +x mawam-desktop-linux-amd64.AppImage
+./mawam-desktop-linux-amd64.AppImage
+# Standalone CLI
+chmod +x mawam-cli-linux-amd64
+./mawam-cli-linux-amd64 doctor && ./mawam-cli-linux-amd64 start --open
 \`\`\`
 
-### Platform notes
+**Intel macOS x64**
 
-- Desktop packages include the matching bundled CLI runtime and share projects, credentials, database, daemon and MCP state with the standalone CLI.
-- Linux AppImage requires GTK3 and WebKitGTK 4.1 (bundled runtime except distro crypto/loader ABI providers); use FUSE or the documented extract-and-run fallback. Windows setup requires Microsoft Edge WebView2 Evergreen Runtime; macOS requires macOS 12+ on Intel x64.
-- The Windows CLI runs natively, but native sandbox Node.js provisioning and OS-level sandboxing require Linux or macOS (WSL2 recommended).
-- Intel macOS (\`darwin/amd64\`) is verified on an Intel x64 runner; Apple Silicon requires Go source build and is not part of this release.
-- Windows/macOS packages are unsigned: expect SmartScreen/Gatekeeper warnings; signing/notarization is out of scope.
-- No ARM64 assets or npm registry publication are included in this release.
+\`\`\`bash
+shasum -a 256 -c checksums.txt --ignore-missing
+# Desktop App: open mawam-desktop-macos-amd64.dmg and drag to Applications
+# Bundled CLI: "/Applications/Masih Awam Workspace.app/Contents/MacOS/mawam" version
+# Standalone CLI
+chmod +x mawam-cli-macos-amd64
+./mawam-cli-macos-amd64 doctor && ./mawam-cli-macos-amd64 start --open
+\`\`\`
+
+**Windows x64 (PowerShell)**
+
+\`\`\`powershell
+Get-FileHash -Algorithm SHA256 mawam-desktop-windows-amd64-setup.exe
+Get-FileHash -Algorithm SHA256 mawam-cli-windows-amd64.exe
+# Desktop App: run mawam-desktop-windows-amd64-setup.exe (per-user installer; includes mawam.exe)
+# Standalone CLI: .\mawam-cli-windows-amd64.exe doctor
+\`\`\`
+
+### Platform Notes & Requirements
+
+- **Linux:** AppImage requires glibc x86-64 with GTK3/WebKitGTK 4.1. If FUSE is unavailable, run with \`APPIMAGE_EXTRACT_AND_RUN=1 ./mawam-desktop-linux-amd64.AppImage\` or \`--appimage-extract\`.
+- **Windows:** Desktop installer requires Microsoft Edge WebView2 Evergreen Runtime. Native Windows CLI runs directly, while OS-level sandboxing and managed Node.js provisioning require Linux or macOS (**WSL2 recommended** on Windows).
+- **macOS:** Verified on Intel x64 (\`darwin/amd64\`, macOS 12+). Apple Silicon (ARM64) is not part of this release.
+- **Unsigned binaries:** Windows and macOS packages are currently unsigned; expect SmartScreen or Gatekeeper warnings on first launch (right-click -> Open on macOS).
+- **Scope:** No ARM64 assets or npm registry publication are included in this release.
 
 ${releaseMarker(runId, revision)}`;
 }

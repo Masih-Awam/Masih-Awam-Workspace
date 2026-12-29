@@ -133,7 +133,7 @@ export function packageDarwin({ version, revision, outDir, cliBinary, verbose = 
     run("cp", ["-R", appPath, path.join(stage, `${PRODUCT_NAME}.app`)]);
     symlinkSync("/Applications", path.join(stage, "Applications"));
 
-    const outputName = "mawam_darwin_amd64.dmg";
+    const outputName = "mawam-desktop-macos-amd64.dmg";
     const outputPath = path.join(outDirAbs, outputName);
     rmSync(outputPath, { force: true });
     log("Creating UDZO disk image with hdiutil");

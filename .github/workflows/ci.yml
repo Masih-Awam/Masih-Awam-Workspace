@@ -440,18 +440,18 @@ jobs:
           - goos: linux
             platform: linux
             os: ubuntu-latest
-            asset: mawam_linux_amd64
-            desktop_asset: mawam_linux_amd64.AppImage
+            asset: mawam-cli-linux-amd64
+            desktop_asset: mawam-desktop-linux-amd64.AppImage
           - goos: windows
             platform: windows
             os: windows-latest
-            asset: mawam_windows_amd64.exe
-            desktop_asset: mawam_windows_amd64_setup.exe
+            asset: mawam-cli-windows-amd64.exe
+            desktop_asset: mawam-desktop-windows-amd64-setup.exe
           - goos: darwin
             platform: darwin
             os: macos-15-intel
-            asset: mawam_darwin_amd64
-            desktop_asset: mawam_darwin_amd64.dmg
+            asset: mawam-cli-macos-amd64
+            desktop_asset: mawam-desktop-macos-amd64.dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -583,14 +583,14 @@ jobs:
         run: node scripts/release/desktop-smoke.mjs --platform "${{ matrix.platform }}" --assets-dir dist-release --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
       - name: Native desktop smoke on virtual X11 display
         if: matrix.goos == 'linux'
-        run: xvfb-run -a -s "-screen 0 1400x1000x24" node scripts/desktop/native-smoke.mjs --platform linux --artifact dist-release/mawam_linux_amd64.AppImage --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot native-smoke-linux.png
+        run: xvfb-run -a -s "-screen 0 1400x1000x24" node scripts/desktop/native-smoke.mjs --platform linux --artifact dist-release/mawam-desktop-linux-amd64.AppImage --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot native-smoke-linux.png
       - name: Native desktop smoke on Windows interactive session
         if: matrix.goos == 'windows'
         shell: bash
-        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam_windows_amd64_setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
       - name: Native desktop smoke on macOS Aqua session
         if: matrix.goos == 'darwin'
-        run: node scripts/desktop/native-smoke.mjs --platform darwin --artifact "dist-release/mawam_darwin_amd64.dmg" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+        run: node scripts/desktop/native-smoke.mjs --platform darwin --artifact "dist-release/mawam-desktop-macos-amd64.dmg" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
       - name: Upload native release assets
         uses: actions/upload-artifact@v7
         with:

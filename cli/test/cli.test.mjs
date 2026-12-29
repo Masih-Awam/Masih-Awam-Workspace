@@ -75,9 +75,9 @@ test("binaryName, releaseAssetName, and vendorBinPath handle supported and unsup
   assert.equal(binaryName("win32"), "mawam.exe");
   assert.equal(binaryName("linux"), "mawam");
   assert.equal(binaryName(), process.platform === "win32" ? "mawam.exe" : "mawam");
-  assert.equal(releaseAssetName("linux", "x64"), "mawam_linux_amd64");
-  assert.equal(releaseAssetName("darwin", "x64"), "mawam_darwin_amd64");
-  assert.equal(releaseAssetName("win32", "x64"), "mawam_windows_amd64.exe");
+  assert.equal(releaseAssetName("linux", "x64"), "mawam-cli-linux-amd64");
+  assert.equal(releaseAssetName("darwin", "x64"), "mawam-cli-macos-amd64");
+  assert.equal(releaseAssetName("win32", "x64"), "mawam-cli-windows-amd64.exe");
   assert.equal(releaseAssetName("darwin", "arm64"), null);
   assert.equal(releaseAssetName("linux", "arm64"), null);
   assert.equal(releaseAssetName("win32", "arm64"), null);
@@ -147,14 +147,14 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
     mkdirSync(bundledPkg, { recursive: true });
     writeFileSync(
       path.join(bundledPkg, "release-checksums.json"),
-      JSON.stringify({ [CLI_VERSION]: { mawam_linux_amd64: sha256Hex("bin") } }),
+      JSON.stringify({ [CLI_VERSION]: { "mawam-cli-linux-amd64": sha256Hex("bin") } }),
     );
     const destPosix = path.join(tmp, "bin", "mawam");
     const okPosix = await downloadRelease(destPosix, undefined, {
       platform: "linux",
       arch: "x64",
       packageRoot: bundledPkg,
-      fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
+      fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }),
     });
     assert.equal(okPosix, true);
     assert.equal(readFileSync(destPosix, "utf8"), "bin");
@@ -164,8 +164,8 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
     const okTrusted = await downloadRelease(destTrusted, "0.1.0", {
       platform: "linux",
       arch: "x64",
-      trustedChecksums: { "0.1.0": { mawam_linux_amd64: sha256Hex("trusted-bin") } },
-      fetch: mockReleaseFetch({ mawam_linux_amd64: "trusted-bin" }),
+      trustedChecksums: { "0.1.0": { "mawam-cli-linux-amd64": sha256Hex("trusted-bin") } },
+      fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "trusted-bin" }),
     });
     assert.equal(okTrusted, true);
     assert.equal(readFileSync(destTrusted, "utf8"), "trusted-bin");
@@ -176,7 +176,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
       platform: "win32",
       arch: "x64",
       checksumsUrl: "https://example.test/custom-checksums.txt",
-      fetch: mockReleaseFetch({ "mawam_windows_amd64.exe": "exe" }),
+      fetch: mockReleaseFetch({ "mawam-cli-windows-amd64.exe": "exe" }),
     });
     assert.equal(okWin, true);
     assert.equal(readFileSync(destWin, "utf8"), "exe");
@@ -190,11 +190,11 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
       expectedSha256: sha256Hex("hook-bin").toUpperCase(),
       verifyArtifact: async (tmpPath, asset) => {
         hookCalled = true;
-        assert.equal(asset, "mawam_linux_amd64");
+        assert.equal(asset, "mawam-cli-linux-amd64");
         assert.equal(readFileSync(tmpPath, "utf8"), "hook-bin");
         return true;
       },
-      fetch: mockReleaseFetch({ mawam_linux_amd64: "hook-bin" }),
+      fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "hook-bin" }),
     });
     assert.equal(okHook, true);
     assert.equal(hookCalled, true);
@@ -205,8 +205,8 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
     const okMismatch = await downloadRelease(destMismatch, "0.1.0", {
       platform: "linux",
       arch: "x64",
-      trustedChecksums: { "0.1.0": { mawam_linux_amd64: sha256Hex("legitimate") } },
-      fetch: mockReleaseFetch({ mawam_linux_amd64: "tampered" }),
+      trustedChecksums: { "0.1.0": { "mawam-cli-linux-amd64": sha256Hex("legitimate") } },
+      fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "tampered" }),
     });
     assert.equal(okMismatch, false);
     assert.equal(existsSync(destMismatch), false);
@@ -222,7 +222,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
         if (String(url).endsWith("checksums.txt")) {
           remoteChecksumsFetched = true;
         }
-        return mockReleaseFetch({ mawam_linux_amd64: "attacker-bin" })(url);
+        return mockReleaseFetch({ "mawam-cli-linux-amd64": "attacker-bin" })(url);
       },
     });
     assert.equal(okUntrustedRemote, false);
@@ -236,7 +236,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
       await downloadRelease(destPlaceholder, "0.1.0", {
         platform: "linux",
         arch: "x64",
-        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
+        fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }),
       }),
       false,
     );
@@ -249,7 +249,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
         platform: "linux",
         arch: "x64",
         expectedSha256: "not-a-sha256",
-        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
+        fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }),
       }),
       false,
     );
@@ -262,7 +262,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
         platform: "linux",
         arch: "x64",
         checksumsUrl: "https://example.test/custom-checksums.txt",
-        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }, `${"a".repeat(64)}  mawam_darwin_arm64\n`),
+        fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }, `${"a".repeat(64)}  mawam_darwin_arm64\n`),
       }),
       false,
     );
@@ -275,7 +275,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
         platform: "linux",
         arch: "x64",
         checksumsUrl: "https://example.test/custom-checksums.txt",
-        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }, null),
+        fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }, null),
       }),
       false,
     );
@@ -288,7 +288,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
         platform: "linux",
         arch: "x64",
         packageRoot: path.join(tmp, "no-manifest-dir"),
-        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
+        fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }),
       }),
       false,
     );
@@ -302,7 +302,7 @@ test("downloadRelease handles unsupported platforms, HTTP errors, checksum verif
         arch: "x64",
         expectedSha256: sha256Hex("bin"),
         verifyArtifact: async () => false,
-        fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }),
+        fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }),
       }),
       false,
     );
@@ -320,11 +320,11 @@ test("parseChecksumForAsset parses standard checksums.txt formats and ignores co
     "# release checksums",
     "",
     "invalid line",
-    `${hashA}  dist/mawam_linux_amd64`,
-    `${hashB} *mawam_windows_amd64.exe`,
+    `${hashA}  dist/mawam-cli-linux-amd64`,
+    `${hashB} *mawam-cli-windows-amd64.exe`,
   ].join("\n");
-  assert.equal(parseChecksumForAsset(text, "mawam_linux_amd64"), hashA);
-  assert.equal(parseChecksumForAsset(text, "mawam_windows_amd64.exe"), hashB);
+  assert.equal(parseChecksumForAsset(text, "mawam-cli-linux-amd64"), hashA);
+  assert.equal(parseChecksumForAsset(text, "mawam-cli-windows-amd64.exe"), hashB);
   assert.equal(parseChecksumForAsset(text, "mawam_darwin_arm64"), null);
 });
 
@@ -398,8 +398,8 @@ test("ensureNativeBinary resolves alternative locations, repo-built, downloaded,
       homeDir: tmp,
       packageRoot: pkgDl,
       repoRoot: tmp,
-      trustedChecksums: { [CLI_VERSION]: { mawam_linux_amd64: sha256Hex("dl") } },
-      fetch: mockReleaseFetch({ mawam_linux_amd64: "dl" }),
+      trustedChecksums: { [CLI_VERSION]: { "mawam-cli-linux-amd64": sha256Hex("dl") } },
+      fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "dl" }),
     });
     assert.equal(dlBuilt, vendorBinPath("linux", "x64", pkgDl));
     assert.ok(existsSync(dlBuilt));
@@ -754,26 +754,26 @@ test("downloadRelease verifies against bundled release-checksums.json default ma
   const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-cli-bundled-"));
   const writeManifest = (dir, digest) => {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "release-checksums.json"), JSON.stringify({ [CLI_VERSION]: { mawam_linux_amd64: digest } }));
+    writeFileSync(path.join(dir, "release-checksums.json"), JSON.stringify({ [CLI_VERSION]: { "mawam-cli-linux-amd64": digest } }));
   };
   try {
     const validPkg = path.join(tmp, "valid-pkg");
     const validDest = path.join(tmp, "valid-out", "mawam");
     writeManifest(validPkg, sha256Hex("valid-bin"));
-    assert.equal(await downloadRelease(validDest, CLI_VERSION, { platform: "linux", arch: "x64", packageRoot: validPkg, fetch: mockReleaseFetch({ mawam_linux_amd64: "valid-bin" }) }), true);
+    assert.equal(await downloadRelease(validDest, CLI_VERSION, { platform: "linux", arch: "x64", packageRoot: validPkg, fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "valid-bin" }) }), true);
     assert.equal(readFileSync(validDest, "utf8"), "valid-bin");
 
     const badPkg = path.join(tmp, "bad-pkg");
     const badDir = path.join(tmp, "bad-out");
     const badDest = path.join(badDir, "mawam");
     writeManifest(badPkg, sha256Hex("expected-bin"));
-    assert.equal(await downloadRelease(badDest, CLI_VERSION, { platform: "linux", arch: "x64", packageRoot: badPkg, fetch: mockReleaseFetch({ mawam_linux_amd64: "tampered-bin" }) }), false);
+    assert.equal(await downloadRelease(badDest, CLI_VERSION, { platform: "linux", arch: "x64", packageRoot: badPkg, fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "tampered-bin" }) }), false);
     assert.equal(existsSync(badDest), false);
     assert.deepEqual(readdirSync(badDir), []);
 
     const shippedDir = path.join(tmp, "shipped-out");
     const shippedDest = path.join(shippedDir, "mawam");
-    assert.equal(await downloadRelease(shippedDest, CLI_VERSION, { platform: "linux", arch: "x64", fetch: mockReleaseFetch({ mawam_linux_amd64: "bin" }) }), false);
+    assert.equal(await downloadRelease(shippedDest, CLI_VERSION, { platform: "linux", arch: "x64", fetch: mockReleaseFetch({ "mawam-cli-linux-amd64": "bin" }) }), false);
     assert.equal(existsSync(shippedDest), false);
     assert.deepEqual(readdirSync(shippedDir), []);
   } finally {

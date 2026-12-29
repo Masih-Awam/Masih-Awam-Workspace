@@ -59,7 +59,7 @@ describe("DownloadChoices unified OS download UX", () => {
     const download = screen.getByRole("link", { name: /Download for Linux/i });
     expect(download).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.1.0/mawam_linux_amd64`,
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam-cli-linux-amd64`,
     );
     expect(download).toHaveAttribute("target", "_blank");
     expect(download).toHaveAttribute("rel", "noopener noreferrer");
@@ -99,7 +99,7 @@ describe("DownloadChoices unified OS download UX", () => {
       screen.getByRole("link", { name: /Download for Windows/i }),
     ).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.1.0/mawam_windows_amd64.exe`,
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam-cli-windows-amd64.exe`,
     );
     expect(screen.getByText(/Use WSL2 for isolated builds/)).toBeInTheDocument();
 
@@ -108,7 +108,7 @@ describe("DownloadChoices unified OS download UX", () => {
       screen.getByRole("link", { name: /Download for macOS/i }),
     ).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.1.0/mawam_darwin_amd64`,
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam-cli-macos-amd64`,
     );
     expect(screen.getByText(/Intel Macs only/)).toBeInTheDocument();
 
@@ -117,7 +117,7 @@ describe("DownloadChoices unified OS download UX", () => {
       screen.getByRole("link", { name: /Download for Linux/i }),
     ).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.1.0/mawam_linux_amd64`,
+      `${GITHUB_URL}/releases/download/v0.1.0/mawam-cli-linux-amd64`,
     );
   });
 
@@ -130,7 +130,7 @@ describe("DownloadChoices unified OS download UX", () => {
       screen.getByRole("link", { name: /Download for Linux/i }),
     ).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.2.0/mawam_linux_amd64.AppImage`,
+      `${GITHUB_URL}/releases/download/v0.2.0/mawam-desktop-linux-amd64.AppImage`,
     );
     expect(
       screen.getByText(
@@ -143,7 +143,7 @@ describe("DownloadChoices unified OS download UX", () => {
       screen.getByRole("link", { name: /Download for Windows/i }),
     ).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.2.0/mawam_windows_amd64_setup.exe`,
+      `${GITHUB_URL}/releases/download/v0.2.0/mawam-desktop-windows-amd64-setup.exe`,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Intel macOS" }));
@@ -151,7 +151,7 @@ describe("DownloadChoices unified OS download UX", () => {
       screen.getByRole("link", { name: /Download for macOS/i }),
     ).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.2.0/mawam_darwin_amd64.dmg`,
+      `${GITHUB_URL}/releases/download/v0.2.0/mawam-desktop-macos-amd64.dmg`,
     );
 
     expect(
@@ -169,7 +169,7 @@ describe("DownloadChoices unified OS download UX", () => {
   it("does not show dead download links when an OS has no verified asset", async () => {
     mockFetchJson(
       canonicalRelease(
-        ["mawam_linux_amd64.AppImage", "checksums.txt"],
+        ["mawam-desktop-linux-amd64.AppImage", "checksums.txt"],
         "v0.3.0",
       ),
     );
@@ -180,7 +180,7 @@ describe("DownloadChoices unified OS download UX", () => {
       screen.getByRole("link", { name: /Download for Linux/i }),
     ).toHaveAttribute(
       "href",
-      `${GITHUB_URL}/releases/download/v0.3.0/mawam_linux_amd64.AppImage`,
+      `${GITHUB_URL}/releases/download/v0.3.0/mawam-desktop-linux-amd64.AppImage`,
     );
     expect(
       screen.getByText(
@@ -203,8 +203,8 @@ describe("DownloadChoices unified OS download UX", () => {
       prerelease: false,
       assets: [
         {
-          name: "mawam_linux_amd64",
-          browser_download_url: "https://evil.example/mawam_linux_amd64",
+          name: "mawam-cli-linux-amd64",
+          browser_download_url: "https://evil.example/mawam-cli-linux-amd64",
         },
       ],
     });

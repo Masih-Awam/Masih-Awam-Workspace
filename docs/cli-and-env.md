@@ -10,16 +10,16 @@ Pick the release tag you want from [Releases](https://github.com/Masih-Awam/Masi
 
 | Platform | Example `ASSET` | Tool |
 | --- | --- | --- |
-| Linux AMD64 | `mawam_linux_amd64` or `mawam_linux_amd64.AppImage` | `sha256sum` (POSIX) |
-| Intel macOS AMD64 | `mawam_darwin_amd64` or `mawam_darwin_amd64.dmg` | `shasum -a 256` (POSIX) |
-| Windows AMD64 | `mawam_windows_amd64.exe` or `mawam_windows_amd64_setup.exe` | PowerShell `Get-FileHash` |
+| Linux AMD64 | `mawam-cli-linux-amd64` or `mawam-desktop-linux-amd64.AppImage` | `sha256sum` (POSIX) |
+| Intel macOS AMD64 | `mawam-cli-macos-amd64` or `mawam-desktop-macos-amd64.dmg` | `shasum -a 256` (POSIX) |
+| Windows AMD64 | `mawam-cli-windows-amd64.exe` or `mawam-desktop-windows-amd64-setup.exe` | PowerShell `Get-FileHash` |
 
 ### Linux / Intel macOS (POSIX, verification only)
 
 ```bash
 set -eu
-VERSION=v0.1.0   # Example published tag; use the tag you selected from Releases.
-ASSET=mawam_linux_amd64
+VERSION=v0.1.1   # Example published tag; use the tag you selected from Releases.
+ASSET=mawam-cli-linux-amd64
 BASE="https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$VERSION"
 curl -fL -o "$ASSET" "$BASE/$ASSET"
 curl -fL -o checksums.txt "$BASE/checksums.txt"
@@ -54,8 +54,8 @@ echo "Verified $ASSET"
 
 ```powershell
 $ErrorActionPreference = "Stop"
-$Version = "v0.1.0"   # Example published tag; use the tag you selected from Releases.
-$Asset = "mawam_windows_amd64.exe"
+$Version = "v0.1.1"   # Example published tag; use the tag you selected from Releases.
+$Asset = "mawam-cli-windows-amd64.exe"
 $Base = "https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$Version"
 Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Asset
 Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile checksums.txt
@@ -75,19 +75,19 @@ Write-Host "Verified $Asset"
 
 ### Run the Verified Asset
 
-- **Standalone CLI executable** (Linux example; use `mawam_darwin_amd64` on Intel macOS):
+- **Standalone CLI executable** (Linux example; use `mawam-cli-macos-amd64` on Intel macOS):
 
   ```bash
-  chmod +x mawam_linux_amd64
-  ./mawam_linux_amd64 doctor
-  ./mawam_linux_amd64 start --open
+  chmod +x mawam-cli-linux-amd64
+  ./mawam-cli-linux-amd64 doctor
+  ./mawam-cli-linux-amd64 start --open
   ```
 
-  On Windows: `.\mawam_windows_amd64.exe doctor` then `.\mawam_windows_amd64.exe start --open`.
+  On Windows: `.\mawam-cli-windows-amd64.exe doctor` then `.\mawam-cli-windows-amd64.exe start --open`.
 
-- **Windows desktop installer:** run `mawam_windows_amd64_setup.exe`; keep WebView2 Evergreen available. It installs the app and bundled CLI; see [Desktop](desktop.md).
-- **Linux desktop AppImage:** `chmod +x mawam_linux_amd64.AppImage && ./mawam_linux_amd64.AppImage`. If FUSE is unavailable, use `APPIMAGE_EXTRACT_AND_RUN=1 ./mawam_linux_amd64.AppImage` or `--appimage-extract`.
-- **Intel macOS desktop DMG:** open `mawam_darwin_amd64.dmg`, drag **Masih Awam Workspace.app** to Applications, then right-click → Open the first time.
+- **Windows desktop installer:** run `mawam-desktop-windows-amd64-setup.exe`; keep WebView2 Evergreen available. It installs the app and bundled CLI; see [Desktop](desktop.md).
+- **Linux desktop AppImage:** `chmod +x mawam-desktop-linux-amd64.AppImage && ./mawam-desktop-linux-amd64.AppImage`. If FUSE is unavailable, use `APPIMAGE_EXTRACT_AND_RUN=1 ./mawam-desktop-linux-amd64.AppImage` or `--appimage-extract`.
+- **Intel macOS desktop DMG:** open `mawam-desktop-macos-amd64.dmg`, drag **Masih Awam Workspace.app** to Applications, then right-click → Open the first time.
 
 Never run `doctor` or other CLI flags against an installer, AppImage, or DMG. Desktop prerequisites (Windows WebView2, Linux GTK3/WebKitGTK 4.1 + FUSE fallback, Intel macOS 12+, no ARM) are in [Desktop](desktop.md).
 

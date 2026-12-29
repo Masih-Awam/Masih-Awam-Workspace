@@ -18,14 +18,14 @@ import { fileURLToPath } from "node:url";
 import { validateAssetEnvelope } from "./publish.mjs";
 
 export const DESKTOP_ASSETS = {
-  linux: "mawam_linux_amd64.AppImage",
-  windows: "mawam_windows_amd64_setup.exe",
-  darwin: "mawam_darwin_amd64.dmg",
+  linux: "mawam-desktop-linux-amd64.AppImage",
+  windows: "mawam-desktop-windows-amd64-setup.exe",
+  darwin: "mawam-desktop-macos-amd64.dmg",
 };
 export const CLI_ASSETS = {
-  linux: "mawam_linux_amd64",
-  windows: "mawam_windows_amd64.exe",
-  darwin: "mawam_darwin_amd64",
+  linux: "mawam-cli-linux-amd64",
+  windows: "mawam-cli-windows-amd64.exe",
+  darwin: "mawam-cli-macos-amd64",
 };
 
 function parseArgs(argv) {
@@ -89,7 +89,7 @@ export function verifyLinuxAppDir(appDir, { version, revision, env = {} }) {
   assert((statSync(cli).mode & 0o111) !== 0, "bundled CLI is not executable");
   for (const [name, file] of [["mawam-desktop", desktop], ["mawam", cli]]) {
     const bytes = readFileSync(file);
-    validateAssetEnvelope("mawam_linux_amd64", bytes);
+    validateAssetEnvelope("mawam-cli-linux-amd64", bytes);
     assert(bytes.length > 1024, `${name} binary is unexpectedly small`);
   }
   const desktopEntry = readFileSync(path.join(appDir, "masih-awam-workspace.desktop"), "utf8");
@@ -114,8 +114,8 @@ export function verifyWindowsInstallDir(installDir, { version, revision }) {
   }
   const desktopBytes = readFileSync(desktop);
   const cliBytes = readFileSync(cli);
-  validateAssetEnvelope("mawam_windows_amd64.exe", cliBytes);
-  validateAssetEnvelope("mawam_windows_amd64.exe", desktopBytes);
+  validateAssetEnvelope("mawam-cli-windows-amd64.exe", cliBytes);
+  validateAssetEnvelope("mawam-cli-windows-amd64.exe", desktopBytes);
   assert(parsePeSubsystem(desktopBytes) === 2, `mawam-desktop.exe must use the Windows GUI subsystem, got ${parsePeSubsystem(desktopBytes)}`);
   assert(parsePeSubsystem(cliBytes) === 3, `mawam.exe must use the console subsystem, got ${parsePeSubsystem(cliBytes)}`);
   const cliOut = run(cli, ["version"]);
@@ -134,8 +134,8 @@ export function verifyMacAppBundle(appPath, { version, revision }) {
   for (const file of [infoPath, desktop, cli, icon]) assert(existsSync(file), `app bundle missing ${path.relative(appPath, file)}`);
   assert((statSync(desktop).mode & 0o111) !== 0, "mawam-desktop is not executable");
   assert((statSync(cli).mode & 0o111) !== 0, "bundled mawam CLI is not executable");
-  validateAssetEnvelope("mawam_darwin_amd64", readFileSync(desktop));
-  validateAssetEnvelope("mawam_darwin_amd64", readFileSync(cli));
+  validateAssetEnvelope("mawam-cli-macos-amd64", readFileSync(desktop));
+  validateAssetEnvelope("mawam-cli-macos-amd64", readFileSync(cli));
   const plist = readFileSync(infoPath, "utf8");
   for (const needle of [
     "<key>CFBundleIdentifier</key>",

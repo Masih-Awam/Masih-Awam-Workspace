@@ -199,7 +199,7 @@ export async function packageLinux({ version, revision, outDir, cliBinary, verbo
     copyFileSync(path.join(SCRIPTS_DIR, "resources", "linuxdeploy-plugin-gtk.sh"), pluginPath);
     chmodSync(pluginPath, 0o755);
 
-    const outputName = "mawam_linux_amd64.AppImage";
+    const outputName = "mawam-desktop-linux-amd64.AppImage";
     const env = {
       PATH: `${pluginDir}:${process.env.PATH ?? ""}`,
       DEPLOY_GTK_VERSION: "3",

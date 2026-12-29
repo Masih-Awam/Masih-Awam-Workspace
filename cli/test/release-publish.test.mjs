@@ -38,7 +38,7 @@ function syntheticAsset(name, prefix = "binary") {
     tail.copy(buf, 200);
     return buf;
   }
-  if (name === "mawam_darwin_amd64") {
+  if (name === "mawam-cli-macos-amd64" || name === "mawam_darwin_amd64") {
     const buf = Buffer.alloc(128 + tail.length, 0);
     buf.writeUInt32LE(0xfeedfacf, 0);
     buf.writeUInt32LE(0x01000007, 4);
@@ -233,7 +233,7 @@ test("collectLocalAssets requires exactly the six AMD64 CLI/desktop targets and 
     assert.throws(() => validateReleaseAssetNames(EXPECTED_ASSETS.slice(1)), /exactly/);
     const armDir = path.join(tmp, "arm");
     writeAssets(armDir);
-    writeFileSync(path.join(armDir, "mawam_darwin_arm64"), syntheticAsset("mawam_darwin_amd64"));
+    writeFileSync(path.join(armDir, "mawam_darwin_arm64"), syntheticAsset("mawam-cli-macos-amd64"));
     assert.throws(() => collectLocalAssets(armDir), /exactly/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -347,7 +347,7 @@ test("publishRelease refuses tampered upload verification, stale main, concurren
     const assetsDir = path.join(tmp, "assets");
     writeAssets(assetsDir, "failure");
 
-    const tamperedApi = createFakeApi({ tamperAsset: "mawam_darwin_amd64" });
+    const tamperedApi = createFakeApi({ tamperAsset: "mawam-cli-macos-amd64" });
     await assert.rejects(() => publishRelease(publishOptions(assetsDir, tamperedApi)), /checksum mismatch/);
     assert.equal(tamperedApi.state.calls.publish, 0);
     assert.equal(tamperedApi.state.tags.size, 0);
@@ -398,7 +398,7 @@ test("subsequent successful fresh dispatch publishes next patch and keeps older 
     assert.equal(api.state.releases.size, 2);
     assert.equal(JSON.stringify(publicRelease(api.state.releases.get(firstRelease.id))), firstSnapshot);
     assert.equal(api.state.latestId, result.releaseId);
-    assert.ok(api.state.releases.get(result.releaseId).assets.get("mawam_linux_amd64").bytes.toString("latin1").includes("second:mawam_linux_amd64"));
+    assert.ok(api.state.releases.get(result.releaseId).assets.get("mawam-cli-linux-amd64").bytes.toString("latin1").includes("second:mawam-cli-linux-amd64"));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -587,22 +587,22 @@ test("validateAssetEnvelope rejects architecture and format spoofing for all six
     else bad[0] = 0;
     assert.throws(() => validateAssetEnvelope(name, bad));
   }
-  const appImage = syntheticAsset("mawam_linux_amd64.AppImage", "x");
+  const appImage = syntheticAsset("mawam-desktop-linux-amd64.AppImage", "x");
   appImage.writeUInt16LE(0xb7, 18);
-  assert.throws(() => validateAssetEnvelope("mawam_linux_amd64.AppImage", appImage), /x86-64/);
-  const dmg = syntheticAsset("mawam_darwin_amd64.dmg", "x");
+  assert.throws(() => validateAssetEnvelope("mawam-desktop-linux-amd64.AppImage", appImage), /x86-64/);
+  const dmg = syntheticAsset("mawam-desktop-macos-amd64.dmg", "x");
   dmg.write("nope", dmg.length - 512, "ascii");
-  assert.throws(() => validateAssetEnvelope("mawam_darwin_amd64.dmg", dmg), /UDIF/);
-  const setupExe = syntheticAsset("mawam_windows_amd64_setup.exe", "x");
+  assert.throws(() => validateAssetEnvelope("mawam-desktop-macos-amd64.dmg", dmg), /UDIF/);
+  const setupExe = syntheticAsset("mawam-desktop-windows-amd64-setup.exe", "x");
   setupExe.writeUInt16LE(0x014c, setupExe.readUInt32LE(0x3c) + 4);
-  assert.doesNotThrow(() => validateAssetEnvelope("mawam_windows_amd64_setup.exe", setupExe));
+  assert.doesNotThrow(() => validateAssetEnvelope("mawam-desktop-windows-amd64-setup.exe", setupExe));
   setupExe.writeUInt16LE(0xaa64, setupExe.readUInt32LE(0x3c) + 4);
-  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64_setup.exe", setupExe), /AMD64/);
-  const cliExe = syntheticAsset("mawam_windows_amd64.exe", "x");
+  assert.throws(() => validateAssetEnvelope("mawam-desktop-windows-amd64-setup.exe", setupExe), /AMD64/);
+  const cliExe = syntheticAsset("mawam-cli-windows-amd64.exe", "x");
   cliExe.writeUInt16LE(0x014c, cliExe.readUInt32LE(0x3c) + 4);
-  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64.exe", cliExe), /AMD64/);
+  assert.throws(() => validateAssetEnvelope("mawam-cli-windows-amd64.exe", cliExe), /AMD64/);
   cliExe.writeUInt16LE(0xaa64, cliExe.readUInt32LE(0x3c) + 4);
-  assert.throws(() => validateAssetEnvelope("mawam_windows_amd64.exe", cliExe), /AMD64/);
+  assert.throws(() => validateAssetEnvelope("mawam-cli-windows-amd64.exe", cliExe), /AMD64/);
 });
 
 test("published release verification keeps legacy v0.1.0 three-asset compatibility but requires six assets for new releases", async () => {
