@@ -1,0 +1,692 @@
+{
+  "ok": true,
+  "generatedAt": "2026-12-29T06:01:06.639Z",
+  "baseUrl": "http://127.0.0.1:18977",
+  "method": {
+    "runtime": "Real built SPA served by the built Go backend on an isolated local fixture with seeded projects and a minted local HttpOnly session cookie.",
+    "syntheticStates": "Login skeleton/unreachable/auth_error and Projects loading/empty/error states are exercised against the real SPA using Playwright transport interception on /api/v1/me, /api/v1/auth/status, or GET /api/v1/projects; Settings tabs and all other checks use the real fixture backend.",
+    "themeMatrix": "Light and dark captures use manual mawam.theme overrides with the opposite OS color-scheme, proving effective app theme rather than prefers-color-scheme alone. System switching is checked separately."
+  },
+  "checks": {
+    "login:light:manualOverrideAgainstOs": true,
+    "login:light:faviconMatchesEffectiveTheme": true,
+    "login:light:brandMarkTextAndFont": true,
+    "login:light:noHorizontalOverflow": true,
+    "login:light:tintedDestructiveContrastAA": true,
+    "login:light:noConsoleErrors": true,
+    "login:dark:manualOverrideAgainstOs": true,
+    "login:dark:faviconMatchesEffectiveTheme": true,
+    "login:dark:brandMarkTextAndFont": true,
+    "login:dark:noHorizontalOverflow": true,
+    "login:dark:tintedDestructiveContrastAA": true,
+    "login:dark:noConsoleErrors": true,
+    "loginSkeleton:light:visibleAndThemed": true,
+    "loginSkeleton:light:noConsoleErrors": true,
+    "loginSkeleton:dark:visibleAndThemed": true,
+    "loginSkeleton:dark:noConsoleErrors": true,
+    "login:unreachableRetryState": true,
+    "login:authErrorAlertState": true,
+    "projects:light:bannerAssetExactAndSingle": true,
+    "projects:light:themeAndFavicon": true,
+    "projects:light:brandMarkTextAndFont": true,
+    "projects:light:tintedDestructiveContrastAA": true,
+    "projects:light:noHorizontalOverflow": true,
+    "projects:light:filterWorks": true,
+    "projects:light:newProjectDialogOpens": true,
+    "projects:light:githubImportDialogOpens": true,
+    "settings:light:allTabsSelectable": true,
+    "projects:light:noConsoleErrors": true,
+    "projects:dark:bannerAssetExactAndSingle": true,
+    "projects:dark:themeAndFavicon": true,
+    "projects:dark:brandMarkTextAndFont": true,
+    "projects:dark:tintedDestructiveContrastAA": true,
+    "projects:dark:noHorizontalOverflow": true,
+    "projects:dark:filterWorks": true,
+    "projects:dark:newProjectDialogOpens": true,
+    "projects:dark:githubImportDialogOpens": true,
+    "settings:dark:allTabsSelectable": true,
+    "projects:dark:noConsoleErrors": true,
+    "projects:loadingSkeletonThenReady": true,
+    "projects:emptyState": true,
+    "projects:errorStateWithWorkingRetry": true,
+    "lowcode:light:routeLoadsAndTabsSwitch": true,
+    "lowcode:light:themeAndFavicon": true,
+    "lowcode:light:noHorizontalOverflow": true,
+    "lowcode:light:noConsoleErrors": true,
+    "lowcode:dark:routeLoadsAndTabsSwitch": true,
+    "lowcode:dark:themeAndFavicon": true,
+    "lowcode:dark:noHorizontalOverflow": true,
+    "lowcode:dark:noConsoleErrors": true,
+    "highcode:light:routeEditorAndPanels": true,
+    "highcode:light:themeAndFavicon": true,
+    "highcode:light:noHorizontalOverflow": true,
+    "highcode:light:noConsoleErrors": true,
+    "highcode:dark:routeEditorAndPanels": true,
+    "highcode:dark:themeAndFavicon": true,
+    "highcode:dark:noHorizontalOverflow": true,
+    "highcode:dark:noConsoleErrors": true,
+    "preview:light:routeLoads": true,
+    "preview:light:generatedDefaultBrandMark": true,
+    "preview:light:noConsoleErrors": true,
+    "preview:dark:routeLoads": true,
+    "preview:dark:generatedDefaultBrandMark": true,
+    "preview:dark:noConsoleErrors": true,
+    "route:wildcardRedirectsToProjects": true,
+    "theme:systemTracksOsAndSwitchesBannerFavicon": true,
+    "theme:manualDarkWithOsLightPersistsAcrossReload": true
+  },
+  "details": {
+    "login:light:manualOverrideAgainstOs": {
+      "darkClass": false,
+      "colorScheme": "light",
+      "background": "rgb(247, 250, 248)",
+      "textColor": "rgb(10, 18, 15)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "not all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": true,
+      "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+      "brandFontSize": "8.8px",
+      "brandFontWeight": "700",
+      "brandBoundingBox": {
+        "x": 46.65625,
+        "y": 51,
+        "width": 18.94403076171875,
+        "height": 11
+      },
+      "plusJakartaLoaded": true,
+      "storedTheme": "{\"state\":{\"mode\":\"light\"},\"version\":0}"
+    },
+    "login:light:faviconMatchesEffectiveTheme": [
+      {
+        "variant": "light",
+        "media": "all",
+        "href": "/favicon.svg?v=5"
+      },
+      {
+        "variant": "dark",
+        "media": "not all",
+        "href": "/favicon-dark.svg?v=5"
+      }
+    ],
+    "login:light:brandMarkTextAndFont": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+    "login:light:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "login:light:tintedDestructiveContrastAA": {
+      "tint10": {
+        "text": "rgb(185, 28, 28)",
+        "surface": "oklab(0.505427 0.168956 0.0880245 / 0.1)",
+        "ratio": 5.2
+      },
+      "tint15": {
+        "text": "rgb(185, 28, 28)",
+        "surface": "oklab(0.505427 0.168956 0.0880245 / 0.15)",
+        "ratio": 4.78
+      }
+    },
+    "login:light:noConsoleErrors": [],
+    "login:dark:manualOverrideAgainstOs": {
+      "darkClass": true,
+      "colorScheme": "dark",
+      "background": "rgb(2, 2, 2)",
+      "textColor": "rgb(255, 255, 255)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "not all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": true,
+      "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+      "brandFontSize": "8.8px",
+      "brandFontWeight": "700",
+      "brandBoundingBox": {
+        "x": 46.65625,
+        "y": 51,
+        "width": 18.94403076171875,
+        "height": 11
+      },
+      "plusJakartaLoaded": true,
+      "storedTheme": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+    },
+    "login:dark:faviconMatchesEffectiveTheme": [
+      {
+        "variant": "light",
+        "media": "not all",
+        "href": "/favicon.svg?v=5"
+      },
+      {
+        "variant": "dark",
+        "media": "all",
+        "href": "/favicon-dark.svg?v=5"
+      }
+    ],
+    "login:dark:brandMarkTextAndFont": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+    "login:dark:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "login:dark:tintedDestructiveContrastAA": {
+      "tint10": {
+        "text": "rgb(248, 113, 113)",
+        "surface": "oklab(0.710632 0.15384 0.0628371 / 0.1)",
+        "ratio": 6.81
+      },
+      "tint15": {
+        "text": "rgb(248, 113, 113)",
+        "surface": "oklab(0.710632 0.15384 0.0628371 / 0.15)",
+        "ratio": 6.41
+      }
+    },
+    "login:dark:noConsoleErrors": [],
+    "loginSkeleton:light:visibleAndThemed": {
+      "darkClass": false,
+      "colorScheme": "light",
+      "background": "rgb(247, 250, 248)",
+      "textColor": "rgb(10, 18, 15)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "not all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": false,
+      "brandFontFamily": null,
+      "brandFontSize": null,
+      "brandFontWeight": null,
+      "brandBoundingBox": null,
+      "plusJakartaLoaded": false,
+      "storedTheme": "{\"state\":{\"mode\":\"light\"},\"version\":0}"
+    },
+    "loginSkeleton:light:noConsoleErrors": [],
+    "loginSkeleton:dark:visibleAndThemed": {
+      "darkClass": true,
+      "colorScheme": "dark",
+      "background": "rgb(2, 2, 2)",
+      "textColor": "rgb(255, 255, 255)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "not all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": false,
+      "brandFontFamily": null,
+      "brandFontSize": null,
+      "brandFontWeight": null,
+      "brandBoundingBox": null,
+      "plusJakartaLoaded": false,
+      "storedTheme": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+    },
+    "loginSkeleton:dark:noConsoleErrors": [],
+    "login:authErrorAlertState": "Could not verify the sign-in response. Please try again.",
+    "projects:light:bannerAssetExactAndSingle": {
+      "count": 1,
+      "src": "/assets/projects-workspace-banner-light.webp",
+      "objectFit": "cover",
+      "objectPosition": "50% 50%",
+      "dotGridInHero": false
+    },
+    "projects:light:themeAndFavicon": {
+      "darkClass": false,
+      "colorScheme": "light",
+      "background": "rgb(247, 250, 248)",
+      "textColor": "rgb(10, 18, 15)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "not all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": true,
+      "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+      "brandFontSize": "8.8px",
+      "brandFontWeight": "700",
+      "brandBoundingBox": {
+        "x": 181.0703125,
+        "y": 22.9375,
+        "width": 18.0760498046875,
+        "height": 10
+      },
+      "plusJakartaLoaded": true,
+      "storedTheme": "{\"state\":{\"mode\":\"light\"},\"version\":0}"
+    },
+    "projects:light:brandMarkTextAndFont": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+    "projects:light:tintedDestructiveContrastAA": {
+      "tint10": {
+        "text": "rgb(185, 28, 28)",
+        "surface": "oklab(0.505427 0.168956 0.0880245 / 0.1)",
+        "ratio": 5.2
+      },
+      "tint15": {
+        "text": "rgb(185, 28, 28)",
+        "surface": "oklab(0.505427 0.168956 0.0880245 / 0.15)",
+        "ratio": 4.78
+      }
+    },
+    "projects:light:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "settings:light:allTabsSelectable": {
+      "Agent & MCP": "true",
+      "GitHub": "true",
+      "Databases": "true",
+      "Toolchains & LSP": "true",
+      "Security": "true"
+    },
+    "projects:light:noConsoleErrors": [],
+    "projects:dark:bannerAssetExactAndSingle": {
+      "count": 1,
+      "src": "/assets/projects-workspace-banner.jpg",
+      "objectFit": "cover",
+      "objectPosition": "50% 50%",
+      "dotGridInHero": false
+    },
+    "projects:dark:themeAndFavicon": {
+      "darkClass": true,
+      "colorScheme": "dark",
+      "background": "rgb(2, 2, 2)",
+      "textColor": "rgb(255, 255, 255)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "not all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": true,
+      "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+      "brandFontSize": "8.8px",
+      "brandFontWeight": "700",
+      "brandBoundingBox": {
+        "x": 181.0703125,
+        "y": 22.9375,
+        "width": 18.0760498046875,
+        "height": 10
+      },
+      "plusJakartaLoaded": true,
+      "storedTheme": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+    },
+    "projects:dark:brandMarkTextAndFont": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+    "projects:dark:tintedDestructiveContrastAA": {
+      "tint10": {
+        "text": "rgb(248, 113, 113)",
+        "surface": "oklab(0.710632 0.15384 0.0628371 / 0.1)",
+        "ratio": 6.81
+      },
+      "tint15": {
+        "text": "rgb(248, 113, 113)",
+        "surface": "oklab(0.710632 0.15384 0.0628371 / 0.15)",
+        "ratio": 6.41
+      }
+    },
+    "projects:dark:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "settings:dark:allTabsSelectable": {
+      "Agent & MCP": "true",
+      "GitHub": "true",
+      "Databases": "true",
+      "Toolchains & LSP": "true",
+      "Security": "true"
+    },
+    "projects:dark:noConsoleErrors": [],
+    "projects:loadingSkeletonThenReady": {
+      "requests": 2
+    },
+    "projects:emptyState": {
+      "doc": 0,
+      "body": 0
+    },
+    "projects:errorStateWithWorkingRetry": {
+      "attempts": 3
+    },
+    "lowcode:light:routeLoadsAndTabsSwitch": {
+      "Logic": "true",
+      "Data": "true",
+      "Interface": "true"
+    },
+    "lowcode:light:themeAndFavicon": {
+      "darkClass": false,
+      "colorScheme": "light",
+      "background": "rgb(247, 250, 248)",
+      "textColor": "rgb(10, 18, 15)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "not all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": false,
+      "brandFontFamily": null,
+      "brandFontSize": null,
+      "brandFontWeight": null,
+      "brandBoundingBox": null,
+      "plusJakartaLoaded": false,
+      "storedTheme": "{\"state\":{\"mode\":\"light\"},\"version\":0}"
+    },
+    "lowcode:light:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "lowcode:light:noConsoleErrors": [],
+    "lowcode:dark:routeLoadsAndTabsSwitch": {
+      "Logic": "true",
+      "Data": "true",
+      "Interface": "true"
+    },
+    "lowcode:dark:themeAndFavicon": {
+      "darkClass": true,
+      "colorScheme": "dark",
+      "background": "rgb(2, 2, 2)",
+      "textColor": "rgb(255, 255, 255)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "not all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": false,
+      "brandFontFamily": null,
+      "brandFontSize": null,
+      "brandFontWeight": null,
+      "brandBoundingBox": null,
+      "plusJakartaLoaded": false,
+      "storedTheme": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+    },
+    "lowcode:dark:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "lowcode:dark:noConsoleErrors": [],
+    "highcode:light:routeEditorAndPanels": {
+      "dependencies": true,
+      "sourceControl": true,
+      "explorer": true,
+      "revisionHistory": true,
+      "terminalDiagnostics": true
+    },
+    "highcode:light:themeAndFavicon": {
+      "darkClass": false,
+      "colorScheme": "light",
+      "background": "rgb(247, 250, 248)",
+      "textColor": "rgb(10, 18, 15)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "not all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": false,
+      "brandFontFamily": null,
+      "brandFontSize": null,
+      "brandFontWeight": null,
+      "brandBoundingBox": null,
+      "plusJakartaLoaded": false,
+      "storedTheme": "{\"state\":{\"mode\":\"light\"},\"version\":0}"
+    },
+    "highcode:light:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "highcode:light:noConsoleErrors": [],
+    "highcode:dark:routeEditorAndPanels": {
+      "dependencies": true,
+      "sourceControl": true,
+      "explorer": true,
+      "revisionHistory": true,
+      "terminalDiagnostics": true
+    },
+    "highcode:dark:themeAndFavicon": {
+      "darkClass": true,
+      "colorScheme": "dark",
+      "background": "rgb(2, 2, 2)",
+      "textColor": "rgb(255, 255, 255)",
+      "favicon": [
+        {
+          "variant": "light",
+          "media": "not all",
+          "href": "/favicon.svg?v=5"
+        },
+        {
+          "variant": "dark",
+          "media": "all",
+          "href": "/favicon-dark.svg?v=5"
+        }
+      ],
+      "brandTextPresent": false,
+      "brandFontFamily": null,
+      "brandFontSize": null,
+      "brandFontWeight": null,
+      "brandBoundingBox": null,
+      "plusJakartaLoaded": false,
+      "storedTheme": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+    },
+    "highcode:dark:noHorizontalOverflow": {
+      "doc": 0,
+      "body": 0
+    },
+    "highcode:dark:noConsoleErrors": [],
+    "preview:light:routeLoads": {
+      "doc": 0,
+      "body": 0
+    },
+    "preview:light:noConsoleErrors": [],
+    "preview:dark:routeLoads": {
+      "doc": 0,
+      "body": 0
+    },
+    "preview:dark:noConsoleErrors": [],
+    "route:wildcardRedirectsToProjects": "http://127.0.0.1:18977/projects",
+    "theme:systemTracksOsAndSwitchesBannerFavicon": {
+      "bannerLight": "/assets/projects-workspace-banner-light.webp",
+      "bannerDark": "/assets/projects-workspace-banner.jpg",
+      "systemLight": {
+        "darkClass": false,
+        "colorScheme": "light",
+        "background": "rgb(247, 250, 248)",
+        "textColor": "rgb(10, 18, 15)",
+        "favicon": [
+          {
+            "variant": "light",
+            "media": "all",
+            "href": "/favicon.svg?v=5"
+          },
+          {
+            "variant": "dark",
+            "media": "not all",
+            "href": "/favicon-dark.svg?v=5"
+          }
+        ],
+        "brandTextPresent": true,
+        "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "brandFontSize": "8.8px",
+        "brandFontWeight": "700",
+        "brandBoundingBox": {
+          "x": 181.0703125,
+          "y": 22.9375,
+          "width": 18.0760498046875,
+          "height": 10
+        },
+        "plusJakartaLoaded": true,
+        "storedTheme": "{\"state\":{\"mode\":\"system\"},\"version\":0}"
+      },
+      "systemDark": {
+        "darkClass": true,
+        "colorScheme": "dark",
+        "background": "rgb(2, 2, 2)",
+        "textColor": "rgb(255, 255, 255)",
+        "favicon": [
+          {
+            "variant": "light",
+            "media": "not all",
+            "href": "/favicon.svg?v=5"
+          },
+          {
+            "variant": "dark",
+            "media": "all",
+            "href": "/favicon-dark.svg?v=5"
+          }
+        ],
+        "brandTextPresent": true,
+        "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "brandFontSize": "8.8px",
+        "brandFontWeight": "700",
+        "brandBoundingBox": {
+          "x": 181.0703125,
+          "y": 22.9375,
+          "width": 18.0760498046875,
+          "height": 10
+        },
+        "plusJakartaLoaded": true,
+        "storedTheme": "{\"state\":{\"mode\":\"system\"},\"version\":0}"
+      }
+    },
+    "theme:manualDarkWithOsLightPersistsAcrossReload": {
+      "before": {
+        "darkClass": true,
+        "colorScheme": "dark",
+        "background": "rgb(2, 2, 2)",
+        "textColor": "rgb(255, 255, 255)",
+        "favicon": [
+          {
+            "variant": "light",
+            "media": "not all",
+            "href": "/favicon.svg?v=5"
+          },
+          {
+            "variant": "dark",
+            "media": "all",
+            "href": "/favicon-dark.svg?v=5"
+          }
+        ],
+        "brandTextPresent": true,
+        "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "brandFontSize": "8.8px",
+        "brandFontWeight": "700",
+        "brandBoundingBox": {
+          "x": 181.0703125,
+          "y": 22.9375,
+          "width": 18.0760498046875,
+          "height": 10
+        },
+        "plusJakartaLoaded": true,
+        "storedTheme": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+      },
+      "after": {
+        "darkClass": true,
+        "colorScheme": "dark",
+        "background": "rgb(2, 2, 2)",
+        "textColor": "rgb(255, 255, 255)",
+        "favicon": [
+          {
+            "variant": "light",
+            "media": "not all",
+            "href": "/favicon.svg?v=5"
+          },
+          {
+            "variant": "dark",
+            "media": "all",
+            "href": "/favicon-dark.svg?v=5"
+          }
+        ],
+        "brandTextPresent": true,
+        "brandFontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "brandFontSize": "8.8px",
+        "brandFontWeight": "700",
+        "brandBoundingBox": {
+          "x": 181.0703125,
+          "y": 22.9375,
+          "width": 18.0760498046875,
+          "height": 10
+        },
+        "plusJakartaLoaded": true,
+        "storedTheme": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+      },
+      "banner": "/assets/projects-workspace-banner.jpg"
+    }
+  },
+  "screenshots": {
+    "login-light": "docs/assets/issue-77/audit/login-light.png",
+    "login-dark": "docs/assets/issue-77/audit/login-dark.png",
+    "loginSkeleton-light": "docs/assets/issue-77/audit/login-skeleton-light.png",
+    "loginSkeleton-dark": "docs/assets/issue-77/audit/login-skeleton-dark.png",
+    "projectsLoadingLight": "docs/assets/issue-77/audit/projects-loading-light.png",
+    "projectsEmptyDark": "docs/assets/issue-77/audit/projects-empty-dark.png",
+    "projectsErrorLight": "docs/assets/issue-77/audit/projects-error-light.png"
+  },
+  "consoleErrors": [],
+  "intentionalExceptions": [
+    "Low-Code project canvas retains the project design tokens/colorMode instead of host Workspace theme.",
+    "web/ landing remains the approved fixed dark-only design.",
+    "Generated project templates and third-party framework logos retain project/trademark styling.",
+    "PPTX slide preview, PDF page preview, and video/GLB/timeline media surfaces retain their documented fixed-color presentation."
+  ],
+  "notExercisedInThisBrowserPass": [
+    "GitHub remote operations and device/OAuth flows (no remote credentials in fixture).",
+    "Dependency OSV audit network execution and toolchain installation progress (no automatic OSV/install allowed).",
+    "Binary/media/PPTX/PDF artifact viewer states.",
+    "SQL execution, migration apply/rollback, and runtime preview start/stop mutations."
+  ],
+  "filesNotice": "All screenshot paths are repository-relative and committed next to this JSON."
+}

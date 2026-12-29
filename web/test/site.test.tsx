@@ -2,7 +2,10 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import brandMarkSpec from "../../brand/brand-mark.json";
 import canonicalFavicon from "../../brand/favicon.svg?raw";
+import brandFaviconLight from "../../brand/favicon-light.svg?raw";
+import brandFaviconDark from "../../brand/favicon-dark.svg?raw";
 import webFavicon from "../public/favicon.svg?raw";
+import webFaviconDark from "../public/favicon-dark.svg?raw";
 import { BrandMark } from "@/components/BrandMark";
 import { Icon, type IconName } from "@/components/icons";
 import { Logo } from "@/components/Logo";
@@ -100,27 +103,52 @@ describe("landing data, brand mark, icons, logo, and button primitives", () => {
     expect(allCopy).toContain("OpenAPI 3.1");
   });
 
-  it("renders the canonical approved favicon geometry with light/dark asset parity", () => {
+  it("renders the Nexus UI mark and preserves Nexus favicon light/dark parity", () => {
     const { container, rerender } = render(<BrandMark />);
     const svg = container.querySelector("svg");
     expect(svg).toHaveClass("h-8 w-8");
     expect(svg).toHaveAttribute("aria-hidden", "true");
     expect(svg).toHaveAttribute("focusable", "false");
     expect(svg).toHaveAttribute("viewBox", brandMarkSpec.viewBox);
-    expect(svg?.querySelector("text")).toBeNull();
+    expect(svg?.querySelector("path")).toBeNull();
+    expect(svg?.querySelector("circle")).toBeNull();
     const tile = svg?.querySelector("rect");
-    expect(tile).toHaveAttribute("rx", brandMarkSpec.tile.rx);
-    expect(tile).toHaveAttribute("fill", "var(--brand-mark-background)");
-    const glyph = svg?.querySelector("rect:nth-of-type(2)");
-    expect(glyph).toHaveAttribute("stroke", "var(--brand-mark-foreground)");
-    expect(svg?.querySelector("path")?.getAttribute("d")).toContain("M23.2 12.6V22");
+    expect(tile).toHaveAttribute("x", "1");
+    expect(tile).toHaveAttribute("y", "1");
+    expect(tile).toHaveAttribute("width", "30");
+    expect(tile).toHaveAttribute("height", "30");
+    expect(tile).toHaveAttribute("rx", "8");
+    expect(tile).toHaveAttribute("fill", "var(--brand-accent)");
+    expect(tile).toHaveAttribute("fill-opacity", "0.06");
+    expect(tile).toHaveAttribute("stroke", "var(--brand-accent)");
+    expect(tile).toHaveAttribute("stroke-opacity", "0.45");
+    expect(tile).toHaveAttribute("stroke-width", "1.5");
+    const text = svg?.querySelector("text");
+    expect(text?.textContent).toBe("0...n");
+    expect(text).toHaveAttribute("x", "16");
+    expect(text).toHaveAttribute("y", "16.5");
+    expect(text).toHaveAttribute("text-anchor", "middle");
+    expect(text).toHaveAttribute("dominant-baseline", "central");
+    expect(text).toHaveAttribute("font-size", "8.8");
+    expect(text).toHaveAttribute("font-weight", "700");
+    expect(text).toHaveAttribute("letter-spacing", "-0.03em");
+    expect(text?.getAttribute("style")).toContain("--font-brand");
 
     rerender(<BrandMark className="size-10 text-mint" />);
     expect(container.querySelector("svg")).toHaveClass("size-10 text-mint");
-    expect(webFavicon).toBe(canonicalFavicon);
-    expect(brandMarkSpec.source.url).toBe("https://workspace.masihawam.com/favicon.svg");
-    expect(brandMarkSpec.themes.light.background).toBe("#FFFFFF");
-    expect(brandMarkSpec.themes.dark.background).toBe("#0B0C0E");
+    expect(canonicalFavicon).toContain('viewBox="0 0 32 32"');
+    expect(canonicalFavicon).toContain("@media (prefers-color-scheme:light)");
+    expect(canonicalFavicon).toContain("0...n");
+    expect(canonicalFavicon).toContain('y="16.6"');
+    expect(brandFaviconLight).toContain("fill:#ffffff");
+    expect(brandFaviconLight).toContain("stroke:#1c1d21;stroke-opacity:0.28");
+    expect(brandFaviconDark).toContain("fill:#0b0c0e");
+    expect(brandFaviconDark).toContain("stroke:#e5e5e6;stroke-opacity:0.38");
+    expect(webFavicon).toBe(brandFaviconLight);
+    expect(webFaviconDark).toBe(brandFaviconDark);
+    expect(brandMarkSpec.source.repository).toBe("https://github.com/Masih-Awam/Masih-Awam-Nexus");
+    expect(brandMarkSpec.source.commit).toBe("fa9fa0c25d735049eab240f8a9480987ec2f3849");
+    expect(brandMarkSpec.faviconVersion).toBe("5");
   });
 
   it("renders nav and footer Logo variants with one-line and stacked wordmarks", () => {

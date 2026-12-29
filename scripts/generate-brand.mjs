@@ -5,36 +5,28 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const specPath = path.join(root, "brand", "brand-mark.json");
-const lightPath = path.join(root, "brand", "favicon.svg");
+const canonicalPath = path.join(root, "brand", "favicon.svg");
 const spec = JSON.parse(readFileSync(specPath, "utf8"));
-const lightSvg = readFileSync(lightPath, "utf8");
-const actualSha = createHash("sha256").update(lightSvg).digest("hex");
+const canonicalSvg = readFileSync(canonicalPath, "utf8");
+const canonicalSha = createHash("sha256").update(canonicalSvg).digest("hex");
 
-function renderDark(svg, theme) {
-  return svg
-    .replaceAll(spec.themes.light.background, theme.background)
-    .replaceAll(spec.themes.light.foreground, theme.foreground);
+function renderFaviconVariant(theme) {
+  const { rect, text, themes } = spec.favicon;
+  const palette = themes[theme];
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${spec.viewBox}" fill="none">
+  <style>
+    .bg{fill:${palette.background}}
+    .bd{stroke:${palette.border};stroke-opacity:${palette.borderOpacity}}
+    .txt{fill:${palette.text};font-family:${text.fontFamily}}
+  </style>
+  <rect class="bg bd" x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" rx="${rect.rx}" stroke-width="${rect.strokeWidth}" />
+  <text class="txt" x="${text.x}" y="${text.y}" text-anchor="${text.textAnchor}" dominant-baseline="${text.dominantBaseline}" font-size="${text.fontSize}" font-weight="${text.fontWeight}" letter-spacing="${text.letterSpacing}">${text.content}</text>
+</svg>
+`;
 }
 
-function renderBrandMark(svg) {
-  const body = svg
-    .split("\n")
-    .filter((line) => !line.includes("<svg") && !line.includes("</svg>") && !line.trim().startsWith("<!--"))
-    .map((line) => {
-      let out = line.trim();
-      if (!out) return "";
-      out = out
-        .replaceAll(`fill="${spec.themes.light.background}"`, 'fill="var(--brand-mark-background)"')
-        .replaceAll(`fill="${spec.themes.light.foreground}"`, 'fill="var(--brand-mark-foreground)"')
-        .replaceAll(`stroke="${spec.themes.light.foreground}"`, 'stroke="var(--brand-mark-foreground)"')
-        .replaceAll("stroke-width=", "strokeWidth=")
-        .replaceAll("stroke-linecap=", "strokeLinecap=")
-        .replaceAll("stroke-linejoin=", "strokeLinejoin=");
-      return `      ${out}`;
-    })
-    .filter(Boolean)
-    .join("\n");
-
+function renderBrandMark() {
+  const { rect, text } = spec.ui;
   return `export function BrandMark({ className = "h-8 w-8" }: { className?: string }) {
   return (
     <svg
@@ -44,16 +36,42 @@ function renderBrandMark(svg) {
       aria-hidden="true"
       focusable="false"
     >
-${body}
+      <rect
+        x="${rect.x}"
+        y="${rect.y}"
+        width="${rect.width}"
+        height="${rect.height}"
+        rx="${rect.rx}"
+        fill="${rect.fill}"
+        fillOpacity="${rect.fillOpacity}"
+        stroke="${rect.stroke}"
+        strokeOpacity="${rect.strokeOpacity}"
+        strokeWidth="${rect.strokeWidth}"
+      />
+      <text
+        x="${text.x}"
+        y="${text.y}"
+        textAnchor="${text.textAnchor}"
+        dominantBaseline="${text.dominantBaseline}"
+        fill="${text.fill}"
+        fontSize="${text.fontSize}"
+        fontWeight="${text.fontWeight}"
+        letterSpacing="${text.letterSpacing}"
+        style={{ fontFamily: "${text.fontFamily}" }}
+      >
+        ${text.content}
+      </text>
     </svg>
   );
 }
 `;
 }
 
-const darkSvg = renderDark(lightSvg, spec.themes.dark);
-const brandMarkTsx = renderBrandMark(lightSvg);
+const lightSvg = renderFaviconVariant("light");
+const darkSvg = renderFaviconVariant("dark");
+const brandMarkTsx = renderBrandMark();
 const outputs = new Map([
+  ["brand/favicon-light.svg", lightSvg],
   ["brand/favicon-dark.svg", darkSvg],
   ["apps/public/favicon.svg", lightSvg],
   ["apps/public/favicon-dark.svg", darkSvg],
@@ -65,8 +83,8 @@ const outputs = new Map([
 
 const check = process.argv.includes("--check");
 let drift = false;
-if (actualSha !== spec.source.sha256) {
-  console.error(`brand/favicon.svg sha256 ${actualSha} does not match canonical source ${spec.source.sha256}`);
+if (canonicalSha !== spec.source.favicon.sha256) {
+  console.error(`brand/favicon.svg sha256 ${canonicalSha} does not match Nexus source ${spec.source.favicon.sha256}`);
   process.exitCode = 1;
   drift = true;
 }

@@ -1,24 +1,106 @@
 {
   "source": {
-    "url": "https://workspace.masihawam.com/favicon.svg",
-    "sha256": "a5a4c89dfc2d2098c3aea80d42398aa6c6ca64f1fe928a47ce96a33432656693",
-    "note": "Canonical approved geometry reconciled from the live official Workspace site favicon; no geometry invented."
+    "repository": "https://github.com/Masih-Awam/Masih-Awam-Nexus",
+    "commit": "fa9fa0c25d735049eab240f8a9480987ec2f3849",
+    "note": "Nexus source is the authoritative cross-product brand reference. Geometry, typography, border, spacing, and palette are ported from Nexus; the rejected deployed Workspace favicon is not an authority.",
+    "ui": {
+      "path": "web/src/components/BrandMark.tsx",
+      "sha256": "205f4a5ce49fd29d76bcfad6552d02f7a8e7e23fe00983b8dd6a2ca5232b1517"
+    },
+    "favicon": {
+      "path": "web/public/favicon.svg",
+      "sha256": "4cb0f21c783c08a41e7e8597eac85b1d8926886a7ae810ac1496268500762f07"
+    },
+    "tokens": {
+      "path": "web/src/index.css",
+      "sha256": "0ae1dc572cb8f0b3630677dfb025ef96fdde797e3ba340615c70eb10d031535f"
+    },
+    "fonts": [
+      {
+        "path": "web/public/fonts/plus-jakarta-sans-latin.woff2",
+        "sha256": "153fc85b70298beeb1d61a5f723331649e7f23bb77302a66e61cb3e2fbdb5e79"
+      },
+      {
+        "path": "web/public/fonts/plus-jakarta-sans-latin-ext.woff2",
+        "sha256": "38e3b8fd8045048eb311d90170a4429ed2c8f405852dc3d91b5af8452758703f"
+      },
+      {
+        "path": "web/public/fonts/OFL.txt",
+        "sha256": "e07fd1167c2aaaa6fb965dd66e1e73b13c9c95b76b2d648b6e938780f30b37af"
+      }
+    ]
   },
   "viewBox": "0 0 32 32",
-  "tile": {
-    "width": "32",
-    "height": "32",
-    "rx": "5"
+  "ui": {
+    "rect": {
+      "x": "1",
+      "y": "1",
+      "width": "30",
+      "height": "30",
+      "rx": "8",
+      "fill": "var(--brand-accent)",
+      "fillOpacity": "0.06",
+      "stroke": "var(--brand-accent)",
+      "strokeOpacity": "0.45",
+      "strokeWidth": "1.5"
+    },
+    "text": {
+      "x": "16",
+      "y": "16.5",
+      "content": "0...n",
+      "textAnchor": "middle",
+      "dominantBaseline": "central",
+      "fill": "var(--brand-accent)",
+      "fontSize": "8.8",
+      "fontWeight": "700",
+      "letterSpacing": "-0.03em",
+      "fontFamily": "var(--font-brand)"
+    }
+  },
+  "favicon": {
+    "rect": {
+      "x": "1",
+      "y": "1",
+      "width": "30",
+      "height": "30",
+      "rx": "8",
+      "strokeWidth": "1.5"
+    },
+    "text": {
+      "x": "16",
+      "y": "16.6",
+      "content": "0...n",
+      "textAnchor": "middle",
+      "dominantBaseline": "central",
+      "fontSize": "8.8",
+      "fontWeight": "700",
+      "letterSpacing": "-0.03em",
+      "fontFamily": "\"Plus Jakarta Sans\",-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif"
+    },
+    "themes": {
+      "light": {
+        "background": "#ffffff",
+        "border": "#1c1d21",
+        "borderOpacity": "0.28",
+        "text": "#1c1d21"
+      },
+      "dark": {
+        "background": "#0b0c0e",
+        "border": "#e5e5e6",
+        "borderOpacity": "0.38",
+        "text": "#f7f8f8"
+      }
+    }
   },
   "themes": {
     "light": {
-      "background": "#FFFFFF",
-      "foreground": "#0A0A0A"
+      "background": "#ffffff",
+      "foreground": "#1c1d21"
     },
     "dark": {
-      "background": "#0B0C0E",
-      "foreground": "#F7F8F8"
+      "background": "#0b0c0e",
+      "foreground": "#f7f8f8"
     }
   },
-  "faviconVersion": "4"
+  "faviconVersion": "5"
 }

@@ -286,12 +286,25 @@ describe("Plug-and-play built-in templates", () => {
     );
     const defaultLogo = container.querySelector('[data-brand-logo="default"]');
     expect(defaultLogo).toBeTruthy();
-    expect(defaultLogo?.querySelector("svg text")).toBeNull();
+    const defaultText = defaultLogo?.querySelector("svg text");
+    expect(defaultText?.textContent).toBe("0...n");
     const defaultTile = defaultLogo?.querySelector("svg rect");
-    expect(defaultTile?.getAttribute("rx")).toBe("5");
-    const defaultGlyph = defaultLogo?.querySelector("svg path");
-    expect(defaultGlyph?.getAttribute("d")).toContain("M23.2 12.6V22");
-    expect(defaultGlyph?.getAttribute("stroke")).toBe("var(--brand-mark, var(--primary))");
+    expect(defaultTile?.getAttribute("x")).toBe("1");
+    expect(defaultTile?.getAttribute("y")).toBe("1");
+    expect(defaultTile?.getAttribute("width")).toBe("30");
+    expect(defaultTile?.getAttribute("height")).toBe("30");
+    expect(defaultTile?.getAttribute("rx")).toBe("8");
+    expect(defaultTile?.getAttribute("fill")).toBe("var(--brand-mark, var(--primary))");
+    expect(defaultTile?.getAttribute("fill-opacity")).toBe("0.06");
+    expect(defaultTile?.getAttribute("stroke-opacity")).toBe("0.45");
+    expect(defaultTile?.getAttribute("stroke-width")).toBe("1.5");
+    expect(defaultLogo?.querySelector("svg path")).toBeNull();
+    expect(defaultText?.getAttribute("x")).toBe("16");
+    expect(defaultText?.getAttribute("y")).toBe("16.5");
+    expect(defaultText?.getAttribute("font-size")).toBe("8.8");
+    expect(defaultText?.getAttribute("font-weight")).toBe("700");
+    expect(defaultText?.getAttribute("letter-spacing")).toBe("-0.03em");
+    expect(defaultText?.getAttribute("fill")).toBe("var(--brand-mark, var(--primary))");
     expect(container.textContent).not.toContain("MA");
 
     // 2. Custom colored logo (e.g., teal Sensio) keeps original colors by default

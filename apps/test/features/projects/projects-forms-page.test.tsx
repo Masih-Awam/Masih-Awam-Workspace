@@ -13,6 +13,7 @@ const {
   mockRuntimeApi,
   mockSaveConnection,
   mockNavigate,
+  mockUseIsDark,
 } = vi.hoisted(() => ({
   mockConnectorsStore: vi.fn(),
   mockTestConnection: vi.fn(),
@@ -23,6 +24,7 @@ const {
   mockRuntimeApi: { listRuntimeStatusesApi: vi.fn(), stopRuntimeApi: vi.fn() },
   mockSaveConnection: vi.fn(),
   mockNavigate: vi.fn(),
+  mockUseIsDark: vi.fn(() => false),
 }));
 
 vi.mock("@/store/connectors-store", () => ({
@@ -49,6 +51,7 @@ vi.mock("@/adapters/data-api", () => ({
   saveConnection: mockSaveConnection,
 }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <button type="button">Theme</button> }));
+vi.mock("@/components/use-is-dark", () => ({ useIsDark: () => mockUseIsDark() }));
 vi.mock("@/components/user-menu", () => ({ UserMenu: () => <button type="button">User</button> }));
 vi.mock("@/features/studio/shell/DatabaseDialog", () => ({
   DatabaseDialog: ({ onClose }: { onClose: () => void }) => (
@@ -361,20 +364,40 @@ describe("NewProjectWizard & ProjectsPage", () => {
       status: { projectId: "p1", stack: "react", running: false, port: 0 },
     });
 
-    render(
+    mockUseIsDark.mockReturnValue(false);
+    const { rerender } = render(
       <MemoryRouter>
         <ProjectsPage />
       </MemoryRouter>,
     );
 
     await waitFor(() => expect(screen.getByText("Alpha App")).toBeTruthy());
-    const hero = screen.getByRole("heading", { name: "Projects" }).closest(".workspace-projects-hero-light");
+    const hero = screen.getByRole("heading", { name: "Projects" }).parentElement?.parentElement;
     expect(hero).toBeTruthy();
     expect(hero?.className).toContain("bg-card");
-    expect(hero?.classList.contains("bg-[#040807]")).toBe(false);
     expect(hero?.className).toContain("dark:bg-[#040807]");
-    expect(hero?.querySelector("img")?.className).toContain("hidden");
-    expect(hero?.querySelector("img")?.className).toContain("dark:block");
+    expect(hero?.className).not.toContain("workspace-projects-hero-light");
+    expect(hero?.querySelectorAll("img")).toHaveLength(1);
+    const lightBanner = hero?.querySelector("img");
+    expect(lightBanner?.getAttribute("src")).toBe("/assets/projects-workspace-banner-light.webp");
+    expect(lightBanner?.className).not.toContain("hidden");
+    expect(hero?.querySelector(".workspace-dot-grid")).toBeNull();
+    expect(hero?.querySelector(".bg-gradient-to-r")).toBeNull();
+
+    mockUseIsDark.mockReturnValue(true);
+    rerender(
+      <MemoryRouter>
+        <ProjectsPage />
+      </MemoryRouter>,
+    );
+    const darkHero = screen.getByRole("heading", { name: "Projects" }).parentElement?.parentElement;
+    expect(darkHero?.querySelectorAll("img")).toHaveLength(1);
+    expect(darkHero?.querySelector("img")?.getAttribute("src")).toBe("/assets/projects-workspace-banner.jpg");
+    expect(darkHero?.querySelector("img")?.className).toContain("object-cover");
+    expect(darkHero?.querySelector(".bg-gradient-to-r")).toBeTruthy();
+    expect(darkHero?.querySelector(".workspace-dot-grid")).toBeNull();
+    mockUseIsDark.mockReturnValue(false);
+
     fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "Alpha" } });
     expect(screen.queryByText("Core DB")).toBeNull();
     fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "" } });

@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { BrandMark } from "@/components/BrandMark";
 import { DialogOverlaySkeleton, ProjectsGridSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { useIsDark } from "@/components/use-is-dark";
 import { UserMenu } from "@/components/user-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +38,8 @@ type Filter = "all" | "running" | ProjectKind;
 
 export function ProjectsPage() {
   const navigate = useNavigate();
+  const dark = useIsDark();
+  const bannerSrc = dark ? "/assets/projects-workspace-banner.jpg" : "/assets/projects-workspace-banner-light.webp";
   const projects = useProjectsStore((state) => state.projects);
   const status = useProjectsStore((state) => state.status);
   const error = useProjectsStore((state) => state.error);
@@ -199,21 +202,20 @@ export function ProjectsPage() {
 
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto min-h-full w-full max-w-6xl border-x border-border/60 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="workspace-projects-hero-light relative mb-6 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-card px-6 py-7 text-foreground dark:bg-[#040807] dark:text-white">
+          <div className="relative mb-6 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-card px-6 py-7 text-foreground dark:bg-[#040807] dark:text-white">
             <img
-              src="/assets/projects-workspace-banner.jpg"
+              src={bannerSrc}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 hidden size-full object-cover opacity-85 dark:block"
+              decoding="async"
+              className="pointer-events-none absolute inset-0 size-full object-cover object-center opacity-85"
             />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 hidden bg-gradient-to-r from-[#020202]/95 via-[#020202]/75 to-[#020202]/30 dark:block"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 workspace-dot-grid opacity-70 dark:hidden"
-            />
+            {dark && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#020202]/95 via-[#020202]/75 to-[#020202]/30"
+              />
+            )}
             <div className="relative z-10">
               <h1 className="text-2xl font-medium tracking-[-0.03em] text-foreground sm:text-3xl">Projects</h1>
               {status === "ready" && (

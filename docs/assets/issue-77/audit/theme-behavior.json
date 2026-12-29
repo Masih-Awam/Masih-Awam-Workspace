@@ -1,0 +1,80 @@
+{
+  "manualLightOsDarkSkeleton": {
+    "darkClass": false,
+    "scheme": "light",
+    "favicon": [
+      [
+        "light",
+        "all"
+      ],
+      [
+        "dark",
+        "not all"
+      ]
+    ],
+    "bg": "rgb(247, 250, 248)",
+    "skeletonVisible": true
+  },
+  "manualDarkOsLight": {
+    "darkClass": true,
+    "scheme": "dark",
+    "favicon": [
+      [
+        "light",
+        "not all"
+      ],
+      [
+        "dark",
+        "all"
+      ]
+    ],
+    "bg": "rgb(2, 2, 2)",
+    "stored": "{\"state\":{\"mode\":\"dark\"},\"version\":0}"
+  },
+  "darkAfterReload": true,
+  "systemLight": {
+    "darkClass": false,
+    "scheme": "light",
+    "favicon": [
+      [
+        "light",
+        "all"
+      ],
+      [
+        "dark",
+        "not all"
+      ]
+    ],
+    "bg": "rgb(247, 250, 248)"
+  },
+  "systemAfterOsDark": {
+    "darkClass": true,
+    "scheme": "dark",
+    "favicon": [
+      [
+        "light",
+        "not all"
+      ],
+      [
+        "dark",
+        "all"
+      ]
+    ],
+    "bg": "rgb(2, 2, 2)"
+  },
+  "systemAfterOsLight": {
+    "darkClass": false,
+    "scheme": "light",
+    "favicon": [
+      [
+        "light",
+        "all"
+      ],
+      [
+        "dark",
+        "not all"
+      ]
+    ],
+    "bg": "rgb(247, 250, 248)"
+  }
+}
