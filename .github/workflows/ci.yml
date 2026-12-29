@@ -536,7 +536,12 @@ jobs:
             export MAWAM_GO_BIN_SHA256="$(shasum -a 256 "$go_bin" | awk '{print $1}')"
           fi
           for stack in nodejs ts-lsp rust-lsp go-lsp video; do
-            MAWAM_SMOKE_STATE="$state" MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 25m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
+            if ! MAWAM_SMOKE_STATE="$state" MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 25m ./internal/sandboxd -run '^TestRealProvisionSmoke$'; then
+              if [ "${{ matrix.platform }}" = "darwin" ]; then
+                log show --style syslog --predicate 'eventMessage CONTAINS "deny"' --last 2m | tail -n 80 || true
+              fi
+              exit 1
+            fi
           done
       - name: Install Linux desktop build and virtual-display dependencies
         if: matrix.goos == 'linux'

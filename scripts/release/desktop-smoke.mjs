@@ -198,7 +198,7 @@ export function verifyDesktopPackage({ platform, assetsDir, version, revision })
       mkdirSync(userDataDir, { recursive: true });
       writeFileSync(marker, "preserve\n");
       try {
-        const uninstall = spawnSync(path.join(installDir, "uninstall.exe"), ["/S"], { encoding: "utf8", timeout: 180000 });
+        const uninstall = spawnSync(path.join(installDir, "uninstall.exe"), ["/S", `_?=${installDir}`], { encoding: "utf8", timeout: 180000 });
         assert(uninstall.status === 0, `silent uninstaller exited ${uninstall.status}`);
         assert(!existsSync(path.join(installDir, "mawam-desktop.exe")), "uninstaller left program files behind");
         assert(existsSync(marker), "uninstaller deleted user data (must preserve projects/data by default)");
