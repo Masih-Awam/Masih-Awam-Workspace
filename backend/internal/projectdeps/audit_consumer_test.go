@@ -271,7 +271,9 @@ func TestAuditAttachIncludesMatchingScanningRecordReadOnly(t *testing.T) {
 		},
 		Findings: []Finding{},
 	}
-	svc.saveAuditRecord(legacyScanning)
+	if err := svc.saveAuditRecord(legacyScanning); err != nil {
+		t.Fatal(err)
+	}
 	// Force reload from disk in fresh service to prove legacy scanning metadata is not inferred.
 	reloaded := NewService(source, svc.dataDir, WithOSVClient(NewOSVClientWithBaseURL(fake.server.URL)))
 	gReload, err := reloaded.Build(ctx, "p1", "highcode", 1)

@@ -60,7 +60,7 @@ func ResolveDesktopBinary(cliExecutable, goos string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf(
-		"native desktop components are not installed (could not find %s next to this CLI or on PATH). Install the Masih Awam Workspace desktop package for your OS, or use `mawam start --open` for browser mode; the desktop command never substitutes a browser window.",
+		"native desktop components are not installed (could not find %s next to this CLI or on PATH). Install the Masih Awam Workspace desktop package for your OS, or use `mawam start --open` for browser mode; the desktop command never substitutes a browser window",
 		name,
 	)
 }

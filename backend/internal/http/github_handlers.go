@@ -156,11 +156,6 @@ func (s *server) readGitHubTransaction(c *fiber.Ctx) (gitHubTxPayload, bool) {
 	return payload, true
 }
 
-func (s *server) readGitHubTransactionID(c *fiber.Ctx) (string, bool) {
-	payload, ok := s.readGitHubTransaction(c)
-	return payload.TxID, ok
-}
-
 func appendQueryParam(rawPath, key, val string) string {
 	sep := "?"
 	if strings.Contains(rawPath, "?") {

@@ -272,37 +272,39 @@ func TestPrivateOriginRejectedBeforeAnyDial(t *testing.T) {
 
 func TestVerifyNodeTarballChecksum(t *testing.T) {
 	tmpDir := t.TempDir()
-	archive := filepath.Join(tmpDir, "node-v26.14.0-linux-x64.tar.xz")
+	archive := filepath.Join(tmpDir, "node.tar.xz")
 	payload := []byte("fake-tarball-content")
 	if err := os.WriteFile(archive, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(payload)
 	sumHex := hex.EncodeToString(sum[:])
+	ctx := context.Background()
 
-	mockClient := &http.Client{
-		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.String() != "https://nodejs.org/dist/v26.14.0/SHASUMS256.txt" {
-				return nil, fmt.Errorf("unexpected url %s", req.URL)
-			}
-			body := fmt.Sprintf("%s  node-v26.14.0-linux-x64.tar.xz\n", sumHex)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Header:     make(http.Header),
-			}, nil
-		}),
+	// Unreviewed versions/assets fail closed against the embedded trust pins.
+	if err := verifyNodeTarballChecksum(ctx, nil, "26.14.0", "node-v26.14.0-linux-x64.tar.xz", archive); !errors.Is(err, ErrTrustPinMissing) {
+		t.Fatalf("expected ErrTrustPinMissing for unreviewed version, got %v", err)
+	}
+	if err := verifyNodeTarballChecksum(ctx, nil, nodeJSVersion, "unreviewed.tar.xz", archive); !errors.Is(err, ErrTrustPinMissing) {
+		t.Fatalf("expected ErrTrustPinMissing for unreviewed asset, got %v", err)
 	}
 
-	if err := verifyNodeTarballChecksum(context.Background(), mockClient, "26.14.0", "node-v26.14.0-linux-x64.tar.xz", archive); err != nil {
-		t.Fatalf("expected valid checksum verification, got %v", err)
+	// A test-only embedded pin verifies the digest path without downloading the real archive.
+	filename := fmt.Sprintf("node-v%s-linux-x64.tar.xz", nodeJSVersion)
+	original := nodeArchivePins["linux/amd64/tar.xz"]
+	t.Cleanup(func() { nodeArchivePins["linux/amd64/tar.xz"] = original })
+	pin := original
+	pin.Name = filename
+	pin.SHA256 = sumHex
+	nodeArchivePins["linux/amd64/tar.xz"] = pin
+	if err := verifyNodeTarballChecksum(ctx, nil, nodeJSVersion, filename, archive); err != nil {
+		t.Fatalf("expected valid pinned checksum verification, got %v", err)
 	}
 
 	if err := os.WriteFile(archive, []byte("tampered"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := verifyNodeTarballChecksum(context.Background(), mockClient, "26.14.0", "node-v26.14.0-linux-x64.tar.xz", archive)
-	if !errors.Is(err, ErrToolchainChecksum) {
+	if err := verifyNodeTarballChecksum(ctx, nil, nodeJSVersion, filename, archive); !errors.Is(err, ErrToolchainChecksum) {
 		t.Fatalf("expected ErrToolchainChecksum on tampered archive, got %v", err)
 	}
 }

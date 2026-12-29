@@ -35,6 +35,7 @@ vi.mock("@/store/migrations-store", () => ({
 vi.mock("@/adapters/runtime-api", () => h.runtimeApi);
 vi.mock("@/adapters/data-api", () => ({ saveConnection: vi.fn() }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <button type="button">Theme</button> }));
+vi.mock("@/components/use-is-dark", () => ({ useIsDark: () => false }));
 vi.mock("@/components/user-menu", () => ({ UserMenu: () => <button type="button">User</button> }));
 vi.mock("@/features/studio/shell/DatabaseDialog", () => ({ DatabaseDialog: () => null }));
 

@@ -24,9 +24,6 @@ func applyCargoEvidence(b *graphBuilder, rootID string, spec cargoRootSpec, rec 
 		sourceKind, source, eligible, excludeReason := classifyCargoSource(p.Source)
 		if sourceKind == "workspace" {
 			sourceKind = "registry"
-			if p.Source == "" {
-				// Local workspace/path package: link to root/member node when names match.
-			}
 		}
 		key := cargoIdentityKey(p.Name, p.Version, p.Source)
 		id := cargoNodeID(rootID, key)

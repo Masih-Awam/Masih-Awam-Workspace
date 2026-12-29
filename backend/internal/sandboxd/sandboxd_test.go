@@ -41,6 +41,32 @@ echo '%s'
 	}
 }
 
+func writeProbeConnector(t *testing.T, bundle, engine, version, extra, probeAnswer, answer string) {
+	t.Helper()
+	dir := filepath.Join(bundle, engine)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(bundle, "."+engine+"-probe")
+	script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--info" ]; then
+  echo '{"engine":"%s","name":"%s","driver":"fakedriver","version":"%s"}'
+  exit 0
+fi
+cat >/dev/null
+if [ ! -f %q ]; then
+  : > %q
+  echo '%s'
+  exit 0
+fi
+%s
+echo '%s'
+`, engine, strings.ToUpper(engine), version, marker, marker, probeAnswer, extra, answer)
+	if err := os.WriteFile(filepath.Join(dir, "connector"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type rig struct {
 	t      *testing.T
 	bundle string
@@ -267,11 +293,14 @@ func TestAConnectorSeesOnlyItsLimitsAndIsKilledOnTimeout(t *testing.T) {
 		t.Fatalf("the connector's environment must be exactly the limits: %s", body)
 	}
 
-	writeConnector(t, r.bundle, "postgres", "1.0.0", "sleep 10", `{"test":{"ok":true,"message":"late"}}`)
+	writeProbeConnector(t, r.bundle, "postgres", "1.0.0", "sleep 10", `{"test":{"ok":true,"message":"probe"}}`, `{"test":{"ok":true,"message":"late"}}`)
 	r.start(Config{TestTimeout: 300 * time.Millisecond})
-	r.authed("POST", "/v1/connectors/postgres/install", nil)
+	status, body := r.authed("POST", "/v1/connectors/postgres/install", nil)
+	if status != 200 {
+		t.Fatalf("install postgres: %d %s", status, body)
+	}
 	began := time.Now()
-	status, body := r.authed("POST", "/v1/db/test", projectdb.Request{Engine: "postgres"})
+	status, body = r.authed("POST", "/v1/db/test", projectdb.Request{Engine: "postgres"})
 	if status != 502 || strings.Contains(string(body), "late") || time.Since(began) > 3*time.Second {
 		t.Fatalf("a hung connector must be killed: %d %s after %v", status, body, time.Since(began))
 	}
@@ -279,9 +308,11 @@ func TestAConnectorSeesOnlyItsLimitsAndIsKilledOnTimeout(t *testing.T) {
 
 func TestBrokenConnectorOutputIsNotPassedOn(t *testing.T) {
 	r := newRig(t, Config{})
-	writeConnector(t, r.bundle, "postgres", "1.0.0", "echo 'password=hunter2' >&2", "not json at all")
+	writeProbeConnector(t, r.bundle, "postgres", "1.0.0", "echo 'password=hunter2' >&2", `{"test":{"ok":true,"message":"probe"}}`, "not json at all")
 	r.start(Config{})
-	r.authed("POST", "/v1/connectors/postgres/install", nil)
+	if status, body := r.authed("POST", "/v1/connectors/postgres/install", nil); status != 200 {
+		t.Fatalf("install postgres: %d %s", status, body)
+	}
 	status, body := r.authed("POST", "/v1/db/test", projectdb.Request{Engine: "postgres", Password: "hunter2"})
 	if status != 502 || strings.Contains(string(body), "hunter2") || strings.Contains(string(body), "not json") {
 		t.Fatalf("%d %s", status, body)

@@ -133,8 +133,11 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("%w: start language server: %v", ErrToolchainVerify, err)
 	}
-	waitDone := make(chan error, 1)
-	go func() { waitDone <- cmd.Wait() }()
+	waitDone := make(chan struct{}, 1)
+	go func() {
+		_ = cmd.Wait()
+		waitDone <- struct{}{}
+	}()
 	defer func() {
 		_ = stdin.Close()
 		cancel()

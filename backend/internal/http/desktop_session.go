@@ -177,14 +177,6 @@ func (s *server) desktopInstance(c *fiber.Ctx) (desktopInstanceCreds, bool) {
 	return payload, true
 }
 
-func (s *server) desktopInstanceID(c *fiber.Ctx) string {
-	creds, ok := s.desktopInstance(c)
-	if !ok {
-		return ""
-	}
-	return creds.InstanceID
-}
-
 func (s *server) setDesktopInstanceCookie(c *fiber.Ctx, creds desktopInstanceCreds) error {
 	if s.oidcRP == nil {
 		return errors.New("oidc client unavailable")
@@ -243,11 +235,4 @@ func (s *server) ensureDesktopInstance(c *fiber.Ctx) (desktopInstanceCreds, erro
 		return desktopInstanceCreds{}, err
 	}
 	return creds, nil
-}
-
-func (s *server) desktopSessionExpiry(c *fiber.Ctx) time.Time {
-	if sess, ok := s.readSSOSession(c); ok && !sess.ExpiresAt.IsZero() {
-		return sess.ExpiresAt
-	}
-	return time.Now().UTC().Add(ssoSessionMaxAge * time.Second)
 }

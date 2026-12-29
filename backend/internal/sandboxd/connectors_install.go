@@ -70,7 +70,7 @@ func (s *Store) InstallAction(ctx context.Context, engine string, action depende
 	if action != dependency.ActionInstall && action != dependency.ActionUpdate && action != dependency.ActionRepair {
 		return Item{}, dependency.New(dependency.CodeUnsupportedAction, dependency.PhasePreflight, "Unsupported connector action.", "Use install, update or repair.", false, nil)
 	}
-	if action == dependency.ActionUpdate && !(s.item(engine, b, m[engine]).Update || damaged || m[engine].Installed == "") {
+	if action == dependency.ActionUpdate && !s.item(engine, b, m[engine]).Update && !damaged && m[engine].Installed != "" {
 		return Item{}, dependency.New(dependency.CodeUnsupportedAction, dependency.PhasePreflight, "No connector update is available.", "The installed connector is already current; use Repair to re-verify it.", false, nil)
 	}
 	currentItem := s.item(engine, b, m[engine])

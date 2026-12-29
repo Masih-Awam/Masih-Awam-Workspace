@@ -185,8 +185,8 @@ func TestLocalSandboxEndToEndOperations(t *testing.T) {
 	bundle := t.TempDir()
 	state := t.TempDir()
 	writeConnector(t, bundle, "sqlite", "1.0.0", "", `{"test":{"ok":true,"message":"OK"},"data":{"ok":true,"message":"DataOK"}}`)
-	writeConnector(t, bundle, "postgres", "1.0.0", "", `{}`)
-	writeConnector(t, bundle, "mysql", "1.0.0", "exit 1", `{}`)
+	writeProbeConnector(t, bundle, "postgres", "1.0.0", "", `{"test":{"ok":true,"message":"probe"}}`, `{}`)
+	writeProbeConnector(t, bundle, "mysql", "1.0.0", "exit 1", `{"test":{"ok":true,"message":"probe"}}`, `{}`)
 
 	bundled, err := Scan(ctx, bundle)
 	if err != nil {
@@ -490,7 +490,7 @@ func TestDaemonToolchainAndRuntimeEndpoints(t *testing.T) {
 		{ErrToolchainEgress, http.StatusBadGateway},
 		{ErrToolchainChecksum, http.StatusBadGateway},
 		{ErrToolchainDownload, http.StatusBadGateway},
-		{errors.New("disk full"), http.StatusInternalServerError},
+		{errors.New("disk full"), http.StatusBadGateway},
 	} {
 		ts.installFunc = func(_ context.Context, _ string) error { return tc.err }
 		if rec := doReq("POST", "/v1/toolchains/nodejs/install", nil); rec.Code != tc.want {

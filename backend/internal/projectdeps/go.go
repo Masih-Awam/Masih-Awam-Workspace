@@ -338,17 +338,6 @@ func findGoModLine(raw, modulePath string) int {
 	return 0
 }
 
-type goEvidenceNode struct {
-	Path        string
-	Version     string
-	EffPath     string
-	EffVersion  string
-	Main        bool
-	Indirect    bool
-	Replaced    bool
-	ReplaceFrom string
-}
-
 func (b *graphBuilder) applyGoEvidence(rootID, rootNodeID string, info goModInfo, rec storedEvidence) (bool, []Issue) {
 	ev := rec.Submission.Go
 	issues := []Issue{}

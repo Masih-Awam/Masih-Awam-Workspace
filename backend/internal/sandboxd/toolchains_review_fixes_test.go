@@ -568,6 +568,9 @@ func TestMA17_TarXzPromptDecompressorCancellation(t *testing.T) {
 	// Switch platform to linux/amd64 to exercise tar.xz extraction.
 	tarName := fmt.Sprintf("node-v%s-linux-x64.tar.xz", nodeJSVersion)
 	store.currentPlatformFunc = func() (string, string) { return "linux", "amd64" }
+	originalLinuxPin := nodeArchivePins["linux/amd64/tar.xz"]
+	t.Cleanup(func() { nodeArchivePins["linux/amd64/tar.xz"] = originalLinuxPin })
+	nodeArchivePins["linux/amd64/tar.xz"] = pinnedAsset{Platform: "linux/x64", Name: tarName, URL: "https://nodejs.org/dist/v" + nodeJSVersion + "/" + tarName, SHA256: xzSumHex}
 	store.httpClient = &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(req.URL.Path, "/SHASUMS256.txt") {

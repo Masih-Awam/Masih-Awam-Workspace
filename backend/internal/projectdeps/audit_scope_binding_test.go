@@ -284,7 +284,9 @@ func TestAuditScopeAttachRejectsLegacyMetadataAndAttachesMatchingRecord(t *testi
 		},
 		Findings: []Finding{},
 	}
-	svc.saveAuditRecord(legacy)
+	if err := svc.saveAuditRecord(legacy); err != nil {
+		t.Fatal(err)
+	}
 	rawLegacy, err := os.ReadFile(filepath.Join(svc.auditDir("p1"), legacyID+".json"))
 	if err != nil {
 		t.Fatal(err)
@@ -340,7 +342,9 @@ func TestAuditScopeAttachRejectsLegacyMetadataAndAttachesMatchingRecord(t *testi
 		},
 		Findings: []Finding{},
 	}
-	reloaded.saveAuditRecord(valid)
+	if err := reloaded.saveAuditRecord(valid); err != nil {
+		t.Fatal(err)
+	}
 	gValidA, err := reloaded.Build(ctx, "p1", "highcode", 1)
 	if err != nil {
 		t.Fatal(err)

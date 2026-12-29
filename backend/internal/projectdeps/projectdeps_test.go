@@ -626,9 +626,6 @@ func TestAuditConsentAndPartialStatesWithMockOSV(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Status != "scanning" {
-		// Fast mock may finish before return; poll either way.
-	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		cur, err := svc.GetAudit("p1", rec.ID)

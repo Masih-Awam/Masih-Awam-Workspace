@@ -524,9 +524,6 @@ func (b *graphBuilder) buildCargoSpec(spec cargoRootSpec) error {
 					AuditExcluded: "unresolved version",
 				})
 				targetID = id
-				if haveLock && dep.Path == "" && dep.Git == "" {
-					// Resolution match failure was already diagnosed by resolveCargoLockTarget.
-				}
 			} else {
 				b.markNodeDirect(targetID, manifest.Path, findLine(string(manifest.Raw), alias), dep.Scope)
 			}
