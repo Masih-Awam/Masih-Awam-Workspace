@@ -73,6 +73,7 @@ func writeSeatbeltProfile(spec shimSpec) (string, error) {
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default)\n")
 	b.WriteString("(allow process* signal sysctl-read mach-lookup ipc-posix-shm* ipc-posix-sem user-preference-read)\n")
+	b.WriteString("(allow mach-register (global-name-prefix \"org.chromium.Chromium.MachPortRendezvousServer.\"))\n")
 	b.WriteString("(allow file-read-metadata)\n")
 	b.WriteString("(allow file-read* (literal \"/\"))\n")
 	for _, ro := range []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/private/var/run", "/dev"} {
