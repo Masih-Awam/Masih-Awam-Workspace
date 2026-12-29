@@ -50,12 +50,12 @@ export function vendorBinPath(platform = process.platform, arch = process.arch, 
 }
 
 export function releaseAssetName(platform = process.platform, arch = process.arch) {
-  const osMap = { linux: "linux", darwin: "darwin", win32: "windows" };
+  const osMap = { linux: "linux", darwin: "macos", win32: "windows" };
   const archMap = { x64: "amd64" };
   const mappedOS = osMap[platform];
   const mappedArch = archMap[arch];
   if (!mappedOS || !mappedArch) return null;
-  return `mawam_${mappedOS}_${mappedArch}${platform === "win32" ? ".exe" : ""}`;
+  return `mawam-cli-${mappedOS}-${mappedArch}${platform === "win32" ? ".exe" : ""}`;
 }
 
 export function platformCompatibilityMessage(platform = process.platform, arch = process.arch) {

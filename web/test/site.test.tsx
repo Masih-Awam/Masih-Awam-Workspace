@@ -63,19 +63,19 @@ describe("landing data, brand mark, icons, logo, and button primitives", () => {
       "Intel macOS",
     ]);
     expect(DOWNLOAD_PLATFORMS.map((platform) => platform.cliAsset)).toEqual([
-      "mawam_windows_amd64.exe",
-      "mawam_linux_amd64",
-      "mawam_darwin_amd64",
+      "mawam-cli-windows-amd64.exe",
+      "mawam-cli-linux-amd64",
+      "mawam-cli-macos-amd64",
     ]);
     expect(DOWNLOAD_PLATFORMS.map((platform) => platform.desktopAsset)).toEqual(
       [
-        "mawam_windows_amd64_setup.exe",
-        "mawam_linux_amd64.AppImage",
-        "mawam_darwin_amd64.dmg",
+        "mawam-desktop-windows-amd64-setup.exe",
+        "mawam-desktop-linux-amd64.AppImage",
+        "mawam-desktop-macos-amd64.dmg",
       ],
     );
     expect(CHECKSUMS_ASSET).toBe("checksums.txt");
-    expect(ALL_KNOWN_ASSETS).toContain("mawam_linux_amd64.AppImage");
+    expect(ALL_KNOWN_ASSETS).toContain("mawam-desktop-linux-amd64.AppImage");
     expect(CAROUSEL_FEATURES.map((feature) => feature.label)).toEqual([
       "AI & Agents",
       "Code",

@@ -165,19 +165,19 @@ test("checksum manifests are real, sorted SHA-256 digests and reject placeholder
   const a = "a".repeat(64);
   const b = "b".repeat(64);
   const text = formatChecksums([
-    { name: "mawam_linux_amd64", sha256: a },
-    { name: "mawam_windows_amd64.exe", sha256: b.toUpperCase() },
+    { name: "mawam-cli-linux-amd64", sha256: a },
+    { name: "mawam-cli-windows-amd64.exe", sha256: b.toUpperCase() },
   ]);
-  assert.equal(text, `${a}  mawam_linux_amd64\n${b}  mawam_windows_amd64.exe\n`);
+  assert.equal(text, `${a}  mawam-cli-linux-amd64\n${b}  mawam-cli-windows-amd64.exe\n`);
   const parsed = parseChecksumManifest(text);
-  assert.equal(parsed.get("mawam_linux_amd64"), a);
-  assert.equal(parsed.get("mawam_windows_amd64.exe"), b);
+  assert.equal(parsed.get("mawam-cli-linux-amd64"), a);
+  assert.equal(parsed.get("mawam-cli-windows-amd64.exe"), b);
   assert.equal(normalizeSha256("0".repeat(64)), null);
   assert.equal(normalizeSha256(a.toUpperCase()), a);
-  assert.throws(() => parseChecksumManifest(`${"0".repeat(64)}  mawam_linux_amd64\n`), /placeholder/);
+  assert.throws(() => parseChecksumManifest(`${"0".repeat(64)}  mawam-cli-linux-amd64\n`), /placeholder/);
   assert.throws(() => parseChecksumManifest("not-a-checksum\n"), /malformed/);
   assert.throws(() => parseChecksumManifest(`${a}  same\n${a}  same\n`), /duplicate/);
-  assert.throws(() => formatChecksums([{ name: "mawam_linux_amd64", sha256: "0".repeat(64) }]), /invalid sha256/);
+  assert.throws(() => formatChecksums([{ name: "mawam-cli-linux-amd64", sha256: "0".repeat(64) }]), /invalid sha256/);
 
   const ok = verifyAssetDigests(
     [{ name: "one", sha256: a }],
@@ -196,12 +196,12 @@ test("checksum manifests are real, sorted SHA-256 digests and reject placeholder
 
 test("release notes embed the run marker, version, exact SHA, and per-asset checksums", () => {
   const assets = [
-    { name: "mawam_linux_amd64", sha256: "a".repeat(64) },
-    { name: "mawam_windows_amd64.exe", sha256: "b".repeat(64) },
-    { name: "mawam_darwin_amd64", sha256: "c".repeat(64) },
-    { name: "mawam_linux_amd64.AppImage", sha256: "d".repeat(64) },
-    { name: "mawam_windows_amd64_setup.exe", sha256: "e".repeat(64) },
-    { name: "mawam_darwin_amd64.dmg", sha256: "f".repeat(64) },
+    { name: "mawam-cli-linux-amd64", sha256: "a".repeat(64) },
+    { name: "mawam-cli-windows-amd64.exe", sha256: "b".repeat(64) },
+    { name: "mawam-cli-macos-amd64", sha256: "c".repeat(64) },
+    { name: "mawam-desktop-linux-amd64.AppImage", sha256: "d".repeat(64) },
+    { name: "mawam-desktop-windows-amd64-setup.exe", sha256: "e".repeat(64) },
+    { name: "mawam-desktop-macos-amd64.dmg", sha256: "f".repeat(64) },
   ];
   const marker = releaseMarker("4242", REVISION);
   assert.equal(marker, `<!-- mawam-release run=4242 revision=${REVISION} -->`);
@@ -210,11 +210,12 @@ test("release notes embed the run marker, version, exact SHA, and per-asset chec
   const notes = renderReleaseNotes({ tag: "v0.1.1", version: "0.1.1", revision: REVISION, assets, runId: "4242" });
   assert.ok(notes.includes("v0.1.1"));
   assert.ok(notes.includes(REVISION));
-  assert.ok(notes.includes(`mawam_linux_amd64`));
+  assert.ok(notes.includes(`mawam-cli-linux-amd64`));
   assert.ok(notes.includes("a".repeat(64)));
-  assert.ok(notes.includes("mawam_linux_amd64.AppImage"));
-  assert.ok(notes.includes("mawam_windows_amd64_setup.exe"));
-  assert.ok(notes.includes("mawam_darwin_amd64.dmg"));
+  assert.ok(notes.includes("mawam-desktop-linux-amd64.AppImage"));
+  assert.ok(notes.includes("mawam-desktop-windows-amd64-setup.exe"));
+  assert.ok(notes.includes("mawam-desktop-macos-amd64.dmg"));
+  assert.ok(notes.includes(".\\mawam-cli-windows-amd64.exe doctor"));
   assert.ok(notes.includes(marker));
   assert.ok(notes.includes("releases/latest/download/"));
 });

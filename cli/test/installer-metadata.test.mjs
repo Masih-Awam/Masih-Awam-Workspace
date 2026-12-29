@@ -24,7 +24,7 @@ test("normalizeTrustedSha256 and loadBundledChecksums validate manifest metadata
   for (const [version, assets] of Object.entries(manifest)) {
     assert.ok(version.length > 0);
     for (const [asset, digest] of Object.entries(assets)) {
-      assert.ok(["mawam_linux_amd64", "mawam_darwin_amd64", "mawam_windows_amd64.exe"].includes(asset));
+      assert.ok(["mawam-cli-linux-amd64", "mawam-cli-macos-amd64", "mawam-cli-windows-amd64.exe"].includes(asset));
       assert.equal(normalizeTrustedSha256(digest), digest);
     }
   }

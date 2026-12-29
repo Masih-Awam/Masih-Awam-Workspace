@@ -32,8 +32,8 @@ Pick a published tag and asset from [Releases](https://github.com/Masih-Awam/Mas
 
 The AMD64 release contract defines six assets plus `checksums.txt`:
 
-- **CLI:** `mawam_linux_amd64`, `mawam_windows_amd64.exe`, `mawam_darwin_amd64`
-- **Desktop:** `mawam_linux_amd64.AppImage`, `mawam_windows_amd64_setup.exe`, `mawam_darwin_amd64.dmg`
+- **Standalone CLI (headless/terminal):** `mawam-cli-linux-amd64`, `mawam-cli-windows-amd64.exe`, `mawam-cli-macos-amd64`
+- **Desktop App (GUI + bundled CLI):** `mawam-desktop-linux-amd64.AppImage`, `mawam-desktop-windows-amd64-setup.exe`, `mawam-desktop-macos-amd64.dmg`
 
 Verify your downloaded file with the [fail-closed checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset) before running or installing it. Desktop packages are unsigned; Windows needs WebView2 and Intel macOS needs macOS 12+. See [Desktop](docs/desktop.md) for install, update, and bundled CLI details.
 
@@ -72,9 +72,9 @@ Edit canonical source revisions with LSP, Git, and live sync. [Dependencies guid
 Choose the CLI asset for your platform from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases), verify it with the [checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset), then run the CLI (Linux example):
 
 ```bash
-chmod +x mawam_linux_amd64
-./mawam_linux_amd64 doctor
-./mawam_linux_amd64 start --open
+chmod +x mawam-cli-linux-amd64
+./mawam-cli-linux-amd64 doctor
+./mawam-cli-linux-amd64 start --open
 ```
 
 Or build from source (Go 1.27.5+ and Node.js 26 LTS):

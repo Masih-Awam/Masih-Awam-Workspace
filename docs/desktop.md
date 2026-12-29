@@ -2,7 +2,7 @@
 
 A thin Wails v3.2.0 native window over the **same** loopback Go runtime and state as the CLI.
 
-> **Before installing:** choose a release tag and asset from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases), then verify the downloaded file with the [fail-closed asset verification recipe](cli-and-env.md#verify-a-downloaded-release-asset). Desktop packages use `mawam_windows_amd64_setup.exe`, `mawam_linux_amd64.AppImage`, and `mawam_darwin_amd64.dmg`; download only assets present on your selected tag. Packages are unsigned.
+> **Before installing:** choose a release tag and asset from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases), then verify the downloaded file with the [fail-closed asset verification recipe](cli-and-env.md#verify-a-downloaded-release-asset). Desktop packages use `mawam-desktop-windows-amd64-setup.exe`, `mawam-desktop-linux-amd64.AppImage`, and `mawam-desktop-macos-amd64.dmg`; download only assets present on your selected tag. Packages are unsigned.
 
 ![Desktop Wails shell and CLI sharing one loopback runtime with HMAC attach, while Nexus OIDC and GitHub OAuth run in the system browser](assets/diagrams/desktop-runtime-ownership.svg)
 
@@ -10,21 +10,21 @@ A thin Wails v3.2.0 native window over the **same** loopback Go runtime and stat
 
 ### Windows AMD64
 
-- **Asset:** `mawam_windows_amd64_setup.exe` (per-user installer).
+- **Asset:** `mawam-desktop-windows-amd64-setup.exe` (per-user installer).
 - **Prerequisites:** 64-bit Windows + Microsoft Edge WebView2 Evergreen Runtime; the installer detects it and offers the official remediation link.
 - **Update / uninstall:** run a newer installer to update; uninstall via Settings / Apps. Project data is preserved.
 - **Bundled CLI:** `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe` (PATH is not modified).
 
 ### Linux AMD64
 
-- **Asset:** `mawam_linux_amd64.AppImage`.
+- **Asset:** `mawam-desktop-linux-amd64.AppImage`.
 - **Prerequisites:** x86-64 glibc Linux with GTK3/WebKitGTK 4.1 bundled. If FUSE is unavailable, use `APPIMAGE_EXTRACT_AND_RUN=1` or `--appimage-extract`.
 - **Update / uninstall:** replace or remove the AppImage. Project data is preserved.
-- **Bundled CLI:** `./mawam_linux_amd64.AppImage cli <command>`, or extracted `squashfs-root/usr/bin/mawam`.
+- **Bundled CLI:** `./mawam-desktop-linux-amd64.AppImage cli <command>`, or extracted `squashfs-root/usr/bin/mawam`.
 
 ### Intel macOS AMD64
 
-- **Asset:** `mawam_darwin_amd64.dmg` containing **Masih Awam Workspace.app**.
+- **Asset:** `mawam-desktop-macos-amd64.dmg` containing **Masih Awam Workspace.app**.
 - **Prerequisites:** macOS 12+ on Intel x64 (Apple Silicon and universal builds are out of scope). Right-click → Open the unsigned app the first time.
 - **Update / uninstall:** replace or delete the app. Project data is preserved.
 - **Bundled CLI:** `"/Applications/Masih Awam Workspace.app/Contents/MacOS/mawam"`.

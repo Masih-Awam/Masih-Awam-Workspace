@@ -96,7 +96,7 @@ export function packageWindows({ version, revision, outDir, cliBinary, verbose =
       : buildCliBinary({ outFile: path.join(temp, "mawam.exe"), version, revision, goos: "windows" });
 
     const makensis = process.env.MAKENSIS || "makensis";
-    const outputName = "mawam_windows_amd64_setup.exe";
+    const outputName = "mawam-desktop-windows-amd64-setup.exe";
     const outputPath = path.join(outDirAbs, outputName);
     rmSync(outputPath, { force: true });
     const defines = {

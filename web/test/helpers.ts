@@ -2,19 +2,19 @@ import { vi } from "vitest";
 import { GITHUB_URL } from "@/data/site";
 
 export const V010_ASSETS = [
-  "mawam_windows_amd64.exe",
-  "mawam_linux_amd64",
-  "mawam_darwin_amd64",
+  "mawam-cli-windows-amd64.exe",
+  "mawam-cli-linux-amd64",
+  "mawam-cli-macos-amd64",
   "checksums.txt",
 ] as const;
 
 export const ALL_RELEASE_ASSETS = [
-  "mawam_windows_amd64.exe",
-  "mawam_linux_amd64",
-  "mawam_darwin_amd64",
-  "mawam_windows_amd64_setup.exe",
-  "mawam_linux_amd64.AppImage",
-  "mawam_darwin_amd64.dmg",
+  "mawam-cli-windows-amd64.exe",
+  "mawam-cli-linux-amd64",
+  "mawam-cli-macos-amd64",
+  "mawam-desktop-windows-amd64-setup.exe",
+  "mawam-desktop-linux-amd64.AppImage",
+  "mawam-desktop-macos-amd64.dmg",
   "checksums.txt",
 ] as const;
 
