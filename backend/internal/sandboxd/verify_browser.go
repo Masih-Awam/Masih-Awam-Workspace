@@ -92,6 +92,7 @@ const appendServerOutput = (chunk) => {
 async function startNextServer() {
   let nextCmd = [];
   try { nextCmd = JSON.parse(process.env.NEXT_CMD || "[]"); } catch { nextCmd = []; }
+  if ((!Array.isArray(nextCmd) || nextCmd.length === 0) && process.env.NEXT_BIN) nextCmd = [process.env.NEXT_BIN];
   if (!Array.isArray(nextCmd) || nextCmd.length === 0) throw new Error("Next.js preview command was not configured.");
   try {
     nextServer = spawn(nextCmd[0], [...nextCmd.slice(1), "start", "--hostname", "127.0.0.1", "--port", NEXT_PORT], {
