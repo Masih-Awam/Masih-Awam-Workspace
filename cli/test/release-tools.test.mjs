@@ -215,6 +215,7 @@ test("release notes embed the run marker, version, exact SHA, and per-asset chec
   assert.ok(notes.includes("mawam-desktop-linux-amd64.AppImage"));
   assert.ok(notes.includes("mawam-desktop-windows-amd64-setup.exe"));
   assert.ok(notes.includes("mawam-desktop-macos-amd64.dmg"));
+  assert.ok(notes.includes(".\\mawam-cli-windows-amd64.exe doctor"));
   assert.ok(notes.includes(marker));
   assert.ok(notes.includes("releases/latest/download/"));
 });

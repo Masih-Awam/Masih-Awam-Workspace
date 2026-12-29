@@ -172,7 +172,7 @@ chmod +x mawam-cli-macos-amd64
 Get-FileHash -Algorithm SHA256 mawam-desktop-windows-amd64-setup.exe
 Get-FileHash -Algorithm SHA256 mawam-cli-windows-amd64.exe
 # Desktop App: run mawam-desktop-windows-amd64-setup.exe (per-user installer; includes mawam.exe)
-# Standalone CLI: .\mawam-cli-windows-amd64.exe doctor
+# Standalone CLI: .\\mawam-cli-windows-amd64.exe doctor
 \`\`\`
 
 ### Platform Notes & Requirements
