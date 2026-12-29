@@ -29,13 +29,16 @@ func currentTokenOwnerSID(token windows.Token) (*windows.SID, error) {
 		buf := make([]byte, n)
 		err := windows.GetTokenInformation(token, windows.TokenOwner, &buf[0], uint32(len(buf)), &n)
 		if err == nil {
-			info := (*tokenOwnerInfo)(unsafe.Pointer(&buf[0]))
-			if info.Owner == nil {
-				return nil, errors.New("token default owner SID is nil")
+			if n < uint32(unsafe.Sizeof(tokenOwnerInfo{})) {
+				return nil, errors.New("token default owner buffer is truncated")
 			}
-			return info.Owner, nil
+			info := (*tokenOwnerInfo)(unsafe.Pointer(&buf[0]))
+			if info.Owner == nil || !info.Owner.IsValid() {
+				return nil, errors.New("token default owner SID is invalid")
+			}
+			return info.Owner.Copy()
 		}
-		if err != windows.ERROR_INSUFFICIENT_BUFFER {
+		if err != windows.ERROR_INSUFFICIENT_BUFFER || n <= uint32(len(buf)) {
 			return nil, err
 		}
 	}
