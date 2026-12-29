@@ -218,6 +218,7 @@ func createOrRefreshWindowsSandboxUser(name, password string) error {
 		usersGroupSID        = "S-1-5-32-545"
 		errorUserExists      = 2224 // NERR_UserExists
 		errorGroupExists     = 2223 // NERR_GroupExists
+		errorAliasExists     = 1379 // ERROR_ALIAS_EXISTS returned by NetLocalGroupAdd
 		errorMemberExists    = 1378 // ERROR_MEMBER_IN_ALIAS / NERR_MemberExists
 		statusSuccess        = 0
 		netapi               = "netapi32.dll"
@@ -290,7 +291,7 @@ func createOrRefreshWindowsSandboxUser(name, password string) error {
 	runtime.KeepAlive(gi)
 	runtime.KeepAlive(group16)
 	runtime.KeepAlive(comment16)
-	if rg != statusSuccess && rg != errorGroupExists {
+	if rg != statusSuccess && rg != errorGroupExists && rg != errorAliasExists {
 		return fmt.Errorf("create local group %s failed (%d)", windowsSandboxGroup, rg)
 	}
 	// Ensure membership in Users and the sandbox group.
