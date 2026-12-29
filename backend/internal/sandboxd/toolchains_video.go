@@ -448,6 +448,9 @@ func videoRuntimeEnv(nodeStackDir, videoRoot string, paths videoPaths, home, tmp
 	}
 	if ldPath != "" {
 		env = append(env, "LD_LIBRARY_PATH="+ldPath)
+		if runtime.GOOS == "darwin" {
+			env = append(env, "DYLD_LIBRARY_PATH="+ldPath)
+		}
 	}
 	if runtime.GOOS == "linux" && sysrootReady {
 		env = append(env, videoSysrootFontEnv(sysrootDir)...)

@@ -420,6 +420,9 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		"VIDEO_FORMAT=" + format,
 		"AUDIO_PATH=" + audioPath,
 	}
+	if runtime.GOOS == "darwin" && ldPath != "" {
+		cmd.Env = append(cmd.Env, "DYLD_LIBRARY_PATH="+ldPath)
+	}
 	if runtime.GOOS == "linux" && sysrootReady {
 		cmd.Env = append(cmd.Env, videoSysrootFontEnv(sysrootDir)...)
 	}

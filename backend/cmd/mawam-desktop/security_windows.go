@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -23,6 +22,7 @@ import (
 const (
 	windowsAddNewWindowRequestedVtableIndex = 44 // Wails v3.2.0 ICoreWebView2 vtable layout
 	windowsPutHandledVtableIndex            = 6  // ICoreWebView2NewWindowRequestedEventArgs::put_Handled in Wails v3.2.0
+	windowsWebResourceContextDocument       = 1  // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
 )
 
 type windowsPopupVtbl struct {
@@ -157,6 +157,82 @@ func windowsRegisterPopupBlock(chromium reflect.Value) error {
 	return nil
 }
 
+func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) error {
+	webviewField := chromium.Elem().FieldByName("webview")
+	if !webviewField.IsValid() || webviewField.Kind() != reflect.Pointer || webviewField.IsNil() {
+		return errors.New("Wails WebView2 core is not ready for document request filter")
+	}
+	envField := chromium.Elem().FieldByName("environment")
+	if !envField.IsValid() || envField.Kind() != reflect.Pointer || envField.IsNil() {
+		return errors.New("Wails WebView2 environment is not ready for document request filter")
+	}
+	cbField := chromium.Elem().FieldByName("WebResourceRequestedCallback")
+	if !cbField.IsValid() || cbField.Kind() != reflect.Func {
+		return errors.New("pinned Wails WebView2 WebResourceRequestedCallback hook is unavailable")
+	}
+	webview := reflect.NewAt(webviewField.Type(), unsafe.Pointer(webviewField.UnsafeAddr())).Elem()
+	env := reflect.NewAt(envField.Type(), unsafe.Pointer(envField.UnsafeAddr())).Elem()
+	addFilter := webview.MethodByName("AddWebResourceRequestedFilter")
+	if !addFilter.IsValid() || addFilter.Type().NumIn() != 2 {
+		return errors.New("pinned Wails WebView2 AddWebResourceRequestedFilter method is unavailable")
+	}
+	createResp := env.MethodByName("CreateWebResourceResponse")
+	if !createResp.IsValid() {
+		return errors.New("pinned Wails WebView2 CreateWebResourceResponse method is unavailable")
+	}
+	writableCB := reflect.NewAt(cbField.Type(), unsafe.Pointer(cbField.UnsafeAddr())).Elem()
+	var prev reflect.Value
+	if !writableCB.IsNil() {
+		prev = reflect.ValueOf(writableCB.Interface())
+	}
+	wrapper := reflect.MakeFunc(cbField.Type(), func(in []reflect.Value) []reflect.Value {
+		if len(in) == 2 && !in[0].IsNil() && !in[1].IsNil() {
+			getURI := in[0].MethodByName("GetUri")
+			putResp := in[1].MethodByName("PutResponse")
+			if getURI.IsValid() && putResp.IsValid() {
+				res := getURI.Call(nil)
+				uri := ""
+				uriErr := false
+				if len(res) == 2 {
+					uri = res[0].String()
+					uriErr = !res[1].IsNil()
+				}
+				if uriErr || uri == "" || (!launch.IsTrustedMainFrameURL(state.origin, uri) && uri != "about:blank") {
+					slog.Warn("Windows native policy blocked untrusted document request", "url", uri)
+					respRes := createResp.Call([]reflect.Value{
+						reflect.ValueOf([]byte(nil)),
+						reflect.ValueOf(403),
+						reflect.ValueOf("Forbidden"),
+						reflect.ValueOf("Content-Type: text/plain"),
+					})
+					if len(respRes) == 2 && respRes[1].IsNil() && !respRes[0].IsNil() {
+						putResp.Call([]reflect.Value{respRes[0]})
+						if rel := respRes[0].MethodByName("Release"); rel.IsValid() {
+							rel.Call(nil)
+						}
+					}
+					return nil
+				}
+			}
+		}
+		if prev.IsValid() && !prev.IsNil() {
+			prev.Call(in)
+		}
+		return nil
+	})
+	writableCB.Set(wrapper)
+	filterRes := addFilter.Call([]reflect.Value{
+		reflect.ValueOf("*"),
+		reflect.ValueOf(uint32(windowsWebResourceContextDocument)).Convert(addFilter.Type().In(1)),
+	})
+	if len(filterRes) > 0 && !filterRes[0].IsNil() {
+		if err, ok := filterRes[0].Interface().(error); ok {
+			return fmt.Errorf("register WebView2 document request filter failed: %w", err)
+		}
+	}
+	return nil
+}
+
 func installNativeSecurity(window *application.WebviewWindow, state *desktopState, app *application.App) error {
 	if window == nil || state == nil || app == nil {
 		return errors.New("desktop window state unavailable")
@@ -181,6 +257,10 @@ func installNativeSecurity(window *application.WebviewWindow, state *desktopStat
 			}
 			return allowed
 		}))
+		if err := windowsRegisterDocumentBlock(chromium, state); err != nil {
+			installErr = err
+			return
+		}
 		if err := windowsRegisterPopupBlock(chromium); err != nil {
 			installErr = err
 			return
@@ -210,6 +290,11 @@ func verifyNativeSecurity(window *application.WebviewWindow, state *desktopState
 		policyField := chromium.Elem().FieldByName("NavigationPolicy")
 		if !policyField.IsValid() || policyField.Type() != reflect.TypeOf((func(string) bool)(nil)) || policyField.IsNil() {
 			verifyErr = errors.New("pinned Wails WebView2 navigation policy hook is not active")
+			return
+		}
+		cbField := chromium.Elem().FieldByName("WebResourceRequestedCallback")
+		if !cbField.IsValid() || cbField.Kind() != reflect.Func || cbField.IsNil() {
+			verifyErr = errors.New("pinned Wails WebView2 document request filter is not active")
 			return
 		}
 		webviewField := chromium.Elem().FieldByName("webview")
@@ -252,10 +337,9 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 	if callErr != nil {
 		return callErr
 	}
-	done := make(chan error, 1)
 	callback := func(result string, err error) {
 		if err != nil {
-			done <- fmt.Errorf("evaluate WebView2 origin: %w", err)
+			slog.Debug("evaluate WebView2 origin failed", "err", err)
 			return
 		}
 		origin := result
@@ -263,12 +347,11 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 			origin = origin[1 : len(origin)-1]
 		}
 		if !launch.IsTrustedMainFrameURL(state.origin, origin) {
-			done <- fmt.Errorf("current document origin %q is not trusted", origin)
+			slog.Debug("desktop bridge injection skipped for untrusted origin", "origin", origin)
 			return
 		}
 		// The script itself also refuses the inert desktop bootstrap path.
 		window.ExecJS(desktopBridgeScript(state.bridgeNonce, state.origin, ""))
-		done <- nil
 	}
 	application.InvokeSync(func() {
 		returns := evalMethod.Call([]reflect.Value{
@@ -282,15 +365,7 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 		}
 		runtime.KeepAlive(window)
 	})
-	if callErr != nil {
-		return callErr
-	}
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(2500 * time.Millisecond):
-		return errors.New("timed out verifying Windows WebView2 origin")
-	}
+	return callErr
 }
 
 func nativeBridgeMessageAllowed(window application.Window, state *desktopState) bool {
