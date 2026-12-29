@@ -50,6 +50,21 @@ describe("UI primitives batch A", () => {
     expect(screen.getByRole("link", { name: "LinkBadge" }).getAttribute("data-variant")).toBe("destructive");
   });
 
+  it("uses contrast-safe destructive surface tokens on Button and Badge variants", () => {
+    render(
+      <>
+        <Button variant="destructive">Delete</Button>
+        <Badge variant="destructive">Blocked</Badge>
+      </>,
+    );
+    for (const el of [screen.getByRole("button", { name: "Delete" }), screen.getByText("Blocked")]) {
+      expect(el.className).toContain("bg-destructive-solid");
+      expect(el.className).toContain("text-destructive-solid-foreground");
+      expect(el.className).not.toContain("text-white");
+      expect(el.className).not.toContain("dark:hover:bg-red-500");
+    }
+  });
+
   it("renders Button default and asChild variants", () => {
     render(
       <>

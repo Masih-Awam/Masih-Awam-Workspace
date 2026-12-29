@@ -5,20 +5,20 @@ export function LoginPageSkeleton() {
   return (
     <div role="status" className="grid min-h-dvh bg-background lg:grid-cols-[minmax(440px,1.05fr)_1fr]">
       <span className="sr-only">Loading sign in...</span>
-      <div className="hidden flex-col justify-between border-r border-border bg-[#020202] p-10 lg:flex">
+      <div className="hidden flex-col justify-between border-r border-border bg-card p-10 dark:bg-background lg:flex">
         <div className="flex items-center gap-3">
-          <Skeleton className="size-8 rounded-lg bg-white/10" />
-          <Skeleton className="h-4 w-40 bg-white/10" />
+          <Skeleton className="size-8 rounded-lg" />
+          <Skeleton className="h-4 w-40" />
         </div>
         <div className="max-w-md space-y-3">
-          <Skeleton className="h-3 w-28 bg-white/10" />
-          <Skeleton className="h-9 w-80 bg-white/10" />
-          <Skeleton className="h-4 w-full bg-white/10" />
-          <Skeleton className="h-4 w-3/4 bg-white/10" />
+          <Skeleton className="h-3 w-28" />
+          <Skeleton className="h-9 w-80" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-3/4" />
           <div className="flex gap-2 pt-2">
-            <Skeleton className="h-1.5 w-6 rounded-full bg-white/20" />
-            <Skeleton className="h-1.5 w-2 rounded-full bg-white/10" />
-            <Skeleton className="h-1.5 w-2 rounded-full bg-white/10" />
+            <Skeleton className="h-1.5 w-6 rounded-full bg-primary/50 dark:bg-white/20" />
+            <Skeleton className="h-1.5 w-2 rounded-full" />
+            <Skeleton className="h-1.5 w-2 rounded-full" />
           </div>
         </div>
       </div>

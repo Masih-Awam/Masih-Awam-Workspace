@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 320" width="920" height="320" role="img" aria-labelledby="ptm-title ptm-desc">
+  <title id="ptm-title">Two authoring modes workflow</title>
+  <desc id="ptm-desc">Low-Code progresses from Data to Logic to Interface to a generated app. High-Code flows through IDE editor or agent checkout and checkpoint into updated source revisions. Both share live sync and explicit verification.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .zone { fill: #edf4f0; stroke: #9fbeb0; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .a-arr { fill: #0c6b4d; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .zone { fill: #16211c; stroke: #315043; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .a-line { stroke: #81c9a8; }
+      .a-arr { fill: #81c9a8; }
+    }
+  </style>
+  <defs>
+    <marker id="ptm-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="918" height="318" rx="18" stroke-width="1.5"/>
+
+  <!-- Track 1: Low-Code -->
+  <g transform="translate(36,36)">
+    <rect class="zone" width="626" height="106" rx="14" stroke-width="1.5"/>
+    <text class="a-ink" x="22" y="26" font-size="11.5" font-weight="700" letter-spacing="0.06em">LOW-CODE STUDIO</text>
+    <rect class="card" x="22" y="40" width="120" height="50" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="82" y="70" text-anchor="middle" font-size="14" font-weight="650">Data</text>
+    <path class="a-line" d="M 142 65 H 168" stroke-width="1.8" marker-end="url(#ptm-a)"/>
+    <rect class="card" x="174" y="40" width="120" height="50" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="234" y="70" text-anchor="middle" font-size="14" font-weight="650">Logic</text>
+    <path class="a-line" d="M 294 65 H 320" stroke-width="1.8" marker-end="url(#ptm-a)"/>
+    <rect class="card" x="326" y="40" width="120" height="50" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="386" y="70" text-anchor="middle" font-size="14" font-weight="650">Interface</text>
+    <path class="a-line" d="M 446 65 H 472" stroke-width="1.8" marker-end="url(#ptm-a)"/>
+    <rect class="accent" x="478" y="40" width="126" height="50" rx="10" stroke-width="1.6"/>
+    <text class="a-ink" x="541" y="70" text-anchor="middle" font-size="14" font-weight="700">App code</text>
+  </g>
+
+  <!-- Track 2: High-Code -->
+  <g transform="translate(36,174)">
+    <rect class="zone" width="626" height="106" rx="14" stroke-width="1.5"/>
+    <text class="muted" x="22" y="26" font-size="11.5" font-weight="700" letter-spacing="0.06em">HIGH-CODE IDE</text>
+    <rect class="card" x="22" y="40" width="166" height="50" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="105" y="70" text-anchor="middle" font-size="13.5" font-weight="650">Editor / checkout</text>
+    <path class="a-line" d="M 188 65 H 222" stroke-width="1.8" marker-end="url(#ptm-a)"/>
+    <rect class="card" x="228" y="40" width="166" height="50" rx="10" stroke-width="1.4"/>
+    <text class="ink" x="311" y="70" text-anchor="middle" font-size="13.5" font-weight="650">Checkpoint / edit</text>
+    <path class="a-line" d="M 394 65 H 428" stroke-width="1.8" marker-end="url(#ptm-a)"/>
+    <rect class="accent" x="434" y="40" width="170" height="50" rx="10" stroke-width="1.6"/>
+    <text class="a-ink" x="519" y="70" text-anchor="middle" font-size="13.5" font-weight="700">Updated revision</text>
+  </g>
+
+  <!-- Converge to Explicit Verify -->
+  <path class="a-line" d="M 662 89 H 696 V 140 H 720" stroke-width="2" marker-end="url(#ptm-a)"/>
+  <path class="a-line" d="M 662 227 H 696 V 176 H 720" stroke-width="2" marker-end="url(#ptm-a)"/>
+
+  <g transform="translate(728,96)">
+    <rect class="accent" width="156" height="124" rx="16" stroke-width="2"/>
+    <path class="a-line" d="M 78 24 L 93 29 V 41 C 93 50 86 55 78 58 C 70 55 63 50 63 41 V 29 Z" stroke-width="2"/>
+    <text class="ink" x="78" y="84" text-anchor="middle" font-size="14" font-weight="700">Explicit verify</text>
+    <text class="muted" x="78" y="104" text-anchor="middle" font-size="12.5">Manual gate</text>
+  </g>
+</svg>

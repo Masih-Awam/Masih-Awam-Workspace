@@ -98,7 +98,7 @@ export function DesignerIconRail({
             aria-pressed={drawer === "add"}
             onClick={() => onToggleDrawer("add")}
             className={cn(
-              "mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-white shadow-sm transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card dark:text-[#020202]",
+              "mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-primary-foreground shadow-sm transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
               drawer === "add" && "ring-2 ring-ring/40",
             )}
           >

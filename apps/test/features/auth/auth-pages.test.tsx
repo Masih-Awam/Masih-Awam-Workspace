@@ -54,6 +54,9 @@ describe("LoginPage & RequireAuth", () => {
     );
     expect(check).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("status").textContent).toContain("Loading sign in");
+    const skeleton = screen.getByRole("status");
+    expect(skeleton.querySelector(".bg-card.dark\\:bg-background")).toBeTruthy();
+    expect(skeleton.innerHTML).not.toContain("bg-[#020202]");
   });
 
   it("redirects to /projects when already signed in", () => {

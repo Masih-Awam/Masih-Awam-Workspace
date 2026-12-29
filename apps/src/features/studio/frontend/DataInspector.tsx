@@ -268,7 +268,7 @@ export function DataInspector({
               type="button"
               size="sm"
               onClick={() => onAddVariable(activeKind)}
-              className="w-full bg-ring text-white hover:bg-ring/90 dark:text-[#020202]"
+              className="w-full bg-ring text-primary-foreground hover:bg-ring/90"
             >
               <Plus className="size-3.5" /> Add {VARIABLE_TITLES[activeKind].replace(/s$/, "")}
             </Button>

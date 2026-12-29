@@ -143,7 +143,7 @@ export function SqlQueryEditor({ project, element }: { project: Project; element
           size="sm"
           disabled={isRunning || !element.sql.trim()}
           onClick={() => runCurrent()}
-          className="h-7 rounded-sm bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
+          className="h-7 rounded-sm px-3 text-xs font-semibold"
         >
           {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
           {hasSelection ? "Run Selection" : "Run"}

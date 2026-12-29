@@ -293,7 +293,7 @@ export function LogicStudioShell({
                     createLogicElement("clientAction");
                   }
                 }}
-                className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-white shadow-sm transition-transform hover:scale-105 dark:text-[#020202]"
+                className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-primary-foreground shadow-sm transition-transform hover:scale-105"
               >
                 <Plus className="size-4 stroke-[2.5]" />
               </button>
@@ -518,7 +518,7 @@ export function LogicStudioShell({
                     <p className="mt-1 text-xs text-muted-foreground">Create an action flow or data structure to get started.</p>
                   </div>
                   <div className="flex gap-2">
-                    <Button size="sm" onClick={() => createLogicElement("clientAction")} className="bg-ring text-white hover:bg-ring/90 dark:text-[#020202]">
+                    <Button size="sm" onClick={() => createLogicElement("clientAction")} className="bg-ring text-primary-foreground hover:bg-ring/90">
                       <Plus className="size-3.5" /> New Client Action
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => createLogicElement("structure")}>

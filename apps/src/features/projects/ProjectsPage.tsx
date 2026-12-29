@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { BrandMark } from "@/components/BrandMark";
 import { DialogOverlaySkeleton, ProjectsGridSkeleton } from "@/components/PageSkeletons";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { useIsDark } from "@/components/use-is-dark";
 import { UserMenu } from "@/components/user-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +38,8 @@ type Filter = "all" | "running" | ProjectKind;
 
 export function ProjectsPage() {
   const navigate = useNavigate();
+  const dark = useIsDark();
+  const bannerSrc = dark ? "/assets/projects-workspace-banner.jpg" : "/assets/projects-workspace-banner-light.webp";
   const projects = useProjectsStore((state) => state.projects);
   const status = useProjectsStore((state) => state.status);
   const error = useProjectsStore((state) => state.error);
@@ -188,7 +191,7 @@ export function ProjectsPage() {
     <div className="flex h-dvh flex-col bg-background">
       <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-border bg-background/85 backdrop-blur-xl">
         <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6 lg:px-8">
-          <BrandMark className="size-7 shrink-0 text-foreground" />
+          <BrandMark className="size-7 shrink-0" />
           <span className="min-w-0 truncate font-medium tracking-[-0.02em]">Masih Awam Workspace</span>
           <div className="ml-auto flex items-center gap-2">
             <ThemeToggle />
@@ -199,21 +202,24 @@ export function ProjectsPage() {
 
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto min-h-full w-full max-w-6xl border-x border-border/60 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="relative mb-6 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-[#040807] px-6 py-7 text-white">
+          <div className="relative mb-6 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-card px-6 py-7 text-foreground dark:bg-[#040807] dark:text-white">
             <img
-              src="/assets/projects-workspace-banner.jpg"
+              src={bannerSrc}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 size-full object-cover opacity-85"
+              decoding="async"
+              className="pointer-events-none absolute inset-0 size-full object-cover object-center opacity-85"
             />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#020202]/95 via-[#020202]/75 to-[#020202]/30"
-            />
+            {dark && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#020202]/95 via-[#020202]/75 to-[#020202]/30"
+              />
+            )}
             <div className="relative z-10">
-              <h1 className="text-2xl font-medium tracking-[-0.03em] text-white sm:text-3xl">Projects</h1>
+              <h1 className="text-2xl font-medium tracking-[-0.03em] text-foreground sm:text-3xl">Projects</h1>
               {status === "ready" && (
-                <p className="mt-1 font-mono text-xs text-[#A6B4AE] tabular-nums">
+                <p className="mt-1 font-mono text-xs text-muted-foreground tabular-nums">
                   {projects.length} total · {runningCount} running
                 </p>
               )}
@@ -222,13 +228,13 @@ export function ProjectsPage() {
               <Button
                 variant="outline"
                 onClick={() => setGithubImportOpen(true)}
-                className="rounded-full border-white/25 bg-white/10 px-4 text-white hover:bg-white/20"
+                className="rounded-full px-4 dark:border-white/25 dark:bg-white/10 dark:text-white dark:hover:border-white/25 dark:hover:bg-white/20"
               >
                 <GitBranch className="size-4" /> Import from GitHub
               </Button>
               <Button
                 onClick={() => setWizardOpen(true)}
-                className="rounded-full bg-[#DDFCC5] px-5 font-medium text-[#020202] hover:bg-[#EAFFD8] dark:bg-[#DDFCC5] dark:text-[#020202]"
+                className="rounded-full px-5 font-medium"
               >
                 <Plus className="size-4" /> New Project
               </Button>

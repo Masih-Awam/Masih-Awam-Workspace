@@ -1,5 +1,25 @@
 @import "tailwindcss";
 
+/* Plus Jakarta Sans (SIL OFL 1.1, see /fonts/OFL.txt), self-hosted for the Nexus brand mark. */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("/fonts/plus-jakarta-sans-latin-ext.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("/fonts/plus-jakarta-sans-latin.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -22,6 +42,10 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-solid-hover: var(--destructive-solid-hover);
+  --color-destructive-solid-foreground: var(--destructive-solid-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -41,6 +65,7 @@
 
 :root {
   --radius: 0.625rem;
+  --font-brand: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --background: #f7faf8;
   --foreground: #0a120f;
   --card: #ffffff;
@@ -55,7 +80,12 @@
   --muted-foreground: #4a5d55;
   --accent: #e2ede8;
   --accent-foreground: #0a120f;
-  --destructive: #dc2626;
+  --destructive: #b91c1c;
+  --destructive-foreground: #ffffff;
+  --destructive-solid: #dc2626;
+  --destructive-solid-hover: #b91c1c;
+  --destructive-solid-foreground: #ffffff;
+  --brand-accent: #064e3b;
   --border: #d7e3dd;
   --input: #c4d4cc;
   --ring: #0d7a56;
@@ -100,6 +130,11 @@
   --accent: #12201b;
   --accent-foreground: #ffffff;
   --destructive: #f87171;
+  --destructive-foreground: #020202;
+  --destructive-solid: #b91c1c;
+  --destructive-solid-hover: #dc2626;
+  --destructive-solid-foreground: #ffffff;
+  --brand-accent: #ddfcc5;
   --border: rgba(255, 255, 255, 0.08);
   --input: rgba(255, 255, 255, 0.14);
   --ring: #75e3b7;
@@ -308,18 +343,6 @@
 .dark .workspace-tile {
   background: rgba(8, 13, 11, 0.9);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-
-.workspace-emerald-rim {
-  background:
-    radial-gradient(
-      ellipse 95% 58% at 50% 108%,
-      rgba(117, 227, 183, 0.28) 0%,
-      rgba(16, 108, 72, 0.18) 38%,
-      rgba(4, 8, 7, 0.96) 76%
-    ),
-    #040807;
-  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 /* React Flow canvas & controls aligned with Obsidian-Emerald */

@@ -139,7 +139,7 @@ export function DesignerTopBar({
                 className={cn(
                   "grid size-6.5 place-items-center rounded transition-colors",
                   active
-                    ? "bg-ring text-white dark:text-[#020202]"
+                    ? "bg-ring text-primary-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground",
                 )}
               >
@@ -181,7 +181,7 @@ export function DesignerTopBar({
           aria-pressed={macroMode}
           title={macroMode ? "Exit Macro Zoom Out (Esc)" : "Macro Zoom Out (reorder sections)"}
           onClick={onToggleMacroMode}
-          className={cn("size-6.5", macroMode ? "bg-ring text-white dark:text-[#020202]" : "text-muted-foreground hover:text-foreground")}
+          className={cn("size-6.5", macroMode ? "bg-ring text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
         >
           <ZoomOut className="size-3.5" />
         </Button>
@@ -221,7 +221,7 @@ export function DesignerTopBar({
           aria-pressed={mode === "preview"}
           title={mode === "preview" ? "Back to Edit mode (Esc)" : "Preview clean UI"}
           onClick={onToggleMode}
-          className={cn("h-7 gap-1.5 px-2.5 text-xs", mode === "preview" && "bg-ring text-white dark:text-[#020202]")}
+          className={cn("h-7 gap-1.5 px-2.5 text-xs", mode === "preview" && "bg-ring text-primary-foreground")}
         >
           {mode === "preview" ? <Pencil className="size-3" /> : <Eye className="size-3" />}
           <span className="hidden lg:inline">{mode === "preview" ? "Edit" : "Preview"}</span>

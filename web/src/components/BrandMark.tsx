@@ -5,6 +5,7 @@ export function BrandMark({ className = "h-8 w-8" }: { className?: string }) {
       fill="none"
       className={className}
       aria-hidden="true"
+      focusable="false"
     >
       <rect
         x="1"
@@ -12,22 +13,22 @@ export function BrandMark({ className = "h-8 w-8" }: { className?: string }) {
         width="30"
         height="30"
         rx="8"
-        fill="currentColor"
+        fill="var(--brand-accent)"
         fillOpacity="0.06"
-        stroke="currentColor"
-        strokeOpacity="0.38"
+        stroke="var(--brand-accent)"
+        strokeOpacity="0.45"
         strokeWidth="1.5"
       />
       <text
         x="16"
-        y="16.6"
+        y="16.5"
         textAnchor="middle"
         dominantBaseline="central"
-        fill="currentColor"
-        fontFamily='"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+        fill="var(--brand-accent)"
         fontSize="8.8"
         fontWeight="700"
         letterSpacing="-0.03em"
+        style={{ fontFamily: "var(--font-brand)" }}
       >
         0...n
       </text>

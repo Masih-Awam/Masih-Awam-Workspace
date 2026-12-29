@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 270" width="920" height="270" role="img" aria-labelledby="hd-title hd-desc">
+  <title id="hd-title">High-Code dependency and OSV consent flow</title>
+  <desc id="hd-desc">Committed source revision feeds the IDE Dependencies sidebar lockfile graph. Only after explicit user consent does Workspace send exact public package coordinates to api.osv.dev, returning findings for agent remediation.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .warn { fill: #fef3c7; stroke: #b45309; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .w-ink { fill: #92400e; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .w-line { stroke: #b45309; fill: none; }
+    .a-arr { fill: #0c6b4d; }
+    .w-arr { fill: #b45309; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .warn { fill: #2c2210; stroke: #fbbf24; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .w-ink { fill: #fbbf24; }
+      .a-line { stroke: #81c9a8; }
+      .w-line { stroke: #fbbf24; }
+      .a-arr { fill: #81c9a8; }
+      .w-arr { fill: #fbbf24; }
+    }
+  </style>
+  <defs>
+    <marker id="hd-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="hd-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="w-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="918" height="268" rx="18" stroke-width="1.5"/>
+
+  <g transform="translate(30,74)">
+    <rect class="card" width="150" height="96" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="75" y="42" text-anchor="middle" font-size="14" font-weight="700">Revision</text>
+    <text class="muted" x="75" y="64" text-anchor="middle" font-size="12.5">npm · Cargo · Go</text>
+  </g>
+  <path class="a-line" d="M 180 122 H 210" stroke-width="1.8" marker-end="url(#hd-a)"/>
+
+  <g transform="translate(216,74)">
+    <rect class="card" width="154" height="96" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="77" y="42" text-anchor="middle" font-size="14" font-weight="700">IDE sidebar</text>
+    <text class="muted" x="77" y="64" text-anchor="middle" font-size="12.5">Read-only graph</text>
+  </g>
+  <path class="w-line" d="M 370 122 H 400" stroke-width="1.8" marker-end="url(#hd-w)"/>
+
+  <g transform="translate(406,74)">
+    <rect class="warn" width="154" height="96" rx="12" stroke-width="1.8"/>
+    <text class="w-ink" x="77" y="42" text-anchor="middle" font-size="14" font-weight="700">User consent</text>
+    <text class="muted" x="77" y="64" text-anchor="middle" font-size="12.5">Public coords only</text>
+  </g>
+  <path class="w-line" d="M 560 122 H 590" stroke-width="1.8" marker-end="url(#hd-w)"/>
+
+  <g transform="translate(596,74)">
+    <rect class="card" width="134" height="96" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="67" y="42" text-anchor="middle" font-size="14" font-weight="700">OSV API</text>
+    <text class="muted" x="67" y="64" text-anchor="middle" font-size="12.5">api.osv.dev</text>
+  </g>
+  <path class="a-line" d="M 730 122 H 760" stroke-width="1.8" marker-end="url(#hd-a)"/>
+
+  <g transform="translate(766,74)">
+    <rect class="accent" width="124" height="96" rx="12" stroke-width="1.8"/>
+    <text class="a-ink" x="62" y="42" text-anchor="middle" font-size="14" font-weight="700">Findings</text>
+    <text class="muted" x="62" y="64" text-anchor="middle" font-size="12.5">Remediate</text>
+  </g>
+
+  <text class="muted" x="460" y="218" text-anchor="middle" font-size="12.5">No source files, private packages, or credentials leave Workspace · Zero network traffic on sidebar open</text>
+</svg>

@@ -37,7 +37,7 @@ export function StudioPublishChip({
           <span>Checking…</span>
         </Button>
       ) : publishState.status === "publishing" ? (
-        <Button size="xs" disabled className="h-7 rounded-full bg-ring px-3 font-medium text-white dark:text-[#020202]">
+        <Button size="xs" disabled className="h-7 rounded-full bg-ring px-3 font-medium text-primary-foreground">
           <Loader2 className="size-3 animate-spin" />
           <span>Publishing…</span>
         </Button>
@@ -45,7 +45,7 @@ export function StudioPublishChip({
         <Button
           size="xs"
           onClick={() => void handleViewApp()}
-          className="h-7 rounded-full bg-ring px-3 font-medium text-white hover:bg-ring/90 dark:text-[#020202]"
+          className="h-7 rounded-full bg-ring px-3 font-medium text-primary-foreground hover:bg-ring/90"
         >
           <ExternalLink className="size-3" />
           <span>Open app</span>
@@ -60,7 +60,7 @@ export function StudioPublishChip({
           size="xs"
           onClick={onPublish}
           title={`${publishState.errorCount} error(s)${publishState.warningCount ? `, ${publishState.warningCount} warning(s)` : ""} in TrueChange`}
-          className="h-7 rounded-full bg-destructive px-3 font-medium text-white hover:bg-destructive/90"
+          className="h-7 rounded-full bg-destructive-solid px-3 font-medium text-destructive-solid-foreground hover:bg-destructive-solid-hover"
         >
           <CircleAlert className="size-3" />
           <span>Publish ({publishState.errorCount + (publishState.warningCount ?? 0)})</span>
@@ -79,7 +79,7 @@ export function StudioPublishChip({
         <Button
           size="xs"
           onClick={onPublish}
-          className="h-7 rounded-full bg-ring px-3 font-medium text-white hover:bg-ring/90 dark:text-[#020202]"
+          className="h-7 rounded-full bg-ring px-3 font-medium text-primary-foreground hover:bg-ring/90"
         >
           <span>1-Click Publish</span>
         </Button>

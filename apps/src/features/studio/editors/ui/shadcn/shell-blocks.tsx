@@ -18,6 +18,7 @@ function resolveImageUrl(project: Project, scope: Scope, assetId?: string, srcEx
 }
 
 export function MasihAwamLogoMark({ className = "size-8" }: { className?: string }) {
+  const ink = "var(--brand-mark, var(--primary))";
   return (
     <span
       className={className}
@@ -27,22 +28,11 @@ export function MasihAwamLogoMark({ className = "size-8" }: { className?: string
         alignItems: "center",
         justifyContent: "center",
         borderRadius: "var(--ds-radius, 0.5rem)",
-        border: "1.5px solid color-mix(in srgb, var(--brand-mark, var(--primary)) 45%, transparent)",
-        backgroundColor: "color-mix(in srgb, var(--brand-mark, var(--primary)) 8%, transparent)",
       }}
     >
       <svg viewBox="0 0 32 32" fill="none" className="size-full">
-        <text
-          x="16"
-          y="16.5"
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill="var(--brand-mark, var(--primary))"
-          fontSize="9"
-          fontWeight="700"
-          letterSpacing="-0.03em"
-          style={{ fontFamily: "var(--ds-font-sans, var(--font-sans, inherit))" }}
-        >
+        <rect x="1" y="1" width="30" height="30" rx="8" fill={ink} fillOpacity="0.06" stroke={ink} strokeOpacity="0.45" strokeWidth="1.5" />
+        <text x="16" y="16.5" textAnchor="middle" dominantBaseline="central" fill={ink} fontSize="8.8" fontWeight="700" letterSpacing="-0.03em" style={{ fontFamily: 'var(--font-brand, var(--font-sans, "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif))' }}>
           0...n
         </text>
       </svg>

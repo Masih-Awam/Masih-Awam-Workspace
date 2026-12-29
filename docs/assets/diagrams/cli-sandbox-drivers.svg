@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 310" width="920" height="310" role="img" aria-labelledby="cs-title cs-desc">
+  <title id="cs-title">CLI binary and OS sandbox drivers</title>
+  <desc id="cs-desc">Single pure-Go mawam binary runs across Linux (bwrap or Landlock), Intel macOS (Seatbelt sandbox-exec), and Windows (native CLI plus WSL2 or remote sandbox for isolation), sharing local XDG state.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .warn { fill: #fef3c7; stroke: #b45309; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .w-ink { fill: #92400e; }
+    .line { stroke: #5f726a; fill: none; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .arr { fill: #5f726a; }
+    .a-arr { fill: #0c6b4d; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .warn { fill: #2c2210; stroke: #fbbf24; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .w-ink { fill: #fbbf24; }
+      .line { stroke: #7f9a8e; }
+      .a-line { stroke: #81c9a8; }
+      .arr { fill: #7f9a8e; }
+      .a-arr { fill: #81c9a8; }
+    }
+  </style>
+  <defs>
+    <marker id="cs-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="cs-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="918" height="308" rx="18" stroke-width="1.5"/>
+
+  <!-- Left: mawam CLI binary -->
+  <g transform="translate(38,94)">
+    <rect class="accent" width="210" height="122" rx="14" stroke-width="1.8"/>
+    <text class="a-ink mono" x="105" y="42" text-anchor="middle" font-size="18" font-weight="700">$ mawam</text>
+    <text class="ink" x="105" y="70" text-anchor="middle" font-size="14" font-weight="650">Single Go binary</text>
+    <text class="muted" x="105" y="94" text-anchor="middle" font-size="12.5">XDG / MAWAM_HOME</text>
+  </g>
+
+  <!-- Branches -->
+  <path class="a-line" d="M 248 128 H 302 V 72 H 348" stroke-width="1.8" marker-end="url(#cs-a)"/>
+  <path class="a-line" d="M 248 155 H 348" stroke-width="1.8" marker-end="url(#cs-a)"/>
+  <path class="line" d="M 248 182 H 302 V 238 H 348" stroke-width="1.8" marker-end="url(#cs-m)"/>
+
+  <!-- Linux -->
+  <g transform="translate(356,34)">
+    <rect class="card" width="522" height="72" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="24" y="34" font-size="15" font-weight="700">Linux AMD64</text>
+    <text class="muted mono" x="24" y="55" font-size="12.5">bwrap / Landlock + rlimits</text>
+    <rect class="accent" x="352" y="21" width="146" height="30" rx="15" stroke-width="1.2"/>
+    <text class="a-ink" x="425" y="41" text-anchor="middle" font-size="12.5" font-weight="700">Full OS isolation</text>
+  </g>
+
+  <!-- Intel macOS -->
+  <g transform="translate(356,119)">
+    <rect class="card" width="522" height="72" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="24" y="34" font-size="15" font-weight="700">Intel macOS AMD64</text>
+    <text class="muted mono" x="24" y="55" font-size="12.5">sandbox-exec (Seatbelt)</text>
+    <rect class="accent" x="352" y="21" width="146" height="30" rx="15" stroke-width="1.2"/>
+    <text class="a-ink" x="425" y="41" text-anchor="middle" font-size="12.5" font-weight="700">Full OS isolation</text>
+  </g>
+
+  <!-- Windows -->
+  <g transform="translate(356,204)">
+    <rect class="card" width="522" height="72" rx="12" stroke-width="1.5"/>
+    <text class="ink" x="24" y="34" font-size="15" font-weight="700">Windows AMD64</text>
+    <text class="muted" x="24" y="55" font-size="12.5">Native CLI · WSL2 or remote sandbox</text>
+    <rect class="warn" x="352" y="21" width="146" height="30" rx="15" stroke-width="1.2"/>
+    <text class="w-ink" x="425" y="41" text-anchor="middle" font-size="12.5" font-weight="700">WSL2 for sandbox</text>
+  </g>
+</svg>

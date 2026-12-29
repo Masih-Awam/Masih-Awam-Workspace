@@ -346,7 +346,7 @@ export function WorkspaceStudioShell({
               onClick={() => openElement(activeLayerElement.id)}
               className={cn(
                 "inline-flex h-6 items-center gap-1 rounded px-2.5 text-[11px] font-medium transition-colors",
-                !viewingEntityData ? "bg-ring text-white dark:text-[#020202]" : "text-muted-foreground hover:text-foreground",
+                !viewingEntityData ? "bg-ring text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <TableProperties className="size-3" /> Schema
@@ -358,7 +358,7 @@ export function WorkspaceStudioShell({
               onClick={() => openData(activeLayerElement.id)}
               className={cn(
                 "inline-flex h-6 items-center gap-1 rounded px-2.5 text-[11px] font-medium transition-colors",
-                viewingEntityData ? "bg-ring text-white dark:text-[#020202]" : "text-muted-foreground hover:text-foreground",
+                viewingEntityData ? "bg-ring text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Table2 className="size-3" /> Data
@@ -397,7 +397,7 @@ export function WorkspaceStudioShell({
                   aria-label="Add node"
                   aria-pressed={effectiveDrawer === "nodes"}
                   onClick={() => setDrawer((curr) => (curr === "nodes" ? null : "nodes"))}
-                  className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-white shadow-sm transition-transform hover:scale-105 dark:text-[#020202]"
+                  className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-primary-foreground shadow-sm transition-transform hover:scale-105"
                 >
                   <Plus className="size-4 stroke-[2.5]" />
                 </button>
@@ -410,7 +410,7 @@ export function WorkspaceStudioShell({
                 <button
                   type="button"
                   aria-label={`Add ${TAB_LABELS[tab]} item`}
-                  className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-white shadow-sm transition-transform hover:scale-105 dark:text-[#020202]"
+                  className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-primary-foreground shadow-sm transition-transform hover:scale-105"
                 >
                   <Plus className="size-4 stroke-[2.5]" />
                 </button>
@@ -671,7 +671,7 @@ export function WorkspaceStudioShell({
                           size="sm"
                           variant={idx === 0 ? "default" : "outline"}
                           onClick={() => createFolderElement(folder, folder.variants?.[0]?.id)}
-                          className={idx === 0 ? "bg-ring text-white hover:bg-ring/90 dark:text-[#020202]" : undefined}
+                          className={idx === 0 ? "bg-ring text-primary-foreground hover:bg-ring/90" : undefined}
                         >
                           <Plus className="size-3.5" /> New {folder.label.replace(/s$/, "")}
                         </Button>

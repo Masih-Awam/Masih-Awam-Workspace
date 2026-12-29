@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 280" width="920" height="280" role="img" aria-labelledby="acl-title acl-desc">
+  <title id="acl-title">Three separate compute lanes</title>
+  <desc id="acl-desc">Three isolated lanes: Focused development runs in agent compute, explicit project verification runs in the Workspace OS sandbox, and owner-authorized CI and release runs on GitHub-hosted runners.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .warn { fill: #fef3c7; stroke: #b45309; }
+    .pill { fill: #edf4f0; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .w-ink { fill: #92400e; }
+    .line { stroke: #5f726a; fill: none; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .warn { fill: #2c2210; stroke: #fbbf24; }
+      .pill { fill: #1c2823; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .w-ink { fill: #fbbf24; }
+      .line { stroke: #7f9a8e; }
+      .a-line { stroke: #81c9a8; }
+    }
+  </style>
+
+  <rect class="bg" x="1" y="1" width="918" height="278" rx="18" stroke-width="1.5"/>
+
+  <!-- Lane 1 -->
+  <g transform="translate(32,36)">
+    <rect class="card" width="268" height="208" rx="14" stroke-width="1.5"/>
+    <rect class="pill" x="20" y="20" width="96" height="24" rx="12"/>
+    <text class="muted" x="68" y="37" text-anchor="middle" font-size="11.5" font-weight="700">LANE 1</text>
+    <!-- Laptop glyph -->
+    <rect class="line" x="24" y="64" width="52" height="34" rx="4" stroke-width="2"/>
+    <path class="line" d="M 16 102 H 84" stroke-width="2.5" stroke-linecap="round"/>
+    <text class="ink" x="20" y="138" font-size="16" font-weight="700">Focused dev</text>
+    <text class="muted" x="20" y="160" font-size="13.5">Agent-owned compute</text>
+    <text class="muted" x="20" y="186" font-size="12.5">Targeted tests only</text>
+  </g>
+
+  <!-- Lane 2 -->
+  <g transform="translate(326,36)">
+    <rect class="accent" width="268" height="208" rx="14" stroke-width="1.8"/>
+    <rect class="card" x="20" y="20" width="96" height="24" rx="12"/>
+    <text class="a-ink" x="68" y="37" text-anchor="middle" font-size="11.5" font-weight="700">LANE 2</text>
+    <!-- Shield glyph -->
+    <path class="a-line" d="M 48 60 L 68 67 V 83 C 68 95 59 102 48 106 C 37 102 28 95 28 83 V 67 Z" stroke-width="2.2"/>
+    <path class="a-line" d="M 40 82 L 46 88 L 57 76" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="ink" x="20" y="138" font-size="16" font-weight="700">Project publish</text>
+    <text class="muted" x="20" y="160" font-size="13.5">Workspace OS sandbox</text>
+    <text class="muted" x="20" y="186" font-size="12.5">Manual trigger only</text>
+  </g>
+
+  <!-- Lane 3 -->
+  <g transform="translate(620,36)">
+    <rect class="warn" width="268" height="208" rx="14" stroke-width="1.6"/>
+    <rect class="card" x="20" y="20" width="96" height="24" rx="12"/>
+    <text class="w-ink" x="68" y="37" text-anchor="middle" font-size="11.5" font-weight="700">LANE 3</text>
+    <!-- Cloud runner glyph -->
+    <path class="line" d="M 32 98 H 72 A 11 11 0 0 0 70 76 A 16 16 0 0 0 40 72 A 12 12 0 0 0 32 98 Z" stroke-width="2"/>
+    <text class="ink" x="20" y="138" font-size="16" font-weight="700">CI &amp; release</text>
+    <text class="muted" x="20" y="160" font-size="13.5">GitHub-hosted runners</text>
+    <text class="muted" x="20" y="186" font-size="12.5">Owner dispatch only</text>
+  </g>
+</svg>

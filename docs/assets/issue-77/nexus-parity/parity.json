@@ -1,0 +1,129 @@
+{
+  "ok": true,
+  "source": {
+    "repository": "https://github.com/Masih-Awam/Masih-Awam-Nexus",
+    "commit": "fa9fa0c25d735049eab240f8a9480987ec2f3849",
+    "uiComponent": "web/src/components/BrandMark.tsx",
+    "favicon": "web/public/favicon.svg",
+    "uiSha256": "205f4a5ce49fd29d76bcfad6552d02f7a8e7e23fe00983b8dd6a2ca5232b1517",
+    "faviconSha256": "4cb0f21c783c08a41e7e8597eac85b1d8926886a7ae810ac1496268500762f07"
+  },
+  "sourceChecks": {
+    "nexusUiHashMatchesSpec": true,
+    "nexusFaviconHashMatchesSpec": true,
+    "canonicalFaviconIsNexusSource": true,
+    "nexusUiContainsExpectedGeometry": true,
+    "workspaceUiContainsExpectedGeometry": true,
+    "nexusFaviconContainsExpectedGeometry": true
+  },
+  "metrics": {
+    "light": {
+      "fontLoaded": true,
+      "reference": {
+        "text": "0...n",
+        "fontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "8.8px",
+        "fontWeight": "700",
+        "letterSpacing": "-0.264px",
+        "textBBox": {
+          "x": 6.65625,
+          "y": 11,
+          "width": 18.94403076171875,
+          "height": 11
+        },
+        "rect": {
+          "x": "1",
+          "y": "1",
+          "width": "30",
+          "height": "30",
+          "rx": "8",
+          "fillOpacity": "0.06",
+          "strokeOpacity": "0.45",
+          "strokeWidth": "1.5"
+        }
+      },
+      "workspace": {
+        "text": "0...n",
+        "fontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "8.8px",
+        "fontWeight": "700",
+        "letterSpacing": "-0.264px",
+        "textBBox": {
+          "x": 6.65625,
+          "y": 11,
+          "width": 18.94403076171875,
+          "height": 11
+        },
+        "rect": {
+          "x": "1",
+          "y": "1",
+          "width": "30",
+          "height": "30",
+          "rx": "8",
+          "fillOpacity": "0.06",
+          "strokeOpacity": "0.45",
+          "strokeWidth": "1.5"
+        }
+      },
+      "faviconImagesLoaded": true
+    },
+    "dark": {
+      "fontLoaded": true,
+      "reference": {
+        "text": "0...n",
+        "fontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "8.8px",
+        "fontWeight": "700",
+        "letterSpacing": "-0.264px",
+        "textBBox": {
+          "x": 6.65625,
+          "y": 11,
+          "width": 18.94403076171875,
+          "height": 11
+        },
+        "rect": {
+          "x": "1",
+          "y": "1",
+          "width": "30",
+          "height": "30",
+          "rx": "8",
+          "fillOpacity": "0.06",
+          "strokeOpacity": "0.45",
+          "strokeWidth": "1.5"
+        }
+      },
+      "workspace": {
+        "text": "0...n",
+        "fontFamily": "\"Plus Jakarta Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "8.8px",
+        "fontWeight": "700",
+        "letterSpacing": "-0.264px",
+        "textBBox": {
+          "x": 6.65625,
+          "y": 11,
+          "width": 18.94403076171875,
+          "height": 11
+        },
+        "rect": {
+          "x": "1",
+          "y": "1",
+          "width": "30",
+          "height": "30",
+          "rx": "8",
+          "fillOpacity": "0.06",
+          "strokeOpacity": "0.45",
+          "strokeWidth": "1.5"
+        }
+      },
+      "faviconImagesLoaded": true
+    }
+  },
+  "screenshots": {
+    "light": "nexus-workspace-light.png",
+    "dark": "nexus-workspace-dark.png"
+  },
+  "notes": [
+    "Reference UI mark rendered with Nexus tokens (--brand-accent #1c1d21 light / #e5e5e6 dark) and Nexus default Plus Jakarta Sans stack; Workspace uses semantic --brand-accent (#064e3b light / #ddfcc5 dark) and the same self-hosted font.",
+    "Reference favicon is the exact Nexus web/public/favicon.svg (media-aware light/dark palette, y=16.6, border opacity 0.28/0.38); Workspace renders the generated fixed light/dark variants so manual app theme overrides remain deterministic."
+  ]
+}

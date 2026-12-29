@@ -558,7 +558,7 @@ export function DesignerStyleInspector({
                             className={cn(
                               "flex h-7 items-center justify-center rounded text-[11px] font-medium transition-colors",
                               active
-                                ? "bg-ring text-white dark:text-[#020202]"
+                                ? "bg-ring text-primary-foreground"
                                 : "text-muted-foreground hover:bg-accent hover:text-foreground",
                             )}
                           >
@@ -676,7 +676,7 @@ export function DesignerStyleInspector({
                           onClick={() => setProp("textAlign", active ? "" : item.id)}
                           className={cn(
                             "flex h-6 items-center justify-center rounded transition-colors",
-                            active ? "bg-ring text-white dark:text-[#020202]" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                            active ? "bg-ring text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
                           )}
                         >
                           <Icon className="size-3.5" />

@@ -1,7 +1,9 @@
 # Issue #76 Browser Evidence
-> **Current acceptance evidence (sidebar-only correction):** see [Revised Sidebar-Only Acceptance (Current)](#revised-sidebar-only-acceptance-current) and [`sidebar/verification.json`](sidebar/verification.json) with screenshots in [`sidebar/`](sidebar/). The older `final/` dedicated-tab screenshots and the top-level `verification.json` / `consent-ui-verification.json` are **superseded historical pre-correction evidence** kept only for traceability. `native-verification.json` remains valid live native verification and is preserved unchanged.
 
-## Revised Sidebar-Only Acceptance (Current)
+> **Archive note:** Legacy PNG screenshot binaries referenced below were pruned during the Issue #77 documentation cleanup per owner direction. They remain accessible only through the immutable pre-redesign commit `18c6bb9851fd90653347122705ef56998f3be4bf`; exact links are indexed in [`docs/agent-references/historical-evidence-archive.md`](../../agent-references/historical-evidence-archive.md). The JSON verification records (`verification.json`, `native-verification.json`, `consent-ui-verification.json`, `sidebar/verification.json`) are preserved locally.
+> **Final Issue #76 state (sidebar-only correction):** see [Final Sidebar-Only Acceptance (Sidebar-Only State)](#final-sidebar-only-acceptance-sidebar-only-state) and [`sidebar/verification.json`](sidebar/verification.json). The screenshot index under [`sidebar/`](https://github.com/Masih-Awam/Masih-Awam-Workspace/tree/18c6bb9851fd90653347122705ef56998f3be4bf/docs/assets/issue-76/sidebar) is archived at the pinned pre-redesign commit. The older `final/` dedicated-tab screenshots and the top-level `verification.json` / `consent-ui-verification.json` are **superseded historical pre-correction evidence** kept only for traceability. `native-verification.json` remains valid live native verification and is preserved unchanged.
+
+## Final Sidebar-Only Acceptance (Sidebar-Only State)
 
 ### Scope
 
@@ -20,7 +22,7 @@
 - **Failed-scan fixture limitation:** `/tmp/opencode/issue76browser` lacks the documented `issue76-fail-osv` hook (verified by inspection/behavior), and `/tmp/opencode/issue76fixture` self-generates a baseline fixture ignoring `DB_DSN`/`PROJECTS_DIR`. The failed state was therefore produced deterministically with CDP `Fetch` interception: the consent dialog and `POST /dependencies/audit-consents` are real, then `POST /dependencies/audits` is fulfilled with a failed audit record (`aud-failed-demo`, `OSV scan failed: osv_unavailable`); the store retains the prior partial findings as labeled last-known findings. `Fetch` is then disabled and `Retry scan` performs real recovery through the fixture server.
 - **Low-Code fixture note:** the real `lc-atlas` API renders its truthful `Unavailable` state (`the sandbox is not configured`) with the `Overrides` editor intact. `lowcode-populated-fixture-{light,dark}.png` are deterministic CDP-Fetch UI-fixture captures supplied by the main agent to show shared rows/cards/Uses-Used-by/overrides presentation; they are labeled fixture data and are not backend data.
 
-### Screenshot Index (`sidebar/`, 42 PNGs, 1440x900)
+### Archived Screenshot Index (`sidebar/`, 42 PNGs, 1440x900; binaries at pinned commit `18c6bb9`, not local)
 
 | Area | Files |
 | --- | --- |
@@ -47,7 +49,7 @@
 
 ## Historical Pre-Correction Evidence (Superseded)
 
-The following sections describe the earlier dedicated Dependencies tab/graph/inspector implementation and desktop/mobile captures. Those `final/` screenshots and the top-level `verification.json` / `consent-ui-verification.json` are **superseded historical evidence** for the prior dedicated-tab design and must not be used as current sidebar-only acceptance evidence. `native-verification.json` (live native toolchain/OSV resolution & remediation run) is not superseded and remains intact.
+The following sections describe the earlier dedicated Dependencies tab/graph/inspector implementation and desktop/mobile captures. Those `final/` screenshots (archived at the pinned pre-redesign commit via [`historical-evidence-archive.md`](../../agent-references/historical-evidence-archive.md)) and the top-level `verification.json` / `consent-ui-verification.json` are **superseded historical evidence** for the prior dedicated-tab design and must not be used as current sidebar-only acceptance evidence. `native-verification.json` (live native toolchain/OSV resolution & remediation run) is not superseded and remains intact and local.
 
 
 ## Historical Fixture & Environment (Superseded)
@@ -60,7 +62,7 @@ The following sections describe the earlier dedicated Dependencies tab/graph/ins
 - **Live native resolution & remediation run**: `native-verification.json` records actual agent-owned toolchains (`npm 12.2.1` / Node `v24.22.1`, `go1.27.5`, `cargo 1.99.1`) against live public `api.osv.dev` and npm registry. This run used real source-checkout/changeset/evidence/report MCP tools and is summarized below.
 - **Themes/viewports**: dark + light at `1440x900`; `1024x768`; `390x844` mobile emulation. Device scale factor 1.
 
-### Historical Screenshot Index (Superseded)
+### Historical Screenshot Index (Superseded; binaries at pinned commit `18c6bb9`, not local)
 
 | State | Files |
 | --- | --- |
