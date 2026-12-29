@@ -238,7 +238,7 @@
       <path class="accent-line" d="M 180 41 H 210" stroke-width="2.5" marker-end="url(#ov-arr)"/>
       <rect class="accent-box" x="214" y="26" width="38" height="30" rx="15" stroke-width="1.5"/>
       <text class="ink" x="24" y="108" font-size="28" font-weight="700">Low-Code Studio</text>
-      <text class="muted" x="24" y="142" font-size="22">Visual data · logic · UI</text>
+      <text class="muted" x="24" y="142" font-size="22">Data · logic · UI</text>
     </g>
     <g transform="translate(322,292)">
       <rect class="card" width="276" height="184" rx="14" stroke-width="1.5"/>

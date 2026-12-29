@@ -18,7 +18,7 @@ gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main
 
 ## Release Assets
 
-Pick the tag you want from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases); the live landing page reflects current availability. The AMD64 release contract defines six assets plus `checksums.txt`. A given tag may publish only the subset that built and verified.
+Pick the tag you want from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases); the live landing page reflects current availability. Older tags may contain fewer assets. New releases require all six assets and `checksums.txt`; any failed gate prevents publication.
 
 | Platform | Standalone CLI | Desktop package |
 | --- | --- | --- |

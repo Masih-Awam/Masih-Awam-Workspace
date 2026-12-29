@@ -46,7 +46,7 @@ Model data, logic, and UI visually with code generation. [Workflow guide](docs/p
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/highcode-dark.png">
-  <img src="docs/assets/showcase/highcode-light.png" alt="High-Code IDE showing the Atlas Commerce file explorer, open TypeScript source with syntax highlighting, and populated Dependencies sidebar" width="100%">
+  <img src="docs/assets/showcase/highcode-light.png" alt="High-Code IDE showing the Atlas Commerce source editor with TypeScript code and the populated Dependencies sidebar" width="100%">
 </picture>
 
 Edit canonical source revisions with LSP, Git, and live sync. [Dependencies guide](docs/high-code-dependencies.md)
@@ -87,7 +87,7 @@ go -C backend build -o ../bin/mawam ./cmd/mawam
 
 ## Documentation
 
-- **Using Workspace:** [Projects & Workflow](docs/projects-and-workflow.md) · [Realtime Sync](docs/realtime-sync.md) · [High-Code Dependencies](docs/high-code-dependencies.md) · [Dependency Provisioning](docs/dependency-provisioning.md) · [GitHub Integration](docs/github-integration.md)
+- **Using Workspace:** [Projects & Workflow](docs/projects-and-workflow.md) · [Realtime Sync](docs/realtime-sync.md) · [MCP Architecture](docs/mcp-architecture.md) · [High-Code Dependencies](docs/high-code-dependencies.md) · [Dependency Provisioning](docs/dependency-provisioning.md) · [GitHub Integration](docs/github-integration.md)
 - **Running & building:** [CLI & Environment](docs/cli-and-env.md) · [Desktop](docs/desktop.md) · [Architecture](docs/architecture.md) · [Generated Code Layout](docs/generated-code-layout.md) · [Backend README](backend/README.md)
 - **Contributors & verification:** [Trusted Verification](docs/trusted-verification-provisioning.md) · [CI & Releases](docs/ci-and-releases.md) · [Agent References](docs/agent-references/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
 
