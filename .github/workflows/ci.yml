@@ -434,7 +434,7 @@ jobs:
       - connector-mariadb
       - e2e-connectivity
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - goos: linux
