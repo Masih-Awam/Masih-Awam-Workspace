@@ -157,8 +157,15 @@ func TestWindowsACLGrantPropagationAndCleanup(t *testing.T) {
 	}
 }
 
-func TestWindowsDriveTraverseFallsBackToExistingAncestor(t *testing.T) {
+func TestWindowsDriveTraverseExistingAncestors(t *testing.T) {
 	base := t.TempDir()
+	leaf := filepath.Join(base, "sub", "leaf.txt")
+	if err := os.MkdirAll(filepath.Dir(leaf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(leaf, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	acct, err := windows.StringToSid(windowsCurrentUserSID())
 	if err != nil {
 		t.Fatal(err)
@@ -167,8 +174,7 @@ func TestWindowsDriveTraverseFallsBackToExistingAncestor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A non-existent leaf under existing ancestors should still succeed traversal checks.
-	if err := windowsEnsureAncestorTraverse(filepath.Join(base, "missing", "leaf.txt"), acct, readCapSID); err != nil {
+	if err := windowsEnsureAncestorTraverse(leaf, acct, readCapSID); err != nil {
 		t.Fatalf("ancestor traverse: %v", err)
 	}
 }

@@ -504,7 +504,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: bash
         working-directory: backend
-        run: go test -count=1 -v ./internal/sandboxd -run '^(TestManagedToolchainsWindowsCapabilities|TestWindowsSandboxHonestStatusWhenUnprovisioned|TestWindowsSandboxUnprovisionedAdmissionFailsClosed|TestWindowsSandboxPathCanonicalizationAndContainment|TestWindowsSandboxSensitiveGrantPathsRejected|TestWindowsJunctionRoundTrip|TestWindowsACLGrantPropagationAndCleanup|TestWindowsDriveTraverseFallsBackToExistingAncestor|TestWindowsRunnerSpecValidation|TestWindowsEnvBlockFormatting|TestWindowsCredentialProtectionRoundTrip|TestLSPFileURIWindowsDrivePath)$'
+        run: go test -count=1 -v ./internal/sandboxd -run '^(TestManagedToolchainsWindowsCapabilities|TestWindowsSandboxHonestStatusWhenUnprovisioned|TestWindowsSandboxUnprovisionedAdmissionFailsClosed|TestWindowsSandboxPathCanonicalizationAndContainment|TestWindowsSandboxSensitiveGrantPathsRejected|TestWindowsJunctionRoundTrip|TestWindowsACLGrantPropagationAndCleanup|TestWindowsDriveTraverseExistingAncestors|TestWindowsRunnerSpecValidation|TestWindowsEnvBlockFormatting|TestWindowsCredentialProtectionRoundTrip|TestLSPFileURIWindowsDrivePath)$'
       - name: Native Windows sandbox real isolation tests
         if: matrix.platform == 'windows'
         shell: bash

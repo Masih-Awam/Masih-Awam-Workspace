@@ -5,7 +5,6 @@ package sandboxd
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -465,5 +464,4 @@ func TestWindowsSandboxStorageQuota(t *testing.T) {
 		usage, _ := windowsDirectoryUsage([]string{quotaDir}, 0)
 		t.Fatalf("expected storage quota termination message, got %v (usage=%d): %s", runErr, usage, out.String())
 	}
-	fmt.Fprintf(os.Stderr, "quota probe output: %s\n", strings.TrimSpace(out.String()))
 }
