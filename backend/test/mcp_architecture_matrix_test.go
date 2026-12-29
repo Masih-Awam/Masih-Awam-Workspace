@@ -9,9 +9,10 @@ import (
 )
 
 func TestArchitectureDocsMapAllIssueCapabilities(t *testing.T) {
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "mcp-architecture.md"))
+	const docRef = "docs/agent-references/mcp-contracts-and-inventory.md"
+	doc, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(docRef)))
 	if err != nil {
-		t.Fatalf("read MCP architecture matrix: %v", err)
+		t.Fatalf("read MCP architecture matrix %s: %v", docRef, err)
 	}
 	rows := make(map[string]int)
 	for _, line := range strings.Split(string(doc), "\n") {
