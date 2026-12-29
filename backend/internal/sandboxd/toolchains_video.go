@@ -532,27 +532,24 @@ for p in $ALL_PKGS; do
   fi
 done
 if [ -z "$TO_DL" ]; then
-  # Host packages already satisfy the runtime, but still materialize an authenticated
-  # distro sysroot copy for deterministic release smoke verification.
-  for p in $ROOT_PKGS; do
-    TO_DL="$p"
-    break
-  done
+  for p in $ROOT_PKGS; do TO_DL="$p"; break; done
 fi
 if [ -z "$TO_DL" ]; then
-  echo "no packages selected for isolated sysroot" >&2
-  exit 3
+  echo "no packages selected for isolated sysroot" >&2; exit 3
 fi
 cd "$WORK/debs"
 apt-get $APT_OPTS download $TO_DL >/dev/null
 count=0
-for deb in *.deb; do
-  dpkg-deb -x "$deb" "$SYSROOT"
-  count=$((count+1))
-done
+for deb in *.deb; do dpkg-deb -x "$deb" "$SYSROOT"; count=$((count+1)); done
 if [ "$count" -eq 0 ]; then
-  echo "no verified distro packages were extracted" >&2
-  exit 4
+  echo "no verified distro packages were extracted" >&2; exit 4
+fi
+if [ ! -d "$SYSROOT/usr/lib" ]; then
+  for p in $ROOT_PKGS; do
+    apt-get $APT_OPTS download "$p" >/dev/null || continue
+    for deb in "$p"_*.deb; do [ -f "$deb" ] && dpkg-deb -x "$deb" "$SYSROOT"; done
+    [ -d "$SYSROOT/usr/lib" ] && break
+  done
 fi
 `
 	var out limitedBuffer
