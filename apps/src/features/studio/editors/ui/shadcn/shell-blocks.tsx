@@ -18,6 +18,7 @@ function resolveImageUrl(project: Project, scope: Scope, assetId?: string, srcEx
 }
 
 export function MasihAwamLogoMark({ className = "size-8" }: { className?: string }) {
+  const ink = "var(--brand-mark, var(--primary))";
   return (
     <span
       className={className}
@@ -27,24 +28,16 @@ export function MasihAwamLogoMark({ className = "size-8" }: { className?: string
         alignItems: "center",
         justifyContent: "center",
         borderRadius: "var(--ds-radius, 0.5rem)",
-        border: "1.5px solid color-mix(in srgb, var(--brand-mark, var(--primary)) 45%, transparent)",
-        backgroundColor: "color-mix(in srgb, var(--brand-mark, var(--primary)) 8%, transparent)",
       }}
     >
       <svg viewBox="0 0 32 32" fill="none" className="size-full">
-        <text
-          x="16"
-          y="16.5"
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill="var(--brand-mark, var(--primary))"
-          fontSize="9"
-          fontWeight="700"
-          letterSpacing="-0.03em"
-          style={{ fontFamily: "var(--ds-font-sans, var(--font-sans, inherit))" }}
-        >
-          0...n
-        </text>
+        <rect width="32" height="32" rx="5" fill={`color-mix(in srgb, ${ink} 10%, transparent)`} />
+        <rect x="3.6" y="9.6" width="6" height="12.4" rx="3" stroke={ink} strokeWidth="2" />
+        <rect x="5.9" y="13.6" width="1.4" height="4.4" rx="0.7" fill={ink} />
+        <circle cx="13.4" cy="21" r="1.15" fill={ink} />
+        <circle cx="16.4" cy="21" r="1.15" fill={ink} />
+        <circle cx="19.4" cy="21" r="1.15" fill={ink} />
+        <path d="M23.2 12.6V22M23.2 15.2C23.4 13.4 24.7 12.6 26.2 12.6C28 12.6 28.9 13.7 28.9 15.6V22" stroke={ink} strokeWidth="2" strokeLinecap="butt" strokeLinejoin="round" />
       </svg>
     </span>
   );

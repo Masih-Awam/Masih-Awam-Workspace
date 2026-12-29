@@ -1,21 +1,24 @@
 {
-  "viewBox": "0 0 32 32",
-  "rect": {
-    "x": "1",
-    "y": "1",
-    "width": "30",
-    "height": "30",
-    "rx": "8",
-    "fillOpacity": "0.06",
-    "strokeOpacity": "0.38",
-    "strokeWidth": "1.5"
+  "source": {
+    "url": "https://workspace.masihawam.com/favicon.svg",
+    "sha256": "a5a4c89dfc2d2098c3aea80d42398aa6c6ca64f1fe928a47ce96a33432656693",
+    "note": "Canonical approved geometry reconciled from the live official Workspace site favicon; no geometry invented."
   },
-  "text": {
-    "x": "16",
-    "y": "16.6",
-    "fontSize": "8.8",
-    "fontWeight": "700",
-    "letterSpacing": "-0.03em",
-    "label": "0...n"
-  }
+  "viewBox": "0 0 32 32",
+  "tile": {
+    "width": "32",
+    "height": "32",
+    "rx": "5"
+  },
+  "themes": {
+    "light": {
+      "background": "#FFFFFF",
+      "foreground": "#0A0A0A"
+    },
+    "dark": {
+      "background": "#0B0C0E",
+      "foreground": "#F7F8F8"
+    }
+  },
+  "faviconVersion": "4"
 }

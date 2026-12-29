@@ -33,7 +33,7 @@ export function MobileNav({ issueCount }: { issueCount: number }) {
           <Icon className="size-5" />
           {label}
           {id === "output" && issueCount > 0 && (
-            <span className="absolute top-1.5 right-[calc(50%-1.5rem)] rounded-full bg-destructive px-1.5 text-[10px] font-semibold text-white">
+            <span className="absolute top-1.5 right-[calc(50%-1.5rem)] rounded-full bg-destructive-solid px-1.5 text-[10px] font-semibold text-destructive-solid-foreground">
               {issueCount}
             </span>
           )}

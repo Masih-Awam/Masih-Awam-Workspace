@@ -167,7 +167,11 @@ describe("LoginPage Nexus SSO", () => {
     await screen.findByRole("button", { name: /Retry/i });
     const aside = screen.getByRole("complementary", { name: "Workspace highlights" });
     expect(aside.className).not.toContain("col-span-6");
+    expect(aside.className).toContain("bg-card");
+    expect(aside.className).toContain("dark:bg-background");
+    expect(aside.className).not.toContain("bg-[#020202]");
     expect(aside.parentElement?.className).toContain("lg:grid-cols-[minmax(440px,1.05fr)_1fr]");
+    expect(screen.getByText(/LOCAL-FIRST WORKSPACE/i).className).toContain("text-primary");
   });
 
   it("desktop mode starts external-browser sign-in, shows waiting/cancel state, and completes via polling", async () => {

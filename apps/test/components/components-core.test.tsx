@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,44 +82,59 @@ describe("AppErrorBoundary", () => {
 describe("BrandMark", () => {
   afterEach(cleanup);
 
-  it("renders canonical rounded-square 0...n svg and matches web and brand/ assets", () => {
-    const { container, rerender } = render(<BrandMark />);
-    const svg = container.querySelector("svg");
-    expect(svg?.getAttribute("class")).toContain("h-8 w-8");
-    expect(svg?.getAttribute("viewBox")).toBe("0 0 32 32");
-    expect(svg?.getAttribute("aria-hidden")).toBe("true");
-
+  it("renders the canonical approved favicon geometry and keeps brand, web, app and icon assets synchronized", () => {
     const spec = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, "../../../brand/brand-mark.json"), "utf8"),
     ) as {
+      source: { url: string; sha256: string };
       viewBox: string;
-      rect: { x: string; y: string; width: string; height: string; rx: string; strokeWidth: string };
-      text: { x: string; y: string; fontSize: string; fontWeight: string; letterSpacing: string; label: string };
+      tile: { width: string; height: string; rx: string };
+      themes: { light: { background: string; foreground: string }; dark: { background: string; foreground: string } };
+      faviconVersion: string;
     };
+    const canonicalFavicon = fs.readFileSync(path.resolve(__dirname, "../../../brand/favicon.svg"), "utf8");
+    expect(createHash("sha256").update(canonicalFavicon).digest("hex")).toBe(spec.source.sha256);
+    expect(spec.source.url).toBe("https://workspace.masihawam.com/favicon.svg");
+    expect(canonicalFavicon).toContain(`viewBox="${spec.viewBox}"`);
+    expect(canonicalFavicon).toContain(`rx="${spec.tile.rx}"`);
+    expect(canonicalFavicon).toContain(spec.themes.light.background);
+    expect(canonicalFavicon).toContain(spec.themes.light.foreground);
+
+    const { container, rerender } = render(<BrandMark />);
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("class")).toContain("h-8 w-8");
     expect(svg?.getAttribute("viewBox")).toBe(spec.viewBox);
+    expect(svg?.getAttribute("aria-hidden")).toBe("true");
+    expect(svg?.getAttribute("focusable")).toBe("false");
+    expect(svg?.querySelector("text")).toBeNull();
 
-    const rect = svg?.querySelector("rect");
-    expect(rect?.getAttribute("x")).toBe(spec.rect.x);
-    expect(rect?.getAttribute("y")).toBe(spec.rect.y);
-    expect(rect?.getAttribute("width")).toBe(spec.rect.width);
-    expect(rect?.getAttribute("height")).toBe(spec.rect.height);
-    expect(rect?.getAttribute("rx")).toBe(spec.rect.rx);
-    expect(rect?.getAttribute("stroke-width")).toBe(spec.rect.strokeWidth);
-
-    const text = svg?.querySelector("text");
-    expect(text?.textContent).toBe(spec.text.label);
-    expect(text?.getAttribute("x")).toBe(spec.text.x);
-    expect(text?.getAttribute("y")).toBe(spec.text.y);
-    expect(text?.getAttribute("font-size")).toBe(spec.text.fontSize);
-    expect(text?.getAttribute("font-weight")).toBe(spec.text.fontWeight);
-    expect(text?.getAttribute("letter-spacing")).toBe(spec.text.letterSpacing);
+    const rects = svg?.querySelectorAll("rect");
+    expect(rects).toHaveLength(3);
+    expect(rects?.[0]?.getAttribute("width")).toBe(spec.tile.width);
+    expect(rects?.[0]?.getAttribute("height")).toBe(spec.tile.height);
+    expect(rects?.[0]?.getAttribute("rx")).toBe(spec.tile.rx);
+    expect(rects?.[0]?.getAttribute("fill")).toBe("var(--brand-mark-background)");
+    expect(rects?.[1]?.getAttribute("stroke")).toBe("var(--brand-mark-foreground)");
+    expect(rects?.[2]?.getAttribute("fill")).toBe("var(--brand-mark-foreground)");
+    expect(svg?.querySelectorAll("circle")).toHaveLength(3);
+    expect(svg?.querySelector("path")?.getAttribute("d")).toContain("M23.2 12.6V22");
+    expect(svg?.querySelector("path")?.getAttribute("stroke")).toBe("var(--brand-mark-foreground)");
 
     rerender(<BrandMark className="size-10" />);
     expect(container.querySelector("svg")?.getAttribute("class")).toContain("size-10");
 
-    const canonicalFavicon = fs.readFileSync(path.resolve(__dirname, "../../../brand/favicon.svg"), "utf8");
     const appsFavicon = fs.readFileSync(path.resolve(__dirname, "../../public/favicon.svg"), "utf8");
+    const webFavicon = fs.readFileSync(path.resolve(__dirname, "../../../web/public/favicon.svg"), "utf8");
     expect(appsFavicon).toBe(canonicalFavicon);
+    expect(webFavicon).toBe(canonicalFavicon);
+
+    const canonicalDark = fs.readFileSync(path.resolve(__dirname, "../../../brand/favicon-dark.svg"), "utf8");
+    expect(canonicalDark).toContain(spec.themes.dark.background);
+    expect(canonicalDark).toContain(spec.themes.dark.foreground);
+    expect(canonicalDark).not.toBe(canonicalFavicon);
+    for (const rel of ["../../public/favicon-dark.svg", "../../../web/public/favicon-dark.svg"]) {
+      expect(fs.readFileSync(path.resolve(__dirname, rel), "utf8")).toBe(canonicalDark);
+    }
 
     const appsMark = fs.readFileSync(path.resolve(__dirname, "../../src/components/BrandMark.tsx"), "utf8");
     const webMark = fs.readFileSync(path.resolve(__dirname, "../../../web/src/components/BrandMark.tsx"), "utf8");
@@ -125,8 +142,34 @@ describe("BrandMark", () => {
 
     const appsIndex = fs.readFileSync(path.resolve(__dirname, "../../index.html"), "utf8");
     const webIndex = fs.readFileSync(path.resolve(__dirname, "../../../web/index.html"), "utf8");
-    expect(appsIndex).toContain('href="/favicon.svg?v=3"');
-    expect(webIndex).toContain('href="/favicon.svg?v=3"');
+    expect(appsIndex).toContain(`href="/favicon.svg?v=${spec.faviconVersion}"`);
+    expect(appsIndex).toContain(`href="/favicon-dark.svg?v=${spec.faviconVersion}"`);
+    expect(appsIndex).toContain('data-mawam-favicon="light"');
+    expect(appsIndex).toContain('data-mawam-favicon="dark"');
+    expect(webIndex).toContain(`href="/favicon-dark.svg?v=${spec.faviconVersion}"`);
+
+    const appIcon = fs.readFileSync(path.resolve(__dirname, "../../../brand/appicon.png"));
+    const desktopIcon = fs.readFileSync(path.resolve(__dirname, "../../../backend/cmd/mawam-desktop/assets/appicon.png"));
+    expect(desktopIcon.equals(appIcon)).toBe(true);
+    expect(appIcon.subarray(1, 4).toString("ascii")).toBe("PNG");
+    expect(appIcon.readUInt32BE(16)).toBe(1024);
+    expect(appIcon.readUInt32BE(20)).toBe(1024);
+
+    const generator = spawnSync(process.execPath, [path.resolve(__dirname, "../../../scripts/generate-brand.mjs"), "--check"], {
+      encoding: "utf8",
+    });
+    expect(generator.status, generator.stderr).toBe(0);
+
+    const appsCss = fs.readFileSync(path.resolve(__dirname, "../../src/index.css"), "utf8");
+    expect(appsCss).toContain(`--brand-mark-background: ${spec.themes.light.background};`);
+    expect(appsCss).toContain(`--brand-mark-foreground: ${spec.themes.light.foreground};`);
+    expect(appsCss).toContain(`--brand-mark-background: ${spec.themes.dark.background};`);
+    expect(appsCss).toContain(`--brand-mark-foreground: ${spec.themes.dark.foreground};`);
+    expect(appsCss).toContain("--destructive-solid: #b91c1c;");
+    expect(appsCss).not.toContain("workspace-emerald-rim");
+    const webCss = fs.readFileSync(path.resolve(__dirname, "../../../web/src/index.css"), "utf8");
+    expect(webCss).toContain(`--brand-mark-background: ${spec.themes.dark.background};`);
+    expect(webCss).toContain(`--brand-mark-foreground: ${spec.themes.dark.foreground};`);
   });
 });
 
@@ -231,9 +274,22 @@ describe("ThemeProvider & useIsDark", () => {
     });
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    document.head.querySelectorAll("[data-mawam-favicon]").forEach((node) => node.remove());
+  });
 
-  it("applies dark and light classes based on store mode and system media query", () => {
+  it("applies dark and light classes and syncs the theme favicon based on store mode and system media query", () => {
+    const lightLink = document.createElement("link");
+    lightLink.rel = "icon";
+    lightLink.dataset.mawamFavicon = "light";
+    lightLink.media = "(prefers-color-scheme: light)";
+    const darkLink = document.createElement("link");
+    darkLink.rel = "icon";
+    darkLink.dataset.mawamFavicon = "dark";
+    darkLink.media = "(prefers-color-scheme: dark)";
+    document.head.append(lightLink, darkLink);
+
     mockUseThemeStore.mockImplementation((sel: (s: { mode: string; setMode: () => void }) => unknown) =>
       sel({ mode: "dark", setMode: vi.fn() }),
     );
@@ -245,6 +301,8 @@ describe("ThemeProvider & useIsDark", () => {
     expect(screen.getByTestId("dark-val").textContent).toBe("true");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(document.documentElement.style.colorScheme).toBe("dark");
+    expect(lightLink.media).toBe("not all");
+    expect(darkLink.media).toBe("all");
 
     matches = false;
     mockUseThemeStore.mockImplementation((sel: (s: { mode: string; setMode: () => void }) => unknown) =>
@@ -258,5 +316,20 @@ describe("ThemeProvider & useIsDark", () => {
     expect(screen.getByTestId("dark-val").textContent).toBe("false");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(document.documentElement.style.colorScheme).toBe("light");
+    expect(lightLink.media).toBe("all");
+    expect(darkLink.media).toBe("not all");
+
+    matches = true;
+    mockUseThemeStore.mockImplementation((sel: (s: { mode: string; setMode: () => void }) => unknown) =>
+      sel({ mode: "light", setMode: vi.fn() }),
+    );
+    rerender(
+      <ThemeProvider>
+        <DarkProbe />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("dark-val").textContent).toBe("false");
+    expect(lightLink.media).toBe("all");
+    expect(darkLink.media).toBe("not all");
   });
 });

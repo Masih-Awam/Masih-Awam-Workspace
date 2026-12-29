@@ -75,7 +75,7 @@ function PublishActionButton({
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button size="sm" onClick={viewApp} className="rounded-full bg-primary px-3 font-medium text-primary-foreground shadow-none hover:bg-primary/90 sm:px-4 dark:hover:bg-[#EAFFD8]">
+          <Button size="sm" onClick={viewApp} className="rounded-full bg-primary px-3 font-medium text-primary-foreground shadow-none hover:bg-primary/90 sm:px-4">
             <ExternalLink className="size-3.5" />
             <span>Open app</span>
           </Button>
@@ -129,7 +129,7 @@ function PublishActionButton({
           <Button
             size="sm"
             onClick={onPublish}
-            className="rounded-full bg-destructive px-3 font-medium text-white shadow-none hover:bg-destructive/90 sm:px-4 dark:bg-red-600 dark:hover:bg-red-500"
+            className="rounded-full bg-destructive-solid px-3 font-medium text-destructive-solid-foreground shadow-none hover:bg-destructive-solid-hover sm:px-4"
           >
             <CircleAlert className="size-3.5" />
             <span className="sm:hidden">Publish</span>
@@ -152,7 +152,7 @@ function PublishActionButton({
         <Button
           size="sm"
           onClick={onPublish}
-          className="rounded-full bg-primary px-3 font-medium text-primary-foreground shadow-none hover:bg-primary/90 sm:px-4 dark:hover:bg-[#EAFFD8]"
+          className="rounded-full bg-primary px-3 font-medium text-primary-foreground shadow-none hover:bg-primary/90 sm:px-4"
         >
           <span className="sm:hidden">Publish</span>
           <span className="hidden sm:inline">1-Click Publish</span>

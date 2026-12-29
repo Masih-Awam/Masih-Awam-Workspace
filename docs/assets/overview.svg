@@ -16,6 +16,9 @@
     .dot { fill: #9fb4aa; }
     .btn-ink { fill: #ffffff; }
     .db-fill { fill: #ffffff; stroke: #5f726a; }
+    .brand-tile { fill: #FFFFFF; }
+    .brand-ink-fill { fill: #0A0A0A; }
+    .brand-ink-stroke { stroke: #0A0A0A; fill: none; }
     .arrow { fill: #5f726a; }
     .arrow-a { fill: #0c6b4d; }
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
@@ -40,6 +43,9 @@
       .dot { fill: #4c645a; }
       .btn-ink { fill: #0b100e; }
       .db-fill { fill: #121916; stroke: #7f9a8e; }
+      .brand-tile { fill: #0B0C0E; }
+      .brand-ink-fill { fill: #F7F8F8; }
+      .brand-ink-stroke { stroke: #F7F8F8; }
       .arrow { fill: #7f9a8e; }
       .arrow-a { fill: #81c9a8; }
     }
@@ -117,8 +123,15 @@
     <!-- Shared Go Runtime Hub -->
     <g transform="translate(150,218)">
       <rect class="accent-box" width="620" height="86" rx="16" stroke-width="2"/>
-      <rect class="card" x="26" y="18" width="50" height="50" rx="12" stroke-width="1.5"/>
-      <text class="ink mono" x="51" y="47" text-anchor="middle" font-size="13" font-weight="700">0...n</text>
+      <g transform="translate(24,18) scale(1.5625)">
+      <rect class="brand-tile" width="32" height="32" rx="5" />
+      <rect class="brand-ink-stroke" x="3.6" y="9.6" width="6" height="12.4" rx="3" stroke-width="2" />
+      <rect class="brand-ink-fill" x="5.9" y="13.6" width="1.4" height="4.4" rx="0.7" />
+      <circle class="brand-ink-fill" cx="13.4" cy="21" r="1.15" />
+      <circle class="brand-ink-fill" cx="16.4" cy="21" r="1.15" />
+      <circle class="brand-ink-fill" cx="19.4" cy="21" r="1.15" />
+      <path class="brand-ink-stroke" d="M23.2 12.6V22M23.2 15.2C23.4 13.4 24.7 12.6 26.2 12.6C28 12.6 28.9 13.7 28.9 15.6V22" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" />
+    </g>
       <text class="ink" x="96" y="40" font-size="18" font-weight="700">One Go runtime</text>
       <text class="muted" x="96" y="62" font-size="13.5">Local server · API · MCP · Live sync</text>
       <rect class="accent-fill" x="456" y="29" width="136" height="28" rx="14"/>
@@ -216,8 +229,15 @@
     <!-- Mobile runtime hub -->
     <g transform="translate(110,168)">
       <rect class="accent-box" width="700" height="86" rx="16" stroke-width="2"/>
-      <rect class="card" x="24" y="18" width="50" height="50" rx="12" stroke-width="1.5"/>
-      <text class="ink mono" x="49" y="47" text-anchor="middle" font-size="15" font-weight="700">0...n</text>
+      <g transform="translate(22,18) scale(1.5625)">
+      <rect class="brand-tile" width="32" height="32" rx="5" />
+      <rect class="brand-ink-stroke" x="3.6" y="9.6" width="6" height="12.4" rx="3" stroke-width="2" />
+      <rect class="brand-ink-fill" x="5.9" y="13.6" width="1.4" height="4.4" rx="0.7" />
+      <circle class="brand-ink-fill" cx="13.4" cy="21" r="1.15" />
+      <circle class="brand-ink-fill" cx="16.4" cy="21" r="1.15" />
+      <circle class="brand-ink-fill" cx="19.4" cy="21" r="1.15" />
+      <path class="brand-ink-stroke" d="M23.2 12.6V22M23.2 15.2C23.4 13.4 24.7 12.6 26.2 12.6C28 12.6 28.9 13.7 28.9 15.6V22" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" />
+    </g>
       <text class="ink" x="90" y="42" font-size="30" font-weight="700">One Go runtime</text>
       <text class="muted" x="90" y="70" font-size="20">Local server · API · MCP · Live sync</text>
       <rect class="accent-fill" x="536" y="29" width="142" height="30" rx="15"/>

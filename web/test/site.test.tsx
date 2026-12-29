@@ -100,21 +100,27 @@ describe("landing data, brand mark, icons, logo, and button primitives", () => {
     expect(allCopy).toContain("OpenAPI 3.1");
   });
 
-  it("renders the canonical rounded-square 0...n BrandMark with favicon parity", () => {
+  it("renders the canonical approved favicon geometry with light/dark asset parity", () => {
     const { container, rerender } = render(<BrandMark />);
     const svg = container.querySelector("svg");
     expect(svg).toHaveClass("h-8 w-8");
     expect(svg).toHaveAttribute("aria-hidden", "true");
+    expect(svg).toHaveAttribute("focusable", "false");
     expect(svg).toHaveAttribute("viewBox", brandMarkSpec.viewBox);
-    const rect = svg?.querySelector("rect");
-    expect(rect).toHaveAttribute("rx", brandMarkSpec.rect.rx);
-    expect(rect).toHaveAttribute("stroke-width", brandMarkSpec.rect.strokeWidth);
-    const text = svg?.querySelector("text");
-    expect(text?.textContent).toBe(brandMarkSpec.text.label);
+    expect(svg?.querySelector("text")).toBeNull();
+    const tile = svg?.querySelector("rect");
+    expect(tile).toHaveAttribute("rx", brandMarkSpec.tile.rx);
+    expect(tile).toHaveAttribute("fill", "var(--brand-mark-background)");
+    const glyph = svg?.querySelector("rect:nth-of-type(2)");
+    expect(glyph).toHaveAttribute("stroke", "var(--brand-mark-foreground)");
+    expect(svg?.querySelector("path")?.getAttribute("d")).toContain("M23.2 12.6V22");
 
     rerender(<BrandMark className="size-10 text-mint" />);
     expect(container.querySelector("svg")).toHaveClass("size-10 text-mint");
     expect(webFavicon).toBe(canonicalFavicon);
+    expect(brandMarkSpec.source.url).toBe("https://workspace.masihawam.com/favicon.svg");
+    expect(brandMarkSpec.themes.light.background).toBe("#FFFFFF");
+    expect(brandMarkSpec.themes.dark.background).toBe("#0B0C0E");
   });
 
   it("renders nav and footer Logo variants with one-line and stacked wordmarks", () => {

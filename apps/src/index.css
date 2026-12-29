@@ -22,6 +22,10 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-solid-hover: var(--destructive-solid-hover);
+  --color-destructive-solid-foreground: var(--destructive-solid-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -56,6 +60,12 @@
   --accent: #e2ede8;
   --accent-foreground: #0a120f;
   --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --destructive-solid: #dc2626;
+  --destructive-solid-hover: #b91c1c;
+  --destructive-solid-foreground: #ffffff;
+  --brand-mark-background: #FFFFFF;
+  --brand-mark-foreground: #0A0A0A;
   --border: #d7e3dd;
   --input: #c4d4cc;
   --ring: #0d7a56;
@@ -100,6 +110,12 @@
   --accent: #12201b;
   --accent-foreground: #ffffff;
   --destructive: #f87171;
+  --destructive-foreground: #020202;
+  --destructive-solid: #b91c1c;
+  --destructive-solid-hover: #dc2626;
+  --destructive-solid-foreground: #ffffff;
+  --brand-mark-background: #0B0C0E;
+  --brand-mark-foreground: #F7F8F8;
   --border: rgba(255, 255, 255, 0.08);
   --input: rgba(255, 255, 255, 0.14);
   --ring: #75e3b7;
@@ -310,16 +326,10 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-.workspace-emerald-rim {
-  background:
-    radial-gradient(
-      ellipse 95% 58% at 50% 108%,
-      rgba(117, 227, 183, 0.28) 0%,
-      rgba(16, 108, 72, 0.18) 38%,
-      rgba(4, 8, 7, 0.96) 76%
-    ),
-    #040807;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+.workspace-projects-hero-light {
+  background-image:
+    radial-gradient(ellipse 62% 120% at 88% 5%, color-mix(in oklab, var(--ring) 16%, transparent), transparent 55%),
+    radial-gradient(ellipse 48% 95% at 8% 100%, color-mix(in oklab, var(--ring) 9%, transparent), transparent 55%);
 }
 
 /* React Flow canvas & controls aligned with Obsidian-Emerald */

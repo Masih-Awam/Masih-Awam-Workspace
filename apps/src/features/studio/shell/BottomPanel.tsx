@@ -130,7 +130,7 @@ export function BottomPanel({
                 <span
                   className={cn(
                     "ml-1 rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums",
-                    errors > 0 ? "bg-destructive text-white" : "bg-warning text-background",
+                    errors > 0 ? "bg-destructive-solid text-destructive-solid-foreground" : "bg-warning text-background",
                   )}
                 >
                   {issues.length}
@@ -148,7 +148,7 @@ export function BottomPanel({
                     "ml-1 rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums",
                     testRan
                       ? testFailed > 0
-                        ? "bg-destructive text-white"
+                        ? "bg-destructive-solid text-destructive-solid-foreground"
                         : "bg-success text-background"
                       : "bg-muted text-muted-foreground",
                   )}

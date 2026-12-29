@@ -368,6 +368,13 @@ describe("NewProjectWizard & ProjectsPage", () => {
     );
 
     await waitFor(() => expect(screen.getByText("Alpha App")).toBeTruthy());
+    const hero = screen.getByRole("heading", { name: "Projects" }).closest(".workspace-projects-hero-light");
+    expect(hero).toBeTruthy();
+    expect(hero?.className).toContain("bg-card");
+    expect(hero?.classList.contains("bg-[#040807]")).toBe(false);
+    expect(hero?.className).toContain("dark:bg-[#040807]");
+    expect(hero?.querySelector("img")?.className).toContain("hidden");
+    expect(hero?.querySelector("img")?.className).toContain("dark:block");
     fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "Alpha" } });
     expect(screen.queryByText("Core DB")).toBeNull();
     fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "" } });

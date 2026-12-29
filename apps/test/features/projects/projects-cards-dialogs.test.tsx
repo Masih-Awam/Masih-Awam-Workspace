@@ -45,12 +45,15 @@ describe("BrandLogo, OptionCard, ProjectIcon", () => {
         <ProjectIcon name="Alpha" colorId="blue" />
         <ProjectIcon name="" colorId="blue" />
         <ProjectIcon name="Beta" colorId="blue" logo="https://example.com/logo.png" />
+        <ProjectIcon name="Amber" colorId="amber" />
       </>,
     );
     fireEvent.click(screen.getByRole("radio", { name: "Choice A" }));
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(screen.getByText("AL")).toBeTruthy();
     expect(screen.getByText("?")).toBeTruthy();
+    expect((screen.getByText("AL") as HTMLElement).style.color).toBe("rgb(255, 255, 255)");
+    expect((screen.getByText("AM") as HTMLElement).style.color).toBe("rgb(10, 18, 15)");
   });
 });
 

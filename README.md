@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="web/public/favicon.svg" alt="Masih Awam Workspace logo" width="44" height="44">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="web/public/favicon-dark.svg">
+    <img src="web/public/favicon.svg" alt="Masih Awam Workspace logo" width="44" height="44">
+  </picture>
 </p>
 
 <h1 align="center">Masih Awam Workspace</h1>
@@ -17,7 +20,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/showcase/hero-workspace.png" alt="Masih Awam Workspace project catalog showing the Atlas Storefront Low-Code project and Atlas Commerce High-Code project" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/hero-workspace-dark.png">
+    <img src="docs/assets/showcase/hero-workspace-light.png" alt="Masih Awam Workspace project catalog showing the Atlas Storefront Low-Code project and Atlas Commerce High-Code project" width="100%">
+  </picture>
 </p>
 
 ## Downloads

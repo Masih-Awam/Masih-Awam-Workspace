@@ -223,7 +223,7 @@ export function DataStudioShell({
                 type="button"
                 aria-label="Add variable"
                 onClick={() => handleAddVariable(activeKind)}
-                className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-white shadow-sm transition-transform hover:scale-105 dark:text-[#020202]"
+                className="mb-1.5 grid size-8 place-items-center rounded-full bg-ring text-primary-foreground shadow-sm transition-transform hover:scale-105"
               >
                 <Plus className="size-4 stroke-[2.5]" />
               </button>

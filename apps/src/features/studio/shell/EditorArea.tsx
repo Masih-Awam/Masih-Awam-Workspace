@@ -113,7 +113,7 @@ export function EditorArea({ project }: { project: Project }) {
         ) : (
           <div className="workspace-dot-grid flex h-full items-center justify-center p-6 text-center">
             <div>
-              <BrandMark className="mx-auto mb-3 size-9 text-mint/70" />
+              <BrandMark className="mx-auto mb-3 size-9" />
               <p className="font-medium tracking-[-0.02em]">{project.name}</p>
               <p className="mt-1 text-sm text-muted-foreground">
                 Double-click an element in the tree to open it here.

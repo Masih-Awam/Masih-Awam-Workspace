@@ -286,10 +286,12 @@ describe("Plug-and-play built-in templates", () => {
     );
     const defaultLogo = container.querySelector('[data-brand-logo="default"]');
     expect(defaultLogo).toBeTruthy();
-    const defaultText = defaultLogo?.querySelector("svg text");
-    expect(defaultText?.textContent).toBe("0...n");
-    expect(defaultText?.getAttribute("fill")).toBe("var(--brand-mark, var(--primary))");
-    expect(defaultText?.getAttribute("style") ?? "").toContain("var(--ds-font-sans");
+    expect(defaultLogo?.querySelector("svg text")).toBeNull();
+    const defaultTile = defaultLogo?.querySelector("svg rect");
+    expect(defaultTile?.getAttribute("rx")).toBe("5");
+    const defaultGlyph = defaultLogo?.querySelector("svg path");
+    expect(defaultGlyph?.getAttribute("d")).toContain("M23.2 12.6V22");
+    expect(defaultGlyph?.getAttribute("stroke")).toBe("var(--brand-mark, var(--primary))");
     expect(container.textContent).not.toContain("MA");
 
     // 2. Custom colored logo (e.g., teal Sensio) keeps original colors by default

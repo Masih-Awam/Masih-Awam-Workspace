@@ -6,9 +6,15 @@ Manage Workspace database connectors, Node.js toolchains, language servers, and 
 
 ## Workspace Settings UI
 
-![Workspace Settings Toolchains & LSP tab showing pinned Go Language Server (gopls) and Node.js 26 targets with Install and Repair actions](assets/showcase/settings-toolchains.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/settings-toolchains-dark.png">
+  <img src="assets/showcase/settings-toolchains-light.png" alt="Workspace Settings Toolchains & LSP tab showing pinned Go Language Server (gopls) and Node.js 26 targets with Install and Repair actions" width="100%">
+</picture>
 
-![Workspace Settings Databases tab showing built-in MariaDB, MySQL, and PostgreSQL connector drivers as Ready](assets/showcase/settings-databases.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/settings-databases-dark.png">
+  <img src="assets/showcase/settings-databases-light.png" alt="Workspace Settings Databases tab showing built-in MariaDB, MySQL, and PostgreSQL connector drivers as Ready" width="100%">
+</picture>
 
 The **Installation Activity** card shows the latest operation for the selected tab. Earlier history stays persisted in the bounded server API.
 
