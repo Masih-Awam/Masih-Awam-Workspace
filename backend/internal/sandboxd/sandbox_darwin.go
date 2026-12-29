@@ -61,19 +61,21 @@ func applyOSSandbox(workDir string, cmd *exec.Cmd, opts SandboxOptions, driver S
 func writeSeatbeltProfile(spec shimSpec) (string, error) {
 	var b strings.Builder
 	allowSubpath := func(ops, p string) {
-		if p == "" {
+		p = filepath.Clean(p)
+		if p == "" || p == "." || p == "/" {
 			return
 		}
 		fmt.Fprintf(&b, "(allow %s (subpath %q))\n", ops, p)
-		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != p {
+		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != p && resolved != "/" {
 			fmt.Fprintf(&b, "(allow %s (subpath %q))\n", ops, resolved)
 		}
 	}
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default)\n")
-	b.WriteString("(allow process* signal sysctl-read mach-lookup ipc-posix-shm*)\n")
+	b.WriteString("(allow process* signal sysctl-read mach-lookup ipc-posix-shm* ipc-posix-sem user-preference-read)\n")
 	b.WriteString("(allow file-read-metadata)\n")
-	for _, ro := range []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/dev"} {
+	b.WriteString("(allow file-read* (literal \"/\"))\n")
+	for _, ro := range []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/private/var/run", "/dev"} {
 		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", ro)
 	}
 	for _, exeDir := range []string{"/usr", "/bin", "/sbin", "/System", "/Library"} {
@@ -90,6 +92,7 @@ func writeSeatbeltProfile(spec shimSpec) (string, error) {
 		allowSubpath("file-read* file-map-executable", filepath.Dir(selfExe))
 	}
 	b.WriteString("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\"))\n")
+	b.WriteString("(allow file-ioctl (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\"))\n")
 	allowSubpath("file-read* file-write*", spec.WorkDir)
 	allowSubpath("file-read* file-write*", spec.TmpDir)
 	if spec.IsolateNet {
