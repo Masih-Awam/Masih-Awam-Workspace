@@ -516,13 +516,13 @@ jobs:
           state="$RUNNER_TEMP/mawam-provision-smoke"
           rm -rf "$state"
           mkdir -p "$state"
-          goroot="$(go env GOROOT)"
+          goroot="$(cd -P "$(go env GOROOT)" && pwd)"
           go_bin="$goroot/bin/go"
           ls -ld "$goroot" "$go_bin"
-          if [ -n "$(find "$goroot" "$go_bin" -maxdepth 0 -perm /022 2>/dev/null)" ]; then
+          if [ -n "$(find "$goroot" "$go_bin" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
             trusted_goroot="$RUNNER_TEMP/trusted-go"
             rm -rf "$trusted_goroot"
-            cp -a "$goroot" "$trusted_goroot"
+            cp -RL "$goroot" "$trusted_goroot"
             chmod go-w "$trusted_goroot" "$trusted_goroot/bin" "$trusted_goroot/bin/go"
             goroot="$trusted_goroot"
             go_bin="$goroot/bin/go"
