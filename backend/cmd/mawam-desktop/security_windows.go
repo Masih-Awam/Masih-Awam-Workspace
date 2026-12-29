@@ -22,6 +22,7 @@ import (
 const (
 	windowsAddNewWindowRequestedVtableIndex = 44 // Wails v3.2.0 ICoreWebView2 vtable layout
 	windowsPutHandledVtableIndex            = 6  // ICoreWebView2NewWindowRequestedEventArgs::put_Handled in Wails v3.2.0
+	windowsGetResourceContextVtableIndex    = 7  // ICoreWebView2WebResourceRequestedEventArgs::get_ResourceContext in Wails v3.2.0
 	windowsWebResourceContextDocument       = 1  // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
 )
 
@@ -187,9 +188,26 @@ func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) e
 	}
 	wrapper := reflect.MakeFunc(cbField.Type(), func(in []reflect.Value) []reflect.Value {
 		if len(in) == 2 && !in[0].IsNil() && !in[1].IsNil() {
+			// Wails v3.2.0 registers a wildcard ALL filter, so inspect the
+			// event's resource context and only block document requests here.
+			argsPtr := in[1].Pointer()
+			isDocument := true
+			if argsPtr != 0 {
+				vtable := *(*unsafe.Pointer)(pointerAt(argsPtr))
+				if vtable != nil {
+					table := *(*[8]uintptr)(vtable)
+					if table[windowsGetResourceContextVtableIndex] != 0 {
+						var ctx uint32
+						hr, _, _ := syscall.SyscallN(table[windowsGetResourceContextVtableIndex], argsPtr, uintptr(unsafe.Pointer(&ctx)))
+						if int32(hr) >= 0 {
+							isDocument = ctx == windowsWebResourceContextDocument
+						}
+					}
+				}
+			}
 			getURI := in[0].MethodByName("GetUri")
 			putResp := in[1].MethodByName("PutResponse")
-			if getURI.IsValid() && putResp.IsValid() {
+			if isDocument && getURI.IsValid() && putResp.IsValid() {
 				res := getURI.Call(nil)
 				uri := ""
 				uriErr := false
