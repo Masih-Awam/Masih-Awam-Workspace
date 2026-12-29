@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 500" width="920" height="500" role="img" aria-labelledby="ov-title ov-desc">
   <title id="ov-title">Masih Awam Workspace overview</title>
-  <desc id="ov-desc">Four surfaces (Desktop app, CLI terminal, Web browser, and MCP agents) connect to one shared Go runtime. That runtime powers two authoring modes, Low-Code Studio and High-Code IDE, backed by local canonical storage and an isolated sandbox.</desc>
+  <desc id="ov-desc">Four surfaces (Desktop app, CLI terminal, Web browser, and MCP agents) connect to one shared Go runtime. That runtime powers two authoring modes, Low-Code Studio and High-Code IDE, backed by local canonical storage and an isolated sandbox. A compact stacked layout keeps labels readable on narrow screens.</desc>
   <style>
     .bg { fill: #f7faf8; stroke: #d7e2dc; }
     .card { fill: #ffffff; stroke: #c5d4cd; }
@@ -20,6 +20,11 @@
     .arrow-a { fill: #0c6b4d; }
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .mobile-view { display: none; }
+    @media (max-width: 700px) {
+      .desktop-view { display: none; }
+      .mobile-view { display: block; }
+    }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #0b100e; stroke: #1f2c26; }
       .card { fill: #121916; stroke: #2b3d35; }
@@ -50,119 +55,208 @@
 
   <rect class="bg" x="1" y="1" width="918" height="498" rx="18" stroke-width="1.5"/>
 
-  <!-- Top Surfaces -->
-  <!-- 1. Desktop App Window -->
-  <g transform="translate(56,38)">
-    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
-    <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 164 A 11 11 0 0 1 175 12 V 26 H 1 Z"/>
-    <circle class="dot" cx="16" cy="13.5" r="3.2"/>
-    <circle class="dot" cx="28" cy="13.5" r="3.2"/>
-    <circle class="dot" cx="40" cy="13.5" r="3.2"/>
-    <rect class="accent-box" x="22" y="40" width="44" height="36" rx="6" stroke-width="1.2"/>
-    <rect class="chrome" x="74" y="40" width="80" height="14" rx="4"/>
-    <rect class="chrome" x="74" y="60" width="60" height="14" rx="4"/>
-    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">Desktop app</text>
+  <g class="desktop-view">
+    <!-- Top Surfaces -->
+    <!-- 1. Desktop App Window -->
+    <g transform="translate(56,38)">
+      <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+      <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 164 A 11 11 0 0 1 175 12 V 26 H 1 Z"/>
+      <circle class="dot" cx="16" cy="13.5" r="3.2"/>
+      <circle class="dot" cx="28" cy="13.5" r="3.2"/>
+      <circle class="dot" cx="40" cy="13.5" r="3.2"/>
+      <rect class="accent-box" x="22" y="40" width="44" height="36" rx="6" stroke-width="1.2"/>
+      <rect class="chrome" x="74" y="40" width="80" height="14" rx="4"/>
+      <rect class="chrome" x="74" y="60" width="60" height="14" rx="4"/>
+      <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">Desktop app</text>
+    </g>
+
+    <!-- 2. CLI Terminal -->
+    <g transform="translate(268,38)">
+      <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+      <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 164 A 11 11 0 0 1 175 12 V 26 H 1 Z"/>
+      <circle class="dot" cx="16" cy="13.5" r="3.2"/>
+      <circle class="dot" cx="28" cy="13.5" r="3.2"/>
+      <text class="accent-ink mono" x="22" y="54" font-size="15" font-weight="700">$ mawam</text>
+      <rect class="dot" x="22" y="66" width="84" height="5" rx="2.5"/>
+      <rect class="dot" x="22" y="77" width="52" height="5" rx="2.5"/>
+      <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">CLI</text>
+    </g>
+
+    <!-- 3. Web Browser -->
+    <g transform="translate(480,38)">
+      <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+      <rect class="chrome" x="14" y="12" width="148" height="18" rx="9"/>
+      <circle class="accent-fill" cx="26" cy="21" r="3.5"/>
+      <rect class="dot" x="36" y="19" width="70" height="4" rx="2"/>
+      <rect class="accent-box" x="16" y="40" width="66" height="38" rx="6" stroke-width="1.2"/>
+      <rect class="chrome" x="92" y="40" width="68" height="38" rx="6"/>
+      <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">Web browser</text>
+    </g>
+
+    <!-- 4. MCP Agents -->
+    <g transform="translate(692,38)">
+      <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
+      <circle class="accent-box" cx="88" cy="40" r="17" stroke-width="1.5"/>
+      <circle class="accent-fill" cx="82" cy="39" r="2.6"/>
+      <circle class="accent-fill" cx="94" cy="39" r="2.6"/>
+      <path class="accent-line" d="M 88 23 V 16" stroke-width="1.8" stroke-linecap="round"/>
+      <circle class="accent-fill" cx="88" cy="14" r="2.8"/>
+      <path class="accent-line" d="M 62 72 Q 88 56 114 72" stroke-width="2" stroke-linecap="round"/>
+      <circle class="dot" cx="56" cy="74" r="4"/>
+      <circle class="dot" cx="120" cy="74" r="4"/>
+      <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">MCP agents</text>
+    </g>
+
+    <!-- Converging connectors into runtime -->
+    <path class="accent-line" d="M 144 166 V 192 H 460 V 210" stroke-width="2"/>
+    <path class="accent-line" d="M 356 166 V 192" stroke-width="2"/>
+    <path class="accent-line" d="M 568 166 V 192" stroke-width="2"/>
+    <path class="accent-line" d="M 780 166 V 192 H 460" stroke-width="2"/>
+    <path class="accent-line" d="M 460 192 V 212" stroke-width="2.2" marker-end="url(#ov-arr)"/>
+
+    <!-- Shared Go Runtime Hub -->
+    <g transform="translate(150,218)">
+      <rect class="accent-box" width="620" height="86" rx="16" stroke-width="2"/>
+      <rect class="card" x="26" y="18" width="50" height="50" rx="12" stroke-width="1.5"/>
+      <text class="ink mono" x="51" y="47" text-anchor="middle" font-size="13" font-weight="700">0...n</text>
+      <text class="ink" x="96" y="40" font-size="18" font-weight="700">One Go runtime</text>
+      <text class="muted" x="96" y="62" font-size="13.5">Local server · API · MCP · Live sync</text>
+      <rect class="accent-fill" x="456" y="29" width="136" height="28" rx="14"/>
+      <text class="btn-ink" x="524" y="48" text-anchor="middle" font-size="13" font-weight="650">Single port</text>
+    </g>
+
+    <!-- Branches to Two Modes & Storage -->
+    <path class="line" d="M 280 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
+    <path class="line" d="M 495 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
+    <path class="line" d="M 695 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
+
+    <!-- Mode 1: Low-Code Studio -->
+    <g transform="translate(56,350)">
+      <rect class="card" width="320" height="114" rx="14" stroke-width="1.5"/>
+      <rect class="accent-box" x="24" y="28" width="54" height="28" rx="14" stroke-width="1.5"/>
+      <path class="accent-line" d="M 78 42 H 104" stroke-width="2" marker-end="url(#ov-arr)"/>
+      <rect class="chrome" x="108" y="26" width="58" height="32" rx="6"/>
+      <path class="accent-line" d="M 166 42 H 192" stroke-width="2" marker-end="url(#ov-arr)"/>
+      <rect class="accent-box" x="196" y="28" width="54" height="28" rx="14" stroke-width="1.5"/>
+      <text class="ink" x="24" y="84" font-size="16" font-weight="700">Low-Code Studio</text>
+      <text class="muted" x="24" y="102" font-size="13">Visual data, logic, UI</text>
+    </g>
+
+    <!-- Mode 2: High-Code IDE -->
+    <g transform="translate(402,350)">
+      <rect class="card" width="210" height="114" rx="14" stroke-width="1.5"/>
+      <rect class="accent-fill" x="24" y="26" width="44" height="6" rx="3"/>
+      <rect class="dot" x="24" y="40" width="94" height="6" rx="3"/>
+      <rect class="dot" x="38" y="54" width="68" height="6" rx="3"/>
+      <text class="ink" x="24" y="84" font-size="16" font-weight="700">High-Code IDE</text>
+      <text class="muted" x="24" y="102" font-size="13">Source files, git</text>
+    </g>
+
+    <!-- Local Storage + Sandbox -->
+    <g transform="translate(638,350)">
+      <rect class="zone" width="230" height="114" rx="14" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <ellipse class="db-fill" cx="50" cy="30" rx="22" ry="8" stroke-width="1.6"/>
+      <path class="db-fill" d="M 28 30 V 52 C 28 56.4 37.8 60 50 60 C 62.2 60 72 56.4 72 52 V 30" stroke-width="1.6"/>
+      <path class="line" d="M 28 41 C 28 45.4 37.8 49 50 49 C 62.2 49 72 45.4 72 41" stroke-width="1.3"/>
+      <path class="accent-box" d="M 106 20 L 126 27 V 42 C 126 54 116 61 106 64 C 96 61 86 54 86 42 V 27 Z" stroke-width="1.6"/>
+      <path class="accent-line" d="M 99 42 L 104 47 L 114 36" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text class="ink" x="24" y="84" font-size="16" font-weight="700">Local storage</text>
+      <text class="muted" x="24" y="102" font-size="13">Isolated OS sandbox</text>
+    </g>
   </g>
 
-  <!-- 2. CLI Terminal -->
-  <g transform="translate(268,38)">
-    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
-    <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 164 A 11 11 0 0 1 175 12 V 26 H 1 Z"/>
-    <circle class="dot" cx="16" cy="13.5" r="3.2"/>
-    <circle class="dot" cx="28" cy="13.5" r="3.2"/>
-    <text class="accent-ink mono" x="22" y="54" font-size="15" font-weight="700">$ mawam</text>
-    <rect class="dot" x="22" y="66" width="84" height="5" rx="2.5"/>
-    <rect class="dot" x="22" y="77" width="52" height="5" rx="2.5"/>
-    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">CLI</text>
-  </g>
+  <g class="mobile-view">
+    <!-- Mobile surfaces row: larger labels, stacked proportions -->
+    <g transform="translate(24,20)">
+      <g>
+        <rect class="card" width="206" height="104" rx="12" stroke-width="1.5"/>
+        <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 194 A 11 11 0 0 1 205 12 V 26 H 1 Z"/>
+        <circle class="dot" cx="16" cy="13.5" r="3.2"/>
+        <circle class="dot" cx="28" cy="13.5" r="3.2"/>
+        <rect class="accent-box" x="22" y="36" width="52" height="24" rx="5" stroke-width="1.2"/>
+        <rect class="chrome" x="82" y="36" width="96" height="10" rx="4"/>
+        <rect class="chrome" x="82" y="50" width="70" height="10" rx="4"/>
+        <text class="ink" x="103" y="90" text-anchor="middle" font-size="22" font-weight="700">Desktop</text>
+      </g>
+      <g transform="translate(222,0)">
+        <rect class="card" width="206" height="104" rx="12" stroke-width="1.5"/>
+        <path class="chrome" d="M 1 12 A 11 11 0 0 1 12 1 H 194 A 11 11 0 0 1 205 12 V 26 H 1 Z"/>
+        <circle class="dot" cx="16" cy="13.5" r="3.2"/>
+        <circle class="dot" cx="28" cy="13.5" r="3.2"/>
+        <text class="accent-ink mono" x="24" y="58" font-size="22" font-weight="700">$ mawam</text>
+        <text class="ink" x="103" y="90" text-anchor="middle" font-size="22" font-weight="700">CLI</text>
+      </g>
+      <g transform="translate(444,0)">
+        <rect class="card" width="206" height="104" rx="12" stroke-width="1.5"/>
+        <rect class="chrome" x="14" y="12" width="178" height="18" rx="9"/>
+        <circle class="accent-fill" cx="26" cy="21" r="3.5"/>
+        <rect class="dot" x="36" y="19" width="88" height="4" rx="2"/>
+        <rect class="accent-box" x="16" y="36" width="82" height="28" rx="5" stroke-width="1.2"/>
+        <rect class="chrome" x="106" y="36" width="84" height="28" rx="5"/>
+        <text class="ink" x="103" y="90" text-anchor="middle" font-size="22" font-weight="700">Browser</text>
+      </g>
+      <g transform="translate(666,0)">
+        <rect class="card" width="206" height="104" rx="12" stroke-width="1.5"/>
+        <circle class="accent-box" cx="103" cy="36" r="18" stroke-width="1.5"/>
+        <circle class="accent-fill" cx="97" cy="35" r="2.8"/>
+        <circle class="accent-fill" cx="109" cy="35" r="2.8"/>
+        <path class="accent-line" d="M 103 18 V 12" stroke-width="1.8" stroke-linecap="round"/>
+        <circle class="accent-fill" cx="103" cy="10" r="3"/>
+        <text class="ink" x="103" y="90" text-anchor="middle" font-size="22" font-weight="700">MCP agents</text>
+      </g>
+    </g>
 
-  <!-- 3. Web Browser -->
-  <g transform="translate(480,38)">
-    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
-    <rect class="chrome" x="14" y="12" width="148" height="18" rx="9"/>
-    <circle class="accent-fill" cx="26" cy="21" r="3.5"/>
-    <rect class="dot" x="36" y="19" width="70" height="4" rx="2"/>
-    <rect class="accent-box" x="16" y="40" width="66" height="38" rx="6" stroke-width="1.2"/>
-    <rect class="chrome" x="92" y="40" width="68" height="38" rx="6"/>
-    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">Web browser</text>
-  </g>
+    <!-- Connectors to runtime -->
+    <path class="accent-line" d="M 127 124 V 148 H 460 V 162" stroke-width="3"/>
+    <path class="accent-line" d="M 349 124 V 148" stroke-width="3"/>
+    <path class="accent-line" d="M 571 124 V 148" stroke-width="3"/>
+    <path class="accent-line" d="M 793 124 V 148 H 460" stroke-width="3"/>
+    <path class="accent-line" d="M 460 148 V 164" stroke-width="3" marker-end="url(#ov-arr)"/>
 
-  <!-- 4. MCP Agents -->
-  <g transform="translate(692,38)">
-    <rect class="card" width="176" height="94" rx="12" stroke-width="1.5"/>
-    <circle class="accent-box" cx="88" cy="40" r="17" stroke-width="1.5"/>
-    <circle class="accent-fill" cx="82" cy="39" r="2.6"/>
-    <circle class="accent-fill" cx="94" cy="39" r="2.6"/>
-    <path class="accent-line" d="M 88 23 V 16" stroke-width="1.8" stroke-linecap="round"/>
-    <circle class="accent-fill" cx="88" cy="14" r="2.8"/>
-    <path class="accent-line" d="M 62 72 Q 88 56 114 72" stroke-width="2" stroke-linecap="round"/>
-    <circle class="dot" cx="56" cy="74" r="4"/>
-    <circle class="dot" cx="120" cy="74" r="4"/>
-    <text class="ink" x="88" y="114" text-anchor="middle" font-size="14" font-weight="650">MCP agents</text>
-  </g>
+    <!-- Mobile runtime hub -->
+    <g transform="translate(110,168)">
+      <rect class="accent-box" width="700" height="86" rx="16" stroke-width="2"/>
+      <rect class="card" x="24" y="18" width="50" height="50" rx="12" stroke-width="1.5"/>
+      <text class="ink mono" x="49" y="47" text-anchor="middle" font-size="15" font-weight="700">0...n</text>
+      <text class="ink" x="90" y="42" font-size="30" font-weight="700">One Go runtime</text>
+      <text class="muted" x="90" y="70" font-size="20">Local server · API · MCP · Live sync</text>
+      <rect class="accent-fill" x="536" y="29" width="142" height="30" rx="15"/>
+      <text class="btn-ink" x="607" y="49" text-anchor="middle" font-size="20" font-weight="700">Single port</text>
+    </g>
 
-  <!-- Converging connectors into runtime -->
-  <path class="accent-line" d="M 144 166 V 192 H 460 V 210" stroke-width="2"/>
-  <path class="accent-line" d="M 356 166 V 192" stroke-width="2"/>
-  <path class="accent-line" d="M 568 166 V 192" stroke-width="2"/>
-  <path class="accent-line" d="M 780 166 V 192 H 460" stroke-width="2"/>
-  <path class="accent-line" d="M 460 192 V 212" stroke-width="2.2" marker-end="url(#ov-arr)"/>
+    <!-- Mobile branches -->
+    <path class="line" d="M 166 254 V 288" stroke-width="3" marker-end="url(#ov-arr-m)"/>
+    <path class="line" d="M 460 254 V 288" stroke-width="3" marker-end="url(#ov-arr-m)"/>
+    <path class="line" d="M 754 254 V 288" stroke-width="3" marker-end="url(#ov-arr-m)"/>
 
-  <!-- Shared Go Runtime Hub -->
-  <g transform="translate(150,218)">
-    <rect class="accent-box" width="620" height="86" rx="16" stroke-width="2"/>
-    <!-- Brand Mark 0...n -->
-    <rect class="card" x="26" y="18" width="50" height="50" rx="12" stroke-width="1.5"/>
-    <text class="ink mono" x="51" y="47" text-anchor="middle" font-size="13" font-weight="700">0...n</text>
-
-    <text class="ink" x="96" y="40" font-size="18" font-weight="700">One Go runtime</text>
-    <text class="muted" x="96" y="62" font-size="13.5">Local server · API · MCP · Live sync</text>
-
-    <!-- Status pills -->
-    <rect class="accent-fill" x="456" y="29" width="136" height="28" rx="14"/>
-    <text class="btn-ink" x="524" y="48" text-anchor="middle" font-size="13" font-weight="650">Single port</text>
-  </g>
-
-  <!-- Branches to Two Modes & Storage -->
-  <path class="line" d="M 280 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
-  <path class="line" d="M 495 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
-  <path class="line" d="M 695 304 V 342" stroke-width="2" marker-end="url(#ov-arr-m)"/>
-
-  <!-- Mode 1: Low-Code Studio -->
-  <g transform="translate(56,350)">
-    <rect class="card" width="320" height="114" rx="14" stroke-width="1.5"/>
-    <!-- Visual flow glyph -->
-    <rect class="accent-box" x="24" y="28" width="54" height="28" rx="14" stroke-width="1.5"/>
-    <path class="accent-line" d="M 78 42 H 104" stroke-width="2" marker-end="url(#ov-arr)"/>
-    <rect class="chrome" x="108" y="26" width="58" height="32" rx="6"/>
-    <path class="accent-line" d="M 166 42 H 192" stroke-width="2" marker-end="url(#ov-arr)"/>
-    <rect class="accent-box" x="196" y="28" width="54" height="28" rx="14" stroke-width="1.5"/>
-    <text class="ink" x="24" y="84" font-size="16" font-weight="700">Low-Code Studio</text>
-    <text class="muted" x="24" y="102" font-size="13">Visual data, logic, UI</text>
-  </g>
-
-  <!-- Mode 2: High-Code IDE -->
-  <g transform="translate(402,350)">
-    <rect class="card" width="210" height="114" rx="14" stroke-width="1.5"/>
-    <!-- Code lines glyph -->
-    <rect class="accent-fill" x="24" y="26" width="44" height="6" rx="3"/>
-    <rect class="dot" x="24" y="40" width="94" height="6" rx="3"/>
-    <rect class="dot" x="38" y="54" width="68" height="6" rx="3"/>
-    <text class="ink" x="24" y="84" font-size="16" font-weight="700">High-Code IDE</text>
-    <text class="muted" x="24" y="102" font-size="13">Source files, git</text>
-  </g>
-
-  <!-- Local Storage + Sandbox -->
-  <g transform="translate(638,350)">
-    <rect class="zone" width="230" height="114" rx="14" stroke-width="1.5" stroke-dasharray="5 4"/>
-    <!-- Database cylinder icon -->
-    <ellipse class="db-fill" cx="50" cy="30" rx="22" ry="8" stroke-width="1.6"/>
-    <path class="db-fill" d="M 28 30 V 52 C 28 56.4 37.8 60 50 60 C 62.2 60 72 56.4 72 52 V 30" stroke-width="1.6"/>
-    <path class="line" d="M 28 41 C 28 45.4 37.8 49 50 49 C 62.2 49 72 45.4 72 41" stroke-width="1.3"/>
-    <!-- Shield icon -->
-    <path class="accent-box" d="M 106 20 L 126 27 V 42 C 126 54 116 61 106 64 C 96 61 86 54 86 42 V 27 Z" stroke-width="1.6"/>
-    <path class="accent-line" d="M 99 42 L 104 47 L 114 36" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <text class="ink" x="24" y="84" font-size="16" font-weight="700">Local storage</text>
-    <text class="muted" x="24" y="102" font-size="13">Isolated OS sandbox</text>
+    <!-- Mobile modes & storage -->
+    <g transform="translate(28,292)">
+      <rect class="card" width="276" height="184" rx="14" stroke-width="1.5"/>
+      <rect class="accent-box" x="24" y="26" width="58" height="30" rx="15" stroke-width="1.5"/>
+      <path class="accent-line" d="M 82 41 H 112" stroke-width="2.5" marker-end="url(#ov-arr)"/>
+      <rect class="chrome" x="116" y="25" width="64" height="32" rx="6"/>
+      <path class="accent-line" d="M 180 41 H 210" stroke-width="2.5" marker-end="url(#ov-arr)"/>
+      <rect class="accent-box" x="214" y="26" width="38" height="30" rx="15" stroke-width="1.5"/>
+      <text class="ink" x="24" y="108" font-size="28" font-weight="700">Low-Code Studio</text>
+      <text class="muted" x="24" y="142" font-size="22">Visual data · logic · UI</text>
+    </g>
+    <g transform="translate(322,292)">
+      <rect class="card" width="276" height="184" rx="14" stroke-width="1.5"/>
+      <rect class="accent-fill" x="24" y="26" width="52" height="7" rx="3.5"/>
+      <rect class="dot" x="24" y="42" width="112" height="7" rx="3.5"/>
+      <rect class="dot" x="40" y="58" width="82" height="7" rx="3.5"/>
+      <text class="ink" x="24" y="108" font-size="28" font-weight="700">High-Code IDE</text>
+      <text class="muted" x="24" y="142" font-size="22">Source · Git · sync</text>
+    </g>
+    <g transform="translate(616,292)">
+      <rect class="zone" width="276" height="184" rx="14" stroke-width="1.5" stroke-dasharray="6 5"/>
+      <ellipse class="db-fill" cx="58" cy="30" rx="26" ry="9" stroke-width="1.6"/>
+      <path class="db-fill" d="M 32 30 V 58 C 32 63 43.6 67 58 67 C 72.4 67 84 63 84 58 V 30" stroke-width="1.6"/>
+      <path class="line" d="M 32 43 C 32 48 43.6 52 58 52 C 72.4 52 84 48 84 43" stroke-width="1.3"/>
+      <path class="accent-box" d="M 146 18 L 178 28 V 49 C 178 66 163 75 146 80 C 129 75 114 66 114 49 V 28 Z" stroke-width="1.6"/>
+      <path class="accent-line" d="M 134 49 L 142 57 L 160 38" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text class="ink" x="24" y="108" font-size="28" font-weight="700">Local storage</text>
+      <text class="muted" x="24" y="142" font-size="22">Isolated OS sandbox</text>
+    </g>
   </g>
 </svg>

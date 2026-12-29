@@ -6,16 +6,9 @@ Manage Workspace database connectors, Node.js toolchains, language servers, and 
 
 ## Workspace Settings UI
 
-<table>
-  <tr>
-    <th width="50%">Toolchains &amp; LSP</th>
-    <th width="50%">Databases</th>
-  </tr>
-  <tr>
-    <td><img src="assets/showcase/settings-toolchains.png" alt="Workspace Settings Toolchains & LSP tab showing pinned targets and Install buttons"></td>
-    <td><img src="assets/showcase/settings-databases.png" alt="Workspace Settings Databases tab showing embedded connector drivers"></td>
-  </tr>
-</table>
+![Workspace Settings Toolchains & LSP tab showing pinned Go Language Server (gopls) and Node.js 26 targets with Install and Repair actions](assets/showcase/settings-toolchains.png)
+
+![Workspace Settings Databases tab showing built-in MariaDB, MySQL, and PostgreSQL connector drivers as Ready](assets/showcase/settings-databases.png)
 
 The **Installation Activity** card shows the latest operation for the selected tab. Earlier history stays persisted in the bounded server API.
 
@@ -36,4 +29,4 @@ The **Installation Activity** card shows the latest operation for the selected t
 | `unsupported_platform` on Windows | Use WSL2 or a remote sandbox for managed toolchains |
 | Settings closed during install | Reopen Settings; server-owned operations persist across reloads |
 
-Pinned versions, operations API, actor-scoping, and recovery contracts live in [`docs/agent-references/verification-and-platform-evidence.md`](agent-references/verification-and-platform-evidence.md).
+Pinned versions, operations API, actor-scoping, and recovery contracts live in [`docs/agent-references/verification-and-platform-evidence.md`](agent-references/verification-and-platform-evidence.md). Pre-redesign technical reference details are archived at the pinned commit linked from [`docs/agent-references/historical-evidence-archive.md`](agent-references/historical-evidence-archive.md).

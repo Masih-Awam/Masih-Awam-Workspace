@@ -8,16 +8,12 @@ Inspect lockfile dependencies and run explicit consent-gated OSV vulnerability s
 
 ## IDE Sidebar UI
 
-<table>
-  <tr>
-    <th width="50%">Light mode</th>
-    <th width="50%">Dark mode</th>
-  </tr>
-  <tr>
-    <td><img src="assets/showcase/highcode-light.png" alt="High-Code IDE with sidebar Dependencies panel in light mode"></td>
-    <td><img src="assets/showcase/highcode-dark.png" alt="High-Code IDE with sidebar Dependencies panel in dark mode"></td>
-  </tr>
-</table>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/dependencies-sidebar-dark.png">
+  <img src="assets/showcase/dependencies-sidebar-light.png" alt="High-Code IDE Dependencies sidebar showing the Atlas Commerce npm manifest with 7 direct packages, search and filters, and an explicit Not scanned status" width="320">
+</picture>
+
+The sidebar reads the committed lockfile; the demonstration fixture shows 7 direct packages (`dayjs`, `lodash`, `nanoid`, `tsx`, `typescript`, `vitest`, `zod`). No vulnerability result is claimed until the user explicitly consents to an OSV scan.
 
 Opening the sidebar runs **zero** installs, builds, shells, or network scans.
 

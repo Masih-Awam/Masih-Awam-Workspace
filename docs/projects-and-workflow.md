@@ -11,6 +11,15 @@ Two authoring modes share one Go runtime, project catalog, live sync, and explic
 | **Low-Code Studio** | Visual apps, forms, APIs | `Data` → `Logic` → `Interface` → generated app |
 | **High-Code IDE** | Custom source repos | Editor or `source_checkout` → edit → `source_checkpoint` |
 
+### Low-Code Logic Flow
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/showcase/lowcode-logic-dark.png">
+  <img src="assets/showcase/lowcode-logic-light.png" alt="Low-Code Logic canvas showing the ReviewCart client action with Start, Confirm add to cart, Open checkout, and Done nodes plus inspector parameters" width="100%">
+</picture>
+
+Client Actions belong to a screen and declare explicit local variables. The canvas wires feedback, navigation, and debugger steps without leaving Studio.
+
 ## Generated Stacks (Low-Code)
 
 | Kind | Output |

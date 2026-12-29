@@ -18,15 +18,15 @@ gh workflow run ci.yml --repo Masih-Awam/Masih-Awam-Workspace --ref main
 
 ## Release Assets
 
-Current published release: **`v0.1.0`** (3 CLI binaries + `checksums.txt`). Desktop packages are part of the planned six-asset AMD64 contract and are not published yet.
+Pick the tag you want from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases); the live landing page reflects current availability. The AMD64 release contract defines six assets plus `checksums.txt`. A given tag may publish only the subset that built and verified.
 
-| Platform | Standalone CLI (`v0.1.0`) | Desktop package (planned) |
+| Platform | Standalone CLI | Desktop package |
 | --- | --- | --- |
 | **Windows AMD64** | `mawam_windows_amd64.exe` | `mawam_windows_amd64_setup.exe` |
 | **Linux AMD64** | `mawam_linux_amd64` | `mawam_linux_amd64.AppImage` |
 | **Intel macOS AMD64** | `mawam_darwin_amd64` | `mawam_darwin_amd64.dmg` |
 
-ARM64 / Apple Silicon builds and code signing are out of scope. Verify downloaded assets with the [canonical checksum recipe](cli-and-env.md#verify-a-downloaded-release-asset).
+ARM64 / Apple Silicon builds and code signing are out of scope. Verify the exact asset available on your chosen tag with the [canonical verification-only recipe](cli-and-env.md#verify-a-downloaded-release-asset) before running or installing it.
 
 ## Failure & Retry Reference
 

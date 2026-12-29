@@ -35,7 +35,7 @@ Database connectors are multicall Go drivers inside the CLI (`_connector <engine
 - **Cache/consent keys:** `consentSnapshotKey` binds project, `SnapshotID`, revision, `treeDigest`, sorted evidence IDs/digests/revisions, and root; `scopeDigest` adds sorted exact public coordinates. Audit reuse key adds `scopeResolved`, evidence identity, scope digest, and coordinate digest.
 - **Bounds:** 64 roots · 16 MiB manifest · 20k nodes / 80k edges · 200 nodes / 800 edges per page · 200 list records/page · 50 preview coords/page · 100 exclusions shown · 4 MiB evidence · 100 OSV coords/batch · ≤500 advisory lookups · max 2 concurrent + 4 queued (`429 scan_queue_full`) · 30s timeout · consent 10m TTL (max 256) · audit 24h TTL · explain 10 paths / 20 hops.
 - **Assurance:** graph inspection and OSV audits are informational, never SBOM or `TRUSTED_VERIFIED`. Submitted evidence is stamped `AGENT_REPORTED`.
-- **Browser evidence:** [`../assets/issue-76/README.md`](../assets/issue-76/README.md) (sidebar-only acceptance + clearly labeled historical pre-correction evidence).
+- **Browser evidence:** [`../assets/issue-76/README.md`](../assets/issue-76/README.md) (final sidebar-only state + superseded historical pre-correction labels; JSON records local, pruned PNG binaries indexed at the pinned pre-redesign commit in [`historical-evidence-archive.md`](historical-evidence-archive.md)).
 
 ```sh
 cd backend
@@ -57,7 +57,7 @@ node node_modules/eslint/bin/eslint.js src/features/ide src/domain/dependency-gr
 - **Native WebView policy:** starts on inert scriptless `GET /api/v1/desktop/bootstrap` (`default-src 'none'`). Installs OS hooks (WebKitGTK `decide-policy`/`create`, macOS `WKNavigationDelegate`, WebView2 `NavigationStarting`/`NewWindowRequested` pinned adapter) before loading Studio. Bridge injected only on verified first-party main-frame origin; only token-bound `open-external:<http(s) URL>` is exposed. No Go services bound; `/wails/runtime.js` not served.
 - **Smoke script (`scripts/desktop/native-smoke.mjs`):** verifies `/healthz`, real native window (X11/Win32/CoreGraphics), controlled close/daemon cleanup, and security fixture (blocks early external redirects, untrusted top nav, native popups, spoofed iframe bridge messages; confirms external-browser handoff and file-input/download-attribute surface). Actual OS file-picker/save-dialog interaction is not automated.
 
-Historical Linux smoke PNG binary was pruned during the Issue #77 asset cleanup; smoke contract details remain documented above.
+Historical Linux smoke PNG binary was pruned during the Issue #77 asset cleanup; its immutable link is indexed in [`historical-evidence-archive.md`](historical-evidence-archive.md). Smoke contract details remain documented above.
 
 ## 4. Trusted Verification Deferred Capability Ledger (Issue #60)
 

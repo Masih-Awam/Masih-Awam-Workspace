@@ -70,25 +70,25 @@ Endpoints: `GET /api/v1/projects/{project}/events` and `GET /api/v1/catalog/even
 
 ## 6. Historical Browser Fixture Evidence (Issue #77)
 
-Captured during Issue #77 implementation prior to the final `c6d9ef12d255ec1a1e7edbc63150a8033e23f9fc` correction. Full JSON: [`../assets/issue-77/verification.json`](../assets/issue-77/verification.json).
+Captured during Issue #77 implementation prior to the final `c6d9ef12d255ec1a1e7edbc63150a8033e23f9fc` correction. Full JSON: [`../assets/issue-77/verification.json`](../assets/issue-77/verification.json). The legacy PNG captures listed in that JSON were pruned; exact immutable links are indexed in [`historical-evidence-archive.md`](historical-evidence-archive.md).
 
 | Flow | Measured result | Evidence |
 | --- | --- | --- |
-| Catalog created by stdio MCP | **306 ms**; 1 catalog EventSource | `verification.json` (legacy PNG pruned) |
-| High-Code changeset by HTTP MCP | **153 ms**; r1 → r2 | `verification.json` (legacy PNG pruned) |
+| Catalog created by stdio MCP | **306 ms**; 1 catalog EventSource | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
+| High-Code changeset by HTTP MCP | **153 ms**; r1 → r2 | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
 | High-Code changeset by stdio MCP | **304 ms** (`STDIO.md`) | `verification.json` |
-| Low-Code screen title by stdio MCP | **304 ms** | `verification.json` (legacy PNG pruned) |
+| Low-Code screen title by stdio MCP | **304 ms** | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
 | Offline commit then reconnect | **154 ms** after online event | `verification.json` |
-| Dirty buffer + remote edit conflict | local text preserved, conflict banner shown | `verification.json` (legacy PNG pruned) |
-| Stdio dependency evidence submit | **306 ms**; 1 GET, 1 EventSource, 0 OSV POSTs | `verification.json` (legacy PNG pruned) |
+| Dirty buffer + remote edit conflict | local text preserved, conflict banner shown | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
+| Stdio dependency evidence submit | **306 ms**; 1 GET, 1 EventSource, 0 OSV POSTs | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
 | Stdio report submit while sidebar mounted | **0** sidebar refetches | `verification.json` |
-| Hidden sidebar during evidence mutation | **0** GETs while unmounted; remount **167 ms** | `verification.json` (legacy PNG pruned) |
+| Hidden sidebar during evidence mutation | **0** GETs while unmounted; remount **167 ms** | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
 | Offline missed evidence event | converged in **154 ms** | `verification.json` |
 | Delayed visible dependency fetch | stayed `Syncing...`; applied **463 ms** (1 GET) | `verification.json` |
-| Failed dependency fetch + retry | `Sync failed` on 503; retry **156 ms** | `verification.json` (legacy PNG pruned) |
-| Catalog delayed read | held `Syncing...`; applied **373 ms** | `verification.json` (legacy PNG pruned) |
-| Catalog failed read + retry | `Sync failed` on 503; retry **158 ms** | `verification.json` (legacy PNG pruned) |
-| Catalog confirmed auth failure | 401 → `Signed out`; **0** reconnect loops in 1.8 s | `verification.json` (legacy PNG pruned) |
+| Failed dependency fetch + retry | `Sync failed` on 503; retry **156 ms** | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
+| Catalog delayed read | held `Syncing...`; applied **373 ms** | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
+| Catalog failed read + retry | `Sync failed` on 503; retry **158 ms** | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
+| Catalog confirmed auth failure | 401 → `Signed out`; **0** reconnect loops in 1.8 s | `verification.json` (legacy PNG archived at pinned 18c6bb9; see archive) |
 
 Focused automated checks recorded in Issue #77 handoff: Go event bus/source head/watcher/syncstate/projectdeps/http/mcpserver focused tests; frontend 21 files / 120 tests during fixture work; final `c6d9ef1` correction reported 65 focused tests across 8 files (not rerun by independent reviewer).
 

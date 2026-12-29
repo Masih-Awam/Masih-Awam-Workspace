@@ -1,12 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" width="920" height="300" role="img" aria-labelledby="rs-title rs-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" width="920" height="460" role="img" aria-labelledby="rs-title rs-desc">
   <title id="rs-title">Realtime project synchronization flow</title>
-  <desc id="rs-desc">An agent or user mutation commits to canonical storage, which emits a lightweight metadata-only sync signal through the runtime to update visible UI views without reload, while preserving dirty drafts and keeping hidden tabs lazy.</desc>
+  <desc id="rs-desc">An agent or user commit updates canonical storage, which emits a metadata-only sync signal to update visible UI without reload. Hidden tabs load lazily, local drafts are preserved with a conflict banner on overlap, and sync never auto-runs builds, scans, or CI.</desc>
   <style>
     .bg { fill: #f7faf8; stroke: #d7e2dc; }
     .card { fill: #ffffff; stroke: #c5d4cd; }
     .accent { fill: #e2f3ec; stroke: #0c6b4d; }
     .warn { fill: #fef3c7; stroke: #b45309; }
     .pill { fill: #edf4f0; stroke: #c5d4cd; }
+    .screen { fill: #e4ece8; }
     .ink { fill: #0d1512; }
     .muted { fill: #46564f; }
     .a-ink { fill: #0c6b4d; }
@@ -15,13 +16,21 @@
     .line { stroke: #5f726a; fill: none; }
     .a-arr { fill: #0c6b4d; }
     .arr { fill: #5f726a; }
+    .label { font-size: 24px; font-weight: 700; }
+    .sub { font-size: 18px; }
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    @media (max-width: 700px) {
+      .label { font-size: 26px; }
+      .sub { font-size: 19px; }
+      .mobile-hide { display: none; }
+    }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #0b100e; stroke: #1f2c26; }
       .card { fill: #121916; stroke: #2b3d35; }
       .accent { fill: #152b22; stroke: #81c9a8; }
       .warn { fill: #2c2210; stroke: #fbbf24; }
       .pill { fill: #1a2420; stroke: #31473d; }
+      .screen { fill: #1c2823; }
       .ink { fill: #f4f7f5; }
       .muted { fill: #a6b7af; }
       .a-ink { fill: #81c9a8; }
@@ -33,64 +42,112 @@
     }
   </style>
   <defs>
-    <marker id="rs-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <marker id="rs-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
     </marker>
-    <marker id="rs-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <marker id="rs-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path class="arr" d="M 0 1 L 9 5 L 0 9 z"/>
     </marker>
   </defs>
 
-  <rect class="bg" x="1" y="1" width="918" height="298" rx="18" stroke-width="1.5"/>
+  <rect class="bg" x="1" y="1" width="918" height="458" rx="18" stroke-width="1.5"/>
 
-  <!-- Main horizontal pipeline -->
-  <g transform="translate(36,68)">
-    <rect class="card" width="168" height="90" rx="12" stroke-width="1.5"/>
-    <text class="ink" x="84" y="40" text-anchor="middle" font-size="14.5" font-weight="700">Agent commit</text>
-    <text class="muted" x="84" y="62" text-anchor="middle" font-size="12.5">HTTP / stdio / UI</text>
-  </g>
-  <path class="a-line" d="M 204 113 H 242" stroke-width="2" marker-end="url(#rs-a)"/>
-
-  <g transform="translate(248,68)">
-    <rect class="card" width="176" height="90" rx="12" stroke-width="1.5"/>
-    <text class="ink" x="88" y="40" text-anchor="middle" font-size="14.5" font-weight="700">Canonical store</text>
-    <text class="muted" x="88" y="62" text-anchor="middle" font-size="12.5">Atomic revision</text>
-  </g>
-  <path class="a-line" d="M 424 113 H 462" stroke-width="2" marker-end="url(#rs-a)"/>
-
-  <g transform="translate(468,68)">
-    <rect class="accent" width="176" height="90" rx="12" stroke-width="1.8"/>
-    <!-- Signal waves -->
-    <path class="a-line" d="M 74 28 Q 88 18 102 28" stroke-width="2" stroke-linecap="round"/>
-    <text class="a-ink" x="88" y="52" text-anchor="middle" font-size="14.5" font-weight="700">Sync signal</text>
-    <text class="muted" x="88" y="72" text-anchor="middle" font-size="12.5">Metadata only</text>
-  </g>
-  <path class="a-line" d="M 644 113 H 682" stroke-width="2" marker-end="url(#rs-a)"/>
-
-  <g transform="translate(688,68)">
-    <rect class="accent" width="196" height="90" rx="12" stroke-width="1.8"/>
-    <text class="ink" x="98" y="40" text-anchor="middle" font-size="14.5" font-weight="700">Updated UI</text>
-    <text class="muted" x="98" y="62" text-anchor="middle" font-size="12.5">No page reload</text>
+  <!-- Main pipeline stage 1: agent commit -->
+  <g>
+    <g transform="translate(135,110)">
+      <rect class="card" x="-52" y="-38" width="104" height="76" rx="12" stroke-width="1.8"/>
+      <path class="screen" d="M -40 -26 H 40 V -12 H -40 Z"/>
+      <circle class="a-ink" cx="-32" cy="-19" r="2.3"/>
+      <circle class="arr" cx="-24" cy="-19" r="2"/>
+      <path class="a-line" d="M -32 2 L -24 8 L -32 14 M -16 14 H 6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle class="accent" cx="42" cy="34" r="19" stroke-width="2"/>
+      <path class="a-line" d="M 34 34 L 40 40 L 51 27" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text class="ink label" x="135" y="214" text-anchor="middle">Agent commit</text>
+    <text class="muted sub" x="135" y="242" text-anchor="middle">HTTP / stdio</text>
+    <path class="a-line" d="M 222 112 H 276" stroke-width="2.6" marker-end="url(#rs-a)"/>
   </g>
 
-  <!-- Secondary guardrails below -->
-  <path class="line" d="M 786 158 V 196" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#rs-m)"/>
-
-  <g transform="translate(36,204)">
-    <rect class="pill" width="268" height="58" rx="12" stroke-width="1.2"/>
-    <text class="ink" x="134" y="25" text-anchor="middle" font-size="13.5" font-weight="650">Hidden tabs stay lazy</text>
-    <text class="muted" x="134" y="44" text-anchor="middle" font-size="12">Load only when opened</text>
+  <!-- Stage 2: canonical storage -->
+  <g>
+    <g transform="translate(350,110)">
+      <ellipse class="card" cx="0" cy="-32" rx="38" ry="14" stroke-width="1.8"/>
+      <path class="card" d="M -38 -32 V 30 C -38 38 -21 44 0 44 C 21 44 38 38 38 30 V -32" stroke-width="1.8"/>
+      <path class="line" d="M -38 -10 C -38 -2 -21 4 0 4 C 21 4 38 -2 38 -10" stroke-width="1.5"/>
+      <path class="line" d="M -38 12 C -38 20 -21 26 0 26 C 21 26 38 20 38 12" stroke-width="1.5"/>
+      <circle class="accent" cx="38" cy="32" r="18" stroke-width="2"/>
+      <path class="a-line" d="M 30 32 L 36 38 L 47 25" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text class="ink label" x="350" y="214" text-anchor="middle">Committed</text>
+    <text class="muted sub" x="350" y="242" text-anchor="middle">Atomic write</text>
+    <path class="a-line" d="M 437 112 H 491" stroke-width="2.6" marker-end="url(#rs-a)"/>
   </g>
 
-  <g transform="translate(326,204)">
-    <rect class="warn" width="268" height="58" rx="12" stroke-width="1.2"/>
-    <text class="w-ink" x="134" y="25" text-anchor="middle" font-size="13.5" font-weight="650">Drafts preserved</text>
-    <text class="muted" x="134" y="44" text-anchor="middle" font-size="12">Conflict banner on overlap</text>
+  <!-- Stage 3: metadata sync signal -->
+  <g>
+    <g transform="translate(565,110)">
+      <circle class="accent" cx="0" cy="8" r="22" stroke-width="2"/>
+      <circle class="a-ink" cx="0" cy="8" r="6"/>
+      <path class="a-line" d="M -34 8 A 34 34 0 0 1 34 8" stroke-width="3" stroke-linecap="round"/>
+      <path class="a-line" d="M -52 8 A 52 52 0 0 1 52 8" stroke-width="3" stroke-linecap="round"/>
+      <rect class="card" x="-32" y="36" width="64" height="20" rx="7" stroke-width="1.6"/>
+      <path class="a-line" d="M -18 46 H 18" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="3 5"/>
+    </g>
+    <text class="ink label" x="565" y="214" text-anchor="middle">Sync signal</text>
+    <text class="muted sub" x="565" y="242" text-anchor="middle">Metadata only</text>
+    <path class="a-line" d="M 652 112 H 706" stroke-width="2.6" marker-end="url(#rs-a)"/>
   </g>
 
-  <g transform="translate(616,204)">
-    <rect class="pill" width="268" height="58" rx="12" stroke-width="1.2"/>
-    <text class="ink" x="134" y="25" text-anchor="middle" font-size="13.5" font-weight="650">Zero auto-execution</text>
-    <text class="muted" x="134" y="44" text-anchor="middle" font-size="12">No auto builds, scans, or CI</text>
+  <!-- Stage 4: visible UI update -->
+  <g>
+    <g transform="translate(780,110)">
+      <rect class="card" x="-54" y="-40" width="108" height="80" rx="12" stroke-width="1.8"/>
+      <rect class="screen" x="-42" y="-30" width="84" height="14" rx="4"/>
+      <circle class="a-ink" cx="-32" cy="-23" r="2.2"/>
+      <circle class="arr" cx="-24" cy="-23" r="1.8"/>
+      <rect class="pill" x="-42" y="-8" width="38" height="42" rx="6" stroke-width="1.4"/>
+      <rect class="accent" x="2" y="-8" width="40" height="20" rx="5" stroke-width="1.4"/>
+      <rect class="card" x="2" y="18" width="40" height="16" rx="5" stroke-width="1.4"/>
+      <path class="a-line" d="M 12 -14 H 30" stroke-width="2.2" stroke-linecap="round"/>
+      <path class="a-line" d="M 12 26 H 26" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <text class="ink label" x="780" y="214" text-anchor="middle">Visible UI</text>
+    <text class="muted sub" x="780" y="242" text-anchor="middle">No reload</text>
   </g>
+
+  <line class="line mobile-hide" x1="36" y1="282" x2="884" y2="282" stroke-width="1" stroke-dasharray="4 6" opacity="0.5"/>
+
+  <!-- Guardrail 1: hidden tabs lazy -->
+  <g transform="translate(155,330)">
+    <rect class="pill" x="-42" y="-36" width="84" height="60" rx="12" stroke-width="1.6"/>
+    <rect class="card" x="-28" y="-22" width="56" height="38" rx="7" stroke-width="1.5"/>
+    <path class="line" d="M -28 -8 H 28" stroke-width="1.3"/>
+    <circle class="a-ink" cx="-20" cy="-15" r="2"/>
+    <path class="line" d="M 8 4 C 16 -2 28 2 28 8 C 28 14 16 18 8 12 C 2 8 2 8 8 4 Z" stroke-width="1.8"/>
+    <path class="line" d="M -4 26 L 20 -6" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+  <text class="ink label" x="155" y="410" text-anchor="middle">Hidden tabs</text>
+  <text class="muted sub" x="155" y="438" text-anchor="middle">Load when opened</text>
+
+  <!-- Guardrail 2: drafts preserved -->
+  <g transform="translate(460,330)">
+    <path class="card" d="M -28 -38 H 14 L 34 -18 V 40 H -28 Z" stroke-width="1.8"/>
+    <path class="screen" d="M 14 -38 V -18 H 34" stroke-width="1.6"/>
+    <path class="line" d="M -16 -14 H 6 M -16 -2 H 14 M -16 10 H 10" stroke-width="2" stroke-linecap="round"/>
+    <path class="accent" d="M 18 26 L 44 10 L 56 22 L 30 38 L 14 42 Z" stroke-width="1.8"/>
+    <path class="a-line" d="M 40 14 L 52 26" stroke-width="1.8"/>
+    <circle class="accent" cx="-28" cy="34" r="13" stroke-width="1.8"/>
+    <path class="a-line" d="M -34 34 L -29 39 L -21 29" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text class="ink label" x="460" y="410" text-anchor="middle">Drafts preserved</text>
+  <text class="muted sub" x="460" y="438" text-anchor="middle">Conflict banner</text>
+
+  <!-- Guardrail 3: zero auto-execution -->
+  <g transform="translate(755,330)">
+    <circle class="warn" cx="0" cy="0" r="38" stroke-width="1.8"/>
+    <path class="w-ink" d="M -8 -16 L 16 0 L -8 16 Z" stroke-width="1.6" fill="none" stroke-linejoin="round"/>
+    <path class="w-ink" d="M -28 -28 L 28 28" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <text class="ink label" x="755" y="410" text-anchor="middle">No auto-run</text>
+  <text class="muted sub" x="755" y="438" text-anchor="middle">No builds · scans · CI</text>
 </svg>

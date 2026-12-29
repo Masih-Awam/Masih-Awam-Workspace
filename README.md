@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://workspace.masihawam.com">Website</a> ·
   <a href="https://github.com/Masih-Awam/Masih-Awam-Workspace/releases">Releases</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
@@ -16,45 +17,39 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/showcase/landing-hero.png" alt="Masih Awam Workspace landing page hero showing visual studio, source editor, and Git surfaces" width="100%">
+  <img src="docs/assets/showcase/hero-workspace.png" alt="Masih Awam Workspace project catalog showing the Atlas Storefront Low-Code project and Atlas Commerce High-Code project" width="100%">
 </p>
 
 ## Downloads
 
-Latest published release: **`v0.1.0`** (CLI binaries + `checksums.txt`). Desktop packages are part of the planned six-asset AMD64 contract and are not published yet. Verify available assets with `gh release view --repo Masih-Awam/Masih-Awam-Workspace --json assets`.
+Pick a published tag and asset from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases). The live [website](https://workspace.masihawam.com) shows current availability. Download only assets present on the tag you selected; ARM64 is not released.
 
-| Platform | CLI (`v0.1.0`) | Desktop (planned) | Notes |
-| --- | --- | --- | --- |
-| **Windows AMD64** | [`mawam_windows_amd64.exe`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_windows_amd64.exe) | `setup.exe` (not published) | WSL2 for OS sandbox |
-| **Linux AMD64** | [`mawam_linux_amd64`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_linux_amd64) | `AppImage` (not published) | `bwrap` or Landlock |
-| **Intel macOS AMD64** | [`mawam_darwin_amd64`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/mawam_darwin_amd64) | `dmg` (not published) | Seatbelt · Intel only |
+The AMD64 release contract defines six assets plus `checksums.txt`:
 
-ARM64 / Apple Silicon builds are not released. Always verify [`checksums.txt`](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/v0.1.0/checksums.txt) using the [fail-closed recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset) before running a binary.
+- **CLI:** `mawam_linux_amd64`, `mawam_windows_amd64.exe`, `mawam_darwin_amd64`
+- **Desktop:** `mawam_linux_amd64.AppImage`, `mawam_windows_amd64_setup.exe`, `mawam_darwin_amd64.dmg`
+
+Verify your downloaded file with the [fail-closed checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset) before running or installing it. Desktop packages are unsigned; Windows needs WebView2 and Intel macOS needs macOS 12+. See [Desktop](docs/desktop.md) for install, update, and bundled CLI details.
 
 ## Two Modes, One Workspace
 
-<table>
-  <tr>
-    <th width="50%">Low-Code Studio</th>
-    <th width="50%">High-Code IDE</th>
-  </tr>
-  <tr>
-    <td>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/lowcode-dark.png">
-        <img src="docs/assets/showcase/lowcode-light.png" alt="Masih Awam Workspace Low-Code visual flow Studio">
-      </picture>
-      <br>Model data, logic, and UI visually with code generation. <a href="docs/projects-and-workflow.md">Workflow guide →</a>
-    </td>
-    <td>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/highcode-dark.png">
-        <img src="docs/assets/showcase/highcode-light.png" alt="Masih Awam Workspace High-Code IDE with sidebar Dependencies">
-      </picture>
-      <br>Edit canonical source revisions with LSP, Git, and live sync. <a href="docs/high-code-dependencies.md">Dependencies guide →</a>
-    </td>
-  </tr>
-</table>
+### Low-Code Studio
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/lowcode-dark.png">
+  <img src="docs/assets/showcase/lowcode-light.png" alt="Low-Code Interface Designer showing the populated Atlas Storefront screen with navigation, order metrics, recent orders, and storefront activity" width="100%">
+</picture>
+
+Model data, logic, and UI visually with code generation. [Workflow guide](docs/projects-and-workflow.md)
+
+### High-Code IDE
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/showcase/highcode-dark.png">
+  <img src="docs/assets/showcase/highcode-light.png" alt="High-Code IDE showing the Atlas Commerce file explorer, open TypeScript source with syntax highlighting, and populated Dependencies sidebar" width="100%">
+</picture>
+
+Edit canonical source revisions with LSP, Git, and live sync. [Dependencies guide](docs/high-code-dependencies.md)
 
 ## Features
 
@@ -68,7 +63,7 @@ ARM64 / Apple Silicon builds are not released. Always verify [`checksums.txt`](h
 
 ## Quick Start
 
-Verify your downloaded CLI first with the [checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset), then run:
+Choose the CLI asset for your platform from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases), verify it with the [checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset), then run the CLI (Linux example):
 
 ```bash
 chmod +x mawam_linux_amd64
@@ -86,28 +81,15 @@ go -C backend build -o ../bin/mawam ./cmd/mawam
 ./bin/mawam serve
 ```
 
-## Overview
+## Product Overview
 
-![Masih Awam Workspace product overview: Desktop, CLI, Web browser, and MCP agents over one Go runtime powering Low-Code Studio and High-Code IDE](docs/assets/overview.svg)
+![Masih Awam Workspace product overview: Desktop, CLI, Web browser, and MCP agents over one Go runtime powering Low-Code Studio and High-Code IDE, backed by local storage and an isolated sandbox](docs/assets/overview.svg)
 
 ## Documentation
 
-| Guide | Topic |
-| --- | --- |
-| [Projects & Workflow](docs/projects-and-workflow.md) | Low-Code and High-Code authoring |
-| [Architecture](docs/architecture.md) | Runtime layers, storage, trust boundaries |
-| [Realtime Sync](docs/realtime-sync.md) | Live updates, lazy tabs, conflict safety |
-| [MCP Architecture](docs/mcp-architecture.md) | HTTP/SSO vs local `stdio` agent paths |
-| [High-Code Dependencies](docs/high-code-dependencies.md) | Sidebar graph and OSV consent flow |
-| [Dependency Provisioning](docs/dependency-provisioning.md) | Settings installers and recovery |
-| [GitHub Integration](docs/github-integration.md) | Auth, grants, and repository sync |
-| [Generated Code Layout](docs/generated-code-layout.md) | Output trees and target stacks |
-| [CLI & Environment](docs/cli-and-env.md) | Install, checksums, commands, env vars |
-| [Desktop](docs/desktop.md) | Platform lifecycle and runtime ownership |
-| [CI & Releases](docs/ci-and-releases.md) | Manual CI, assets, patch versioning |
-| [Trusted Verification](docs/trusted-verification-provisioning.md) | Implemented vs deferred boundary |
-| [Backend README](backend/README.md) | Go entry points and quick start |
-| [Agent References](docs/agent-references/README.md) | Deep contracts, inventories, evidence |
+- **Using Workspace:** [Projects & Workflow](docs/projects-and-workflow.md) · [Realtime Sync](docs/realtime-sync.md) · [High-Code Dependencies](docs/high-code-dependencies.md) · [Dependency Provisioning](docs/dependency-provisioning.md) · [GitHub Integration](docs/github-integration.md)
+- **Running & building:** [CLI & Environment](docs/cli-and-env.md) · [Desktop](docs/desktop.md) · [Architecture](docs/architecture.md) · [Generated Code Layout](docs/generated-code-layout.md) · [Backend README](backend/README.md)
+- **Contributors & verification:** [Trusted Verification](docs/trusted-verification-provisioning.md) · [CI & Releases](docs/ci-and-releases.md) · [Agent References](docs/agent-references/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
 
 ## Contributing & License
 

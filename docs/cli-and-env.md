@@ -6,19 +6,19 @@ One pure-Go `mawam` binary serves the Studio UI, API, OIDC, MCP server, and isol
 
 ## Verify a Downloaded Release Asset
 
-Pin both downloads to the **same published release tag** (e.g. `VERSION=v0.1.0`; do not mix `/latest/` redirects). Verify only the file you downloaded against its single unambiguous entry in `checksums.txt` before `chmod` or execution.
+Pick the release tag you want from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases). The example below pins the published `v0.1.0` tag; replace `VERSION` with your selected tag. Pin both downloads to the **same** tag (do not mix `/latest/` redirects). Set `ASSET` to the single asset you downloaded: a CLI executable, installer, AppImage, or DMG. The recipe only verifies the file and fails closed on a missing, duplicate, malformed, or mismatched entry; it never executes installers, AppImages, DMGs, or binaries.
 
-| Platform | `ASSET` | Tool |
+| Platform | Example `ASSET` | Tool |
 | --- | --- | --- |
-| Linux AMD64 | `mawam_linux_amd64` | `sha256sum` (POSIX) |
-| Intel macOS AMD64 | `mawam_darwin_amd64` | `shasum -a 256` (POSIX) |
-| Windows AMD64 | `mawam_windows_amd64.exe` | PowerShell `Get-FileHash` |
+| Linux AMD64 | `mawam_linux_amd64` or `mawam_linux_amd64.AppImage` | `sha256sum` (POSIX) |
+| Intel macOS AMD64 | `mawam_darwin_amd64` or `mawam_darwin_amd64.dmg` | `shasum -a 256` (POSIX) |
+| Windows AMD64 | `mawam_windows_amd64.exe` or `mawam_windows_amd64_setup.exe` | PowerShell `Get-FileHash` |
 
-### Linux / Intel macOS (POSIX)
+### Linux / Intel macOS (POSIX, verification only)
 
 ```bash
 set -eu
-VERSION=v0.1.0
+VERSION=v0.1.0   # Example published tag; use the tag you selected from Releases.
 ASSET=mawam_linux_amd64
 BASE="https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$VERSION"
 curl -fL -o "$ASSET" "$BASE/$ASSET"
@@ -47,16 +47,14 @@ verify_asset() {
 }
 
 verify_asset "$ASSET"
-chmod +x "$ASSET"
-./"$ASSET" doctor
-./"$ASSET" start --open
+echo "Verified $ASSET"
 ```
 
-### Windows AMD64 (PowerShell)
+### Windows AMD64 (PowerShell, verification only)
 
 ```powershell
 $ErrorActionPreference = "Stop"
-$Version = "v0.1.0"
+$Version = "v0.1.0"   # Example published tag; use the tag you selected from Releases.
 $Asset = "mawam_windows_amd64.exe"
 $Base = "https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$Version"
 Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Asset
@@ -70,10 +68,28 @@ if ($entries.Count -ne 1 -or $entries[0] -notmatch '^[0-9a-f]{64}$') {
 }
 $actual = (Get-FileHash -Algorithm SHA256 -Path $Asset).Hash.ToLowerInvariant()
 if ($actual -ne $entries[0]) { throw "sha256 mismatch for $Asset" }
-& ".\$Asset" version
+Write-Host "Verified $Asset"
 ```
 
-> Comparing against `checksums.txt` from the same release origin detects corruption/truncation, **not independent publisher authentication**.
+> Comparing against `checksums.txt` from the same release origin detects corruption/truncation, **not independent publisher authentication**. For an independent trust boundary, use the staged npm wrapper's bundled digests or another trusted channel you already control.
+
+### Run the Verified Asset
+
+- **Standalone CLI executable** (Linux example; use `mawam_darwin_amd64` on Intel macOS):
+
+  ```bash
+  chmod +x mawam_linux_amd64
+  ./mawam_linux_amd64 doctor
+  ./mawam_linux_amd64 start --open
+  ```
+
+  On Windows: `.\mawam_windows_amd64.exe doctor` then `.\mawam_windows_amd64.exe start --open`.
+
+- **Windows desktop installer:** run `mawam_windows_amd64_setup.exe`; keep WebView2 Evergreen available. It installs the app and bundled CLI; see [Desktop](desktop.md).
+- **Linux desktop AppImage:** `chmod +x mawam_linux_amd64.AppImage && ./mawam_linux_amd64.AppImage`. If FUSE is unavailable, use `APPIMAGE_EXTRACT_AND_RUN=1 ./mawam_linux_amd64.AppImage` or `--appimage-extract`.
+- **Intel macOS desktop DMG:** open `mawam_darwin_amd64.dmg`, drag **Masih Awam Workspace.app** to Applications, then right-click → Open the first time.
+
+Never run `doctor` or other CLI flags against an installer, AppImage, or DMG. Desktop prerequisites (Windows WebView2, Linux GTK3/WebKitGTK 4.1 + FUSE fallback, Intel macOS 12+, no ARM) are in [Desktop](desktop.md).
 
 ## Other Install Options
 
@@ -86,6 +102,8 @@ npm --prefix apps ci --workspaces=false && npm --prefix apps run build
 node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam
 ```
 
+The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binaries against its bundled `cli/release-checksums.json` digests; repository copies ship empty and placeholder digests are rejected. npm publication is manual and owner-authorized only.
+
 ## Commands
 
 | Command | Purpose |
@@ -96,8 +114,9 @@ node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam
 | `mawam status` | Show PID, health, XDG paths, URL |
 | `mawam logs [-f] [--tail N]` | Stream daemon logs |
 | `mawam doctor [--json]` | Check sandbox drivers and health |
-| `mawam mcp [--task-id ID]` | Local `stdio` MCP server |
-| `mawam desktop` | Launch installed native Wails shell |
+| `mawam version` | Print version and source commit |
+| `mawam mcp [--projects-dir DIR] [--task-id ID]` | Local `stdio` MCP server |
+| `mawam desktop [serve flags]` | Launch installed native Wails shell |
 | `mawam reset-admin-password` | Reset local admin via hidden prompt/file/stdin |
 
 ## Key Environment Variables
@@ -107,11 +126,19 @@ node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam
 | `MAWAM_HOME` | XDG dirs | Single root for all state/data/config |
 | `BIND_HOST` / `PORT` | `127.0.0.1` / `8787` | Listen host and port |
 | `ISSUER` | `http://localhost:8787` | Local public origin (`https://` enables `Secure` cookies) |
-| `OIDC_ISSUER` | `https://masihawam.com/oidc` | Upstream Nexus OIDC issuer (PKCE S256) |
-| `OIDC_CLIENT_ID` | `workspace` | Upstream OIDC client ID |
+| `OIDC_ISSUER` / `NEXUS_OIDC_ISSUER` | `https://masihawam.com/oidc` | Upstream Nexus OIDC issuer (PKCE S256) |
+| `OIDC_CLIENT_ID` / `NEXUS_OIDC_CLIENT_ID` | `workspace` | Upstream OIDC client ID |
+| `OIDC_REDIRECT_URI` / `NEXUS_OIDC_REDIRECT_URI` | `<ISSUER>/api/v1/auth/callback` | Upstream OIDC callback URI |
+| `WEB_DIR` | unset (embedded SPA) | Override built SPA directory on disk |
+| `MAWAM_DESKTOP_BIN` | unset (sibling/PATH) | Explicit path to installed `mawam-desktop` |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD_FILE` | `admin@masihawam.com` / unset | Optional initial local admin seed (browser sign-in remains Nexus SSO) |
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
 | `SANDBOX_DRIVER` | `auto` | `auto`, `bwrap`, `landlock`, `seatbelt`, `basic` |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `true` | Fail closed without OS isolation |
-| `MAWAM_GO_BIN` | unset | Verified Go compiler path for `gopls` provisioning |
+| `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Verified Go compiler path/pin for `gopls` provisioning |
+| `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG project-dbs | Allowed project DB hosts and SQLite root |
+| `MAWAM_TASK_ID` | unset | Governance task ID for `mawam mcp` `stdio` mutations |
 
-Behind a reverse proxy, keep SSE buffering disabled for `/api/v1/projects/*/events` and `/api/v1/catalog/events` (`X-Accel-Buffering: no`).
+Full pre-redesign environment tables, XDG paths, and sandbox-driver reference details are preserved at the pinned commit linked from [Historical Evidence Archive](agent-references/historical-evidence-archive.md).
+
+Behind a reverse proxy, keep SSE buffering disabled for `/api/v1/projects/*/events` and `/api/v1/catalog/events` (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`; set `ISSUER` to the public origin so OIDC metadata and `Secure` cookies match).
