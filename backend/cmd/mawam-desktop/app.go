@@ -249,7 +249,7 @@ func onWindowNavigationFinished(window *application.WebviewWindow, state *deskto
 		return
 	}
 	if err := nativeVerifyAndInject(window, state); err != nil {
-		slog.Debug("desktop bridge injection skipped for untrusted or loading frame", "err", err)
+		slog.Warn("desktop bridge injection skipped for untrusted or loading frame", "err", err)
 	}
 }
 

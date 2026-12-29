@@ -344,50 +344,45 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 	if window == nil || state == nil {
 		return errors.New("desktop window state unavailable")
 	}
-	var chromium reflect.Value
-	var evalMethod reflect.Value
 	var callErr error
 	application.InvokeSync(func() {
-		var err error
-		chromium, err = windowsChromium(window)
+		chromium, err := windowsChromium(window)
 		if err != nil {
 			callErr = err
 			return
 		}
-		evalMethod = chromium.MethodByName("EvalWithResult")
-		if !evalMethod.IsValid() {
-			callErr = errors.New("pinned Wails WebView2 EvalWithResult method is unavailable")
-		}
-	})
-	if callErr != nil {
-		return callErr
-	}
-	callback := func(result string, err error) {
-		if err != nil {
-			slog.Warn("evaluate WebView2 origin failed", "err", err)
+		webviewField := chromium.Elem().FieldByName("webview")
+		if !webviewField.IsValid() || webviewField.Kind() != reflect.Pointer || webviewField.IsNil() {
+			callErr = errors.New("Wails WebView2 core is not ready for source verification")
 			return
 		}
-		origin := result
-		if len(origin) >= 2 && origin[0] == '"' && origin[len(origin)-1] == '"' {
-			origin = origin[1 : len(origin)-1]
+		webview := reflect.NewAt(webviewField.Type(), unsafe.Pointer(webviewField.UnsafeAddr())).Elem()
+		getSource := webview.MethodByName("GetSource")
+		if !getSource.IsValid() {
+			callErr = errors.New("pinned Wails WebView2 GetSource method is unavailable")
+			return
 		}
-		if !launch.IsTrustedMainFrameURL(state.origin, origin) {
-			slog.Warn("desktop bridge injection skipped for untrusted origin", "origin", origin, "expected", state.origin)
+		res := getSource.Call(nil)
+		if len(res) != 2 {
+			callErr = errors.New("pinned Wails WebView2 GetSource returned unexpected values")
+			return
+		}
+		if !res[1].IsNil() {
+			slog.Warn("read WebView2 source URL failed", "err", res[1].Interface())
+			if err, ok := res[1].Interface().(error); ok {
+				callErr = err
+			} else {
+				callErr = errors.New("read WebView2 source URL failed")
+			}
+			return
+		}
+		sourceURL := res[0].String()
+		if !launch.IsTrustedMainFrameURL(state.origin, sourceURL) {
+			slog.Warn("desktop bridge injection skipped for untrusted source", "source", sourceURL, "expected", state.origin)
 			return
 		}
 		// The script itself also refuses the inert desktop bootstrap path.
 		window.ExecJS(desktopBridgeScript(state.bridgeNonce, state.origin, ""))
-	}
-	application.InvokeSync(func() {
-		returns := evalMethod.Call([]reflect.Value{
-			reflect.ValueOf("location.origin"),
-			reflect.ValueOf(callback),
-		})
-		if len(returns) > 0 && !returns[0].IsNil() {
-			if err, ok := returns[0].Interface().(error); ok {
-				callErr = err
-			}
-		}
 		runtime.KeepAlive(window)
 	})
 	return callErr

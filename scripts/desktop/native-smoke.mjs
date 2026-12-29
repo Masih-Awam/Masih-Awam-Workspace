@@ -556,6 +556,7 @@ function securityFixtureScript({ reportPort, appPort }) {
 async function createSecurityReportServer() {
   const events = [];
   const untrustedHits = [];
+  const untrustedDetails = [];
   let port = 0;
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://127.0.0.1");
@@ -580,6 +581,7 @@ async function createSecurityReportServer() {
     }
     if (u.pathname.startsWith("/provider-") || u.pathname.startsWith("/untrusted")) {
       untrustedHits.push(u.pathname);
+      untrustedDetails.push({ path: u.pathname, dest: req.headers["sec-fetch-dest"] || "", mode: req.headers["sec-fetch-mode"] || "" });
       res.writeHead(200, { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" });
       res.end(`<!doctype html><script>fetch("http://127.0.0.1:${port}/report?name=untrusted_loaded&data="+encodeURIComponent(location.href)).catch(()=>{})</script>untrusted`);
       return;
@@ -596,6 +598,7 @@ async function createSecurityReportServer() {
     port,
     events,
     untrustedHits,
+    untrustedDetails,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
@@ -653,7 +656,7 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
       await sleep(900);
       await waitFor(() => reportServer.events.some((e) => e.name === "before_redirect"), 8000, "native security fixture redirect attempt");
     } catch (error) {
-      throw new Error(`${error.message}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)} output=${JSON.stringify(state.output.slice(-2000))}`);
+      throw new Error(`${error.message}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)} untrustedDetails=${JSON.stringify(reportServer.untrustedDetails)} output=${JSON.stringify(state.output.slice(-2000))}`);
     }
     await sleep(1600);
     const phase1Event = reportServer.events.find((e) => e.name === "phase1");
@@ -678,7 +681,7 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
     };
     const failures = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);
     if (failures.length > 0) {
-      throw new Error(`native security fixture checks failed: ${failures.join(", ")}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)} phase1=${JSON.stringify(phase1)} output=${JSON.stringify(state.output.slice(-2000))}`);
+      throw new Error(`native security fixture checks failed: ${failures.join(", ")}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)} untrustedDetails=${JSON.stringify(reportServer.untrustedDetails)} phase1=${JSON.stringify(phase1)} output=${JSON.stringify(state.output.slice(-2000))}`);
     }
     await shutdownDesktop({ platform, child, instanceFile, instance });
     return {
