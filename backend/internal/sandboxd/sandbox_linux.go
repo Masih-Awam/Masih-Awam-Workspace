@@ -180,6 +180,11 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 	for _, sysDir := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/var/cache"} {
 		roBindIfExists(sysDir)
 	}
+	if !spec.IsolateNet {
+		if resolved, rerr := filepath.EvalSymlinks("/etc/resolv.conf"); rerr == nil && resolved != "/etc/resolv.conf" {
+			roBindIfExists(resolved)
+		}
+	}
 	if spec.ToolchainDir != "" {
 		if source, sourceErr := toolchainBindSource(spec.ToolchainDir); sourceErr != nil {
 			return fmt.Errorf("resolve toolchain directory for sandbox: %w", sourceErr)
