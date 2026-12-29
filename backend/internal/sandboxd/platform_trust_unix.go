@@ -6,15 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
-func platformExeName(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".exe"
-	}
-	return name
-}
+func platformExeName(name string) string { return name }
 
 func goBinaryFileName() string    { return platformExeName("go") }
 func goplsBinaryFileName() string { return platformExeName("gopls") }

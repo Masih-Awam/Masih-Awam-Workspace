@@ -9,11 +9,6 @@ import (
 	"strings"
 )
 
-const (
-	nodeWindowsExeSuffix = ".exe"
-	nodeUnixBinDirName   = "bin"
-)
-
 // nodeBinaryInRuntime returns the managed node executable path for a runtime directory
 // (the directory that contains bin/ and node_modules/).
 func nodeBinaryInRuntime(runtimeDir string) string {
