@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,7 +101,7 @@ func Scan(ctx context.Context, bundleDir string) (map[string]Bundled, error) {
 			continue
 		}
 		path := filepath.Join(bundleDir, e.Name(), "connector")
-		if info, statErr := os.Stat(path); statErr != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		if info, statErr := os.Stat(path); statErr != nil || !isExecutableFileInfo(info, runtime.GOOS) {
 			continue
 		}
 		info, err := ask(ctx, path)
@@ -119,6 +120,15 @@ func Scan(ctx context.Context, bundleDir string) (map[string]Bundled, error) {
 	return found, nil
 }
 
+// isExecutableFileInfo checks whether info describes a runnable regular file on goos.
+// Windows NTFS files do not expose Unix 0o111 permission bits via os.Stat.
+func isExecutableFileInfo(info os.FileInfo, goos string) bool {
+	if info == nil || info.IsDir() || !info.Mode().IsRegular() {
+		return false
+	}
+	return goos == "windows" || info.Mode().Perm()&0o111 != 0
+}
+
 // ScanBuiltin registers multicall connectors compiled directly into exePath (invoked as `exePath _connector <engine>`).
 func ScanBuiltin(ctx context.Context, exePath string, engines []string) (map[string]Bundled, error) {
 	abs, err := filepath.Abs(exePath)
@@ -133,7 +143,7 @@ func ScanBuiltin(ctx context.Context, exePath string, engines []string) (map[str
 		return nil, fmt.Errorf("builtin connectors must resolve to the actual CLI executable, not launcher %q", filepath.Base(abs))
 	}
 	info, err := os.Stat(abs)
-	if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+	if err != nil || !isExecutableFileInfo(info, runtime.GOOS) {
 		return nil, fmt.Errorf("builtin connector executable is not runnable: %s", abs)
 	}
 	sum, err := fileSHA256(abs)

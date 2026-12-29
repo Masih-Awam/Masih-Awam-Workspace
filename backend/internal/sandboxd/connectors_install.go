@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -253,7 +254,7 @@ func checkRegularExecutable(path string) error {
 	if err != nil {
 		return err
 	}
-	if info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+	if !isExecutableFileInfo(info, runtime.GOOS) {
 		return errors.New("not an executable file")
 	}
 	return nil
