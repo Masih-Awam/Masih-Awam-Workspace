@@ -100,7 +100,6 @@ type fakeNexus struct {
 	url         string
 	mu          sync.Mutex
 	activeNonce string
-	denyNext    bool
 }
 
 func newFakeNexus(t *testing.T) *fakeNexus {

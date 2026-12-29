@@ -2,10 +2,8 @@ package sandboxd
 
 import (
 	"bufio"
-	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -35,23 +33,6 @@ func (s *ToolchainStore) stageLSPToolchain(ctx context.Context, stack, targetVer
 	}
 }
 
-func (s *ToolchainStore) installLSPToolchain(ctx context.Context, stack string) error {
-	staging, _, err := s.stageLSPToolchain(ctx, stack, toolchainCatalog[stack].Version)
-	if err != nil {
-		return err
-	}
-	_ = os.RemoveAll(staging)
-	return nil
-}
-
-func (s *ToolchainStore) installTypeScriptLSP(ctx context.Context) error {
-	staging, _, err := s.stageTypeScriptLSP(ctx, pinnedTSLSPVersion)
-	if err == nil {
-		_ = os.RemoveAll(staging)
-	}
-	return err
-}
-
 func (s *ToolchainStore) installRustAnalyzerLSP(ctx context.Context) error {
 	staging, _, err := s.stageRustAnalyzerLSP(ctx, rustAnalyzerVersion)
 	if err == nil {
@@ -76,10 +57,6 @@ func (s *ToolchainStore) ensureManagedNode(ctx context.Context) error {
 	return err
 }
 
-func (s *ToolchainStore) nodeRuntimeBinDir() string {
-	return filepath.Join(s.stackDir("nodejs"), "runtime", "bin")
-}
-
 func boundedCommand(ctx context.Context, timeout time.Duration, name string, args []string, env []string, dir string) (string, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -96,15 +73,6 @@ func boundedCommand(ctx context.Context, timeout time.Duration, name string, arg
 	cmd.Stderr = &out
 	err := cmd.Run()
 	return strings.TrimSpace(out.String()), err
-}
-
-func appendSafely(slice []string, items ...string) []string {
-	for _, it := range items {
-		if it != "" {
-			slice = append(slice, it)
-		}
-	}
-	return slice
 }
 
 // ---- Rust Analyzer ----
@@ -397,12 +365,3 @@ func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
 	}
 	return nil
 }
-
-// parseGzipVersion normalization helper used by tests.
-func normalizeLSPVersion(v string) string {
-	return strings.TrimSpace(strings.TrimPrefix(v, "v"))
-}
-
-// helper for tests ensuring errors.Is works with wrapped checksum failures.
-var _ = errors.Is
-var _ = bytes.Equal

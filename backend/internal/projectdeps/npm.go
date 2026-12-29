@@ -517,13 +517,6 @@ func (b *graphBuilder) buildNPMSpec(spec npmRootSpec) error {
 	return nil
 }
 
-func memberRelSetKey(rel string) string {
-	if rel == "" {
-		return "."
-	}
-	return rel
-}
-
 func memberManifestPaths(members []npmRootMember) []string {
 	out := make([]string, 0, len(members))
 	for _, m := range members {
@@ -533,9 +526,6 @@ func memberManifestPaths(members []npmRootMember) []string {
 }
 
 func (b *graphBuilder) isAllowedWorkspaceTarget(spec npmRootSpec, key string) bool {
-	if !strings.HasPrefix(key, "packages/") && !strings.HasPrefix(key, "apps/") && !strings.HasPrefix(key, "libs/") && !strings.Contains(key, "/") {
-		// Allow member package paths that correspond to declared workspace members.
-	}
 	for _, m := range spec.members {
 		rel, _ := relWithin(spec.rootDir, m.dir)
 		if key == rel || strings.TrimPrefix(key, "./") == rel {

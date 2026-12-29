@@ -229,7 +229,6 @@ func (s *Service) requireAuditConsent(actorID, projectID string, req AuditReques
 	if ok && rec != nil {
 		if !now.Before(rec.expiresAt) {
 			delete(s.consents, rec.ID)
-			ok = false
 			s.consentMu.Unlock()
 			return AuditConsentRecord{}, &Error{Code: "consent_expired", Detail: "The approved disclosure consent expired; review the scope and approve again.", Status: 409}
 		}

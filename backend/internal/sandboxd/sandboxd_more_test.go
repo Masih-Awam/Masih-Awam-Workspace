@@ -177,22 +177,36 @@ func TestToolchainStoreDiskAndMergeHelpers(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(videoDir, "node_modules", ".bin"), 0o755)
 	_ = os.MkdirAll(filepath.Join(videoDir, "node_modules", "remotion"), 0o755)
 	_ = os.MkdirAll(filepath.Join(videoDir, "node_modules", "playwright-core"), 0o755)
+	_ = os.MkdirAll(filepath.Join(videoDir, "node_modules", "@remotion", "renderer"), 0o755)
 	_ = os.MkdirAll(filepath.Join(videoDir, ".cache"), 0o755)
 	_ = os.MkdirAll(filepath.Join(videoDir, "sysroot"), 0o755)
 	_ = os.WriteFile(filepath.Join(videoDir, "node_modules", ".bin", "remotion"), []byte("x"), 0o755)
 	_ = os.WriteFile(filepath.Join(videoDir, "node_modules", "playwright-core", "package.json"), []byte("{}"), 0o644)
+	_ = os.WriteFile(filepath.Join(videoDir, "node_modules", "@remotion", "renderer", "package.json"), []byte("{}"), 0o644)
 	_ = os.WriteFile(filepath.Join(videoDir, "node_modules", "remotion", "package.json"), []byte(`{"version":"4.0.99"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(videoDir, ".revision.json"), []byte("{}"), 0o644)
+	goos, goarch := st.currentPlatform()
+	videoPaths, err := videoExecutablePaths(videoDir, goos, goarch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{videoPaths.Browser, videoPaths.FFmpeg, videoPaths.FFprobe} {
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte("x"), 0o755)
+	}
+	nodeState := toolchainState{Installed: "26.15.0", Verified: true, ProbeVersion: "26.15.0"}
+	videoState := toolchainState{Installed: "4.0.99", Verified: true, ProbeVersion: "4.0.99"}
 
-	if !st.isInstalledOnDisk("nodejs", toolchainState{Installed: "26.15.0"}) {
+	if !st.isInstalledOnDisk("nodejs", nodeState) {
 		t.Fatal("expected nodejs installed on disk")
 	}
-	if !st.isInstalledOnDisk("video", toolchainState{Installed: "4.0"}) {
+	if !st.isInstalledOnDisk("video", videoState) {
 		t.Fatal("expected video installed on disk")
 	}
-	if st.installedVersionOnDisk("video", toolchainState{Installed: "4.0"}) != "4.0.99" {
+	if st.installedVersionOnDisk("video", videoState) != "4.0.99" {
 		t.Fatal("expected remotion package.json version")
 	}
-	if st.isInstalledOnDisk("unknown", toolchainState{Installed: "1"}) {
+	if st.isInstalledOnDisk("unknown", toolchainState{Installed: "1", Verified: true, ProbeVersion: "1"}) {
 		t.Fatal("unknown stack cannot be installed")
 	}
 
@@ -205,7 +219,7 @@ func TestToolchainStoreDiskAndMergeHelpers(t *testing.T) {
 		t.Fatalf("List failed: %+v err=%v", items, err)
 	}
 	st.lookupFunc = nil
-	if ver := st.resolveTargetVersion(t.Context(), "nodejs", toolchainCatalog["nodejs"]); ver != "99.1.0" {
-		t.Fatalf("expected cached version 99.1.0, got %q", ver)
+	if ver := st.resolveTargetVersion(t.Context(), "nodejs", toolchainCatalog["nodejs"]); ver != toolchainCatalog["nodejs"].Version {
+		t.Fatalf("expected reviewed target version %q, got %q", toolchainCatalog["nodejs"].Version, ver)
 	}
 }

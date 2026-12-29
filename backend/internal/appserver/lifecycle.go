@@ -113,7 +113,7 @@ func Run(ctx context.Context, opts ServeOptions) error {
 			}
 			if alive && sameProcess {
 				if verifyErr := launch.VerifyRuntimeWithOptions(existing, launch.VerifyOptions{RequireLoopback: opts.Runtime.RequireLoopback}); verifyErr == nil {
-					return fmt.Errorf("Workspace is already running (pid %d) at %s", existing.PID, existing.Issuer)
+					return fmt.Errorf("workspace is already running (pid %d) at %s", existing.PID, existing.Issuer)
 				}
 				return fmt.Errorf("a Workspace runtime (pid %d) already owns this profile state but could not be verified; run `mawam status` or `mawam stop` before starting another server", existing.PID)
 			}

@@ -91,13 +91,6 @@ func depErr(code string, phase dependency.Phase, message, remediation string, re
 	return dependency.New(code, phase, message, remediation, retryable, cause)
 }
 
-func wrapSentinel(sentinel error, de *dependency.Error) error {
-	if sentinel == nil {
-		return de
-	}
-	return fmt.Errorf("%w: %w", sentinel, de)
-}
-
 // mapLocalErrorClassified preserves existing sentinel compatibility while carrying typed details.
 func mapLocalErrorClassified(err error) error {
 	if err == nil {
@@ -118,11 +111,4 @@ func mapLocalErrorClassified(err error) error {
 		return fmt.Errorf("%w: %w", mapped, de)
 	}
 	return fmt.Errorf("%w: %w", mapped, de)
-}
-
-func httpStatusForDependency(de *dependency.Error) int {
-	if de == nil {
-		return 502
-	}
-	return dependency.HTTPStatusForCode(de.Code)
 }

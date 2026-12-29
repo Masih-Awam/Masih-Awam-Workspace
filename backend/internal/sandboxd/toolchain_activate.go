@@ -130,10 +130,6 @@ func writeRevisionMetaAtomic(dir, version string, profiles []string, revision st
 	return nil
 }
 
-func writeRevisionMeta(dir, version string, profiles []string, revision string, verified bool, probeVersion, checkedAt string) error {
-	return writeRevisionMetaAtomic(dir, version, profiles, revision, verified, probeVersion, checkedAt)
-}
-
 func (s *ToolchainStore) writeRevisionMeta(dir, version string, profiles []string, revision string, verified bool, probeVersion, checkedAt string) error {
 	if s.writeRevisionMetaFunc != nil {
 		return s.writeRevisionMetaFunc(dir, version, profiles, revision, verified, probeVersion, checkedAt)

@@ -199,7 +199,7 @@ func TestDaemonAndLocalSandboxRuntimeLifecycle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "node"), []byte(stubNode), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stateJSON, _ := json.Marshal(map[string]toolchainState{"nodejs": {Installed: toolchain.NodeJSVersion}})
+	stateJSON, _ := json.Marshal(map[string]toolchainState{"nodejs": {Installed: toolchain.NodeJSVersion, Verified: true, ProbeVersion: toolchain.NodeJSVersion}})
 	if err := os.WriteFile(filepath.Join(tcDir, "toolchains.json"), stateJSON, 0o600); err != nil {
 		t.Fatal(err)
 	}

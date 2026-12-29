@@ -457,18 +457,6 @@ func (s *ToolchainStore) activateNodeRevision(toolchainsRoot, activeLink, stagin
 	return atomicActivateNodeRevisionWithWriter(toolchainsRoot, activeLink, stagingDir, targetVer, profiles, s.symlinkFunc, s.renameFunc, s.writeRevisionMeta)
 }
 
-// atomicActivateNodeRevision moves stagingDir into a versioned revision directory under
-// toolchains/nodejs-revisions/<rev-id> and performs a single atomic symlink rename to activeLink (MA-14).
-// The previous revision directory is kept intact until toolchains.json is atomically saved.
-func atomicActivateNodeRevision(
-	toolchainsRoot, activeLink, stagingDir, targetVer string,
-	profiles []string,
-	symlinkFn func(oldname, newname string) error,
-	renameFn func(oldpath, newpath string) error,
-) (string, error) {
-	return atomicActivateNodeRevisionWithWriter(toolchainsRoot, activeLink, stagingDir, targetVer, profiles, symlinkFn, renameFn, writeRevisionMetaAtomic)
-}
-
 func atomicActivateNodeRevisionWithWriter(
 	toolchainsRoot, activeLink, stagingDir, targetVer string,
 	profiles []string,

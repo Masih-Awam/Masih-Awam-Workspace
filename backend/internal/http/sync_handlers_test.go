@@ -97,14 +97,12 @@ func readSyncSSEFrame(t *testing.T, reader *bufio.Reader) syncSSEFrame {
 			}
 			continue
 		}
-		switch {
-		case strings.HasPrefix(trimmed, "id:"):
+		if strings.HasPrefix(trimmed, "id:") {
 			frame.ID = strings.TrimSpace(strings.TrimPrefix(trimmed, "id:"))
-		case strings.HasPrefix(trimmed, "event:"):
+		} else if strings.HasPrefix(trimmed, "event:") {
 			frame.Event = strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
-		case strings.HasPrefix(trimmed, "data:"):
+		} else if strings.HasPrefix(trimmed, "data:") {
 			frame.Data = strings.TrimPrefix(strings.TrimPrefix(trimmed, "data:"), " ")
-		case strings.HasPrefix(trimmed, ":"):
 		}
 	}
 }
@@ -396,12 +394,12 @@ func TestCatalogEventsStreamAndNoProjectIDLeak(t *testing.T) {
 
 func waitForStreamToClose(t *testing.T, reader *bufio.Reader) {
 	t.Helper()
-	done := make(chan error, 1)
+	done := make(chan struct{}, 1)
 	go func() {
 		for {
 			_, err := reader.ReadString('\n')
 			if err != nil {
-				done <- err
+				done <- struct{}{}
 				return
 			}
 		}

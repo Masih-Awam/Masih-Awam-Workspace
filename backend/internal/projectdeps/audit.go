@@ -173,15 +173,6 @@ func (st *auditStore) latestForScope(id auditScopeIdentity) *AuditRecord {
 	return latest
 }
 
-func (st *auditStore) latestSummaryForRevision(projectID string, rev int64, digest string) *AuditSummary {
-	rec := st.latestForRevision(projectID, rev, digest)
-	if rec == nil {
-		return nil
-	}
-	sum := rec.AuditSummary
-	return &sum
-}
-
 func (st *auditStore) deleteProject(projectID string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()

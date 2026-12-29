@@ -187,7 +187,7 @@ func TestSharedRuntimeLifecycleOwnershipConflictsAndIncompatibleRevisions(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer foreignLn.Close()
+	defer func() { _ = foreignLn.Close() }()
 	_, foreignPort, _ := net.SplitHostPort(foreignLn.Addr().String())
 	go func() {
 		for {

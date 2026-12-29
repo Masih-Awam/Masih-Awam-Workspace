@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"path"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -184,15 +183,6 @@ func shortHash(s string) string {
 }
 
 func rootInstanceID(rootID string) string { return rootID + "::root" }
-func workspaceInstanceID(rootID, memberDir string) string {
-	return rootID + "::workspace:" + (memberDirOrRoot(memberDir))
-}
-func memberDirOrRoot(dir string) string {
-	if dir == "" {
-		return "."
-	}
-	return dir
-}
 
 func (b *graphBuilder) discover(d *discovery) error {
 	if err := b.buildNPMRoots(d); err != nil {
@@ -269,31 +259,6 @@ func (b *graphBuilder) addUnsupportedRoots(d *discovery) {
 
 func (b *graphBuilder) addManifestRootIssue(r *Root, raw []byte, digest string) {
 	r.ManifestDigest = digest
-}
-
-func relativeDisplay(rootDir, childDir string) string {
-	if rootDir == "" {
-		return childDir
-	}
-	rel, ok := relWithin(rootDir, childDir)
-	if !ok {
-		return childDir
-	}
-	return rel
-}
-
-func ancestorOf(dir, maybeAncestor string) bool {
-	if maybeAncestor == "" {
-		return dir != ""
-	}
-	return dir == maybeAncestor || strings.HasPrefix(dir, maybeAncestor+"/")
-}
-
-func pathDepth(p string) int {
-	if p == "" {
-		return 0
-	}
-	return strings.Count(p, "/") + 1
 }
 
 func pathDirname(p string) string {

@@ -20,7 +20,6 @@ func (s *Service) runAudit(record AuditRecord, cacheKey string, g Graph, coords 
 	if !slotAcquired {
 		select {
 		case s.scanSem <- struct{}{}:
-			slotAcquired = true
 			s.scanMu.Lock()
 			if s.pendingScans > 0 {
 				s.pendingScans--
@@ -320,6 +319,7 @@ func (s *Service) finishAudit(record AuditRecord, cacheKey string, g Graph) {
 	} else {
 		record.Retryable = false
 	}
+	s.scanMu.Lock()
 	saved := s.saveAuditRecord(record) == nil
 	if !saved {
 		record.Status = "failed"
@@ -327,7 +327,6 @@ func (s *Service) finishAudit(record AuditRecord, cacheKey string, g Graph) {
 		record.Retryable = true
 		record.Error = &AuditError{Code: "audit_persist_failed", Detail: "Audit result could not be persisted durably; the scan was not recorded as complete.", Retryable: true}
 	}
-	s.scanMu.Lock()
 	s.auditStore.put(record)
 	if s.activeAudits[cacheKey] == record.ID {
 		delete(s.activeAudits, cacheKey)
@@ -363,8 +362,7 @@ func mergeAliasFindings(findings []Finding) []Finding {
 	for i := range parent {
 		parent[i] = i
 	}
-	var find func(int) int
-	find = func(i int) int {
+	find := func(i int) int {
 		for parent[i] != i {
 			parent[i] = parent[parent[i]]
 			i = parent[i]
