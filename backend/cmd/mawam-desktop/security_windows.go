@@ -351,6 +351,11 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 			callErr = err
 			return
 		}
+		evalMethod := chromium.MethodByName("Eval")
+		if !evalMethod.IsValid() {
+			callErr = errors.New("pinned Wails WebView2 Eval method is unavailable")
+			return
+		}
 		webviewField := chromium.Elem().FieldByName("webview")
 		if !webviewField.IsValid() || webviewField.Kind() != reflect.Pointer || webviewField.IsNil() {
 			callErr = errors.New("Wails WebView2 core is not ready for source verification")
@@ -381,8 +386,10 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 			slog.Warn("desktop bridge injection skipped for untrusted source", "source", sourceURL, "expected", state.origin)
 			return
 		}
+		// Call Chromium.Eval directly because WebviewWindow.ExecJS buffers
+		// indefinitely when the page does not load the Wails JS runtime.
 		// The script itself also refuses the inert desktop bootstrap path.
-		window.ExecJS(desktopBridgeScript(state.bridgeNonce, state.origin, ""))
+		evalMethod.Call([]reflect.Value{reflect.ValueOf(desktopBridgeScript(state.bridgeNonce, state.origin, ""))})
 		runtime.KeepAlive(window)
 	})
 	return callErr
