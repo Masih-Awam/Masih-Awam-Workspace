@@ -75,6 +75,13 @@ func writeSeatbeltProfile(spec shimSpec) (string, error) {
 	if spec.Target != "" {
 		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", filepath.Dir(spec.Target))
 	}
+	if selfExe, selfErr := os.Executable(); selfErr == nil {
+		selfDir := filepath.Dir(selfExe)
+		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", selfDir)
+		if resolved, rerr := filepath.EvalSymlinks(selfDir); rerr == nil && resolved != selfDir {
+			fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", resolved)
+		}
+	}
 	b.WriteString("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\"))\n")
 	if spec.WorkDir != "" {
 		fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", spec.WorkDir)
