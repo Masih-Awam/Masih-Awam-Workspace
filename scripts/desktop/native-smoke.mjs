@@ -647,10 +647,14 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
     const runtime = await waitRuntime(platform, child, state, home, port, version, revision);
     instanceFile = runtime.instanceFile;
     const { instance } = runtime;
-    await waitFor(() => reportServer.events.some((e) => e.name === "phase1"), 20000, "native security fixture phase1");
-    await waitFor(() => reportServer.events.some((e) => e.name === "before_nav"), 5000, "native security fixture navigation attempt");
-    await sleep(900);
-    await waitFor(() => reportServer.events.some((e) => e.name === "before_redirect"), 8000, "native security fixture redirect attempt");
+    try {
+      await waitFor(() => reportServer.events.some((e) => e.name === "phase1"), 20000, "native security fixture phase1");
+      await waitFor(() => reportServer.events.some((e) => e.name === "before_nav"), 5000, "native security fixture navigation attempt");
+      await sleep(900);
+      await waitFor(() => reportServer.events.some((e) => e.name === "before_redirect"), 8000, "native security fixture redirect attempt");
+    } catch (error) {
+      throw new Error(`${error.message}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)}`);
+    }
     await sleep(1600);
     const phase1Event = reportServer.events.find((e) => e.name === "phase1");
     const phase1 = JSON.parse(phase1Event.data);
