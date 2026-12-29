@@ -93,8 +93,17 @@ int mawamInstallPolicy(void *nsWindow, const char *originC) {
         }
         mawamPolicyInstalled = 1;
     }
-    mawamInstallPolicyMethods(webView.navigationDelegate);
-    mawamInstallPolicyMethods(webView.UIDelegate);
+    id<WKNavigationDelegate> navDelegate = [webView.navigationDelegate retain];
+    id<WKUIDelegate> uiDelegate = [webView.UIDelegate retain];
+    mawamInstallPolicyMethods(navDelegate);
+    mawamInstallPolicyMethods(uiDelegate);
+    // Re-assign delegates so WKWebView refreshes cached respondsToSelector: flags.
+    webView.navigationDelegate = nil;
+    webView.navigationDelegate = navDelegate;
+    webView.UIDelegate = nil;
+    webView.UIDelegate = uiDelegate;
+    [navDelegate release];
+    [uiDelegate release];
     return 1;
 }
 
