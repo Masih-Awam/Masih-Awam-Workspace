@@ -197,13 +197,15 @@ func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) e
 					uri = res[0].String()
 					uriErr = !res[1].IsNil()
 				}
-				if uriErr || uri == "" || (!launch.IsTrustedMainFrameURL(state.origin, uri) && uri != "about:blank") {
+				if uriErr || uri == "" || !launch.IsTrustedSubframeURL(state.origin, uri) {
 					slog.Warn("Windows native policy blocked untrusted document request", "url", uri)
+					// HTTP 204 keeps the current document view intact per RFC 9110 §15.3.5
+					// while preventing the untrusted HTTP request from leaving WebView2.
 					respRes := createResp.Call([]reflect.Value{
 						reflect.ValueOf([]byte(nil)),
-						reflect.ValueOf(403),
-						reflect.ValueOf("Forbidden"),
-						reflect.ValueOf("Content-Type: text/plain"),
+						reflect.ValueOf(204),
+						reflect.ValueOf("No Content"),
+						reflect.ValueOf(""),
 					})
 					if len(respRes) == 2 && respRes[1].IsNil() && !respRes[0].IsNil() {
 						putResp.Call([]reflect.Value{respRes[0]})
