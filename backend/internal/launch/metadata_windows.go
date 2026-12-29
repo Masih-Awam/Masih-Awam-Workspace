@@ -6,13 +6,104 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
+type tokenOwnerInfo struct {
+	Owner *windows.SID
+}
+
 func secureInstanceFile(path string) error {
+	if err := setWindowsInstanceSecurity(path); err != nil {
+		return err
+	}
 	return verifyWindowsInstanceSecurity(path)
+}
+
+func currentTokenOwnerSID(token windows.Token) (*windows.SID, error) {
+	n := uint32(64)
+	for {
+		buf := make([]byte, n)
+		err := windows.GetTokenInformation(token, windows.TokenOwner, &buf[0], uint32(len(buf)), &n)
+		if err == nil {
+			info := (*tokenOwnerInfo)(unsafe.Pointer(&buf[0]))
+			if info.Owner == nil {
+				return nil, errors.New("token default owner SID is nil")
+			}
+			return info.Owner, nil
+		}
+		if err != windows.ERROR_INSUFFICIENT_BUFFER {
+			return nil, err
+		}
+	}
+}
+
+func isTrustedWindowsOwner(owner, userSID, tokenOwnerSID *windows.SID) bool {
+	if owner == nil || userSID == nil {
+		return false
+	}
+	if owner.Equals(userSID) {
+		return true
+	}
+	return tokenOwnerSID != nil &&
+		owner.Equals(tokenOwnerSID) &&
+		(tokenOwnerSID.IsWellKnown(windows.WinBuiltinAdministratorsSid) || tokenOwnerSID.IsWellKnown(windows.WinLocalSystemSid))
+}
+
+func setWindowsInstanceSecurity(path string) error {
+	token, err := windows.OpenCurrentProcessToken()
+	if err != nil {
+		return fmt.Errorf("open current user token: %w", err)
+	}
+	defer func() { _ = token.Close() }()
+	user, err := token.GetTokenUser()
+	if err != nil || user == nil || user.User.Sid == nil {
+		return fmt.Errorf("resolve current user SID: %w", err)
+	}
+	systemSID, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		return fmt.Errorf("create SYSTEM SID: %w", err)
+	}
+	adminsSID, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return fmt.Errorf("create Administrators SID: %w", err)
+	}
+	trustees := []struct {
+		sid   *windows.SID
+		ttype windows.TRUSTEE_TYPE
+	}{
+		{sid: user.User.Sid, ttype: windows.TRUSTEE_IS_USER},
+		{sid: systemSID, ttype: windows.TRUSTEE_IS_WELL_KNOWN_GROUP},
+		{sid: adminsSID, ttype: windows.TRUSTEE_IS_WELL_KNOWN_GROUP},
+	}
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+	entries := make([]windows.EXPLICIT_ACCESS, 0, len(trustees))
+	for _, t := range trustees {
+		pinner.Pin(t.sid)
+		entries = append(entries, windows.EXPLICIT_ACCESS{
+			AccessPermissions: windows.GENERIC_ALL,
+			AccessMode:        windows.GRANT_ACCESS,
+			Inheritance:       windows.NO_INHERITANCE,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  t.ttype,
+				TrusteeValue: windows.TrusteeValueFromSID(t.sid),
+			},
+		})
+	}
+	acl, err := windows.ACLFromEntries(entries, nil)
+	if err != nil {
+		return fmt.Errorf("build Windows metadata DACL: %w", err)
+	}
+	secInfo := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, secInfo, nil, nil, acl, nil); err != nil {
+		return fmt.Errorf("protect Windows metadata DACL: %w", err)
+	}
+	return nil
 }
 
 func readSecureInstanceFile(path string) ([]byte, error) {
@@ -56,8 +147,12 @@ func verifyWindowsInstanceSecurity(path string) error {
 	if sd == nil {
 		return fmt.Errorf("instance metadata has no Windows security descriptor")
 	}
+	tokenOwnerSID, err := currentTokenOwnerSID(token)
+	if err != nil {
+		return fmt.Errorf("resolve current token default owner SID: %w", err)
+	}
 	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
+	if err != nil || !isTrustedWindowsOwner(owner, user.User.Sid, tokenOwnerSID) {
 		return fmt.Errorf("instance metadata Windows owner is not the current user")
 	}
 	dacl, defaulted, err := sd.DACL()
