@@ -208,10 +208,15 @@ func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) e
 						reflect.ValueOf(""),
 					})
 					if len(respRes) == 2 && respRes[1].IsNil() && !respRes[0].IsNil() {
-						putResp.Call([]reflect.Value{respRes[0]})
+						putRes := putResp.Call([]reflect.Value{respRes[0]})
+						if len(putRes) > 0 && !putRes[0].IsNil() {
+							slog.Warn("Windows PutResponse failed for blocked document request", "url", uri, "err", putRes[0].Interface())
+						}
 						if rel := respRes[0].MethodByName("Release"); rel.IsValid() {
 							rel.Call(nil)
 						}
+					} else if len(respRes) == 2 && !respRes[1].IsNil() {
+						slog.Warn("Windows CreateWebResourceResponse failed for blocked document request", "url", uri, "err", respRes[1].Interface())
 					}
 					return nil
 				}
@@ -341,7 +346,7 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 	}
 	callback := func(result string, err error) {
 		if err != nil {
-			slog.Debug("evaluate WebView2 origin failed", "err", err)
+			slog.Warn("evaluate WebView2 origin failed", "err", err)
 			return
 		}
 		origin := result
@@ -349,7 +354,7 @@ func nativeVerifyAndInject(window *application.WebviewWindow, state *desktopStat
 			origin = origin[1 : len(origin)-1]
 		}
 		if !launch.IsTrustedMainFrameURL(state.origin, origin) {
-			slog.Debug("desktop bridge injection skipped for untrusted origin", "origin", origin)
+			slog.Warn("desktop bridge injection skipped for untrusted origin", "origin", origin, "expected", state.origin)
 			return
 		}
 		// The script itself also refuses the inert desktop bootstrap path.

@@ -653,7 +653,7 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
       await sleep(900);
       await waitFor(() => reportServer.events.some((e) => e.name === "before_redirect"), 8000, "native security fixture redirect attempt");
     } catch (error) {
-      throw new Error(`${error.message}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)}`);
+      throw new Error(`${error.message}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)} output=${JSON.stringify(state.output.slice(-2000))}`);
     }
     await sleep(1600);
     const phase1Event = reportServer.events.find((e) => e.name === "phase1");
@@ -678,7 +678,7 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
     };
     const failures = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);
     if (failures.length > 0) {
-      throw new Error(`native security fixture checks failed: ${failures.join(", ")}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)} phase1=${JSON.stringify(phase1)}`);
+      throw new Error(`native security fixture checks failed: ${failures.join(", ")}; events=${JSON.stringify(reportServer.events)} untrusted=${JSON.stringify(reportServer.untrustedHits)} phase1=${JSON.stringify(phase1)} output=${JSON.stringify(state.output.slice(-2000))}`);
     }
     await shutdownDesktop({ platform, child, instanceFile, instance });
     return {
