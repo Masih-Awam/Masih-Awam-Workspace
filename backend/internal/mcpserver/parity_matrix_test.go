@@ -331,32 +331,47 @@ func TestLCB12ParityMatrixToolsResourcesCatalogsAndDocs(t *testing.T) {
 		t.Fatalf("expression catalog mismatch: groups=%d operators=%d (want 5, 13)", len(exprCatalog.Groups), len(exprCatalog.Operators))
 	}
 
-	// 6. docs/mcp-architecture.md cross-check.
-	docPath := filepath.Join("..", "..", "..", "docs", "mcp-architecture.md")
+	// 6. docs/agent-references/mcp-contracts-and-inventory.md cross-check.
+	const docRef = "docs/agent-references/mcp-contracts-and-inventory.md"
+	docPath := filepath.Join("..", "..", "..", filepath.FromSlash(docRef))
 	docBytes, err := os.ReadFile(docPath)
 	if err != nil {
-		t.Fatalf("read %s: %v", docPath, err)
+		t.Fatalf("read %s: %v", docRef, err)
 	}
 	docText := string(docBytes)
 
 	for _, toolName := range gotTools {
 		if !strings.Contains(docText, "`"+toolName+"`") {
-			t.Errorf("docs/mcp-architecture.md is missing registered MCP tool %q", toolName)
+			t.Errorf("%s is missing registered MCP tool %q", docRef, toolName)
 		}
 	}
 	for _, uri := range gotResources {
 		if !strings.Contains(docText, "`"+uri+"`") {
-			t.Errorf("docs/mcp-architecture.md is missing registered static resource %q", uri)
+			t.Errorf("%s is missing registered static resource %q", docRef, uri)
 		}
 	}
 	for _, tmpl := range gotTemplates {
 		if !strings.Contains(docText, "`"+tmpl+"`") {
-			t.Errorf("docs/mcp-architecture.md is missing registered resource template %q", tmpl)
+			t.Errorf("%s is missing registered resource template %q", docRef, tmpl)
 		}
 	}
 	for _, legacy := range forbiddenLegacyDocTools {
 		if strings.Contains(docText, legacy) {
-			t.Errorf("docs/mcp-architecture.md must not mention nonexistent legacy tool %q", legacy)
+			t.Errorf("%s must not mention nonexistent legacy tool %q", docRef, legacy)
 		}
+	}
+	// The concise human overview must keep its link to the canonical agent reference.
+	const overviewRef = "docs/mcp-architecture.md"
+	const inventoryLink = "agent-references/mcp-contracts-and-inventory.md"
+	overviewPath := filepath.Join("..", "..", "..", filepath.FromSlash(overviewRef))
+	overviewBytes, err := os.ReadFile(overviewPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", overviewRef, err)
+	}
+	if !strings.Contains(string(overviewBytes), "]("+inventoryLink+")") {
+		t.Errorf("%s must link to %s", overviewRef, inventoryLink)
+	}
+	if info, statErr := os.Stat(filepath.Join(filepath.Dir(overviewPath), filepath.FromSlash(inventoryLink))); statErr != nil || info.IsDir() {
+		t.Errorf("%s link target %s does not resolve to a regular file: %v", overviewRef, inventoryLink, statErr)
 	}
 }

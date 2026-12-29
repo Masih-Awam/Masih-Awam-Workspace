@@ -466,6 +466,7 @@ func TestNodeMetadataWriteFailurePreservesActiveRevisionAndCleansStaging(t *test
 
 func TestToolchainReconcileValidatesActiveIntegrityBeforeDeletingBackup(t *testing.T) {
 	t.Run("missing_active_executable_recovers_healthy_backup", func(t *testing.T) {
+		r74ScopedTrustedGoFixture(t)
 		stateDir := t.TempDir()
 		root := filepath.Join(stateDir, "toolchains")
 		target := filepath.Join(root, "go-lsp")
@@ -517,6 +518,7 @@ func TestToolchainReconcileValidatesActiveIntegrityBeforeDeletingBackup(t *testi
 	})
 
 	t.Run("unhealthy_backup_is_preserved_and_inventory_is_repairable", func(t *testing.T) {
+		r74ScopedTrustedGoFixture(t)
 		stateDir := t.TempDir()
 		root := filepath.Join(stateDir, "toolchains")
 		target := filepath.Join(root, "go-lsp")

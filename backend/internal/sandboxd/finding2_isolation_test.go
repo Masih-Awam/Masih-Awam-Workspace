@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
 func r74WriteFakeGoToolchain(t *testing.T, script string) (bin, goroot string) {
@@ -30,6 +33,108 @@ func r74WriteFakeGoToolchain(t *testing.T, script string) (bin, goroot string) {
 		t.Fatal(err)
 	}
 	return bin, goroot
+}
+
+func r74ScopedTrustedGoFixture(t *testing.T) {
+	t.Helper()
+	const script = `#!/bin/sh
+case "$1" in
+  version) echo "go version go1.27.4 linux/amd64" ;;
+  env) echo "$GOROOT" ;;
+  *) exit 2 ;;
+esac
+`
+	bin, _ := r74WriteFakeGoToolchain(t, script)
+	sum, err := fileSHA256(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MAWAM_GO_BIN", bin)
+	t.Setenv("GOROOT", "")
+	t.Setenv("MAWAM_GO_BIN_SHA256", sum)
+}
+
+func TestToolchainInventoryGoLSPFailsClosedWithoutTrustedGo(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{
+			name: "missing_explicit_compiler_ignores_path_decoy",
+			setup: func(t *testing.T) {
+				t.Setenv("MAWAM_GO_BIN", filepath.Join(t.TempDir(), "missing", "bin", "go"))
+				t.Setenv("GOROOT", "")
+				t.Setenv("MAWAM_GO_BIN_SHA256", "")
+				pathDir := filepath.Join(t.TempDir(), "bin")
+				if err := os.MkdirAll(pathDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(pathDir, "go"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", pathDir)
+			},
+		},
+		{
+			name: "untrusted_checksum_pin",
+			setup: func(t *testing.T) {
+				bin, _ := r74WriteFakeGoToolchain(t, "#!/bin/sh\nexit 0\n")
+				t.Setenv("MAWAM_GO_BIN", bin)
+				t.Setenv("GOROOT", "")
+				t.Setenv("MAWAM_GO_BIN_SHA256", strings.Repeat("0", 64))
+			},
+		},
+		{
+			name: "untrusted_location_outside_goroot_bin",
+			setup: func(t *testing.T) {
+				bin := filepath.Join(t.TempDir(), "go")
+				if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				sum, err := fileSHA256(bin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("MAWAM_GO_BIN", bin)
+				t.Setenv("GOROOT", "")
+				t.Setenv("MAWAM_GO_BIN_SHA256", sum)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.setup(t)
+			stateDir := t.TempDir()
+			target := filepath.Join(stateDir, "toolchains", "go-lsp")
+			r74SeedStackDir(t, target, "healthy-active", pinnedGoplsVersion, "rev-healthy")
+			r74WriteToolchainState(t, stateDir, map[string]toolchainState{
+				"go-lsp": {Installed: pinnedGoplsVersion, Verified: true, ProbeVersion: pinnedGoplsVersion, Revision: "rev-healthy"},
+			})
+			store, err := NewToolchainStore(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items, err := store.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got *toolchain.Item
+			for i := range items {
+				if items[i].Stack == "go-lsp" {
+					got = &items[i]
+				}
+			}
+			if got == nil {
+				t.Fatal("go-lsp item missing from inventory")
+			}
+			if got.Supported || got.State != "blocked" || got.Installable || got.Repairable || got.ErrorCode != dependency.CodeMissingPrerequisite {
+				t.Fatalf("go-lsp without trusted Go must be blocked and non-repairable: %+v", *got)
+			}
+			if !strings.Contains(got.BlockedReason, "verified Go compiler prerequisite") {
+				t.Fatalf("go-lsp blocked reason must explain Go prerequisite: %q", got.BlockedReason)
+			}
+		})
+	}
 }
 
 func TestProvisioningAndLSPProbeFailClosedByDefault(t *testing.T) {

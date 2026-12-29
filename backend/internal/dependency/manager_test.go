@@ -175,10 +175,16 @@ func TestManagerBlocksUnsupportedAndReportsStructuredFailure(t *testing.T) {
 
 func TestManagerBoundsLogsAndIncrementalSequence(t *testing.T) {
 	dir := t.TempDir()
+	const messageCount = 20
+	lines := make([]string, 8)
+	for i := range lines {
+		lines[i] = strings.Repeat("x", 1000)
+	}
+	largeMessage := strings.Join(lines, "\n")
 	runner := func(_ context.Context, _ Request, rep Reporter) (Result, *Error) {
 		rep.Phase(PhaseDownload)
-		for i := 0; i < 1200; i++ {
-			rep.Event("info", strings.Repeat("x", 100))
+		for i := 0; i < messageCount; i++ {
+			rep.Event("info", largeMessage)
 		}
 		return Result{Version: "1.2.3"}, nil
 	}
@@ -186,31 +192,52 @@ func TestManagerBoundsLogsAndIncrementalSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op, _, derr := m.Submit(Request{Kind: KindConnector, TargetID: "sqlite", Action: ActionInstall})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	op, derr := m.SubmitAndWait(ctx, Request{Kind: KindConnector, TargetID: "sqlite", Action: ActionInstall})
 	if derr != nil {
-		t.Fatal(derr)
+		t.Fatalf("operation failed or timed out before terminal completion: %v", derr)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		cur, _ := m.Get(op.ID, 0, false)
-		if cur.Status == StatusSucceeded {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	full, getErr := m.Get(op.ID, 0, true)
+	if getErr != nil {
+		t.Fatalf("get completed operation: %v", getErr)
 	}
-	full, _ := m.Get(op.ID, 0, true)
+	if full.Status != StatusSucceeded || full.Phase != PhaseComplete {
+		t.Fatalf("operation terminal state = %s/%s, want %s/%s", full.Status, full.Phase, StatusSucceeded, PhaseComplete)
+	}
 	if !full.LogsTruncated {
 		t.Fatal("expected log truncation marker")
 	}
+	if len(full.Events) == 0 || len(full.Events) >= messageCount {
+		t.Fatalf("expected bounded nonempty event list below %d messages, got %d", messageCount, len(full.Events))
+	}
 	total := 0
+	sawTruncationMarker := false
+	var previous int64
 	for _, ev := range full.Events {
 		total += len(ev.Message)
+		if ev.Sequence <= previous {
+			t.Fatalf("event sequence not strictly increasing: %d after %d", ev.Sequence, previous)
+		}
+		previous = ev.Sequence
+		if strings.Contains(ev.Message, "64 KiB limit reached") {
+			sawTruncationMarker = true
+		}
+	}
+	if !sawTruncationMarker {
+		t.Fatal("expected explicit log truncation marker event")
 	}
 	if total > maxOperationLogBytes+256 {
 		t.Fatalf("retained log bytes exceeded bound: %d", total)
 	}
 	mid := full.Events[len(full.Events)/2].Sequence
-	incremental, _ := m.Get(op.ID, mid, true)
+	incremental, incErr := m.Get(op.ID, mid, true)
+	if incErr != nil {
+		t.Fatalf("get incremental operation log: %v", incErr)
+	}
+	if len(incremental.Events) == 0 {
+		t.Fatalf("expected events after cursor %d", mid)
+	}
 	for _, ev := range incremental.Events {
 		if ev.Sequence <= mid {
 			t.Fatalf("event %d leaked before cursor %d", ev.Sequence, mid)
@@ -218,6 +245,18 @@ func TestManagerBoundsLogsAndIncrementalSequence(t *testing.T) {
 	}
 	if incremental.LatestSequence != full.LatestSequence {
 		t.Fatalf("latest sequence = %d, want %d", incremental.LatestSequence, full.LatestSequence)
+	}
+	reloaded, reloadErr := NewManager(dir, testValidator, nil)
+	if reloadErr != nil {
+		t.Fatalf("reload persisted manager state: %v", reloadErr)
+	}
+	t.Cleanup(func() { _ = reloaded.Close(context.Background()) })
+	persisted, persistedErr := reloaded.Get(op.ID, 0, true)
+	if persistedErr != nil {
+		t.Fatalf("get persisted operation: %v", persistedErr)
+	}
+	if persisted.Status != StatusSucceeded || persisted.Phase != PhaseComplete || !persisted.LogsTruncated || persisted.LatestSequence != full.LatestSequence || len(persisted.Events) != len(full.Events) {
+		t.Fatalf("persisted operation did not preserve terminal bounded state: status=%s phase=%s truncated=%v latest=%d/%d events=%d/%d", persisted.Status, persisted.Phase, persisted.LogsTruncated, persisted.LatestSequence, full.LatestSequence, len(persisted.Events), len(full.Events))
 	}
 }
 
