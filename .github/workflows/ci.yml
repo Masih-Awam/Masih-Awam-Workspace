@@ -590,7 +590,7 @@ jobs:
         working-directory: backend
         env:
           MAWAM_WINDOWS_E2E: "1"
-          MAWAM_SMOKE_STATE: "${{ runner.temp }}\mawam-provision-smoke"
+          MAWAM_SMOKE_STATE: "${{ runner.temp }}\\mawam-provision-smoke"
         run: go test -count=1 -v -timeout 20m ./internal/sandboxd -run '^TestWindowsNativeWorkloadSmoke$' 
       - name: Install Linux desktop build and virtual-display dependencies
         if: matrix.goos == 'linux'
