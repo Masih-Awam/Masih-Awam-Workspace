@@ -516,7 +516,19 @@ jobs:
           state="$RUNNER_TEMP/mawam-provision-smoke"
           rm -rf "$state"
           mkdir -p "$state"
-          go_bin="$(go env GOROOT)/bin/go"
+          goroot="$(go env GOROOT)"
+          go_bin="$goroot/bin/go"
+          ls -ld "$goroot" "$go_bin"
+          if [ -n "$(find "$goroot" "$go_bin" -maxdepth 0 -perm /022 2>/dev/null)" ]; then
+            trusted_goroot="$RUNNER_TEMP/trusted-go"
+            rm -rf "$trusted_goroot"
+            cp -a "$goroot" "$trusted_goroot"
+            chmod go-w "$trusted_goroot" "$trusted_goroot/bin" "$trusted_goroot/bin/go"
+            goroot="$trusted_goroot"
+            go_bin="$goroot/bin/go"
+            export GOROOT="$goroot"
+            ls -ld "$goroot" "$go_bin"
+          fi
           export MAWAM_GO_BIN="$go_bin"
           if command -v sha256sum >/dev/null 2>&1; then
             export MAWAM_GO_BIN_SHA256="$(sha256sum "$go_bin" | awk '{print $1}')"
