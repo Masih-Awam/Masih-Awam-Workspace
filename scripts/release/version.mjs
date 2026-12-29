@@ -178,7 +178,7 @@ Get-FileHash -Algorithm SHA256 mawam-cli-windows-amd64.exe
 ### Platform Notes & Requirements
 
 - **Linux:** AppImage requires glibc x86-64 with GTK3/WebKitGTK 4.1. If FUSE is unavailable, run with \`APPIMAGE_EXTRACT_AND_RUN=1 ./mawam-desktop-linux-amd64.AppImage\` or \`--appimage-extract\`.
-- **Windows:** Desktop installer requires Microsoft Edge WebView2 Evergreen Runtime. Native Windows CLI runs directly, while OS-level sandboxing and managed Node.js provisioning require Linux or macOS (**WSL2 recommended** on Windows).
+- **Windows:** Desktop installer requires Microsoft Edge WebView2 Evergreen Runtime. Native Windows AMD64 CLI supports OS-isolated managed workloads after a one-time elevated 'mawam sandbox-setup' (Windows 10 1809+); WSL2 and Docker remain optional.
 - **macOS:** Verified on Intel x64 (\`darwin/amd64\`, macOS 12+). Apple Silicon (ARM64) is not part of this release.
 - **Unsigned binaries:** Windows and macOS packages are currently unsigned; expect SmartScreen or Gatekeeper warnings on first launch (right-click -> Open on macOS).
 - **Scope:** No ARM64 assets or npm registry publication are included in this release.

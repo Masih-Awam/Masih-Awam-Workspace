@@ -11,7 +11,7 @@ A thin Wails v3.2.0 native window over the **same** loopback Go runtime and stat
 ### Windows AMD64
 
 - **Asset:** `mawam-desktop-windows-amd64-setup.exe` (per-user installer).
-- **Prerequisites:** 64-bit Windows + Microsoft Edge WebView2 Evergreen Runtime; the installer detects it and offers the official remediation link.
+- **Prerequisites:** 64-bit Windows AMD64 + Microsoft Edge WebView2 Evergreen Runtime; the installer detects WebView2 and offers the official remediation link. For managed toolchains, previews, LSP, and video, run `mawam sandbox-setup` once (UAC) to provision the [native Windows sandbox](windows-native-sandbox.md). WSL2 is not required.
 - **Update / uninstall:** run a newer installer to update; uninstall via Settings / Apps. Project data is preserved.
 - **Bundled CLI:** `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe` (PATH is not modified).
 

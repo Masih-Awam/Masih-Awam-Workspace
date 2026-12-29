@@ -644,17 +644,18 @@ func validateGoCoverageProfile(goFiles []string, raw []byte) bool {
 func runSandboxedVerifyCmd(ctx context.Context, probe ToolProbe, workDir string, args []string, outDir string) (string, string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, probe.BinaryPath, args...)
+	cmdArgs := append(append([]string(nil), probe.BinaryArgs...), args...)
+	cmd := exec.CommandContext(runCtx, probe.BinaryPath, cmdArgs...)
 	cmd.Dir = workDir
 	limits := sandboxd.DefaultRuntimeLimits()
-	cmd.Env = buildSanitizedToolEnv(probe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	cmd.Env = buildSanitizedToolEnv(probe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
 	out := &boundedBuffer{limit: maxVerifyOutputBytes}
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cleanup, err := sandboxd.PrepareIsolatedWorkload("verify", workDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(probe.BinaryPath),
 		ExtraReadPaths:   probe.ReadOnlyPaths,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(workDir),
 		OutputBindDir:    outDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   defaultActiveQuotaBytes,

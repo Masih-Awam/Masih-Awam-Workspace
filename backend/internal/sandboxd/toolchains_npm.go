@@ -38,14 +38,16 @@ func (s *ToolchainStore) runReviewedNpmCI(ctx context.Context, stagingDir, nodeS
 	if err := os.MkdirAll(npmCacheDir, 0o700); err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
-	nodeBinDir := filepath.Join(nodeStackDir, "runtime", "bin")
-	npmBin := filepath.Join(nodeBinDir, "npm")
-	if _, err := os.Stat(npmBin); err != nil {
+	nodeRuntimeDir := filepath.Join(nodeStackDir, "runtime")
+	nodeBinDir := runtimeBinDir(nodeRuntimeDir)
+	if !nodeRuntimeHasNpm(nodeRuntimeDir) {
 		return fmt.Errorf("%w: managed Node.js npm executable is missing", ErrMissingPrerequisite)
 	}
 	installCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(installCtx, npmBin, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+	npmExe, npmPrefix := npmCommandSpec(nodeRuntimeDir)
+	npmArgs := append(append([]string(nil), npmPrefix...), "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+	cmd := exec.CommandContext(installCtx, npmExe, npmArgs...)
 	cmd.Dir = stagingDir
 	env := buildNpmInstallEnv(nodeBinDir, homeDir, npmCacheDir, true)
 	env = append(env,
@@ -69,7 +71,7 @@ func (s *ToolchainStore) runReviewedNpmCI(ctx context.Context, stagingDir, nodeS
 		dependency.ReportEvent(ctx, "error", fmt.Sprintf("npm ci failed for %s: %v %s", label, runErr, boundOutput(out.String())))
 		return depErr(dependency.CodeDependencyInstallFailed, dependency.PhaseDependencies,
 			fmt.Sprintf("npm ci failed while installing the reviewed %s dependency lock.", label),
-			"Inspect the operation log, verify registry egress, then retry.", true, runErr)
+			"Inspect the operation log, verify registry egress, then retry.", true, fmt.Errorf("%w: %s", runErr, boundOutput(out.String())))
 	}
 	dependency.ReportEvent(ctx, "info", fmt.Sprintf("Installed reviewed %s dependencies with npm ci --ignore-scripts.", label))
 	return nil

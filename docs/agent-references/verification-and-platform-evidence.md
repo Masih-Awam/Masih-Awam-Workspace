@@ -8,11 +8,11 @@ All targets are server-owned, exact-pinned in code, and never read from the brow
 
 | Component | Pinned target | Source / integrity | Prerequisites |
 | --- | --- | --- | --- |
-| Node.js | `26.15.1` | `nodejs.org/dist/v26.15.1` SHA-256 in `toolchain_manifest.go`; profile locks in `internal/toolchain/lockfiles/` | Linux or Intel macOS; OS isolation |
-| Rust Analyzer | Release `2026-12-21` (`0.3.3162`) | GitHub release asset + exact tag API SHA-256 | `rustc`/`cargo` + `rust-src` |
+| Node.js | `26.15.1` | `nodejs.org/dist/v26.15.1` SHA-256 in `toolchain_manifest.go` (Linux tar.xz, macOS tar.gz, Windows win-x64 zip); profile locks in `internal/toolchain/lockfiles/` | Linux, Intel macOS, or Windows AMD64; OS isolation (`mawam sandbox-setup` on Windows) |
+| Rust Analyzer | Release `2026-12-21` (`0.3.3162`) | GitHub release asset + exact tag API SHA-256 (`.gz` Unix, Windows `.zip`) | `rustc`/`cargo` + `rust-src` |
 | TypeScript LSP | `typescript-language-server@4.3.3` + `typescript@5.8.3` | `internal/sandboxd/manifests/ts-lsp/package-lock.json` | Managed Node.js |
 | Go LSP (`gopls`) | `golang.org/x/tools/gopls@v0.25.0` | `internal/sandboxd/manifests/gopls/go.{mod,sum}` via `sum.golang.org` + offline build | Verified Go `>= 1.27.0` (`MAWAM_GO_BIN` or canonical GOROOT; never arbitrary `PATH`) |
-| Video renderer | `remotion` `4.0.551`, `playwright-core` `1.66.1`, Chrome Headless Shell `158.0.8127.2` | `manifests/video/package-lock.json` + pinned Chrome SHA-256 + real render fixture | Managed Node.js; Linux apt/dpkg sysroot or host libs |
+| Video renderer | `remotion` `4.0.551`, `playwright-core` `1.66.1`, Chrome Headless Shell `158.0.8127.2` | `manifests/video/package-lock.json` + pinned Chrome SHA-256 per platform (win64 zip included) + real render fixture | Managed Node.js; Windows uses `@remotion/compositor-win32-x64-msvc` FFmpeg/FFprobe; Linux apt/dpkg sysroot or host libs |
 
 Database connectors are multicall Go drivers inside the CLI (`_connector <engine> --info`): `sqlite` (`go-sqlite`), `postgres` (`pgx`), `mysql`/`mariadb` (`go-sql-driver/mysql`). `SANDBOX_BUNDLE_DIR` supports reviewed external bundles with stage-copy, SHA-256, identity probe, and rollback.
 
@@ -82,3 +82,11 @@ Planned (not deployed) attestation flow: read-only source snapshot + host-owned 
 - [ ] Positive verified High-Code publication across advertised stack matrix.
 - [ ] External client/provider smoke evidence where still missing (mocks are not live verification).
 - [ ] SQL execution remains restricted by `AGENTS.md` §6; no verifier daemon or KMS/HSM deployed.
+
+## 5. Native Windows Sandbox Verification Evidence
+
+Detailed design, threat model, roles, and commands live in [`../windows-native-sandbox.md`](../windows-native-sandbox.md).
+
+- Driver: `windows-restricted` (`backend/internal/sandboxd/windows_sandbox_*.go`), minimum Windows 10 build 17763 AMD64.
+- Setup: `mawam sandbox-setup` (UAC; creates standard `MawamSandbox{Offline,Local,Online}` accounts, managed local group, DPAPI credentials, SID-scoped firewall rules, protected marker, then verifies account logon and firewall policy).
+- macOS/Linux behavior and existing release asset contract are unchanged; Windows release smoke requires `doctor --json` `strictReady=true` after setup.

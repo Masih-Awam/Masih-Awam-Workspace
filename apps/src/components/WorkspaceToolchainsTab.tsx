@@ -369,6 +369,32 @@ export function WorkspaceToolchainsTab({
         </div>
       )}
 
+      {items.some((item) => `${item.blockedReason ?? ""} ${item.compatibilityNote ?? ""}`.includes("sandbox-setup")) && (
+        <div role="status" className="rounded-xl border border-border/80 bg-muted/30 px-3.5 py-3 text-xs leading-relaxed text-foreground">
+          <p className="font-medium">Native Windows sandbox setup required</p>
+          <p className="mt-1 text-muted-foreground">
+            Approve the Windows UAC prompt once to create the restricted sandbox accounts and firewall policy:
+          </p>
+          <pre className="mt-2 w-fit rounded-lg border border-border/70 bg-card px-2.5 py-1.5 font-mono text-[11px] text-foreground select-all">mawam sandbox-setup</pre>
+          <p className="mt-2 text-muted-foreground">
+            After setup completes, select Refresh to re-run verification. Untrusted workloads never run elevated.
+          </p>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="mt-2"
+            disabled={refreshing}
+            onClick={() => {
+              const ac = new AbortController();
+              void refreshToolchains(ac.signal);
+            }}
+          >
+            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} /> Recheck sandbox
+          </Button>
+        </div>
+      )}
+
       {actionError && (
         <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-destructive">
           <span>{actionError.remediation ? `${actionError.message} ${actionError.remediation}` : actionError.message}</span>

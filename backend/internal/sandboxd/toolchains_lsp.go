@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -104,7 +105,7 @@ func (s *ToolchainStore) stageRustAnalyzerLSP(ctx context.Context, targetVer str
 			_ = removeAllForce(stagingDir)
 		}
 	}()
-	tmpF, err := scratchTempFile(s, "rust-analyzer-*.gz")
+	tmpF, err := scratchTempFile(s, "rust-analyzer-*")
 	if err != nil {
 		return "", "", err
 	}
@@ -118,7 +119,28 @@ func (s *ToolchainStore) stageRustAnalyzerLSP(ctx context.Context, targetVer str
 	dependency.ReportPhase(ctx, dependency.PhaseChecksum)
 	dependency.ReportEvent(ctx, "info", "Verified SHA-256 for "+asset.Name)
 	dependency.ReportPhase(ctx, dependency.PhaseExtract)
-	if err := extractGzipBinaryBounded(tmpPath, filepath.Join(binDir, "rust-analyzer"), maxLSPBinaryBytes); err != nil {
+	binName := rustAnalyzerBinaryName()
+	if strings.HasSuffix(strings.ToLower(asset.Name), ".zip") {
+		if err := extractZipArchive(tmpPath, binDir, 0, maxLSPBinaryBytes); err != nil {
+			return "", "", err
+		}
+		_ = os.Remove(filepath.Join(binDir, "rust_analyzer.pdb"))
+		if _, statErr := os.Stat(filepath.Join(binDir, binName)); statErr != nil {
+			entries, _ := os.ReadDir(binDir)
+			for _, entry := range entries {
+				if entry.IsDir() {
+					cand := filepath.Join(binDir, entry.Name(), binName)
+					if info, serr := os.Stat(cand); serr == nil && !info.IsDir() {
+						if rerr := os.Rename(cand, filepath.Join(binDir, binName)); rerr != nil {
+							return "", "", rerr
+						}
+						_ = removeAllForce(filepath.Join(binDir, entry.Name()))
+						break
+					}
+				}
+			}
+		}
+	} else if err := extractGzipBinaryBounded(tmpPath, filepath.Join(binDir, binName), maxLSPBinaryBytes); err != nil {
 		return "", "", err
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseHealth)
@@ -217,17 +239,18 @@ func majorMinor(v string) string {
 }
 
 func rustHostSafeEnv(tmpDir string) []string {
-	env := []string{}
-	pathParts := []string{}
+	var pathParts []string
 	for _, tool := range []string{"rustc", "cargo"} {
 		if p, err := exec.LookPath(tool); err == nil {
 			pathParts = append(pathParts, filepath.Dir(p))
 		}
 	}
-	pathParts = append(pathParts, "/usr/local/bin", "/usr/bin", "/bin")
-	env = append(env, "PATH="+strings.Join(uniqueStrings(pathParts), ":"))
+	env := []string{"PATH=" + sandboxPathEnv(pathParts...)}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		env = append(env, "HOME="+home)
+		if runtime.GOOS == "windows" {
+			env = append(env, "USERPROFILE="+home)
+		}
 		if _, stErr := os.Stat(filepath.Join(home, ".rustup")); stErr == nil {
 			env = append(env, "RUSTUP_HOME="+filepath.Join(home, ".rustup"))
 		}
@@ -243,7 +266,13 @@ func rustHostSafeEnv(tmpDir string) []string {
 	if tmpDir == "" {
 		tmpDir = os.TempDir()
 	}
-	env = append(env, "TMPDIR="+tmpDir, "LANG=C.UTF-8", "NO_COLOR=1")
+	if runtime.GOOS == "windows" {
+		sysRoot := os.Getenv("SystemRoot")
+		if sysRoot != "" {
+			env = append(env, "SystemRoot="+sysRoot, "WINDIR="+sysRoot, "COMSPEC="+filepath.Join(sysRoot, "System32", "cmd.exe"))
+		}
+	}
+	env = append(env, "TMPDIR="+tmpDir, "TEMP="+tmpDir, "TMP="+tmpDir, "LANG=C.UTF-8", "NO_COLOR=1")
 	return uniqueEnv(env)
 }
 
@@ -314,7 +343,7 @@ func resolveRustSysroot(ctx context.Context) (string, error) {
 }
 
 func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
-	bin := filepath.Join(dir, "bin", "rust-analyzer")
+	bin := filepath.Join(dir, "bin", rustAnalyzerBinaryName())
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: rust-analyzer binary missing", ErrToolchainVerify)
 	}
@@ -342,17 +371,12 @@ func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
 	if err := os.MkdirAll(probeHome, 0o700); err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
+	ensurePlatformHomeDirs(probeHome)
 	sysbin := filepath.Join(sysroot, "bin")
-	env := uniqueEnv([]string{
-		"PATH=" + sysbin + ":/usr/bin:/bin",
-		"HOME=" + probeHome,
-		"TMPDIR=" + tmp,
-		"TEMP=" + tmp,
-		"TMP=" + tmp,
-		"LANG=C.UTF-8",
-		"NO_COLOR=1",
-		"RUST_SRC_PATH=" + filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library"),
-	})
+	env := []string{"PATH=" + sandboxPathEnv(sysbin)}
+	env = append(env, platformRuntimeEnv(probeHome, tmp)...)
+	env = append(env, "LANG=C.UTF-8", "NO_COLOR=1", "RUST_SRC_PATH="+filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library"))
+	env = uniqueEnv(env)
 	err = runLSPProbe(ctx, lspProbeSpec{
 		Command: bin, Args: nil, Env: env, TmpDir: tmp,
 		ReadPaths: []string{dir, sysroot},

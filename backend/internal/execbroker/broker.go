@@ -449,20 +449,21 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		cmd.Dir = workDir
 		extraReadPaths = makeROPaths
 		readOnlyWorkDir = false
-		cmd.Env = []string{
-			"PATH=" + makePathEnv,
-			"HOME=/sandbox-rw/home",
-			"TMPDIR=/sandbox-rw/tmp",
-			"GOCACHE=/sandbox-rw/gocache",
-			"GOPATH=/sandbox-rw/gopath",
-			"CARGO_HOME=/sandbox-rw/cargo",
-			"npm_config_cache=/sandbox-rw/npm",
+		scratch := sandboxd.SandboxScratchRoot(workDir)
+		baseEnv := append([]string{"PATH=" + makePathEnv}, sandboxd.WorkloadPlatformEnv(sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir))...)
+		baseEnv = append(baseEnv,
 			"LANG=C.UTF-8",
-		}
+			"GOCACHE="+filepath.Join(scratch, "gocache"),
+			"GOPATH="+filepath.Join(scratch, "gopath"),
+			"CARGO_HOME="+filepath.Join(scratch, "cargo"),
+			"npm_config_cache="+filepath.Join(scratch, "npm"),
+		)
+		cmd.Env = baseEnv
 	} else {
-		cmd = exec.CommandContext(jobCtx, toolProbe.BinaryPath, profile.Args...)
+		toolArgs := append(append([]string(nil), toolProbe.BinaryArgs...), profile.Args...)
+		cmd = exec.CommandContext(jobCtx, toolProbe.BinaryPath, toolArgs...)
 		cmd.Dir = workDir
-		cmd.Env = buildSanitizedToolEnv(toolProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+		cmd.Env = buildSanitizedToolEnv(toolProbe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
 	}
 
 	cleanup, sbErr := sandboxd.PrepareIsolatedWorkload(jobID, workDir, cmd, sandboxd.SandboxOptions{

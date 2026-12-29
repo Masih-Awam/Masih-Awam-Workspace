@@ -68,7 +68,7 @@ func verifyTypeScriptLSP(ctx context.Context, dir, nodeStackDir, expected string
 	if resolvedNodeStack, resolveErr := filepath.EvalSymlinks(nodeStackDir); resolveErr == nil {
 		nodeStackDir = resolvedNodeStack
 	}
-	nodeBin := filepath.Join(nodeStackDir, "runtime", "bin", "node")
+	nodeBin := nodeStackBinary(nodeStackDir)
 	cli := filepath.Join(dir, "node_modules", "typescript-language-server", "lib", "cli.mjs")
 	if info, err := os.Stat(cli); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: typescript-language-server entrypoint missing", ErrToolchainVerify)
@@ -85,6 +85,7 @@ func verifyTypeScriptLSP(ctx context.Context, dir, nodeStackDir, expected string
 	if err := os.MkdirAll(probeHome, 0o700); err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
+	ensurePlatformHomeDirs(probeHome)
 	nodeBinDir := filepath.Dir(nodeBin)
 	env := newProbeEnv(probeHome, tmp, nodeBinDir, "NO_COLOR=1", "NODE_OPTIONS=--max-old-space-size=512")
 	out, runErr := boundedCommand(ctx, 15*time.Second, nodeBin, []string{cli, "--version"}, env, dir)

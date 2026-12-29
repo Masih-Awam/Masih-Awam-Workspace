@@ -290,6 +290,11 @@ test("smoke helpers validate version output, doctor reports, and Windows degrade
   assert.equal(doctorExitAllowed({ platform: "win32", exitCode: 1, report }), true);
   assert.equal(doctorExitAllowed({ platform: "linux", exitCode: 1, report }), false);
   assert.equal(doctorExitAllowed({ platform: "win32", exitCode: 1, report: { ...report, strictReady: true } }), false);
+  assert.equal(doctorExitAllowed({ platform: "win32", exitCode: 1, report, requireStrict: true }), false);
+  assert.ok(
+    validateDoctorReport(report, { version: "0.1.0", revision: REVISION, goos: "windows", platform: "win32", requireStrict: true })
+      .some((error) => error.includes("strictReady")),
+  );
   const bad = validateDoctorReport(
     { ...report, os: "linux", arch: "arm64", embeddedWebUI: false, version: "0.0.0" },
     { version: "0.1.0", revision: REVISION, goos: "linux", platform: "linux" },

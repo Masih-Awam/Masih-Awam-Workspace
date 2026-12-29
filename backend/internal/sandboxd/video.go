@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +43,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
 const require = createRequire(import.meta.url);
 const videoRoot = process.env.VIDEO_TOOLCHAIN_DIR;
@@ -132,7 +132,7 @@ try {
   const page = await context.newPage();
 
   for (const scene of scenes) {
-    const htmlUrl = "file://" + path.join(jobDir, scene.file);
+    const htmlUrl = pathToFileURL(path.join(jobDir, scene.file)).href;
     try {
       await page.goto(htmlUrl, { waitUntil: "networkidle", timeout: 25000 });
     } catch {
@@ -368,7 +368,7 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 		return
 	}
 
-	nodeBin := filepath.Join(toolchains.stackDir("nodejs"), "runtime", "bin", "node")
+	nodeBin := nodeStackBinary(toolchains.stackDir("nodejs"))
 	videoRoot := toolchains.stackDir("video")
 	sysrootDir := filepath.Join(videoRoot, "sysroot")
 	goos, goarch := toolchains.currentPlatform()
@@ -402,30 +402,17 @@ func renderVideoHTTP(w http.ResponseWriter, r *http.Request, toolchains *Toolcha
 	if sysrootReady {
 		ldPath = ldPath + ":" + videoSysrootLDLibraryPath(sysrootDir)
 	}
-	cmd.Env = []string{
-		"PATH=" + filepath.Join(toolchains.stackDir("nodejs"), "runtime", "bin"),
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"TEMP=" + tmpDir,
-		"TMP=" + tmpDir,
-		"LD_LIBRARY_PATH=" + ldPath,
-		"BROWSER_EXECUTABLE=" + videoPaths.Browser,
-		"FFMPEG_PATH=" + videoPaths.FFmpeg,
-		"FFPROBE_PATH=" + videoPaths.FFprobe,
-		"VIDEO_TOOLCHAIN_DIR=" + videoRoot,
-		"JOB_DIR=" + jobDir,
-		"VIDEO_WIDTH=" + strconv.Itoa(req.Width),
-		"VIDEO_HEIGHT=" + strconv.Itoa(req.Height),
-		"VIDEO_FPS=" + strconv.Itoa(req.FPS),
-		"VIDEO_FORMAT=" + format,
-		"AUDIO_PATH=" + audioPath,
-	}
-	if runtime.GOOS == "darwin" && ldPath != "" {
-		cmd.Env = append(cmd.Env, "DYLD_LIBRARY_PATH="+ldPath)
-	}
-	if runtime.GOOS == "linux" && sysrootReady {
-		cmd.Env = append(cmd.Env, videoSysrootFontEnv(sysrootDir)...)
-	}
+	cmd.Env = append(videoRuntimeEnv(toolchains.stackDir("nodejs"), videoRoot, videoPaths, homeDir, tmpDir),
+		"VIDEO_TOOLCHAIN_DIR="+videoRoot,
+		"JOB_DIR="+jobDir,
+		"VIDEO_WIDTH="+strconv.Itoa(req.Width),
+		"VIDEO_HEIGHT="+strconv.Itoa(req.Height),
+		"VIDEO_FPS="+strconv.Itoa(req.FPS),
+		"VIDEO_FORMAT="+format,
+		"AUDIO_PATH="+audioPath,
+	)
+	_ = ldPath
+	_ = sysrootReady
 	cleanup, isoErr := prepareIsolatedWorkloadWithOptions("video:"+filepath.Base(jobDir), jobDir, cmd, SandboxOptions{
 		ToolchainDir:   toolchains.stackDir("nodejs"),
 		ExtraReadPaths: []string{videoRoot},

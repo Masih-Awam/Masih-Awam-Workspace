@@ -3,6 +3,7 @@ package sandboxd
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,14 @@ func prepareWorkloadDirs(workDir string) (homeDir, tmpDir string, err error) {
 	}
 	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
 		return "", "", err
+	}
+	if runtime.GOOS == "windows" {
+		if err := os.MkdirAll(filepath.Join(homeDir, "AppData", "Local"), 0o700); err != nil {
+			return "", "", err
+		}
+		if err := os.MkdirAll(filepath.Join(homeDir, "AppData", "Roaming"), 0o700); err != nil {
+			return "", "", err
+		}
 	}
 	return homeDir, tmpDir, nil
 }

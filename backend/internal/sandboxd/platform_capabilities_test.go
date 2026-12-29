@@ -1,10 +1,10 @@
 package sandboxd
 
 import (
-	"context"
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -48,27 +48,72 @@ func TestIsExecutableFileInfo(t *testing.T) {
 	}
 }
 
-func TestManagedToolchainsUnsupportedOnWindows(t *testing.T) {
+func TestManagedToolchainsWindowsCapabilities(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		if caps := DetectCapabilities(); !caps.StrictReady() {
+			if !caps.SetupRequired || !strings.Contains(caps.BlockedReason, "sandbox-setup") {
+				t.Fatalf("unprovisioned Windows host must fail closed with setup guidance: %+v", caps)
+			}
+			return
+		}
+	}
+	if ok, note := platformSupportFor("nodejs", "windows", "amd64"); !ok {
+		t.Fatalf("windows/amd64 must be supported: %s", note)
+	}
+	if ok, note := platformSupportFor("nodejs", "windows", "arm64"); ok || !strings.Contains(note, "amd64") {
+		t.Fatalf("windows/arm64 must be unsupported with arch guidance: %v %q", ok, note)
+	}
 	store, err := NewToolchainStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	store.currentPlatformFunc = func() (string, string) { return "windows", "amd64" }
-	items, err := store.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range items {
-		if item.Supported || item.State != "blocked" || item.Installable || item.Repairable {
-			t.Fatalf("Windows item %s must be truthfully blocked: %+v", item.Stack, item)
-		}
-		if !strings.Contains(strings.ToLower(item.BlockedReason+item.CompatibilityNote), "wsl2") {
-			t.Fatalf("Windows item %s must explain WSL2/remote sandbox guidance: %+v", item.Stack, item)
+	for _, stack := range []string{"nodejs", "ts-lsp", "rust-lsp", "video"} {
+		if supported, note := store.capabilityFor(stack, "windows", "amd64"); !supported {
+			t.Fatalf("Windows capability %s must be supported on amd64: %s", stack, note)
 		}
 	}
-	for _, stack := range []string{"nodejs", "ts-lsp", "rust-lsp", "go-lsp", "video"} {
-		if _, err := store.InstallAction(context.Background(), stack, nil, "install"); err == nil || !errors.Is(err, ErrToolchainUnsupportedPlatform) {
-			t.Fatalf("Windows install of %s must fail unsupported_platform, got %v", stack, err)
+	// go-lsp is gated by a genuine verified Go compiler prerequisite.
+	if findTrustedGoCandidate() != "" {
+		if supported, note := store.capabilityFor("go-lsp", "windows", "amd64"); !supported {
+			t.Fatalf("go-lsp with verified Go prerequisite must be supported: %s", note)
+		}
+	} else {
+		supported, note := store.capabilityFor("go-lsp", "windows", "amd64")
+		if supported || !strings.Contains(strings.ToLower(note), "verified go compiler prerequisite") {
+			t.Fatalf("go-lsp without verified Go must fail closed with prerequisite guidance: %v %q", supported, note)
 		}
 	}
+	for _, stack := range []string{"nodejs", "ts-lsp", "rust-lsp", "video"} {
+		if _, err := nodeArchivePinForStack(stack); err != nil && strings.Contains(err.Error(), "not") {
+			t.Fatalf("unexpected stack %s: %v", stack, err)
+		}
+	}
+}
+
+// nodeArchivePinForStack is a small test helper that verifies Windows archive/pin availability.
+func nodeArchivePinForStack(stack string) (string, error) {
+	switch stack {
+	case "nodejs":
+		pin, err := nodeArchivePin("windows", "amd64", "zip")
+		return pin.SHA256, err
+	case "rust-lsp":
+		asset, err := rustAnalyzerAsset("windows", "amd64")
+		return asset.SHA256, err
+	case "video":
+		pin, err := chromeHeadlessShellPin("windows", "amd64")
+		if err != nil {
+			return "", err
+		}
+		if _, err := videoCompositorPackage("windows", "amd64"); err != nil {
+			return "", err
+		}
+		return pin.SHA256, nil
+	case "ts-lsp":
+		if len(tsLSPPackageJSON) == 0 || len(tsLSPPackageLock) == 0 {
+			return "", fmt.Errorf("missing ts-lsp manifest")
+		}
+		return "manifest", nil
+	}
+	return "", fmt.Errorf("unknown stack %s", stack)
 }

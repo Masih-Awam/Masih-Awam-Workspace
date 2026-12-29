@@ -281,17 +281,17 @@ func (m *MediaManager) Render(ctx context.Context, projectID, actorID, credID, g
 	cmd := exec.CommandContext(runCtx, ffProbe.BinaryPath,
 		"-y", "-f", "lavfi", "-i", srcExpr,
 		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-		"/sandbox-out/render.mp4",
+		sandboxd.SandboxOutputPath(outDir, "render.mp4"),
 	)
 	cmd.Dir = workDir
 	limits := sandboxd.DefaultRuntimeLimits()
-	cmd.Env = buildSanitizedToolEnv(ffProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	cmd.Env = buildSanitizedToolEnv(ffProbe, sandboxd.SandboxHomeDir(outDir), sandboxd.SandboxTmpDir(outDir), sandboxd.SandboxScratchRoot(outDir), limits.MemoryMB)
 	var errBuf bytes.Buffer
 	cmd.Stderr = &errBuf
 	cleanup, err := sandboxd.PrepareIsolatedWorkload("media-"+renderID, workDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(ffProbe.BinaryPath),
 		ExtraReadPaths:   ffProbe.ReadOnlyPaths,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(outDir),
 		OutputBindDir:    outDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   defaultActiveQuotaBytes,
@@ -479,16 +479,16 @@ func verifyMediaMetadataAndDecode(ctx context.Context, ffProbe, fpProbe ToolProb
 	defer cancel()
 	cmd := exec.CommandContext(pCtx, fpProbe.BinaryPath,
 		"-v", "error", "-show_entries", "stream=codec_name,width,height,r_frame_rate:format=duration",
-		"-of", "json", "/sandbox-out/render.mp4",
+		"-of", "json", sandboxd.SandboxOutputPath(outDir, "render.mp4"),
 	)
 	limits := sandboxd.DefaultRuntimeLimits()
-	cmd.Env = buildSanitizedToolEnv(fpProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	cmd.Env = buildSanitizedToolEnv(fpProbe, sandboxd.SandboxHomeDir(outDir), sandboxd.SandboxTmpDir(outDir), sandboxd.SandboxScratchRoot(outDir), limits.MemoryMB)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cleanup, err := sandboxd.PrepareIsolatedWorkload("ffprobe-"+rec.ID, outDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(fpProbe.BinaryPath),
 		ExtraReadPaths:   fpProbe.ReadOnlyPaths,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(outDir),
 		OutputBindDir:    outDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   defaultActiveQuotaBytes,
@@ -528,12 +528,12 @@ func verifyMediaMetadataAndDecode(ctx context.Context, ffProbe, fpProbe ToolProb
 		rec.DurationSec = fmt.Sprintf("%.2fs", d)
 	}
 
-	dCmd := exec.CommandContext(pCtx, ffProbe.BinaryPath, "-v", "error", "-i", "/sandbox-out/render.mp4", "-f", "null", "-")
-	dCmd.Env = buildSanitizedToolEnv(ffProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	dCmd := exec.CommandContext(pCtx, ffProbe.BinaryPath, "-v", "error", "-i", sandboxd.SandboxOutputPath(outDir, "render.mp4"), "-f", "null", "-")
+	dCmd.Env = buildSanitizedToolEnv(ffProbe, sandboxd.SandboxHomeDir(outDir), sandboxd.SandboxTmpDir(outDir), sandboxd.SandboxScratchRoot(outDir), limits.MemoryMB)
 	dClean, dErr := sandboxd.PrepareIsolatedWorkload("ffdec-"+rec.ID, outDir, dCmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(ffProbe.BinaryPath),
 		ExtraReadPaths:   ffProbe.ReadOnlyPaths,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(outDir),
 		OutputBindDir:    outDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   defaultActiveQuotaBytes,

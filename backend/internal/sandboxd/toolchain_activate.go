@@ -267,12 +267,12 @@ func (s *ToolchainStore) restoreNodeActiveLink(previousRevID string) error {
 	}
 	tmp := filepath.Join(filepath.Dir(activeLink), ".tmp-link-nodejs-"+randHex(6))
 	relTarget := filepath.Join("nodejs-revisions", previousRevID)
-	if err := os.Symlink(relTarget, tmp); err != nil {
+	if err := platformSymlink(relTarget, tmp); err != nil {
 		return err
 	}
 	renameFn := s.renameFunc
 	if renameFn == nil {
-		renameFn = os.Rename
+		renameFn = replacePlatformLink
 	}
 	if err := renameFn(tmp, activeLink); err != nil {
 		_ = os.Remove(tmp)

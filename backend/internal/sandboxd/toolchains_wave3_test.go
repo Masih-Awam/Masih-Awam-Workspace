@@ -130,7 +130,8 @@ func TestToolchainStorePlatformSupport_MA22(t *testing.T) {
 		{"linux", "arm64", true, ""},
 		{"darwin", "amd64", true, ""},
 		{"darwin", "arm64", true, ""},
-		{"windows", "amd64", false, "WSL2"},
+		{"windows", "amd64", true, ""},
+		{"windows", "arm64", false, "amd64"},
 		{"freebsd", "amd64", false, "freebsd/amd64"},
 		{"linux", "386", false, "linux/386"},
 	}

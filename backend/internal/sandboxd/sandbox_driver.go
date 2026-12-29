@@ -16,22 +16,39 @@ const (
 	DriverBwrap    SandboxDriver = "bwrap"
 	DriverLandlock SandboxDriver = "landlock"
 	DriverSeatbelt SandboxDriver = "seatbelt"
+	DriverWindows  SandboxDriver = "windows-restricted"
 	DriverBasic    SandboxDriver = "basic"
 )
 
+// ResourceCapabilities records which resource bounds the active driver enforces.
+// A false field means the control is not advertised on this platform; it must never
+// be inferred from ResourceLimits alone.
+type ResourceCapabilities struct {
+	CPUTime                 bool   `json:"cpuTime"`
+	Memory                  bool   `json:"memory"`
+	MaxProcesses            bool   `json:"maxProcesses"`
+	MaxFileSize             bool   `json:"maxFileSize"`
+	MaxOpenFiles            bool   `json:"maxOpenFiles"`
+	StorageQuota            bool   `json:"storageQuota"`
+	StorageQuotaEnforcement string `json:"storageQuotaEnforcement,omitempty"`
+}
+
 // SandboxCapabilities describes the unprivileged OS isolation mechanisms available on this host.
 type SandboxCapabilities struct {
-	ActiveDriver          SandboxDriver `json:"activeDriver"`
-	BwrapAvailable        bool          `json:"bwrapAvailable"`
-	LandlockABI           int           `json:"landlockAbi"`
-	Seatbelt              bool          `json:"seatbelt"`
-	FilesystemIsolation   bool          `json:"filesystemIsolation"`
-	ProcessIsolation      bool          `json:"processIsolation"`
-	NetworkIsolation      bool          `json:"networkIsolation"`
-	ResourceLimits        bool          `json:"resourceLimits"`
-	StorageQuotaIsolation bool          `json:"storageQuotaIsolation"`
-	DegradedMode          bool          `json:"degradedMode"`
-	BlockedReason         string        `json:"blockedReason,omitempty"`
+	ActiveDriver          SandboxDriver        `json:"activeDriver"`
+	BwrapAvailable        bool                 `json:"bwrapAvailable"`
+	LandlockABI           int                  `json:"landlockAbi"`
+	Seatbelt              bool                 `json:"seatbelt"`
+	FilesystemIsolation   bool                 `json:"filesystemIsolation"`
+	ProcessIsolation      bool                 `json:"processIsolation"`
+	NetworkIsolation      bool                 `json:"networkIsolation"`
+	ResourceLimits        bool                 `json:"resourceLimits"`
+	StorageQuotaIsolation bool                 `json:"storageQuotaIsolation"`
+	DegradedMode          bool                 `json:"degradedMode"`
+	SetupRequired         bool                 `json:"setupRequired,omitempty"`
+	SetupCommand          string               `json:"setupCommand,omitempty"`
+	BlockedReason         string               `json:"blockedReason,omitempty"`
+	Resources             ResourceCapabilities `json:"resources"`
 }
 
 func requireOSSandbox() bool {
@@ -47,7 +64,7 @@ func requireOSSandbox() bool {
 // validateWorkloadAdmission enforces the effective OS sandbox policy across readiness and execution.
 func validateWorkloadAdmission(caps SandboxCapabilities, opts SandboxOptions) error {
 	if requireOSSandbox() && (caps.ActiveDriver == DriverBasic || caps.DegradedMode) {
-		msg := "OS sandbox required (WORKLOAD_REQUIRE_OS_SANDBOX=true by default; requires bwrap, Linux Landlock, or macOS sandbox-exec)"
+		msg := "OS sandbox required (WORKLOAD_REQUIRE_OS_SANDBOX=true by default; requires bwrap, Linux Landlock, macOS sandbox-exec, or the native Windows restricted driver)"
 		if caps.BlockedReason != "" {
 			msg += ": " + caps.BlockedReason
 		}
@@ -90,8 +107,10 @@ func DetectCapabilities() SandboxCapabilities {
 func requestedDriverFromEnv() SandboxDriver {
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv("SANDBOX_DRIVER")))
 	switch SandboxDriver(raw) {
-	case DriverBwrap, DriverLandlock, DriverSeatbelt, DriverBasic:
+	case DriverBwrap, DriverLandlock, DriverSeatbelt, DriverWindows, DriverBasic:
 		return SandboxDriver(raw)
+	case "windows":
+		return DriverWindows
 	default:
 		return DriverAuto
 	}

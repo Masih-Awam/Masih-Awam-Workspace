@@ -11,9 +11,16 @@ import (
 )
 
 const (
-	sandboxShimArg = "__mawam_sandbox_shim__"
-	sandboxShimEnv = "MAWAM_SANDBOX_SPEC"
+	sandboxShimArg   = "__mawam_sandbox_shim__"
+	sandboxShimEnv   = "MAWAM_SANDBOX_SPEC"
+	windowsRunnerArg = "__mawam_windows_runner__"
 )
+
+type sandboxExitError struct{ code int }
+
+func (e *sandboxExitError) Error() string {
+	return fmt.Sprintf("sandboxed workload exited with code %d", e.code)
+}
 
 type shimSpec struct {
 	Target                  string         `json:"target"`
@@ -32,11 +39,28 @@ type shimSpec struct {
 	BindPort                int            `json:"bindPort,omitempty"`
 	Limits                  WorkloadLimits `json:"limits"`
 	ApplyLandlock           bool           `json:"applyLandlock,omitempty"`
+
+	// Windows native sandbox fields (populated only on Windows).
+	WindowsAccountRole     string   `json:"windowsAccountRole,omitempty"`
+	WindowsStateDir        string   `json:"windowsStateDir,omitempty"`
+	WindowsReadCapability  string   `json:"windowsReadCapability,omitempty"`
+	WindowsWriteCapability string   `json:"windowsWriteCapability,omitempty"`
+	WindowsScratchRoot     string   `json:"windowsScratchRoot,omitempty"`
+	WindowsQuotaBytes      int64    `json:"windowsQuotaBytes,omitempty"`
+	WindowsQuotaDirs       []string `json:"windowsQuotaDirs,omitempty"`
+	WindowsReadOnlyPaths   []string `json:"windowsReadOnlyPaths,omitempty"`
 }
 
 func init() {
+	if len(os.Args) >= 2 && os.Args[1] == windowsRunnerArg {
+		os.Exit(runWindowsSandboxRunnerMain())
+	}
 	if len(os.Args) >= 2 && os.Args[1] == sandboxShimArg {
 		if err := executeSandboxShim(); err != nil {
+			var exitErr *sandboxExitError
+			if errors.As(err, &exitErr) {
+				os.Exit(exitErr.code)
+			}
 			_, _ = fmt.Fprintf(os.Stderr, "mawam sandbox shim: %v\n", err)
 			os.Exit(126)
 		}
@@ -65,7 +89,7 @@ func executeSandboxShim() error {
 			return fmt.Errorf("apply landlock rules: %w", err)
 		}
 	}
-	return execTarget(spec.Target, spec.Args, os.Environ())
+	return execSandboxTarget(spec)
 }
 
 func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLandlock bool) (shimSpec, error) {
@@ -97,7 +121,7 @@ func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLand
 			extraRead = append(extraRead, abs)
 		}
 	}
-	return shimSpec{
+	spec := shimSpec{
 		Target:                  target,
 		Args:                    args,
 		WorkDir:                 absOrEmpty(workDir),
@@ -114,7 +138,11 @@ func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLand
 		BindPort:                opts.BindPort,
 		Limits:                  opts.Limits,
 		ApplyLandlock:           applyLandlock,
-	}, nil
+	}
+	if err := augmentShimSpecForPlatform(&spec, opts, workDir); err != nil {
+		return shimSpec{}, err
+	}
+	return spec, nil
 }
 
 func absOrEmpty(p string) string {

@@ -1,14 +1,12 @@
 package sandboxd
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +30,8 @@ func videoCompositorPackage(goos, goarch string) (string, error) {
 		return "@remotion/compositor-linux-x64-gnu", nil
 	case "darwin/amd64":
 		return "@remotion/compositor-darwin-x64", nil
+	case "windows/amd64":
+		return "@remotion/compositor-win32-x64-msvc", nil
 	default:
 		return "", fmt.Errorf("%w: Remotion compositor is not pinned for %s/%s", ErrTrustPinMissing, goos, goarch)
 	}
@@ -51,10 +51,16 @@ func videoExecutablePaths(videoRoot, goos, goarch string) (videoPaths, error) {
 		return videoPaths{}, err
 	}
 	compDir := filepath.Join(videoRoot, "node_modules", filepath.FromSlash(compositorPkg))
+	ffmpegName := "ffmpeg"
+	ffprobeName := "ffprobe"
+	if goos == "windows" {
+		ffmpegName += ".exe"
+		ffprobeName += ".exe"
+	}
 	return videoPaths{
 		Browser: filepath.Join(videoRoot, ".browser", "chrome-headless-shell-"+pin.Platform, binName),
-		FFmpeg:  filepath.Join(compDir, "ffmpeg"),
-		FFprobe: filepath.Join(compDir, "ffprobe"),
+		FFmpeg:  filepath.Join(compDir, ffmpegName),
+		FFprobe: filepath.Join(compDir, ffprobeName),
 	}, nil
 }
 
@@ -189,76 +195,7 @@ func verifyVideoPackageLockInstall(dir string) error {
 }
 
 func extractZipSafely(zipPath, dstDir string, maxBytes int64) error {
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return fmt.Errorf("%w: open browser archive: %v", ErrToolchainExtract, err)
-	}
-	defer func() { _ = zr.Close() }()
-	if len(zr.File) > 5000 {
-		return fmt.Errorf("%w: browser archive has too many entries (%d)", ErrToolchainExtractUnsafe, len(zr.File))
-	}
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
-	}
-	cleanRoot := filepath.Clean(dstDir)
-	rootPrefix := cleanRoot + string(os.PathSeparator)
-	var total int64
-	for _, f := range zr.File {
-		name := filepath.ToSlash(f.Name)
-		if strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
-			return fmt.Errorf("%w: unsafe archive path %q", ErrToolchainExtractUnsafe, f.Name)
-		}
-		target := filepath.Join(cleanRoot, filepath.FromSlash(name))
-		if target != cleanRoot && !strings.HasPrefix(target, rootPrefix) {
-			return fmt.Errorf("%w: archive path escapes root %q", ErrToolchainExtractUnsafe, f.Name)
-		}
-		mode := f.Mode()
-		if mode&os.ModeSymlink != 0 || (!mode.IsDir() && !mode.IsRegular()) {
-			return fmt.Errorf("%w: unsupported archive entry type %q", ErrToolchainExtractUnsafe, f.Name)
-		}
-		if f.FileInfo().IsDir() || strings.HasSuffix(name, "/") {
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
-			}
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrToolchainExtract, err)
-		}
-		remaining := maxBytes - total
-		if remaining < 0 {
-			_ = rc.Close()
-			return fmt.Errorf("%w: browser archive exceeds extracted size bound", ErrToolchainExtractUnsafe)
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			_ = rc.Close()
-			return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
-		}
-		perm := mode.Perm()
-		if perm == 0 {
-			perm = 0o644
-		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
-		if err != nil {
-			_ = rc.Close()
-			return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
-		}
-		n, copyErr := io.Copy(out, io.LimitReader(rc, remaining+1))
-		closeErr := out.Close()
-		_ = rc.Close()
-		if copyErr != nil {
-			return fmt.Errorf("%w: %v", ErrToolchainExtract, copyErr)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("%w: %v", ErrToolchainStateWrite, closeErr)
-		}
-		total += n
-		if total > maxBytes {
-			return fmt.Errorf("%w: browser archive exceeds extracted size bound", ErrToolchainExtractUnsafe)
-		}
-	}
-	return nil
+	return extractZipArchive(zipPath, dstDir, 0, maxBytes)
 }
 
 func verifyVideoHealth(ctx context.Context, dir, nodeStackDir, expected string) error {
@@ -275,7 +212,7 @@ func verifyVideoHealth(ctx context.Context, dir, nodeStackDir, expected string) 
 			return fmt.Errorf("%w: required video executable missing: %s", ErrToolchainVerify, filepath.Base(p))
 		}
 	}
-	nodeBin := filepath.Join(nodeStackDir, "runtime", "bin", "node")
+	nodeBin := nodeStackBinary(nodeStackDir)
 	if info, err := os.Stat(nodeBin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: managed Node.js binary missing for video health check", ErrToolchainVerify)
 	}
@@ -421,39 +358,31 @@ func writeProbeWAV(path string) error {
 }
 
 func videoRuntimeEnv(nodeStackDir, videoRoot string, paths videoPaths, home, tmp string) []string {
-	nodeBinDir := filepath.Join(nodeStackDir, "runtime", "bin")
+	nodeBinDir := stackRuntimeBinDir(nodeStackDir)
 	sysrootDir := filepath.Join(videoRoot, "sysroot")
 	sysrootReady := false
 	if info, err := os.Stat(filepath.Join(sysrootDir, "usr", "lib")); err == nil && info.IsDir() {
 		sysrootReady = true
 	}
-	ldPath := ""
-	if filepath.Dir(paths.FFmpeg) != "" {
-		ldPath = filepath.Dir(paths.FFmpeg)
-	}
-	if sysrootReady {
-		ldPath = ldPath + ":" + videoSysrootLDLibraryPath(sysrootDir)
-	}
 	env := []string{
-		"PATH=" + nodeBinDir,
-		"HOME=" + home,
-		"TMPDIR=" + tmp,
-		"TEMP=" + tmp,
-		"TMP=" + tmp,
-		"LANG=C.UTF-8",
-		"NO_COLOR=1",
+		"PATH=" + sandboxPathEnv(nodeBinDir),
 		"BROWSER_EXECUTABLE=" + paths.Browser,
 		"FFMPEG_PATH=" + paths.FFmpeg,
 		"FFPROBE_PATH=" + paths.FFprobe,
 	}
-	if ldPath != "" {
+	env = append(env, platformRuntimeEnv(home, tmp)...)
+	if runtime.GOOS == "linux" {
+		ldPath := filepath.Dir(paths.FFmpeg)
+		if sysrootReady {
+			ldPath = ldPath + ":" + videoSysrootLDLibraryPath(sysrootDir)
+		}
 		env = append(env, "LD_LIBRARY_PATH="+ldPath)
-		if runtime.GOOS == "darwin" {
-			env = append(env, "DYLD_LIBRARY_PATH="+ldPath)
+		if sysrootReady {
+			env = append(env, videoSysrootFontEnv(sysrootDir)...)
 		}
 	}
-	if runtime.GOOS == "linux" && sysrootReady {
-		env = append(env, videoSysrootFontEnv(sysrootDir)...)
+	if runtime.GOOS == "darwin" && filepath.Dir(paths.FFmpeg) != "" {
+		env = append(env, "DYLD_LIBRARY_PATH="+filepath.Dir(paths.FFmpeg))
 	}
 	return env
 }
@@ -612,7 +541,7 @@ func (s *ToolchainStore) ensureNodeProfilePackages(ctx context.Context, label st
 	}
 
 	activeRuntimeDir := filepath.Join(stackRoot, "runtime")
-	if _, err := os.Stat(filepath.Join(activeRuntimeDir, "bin", "npm")); err != nil {
+	if !nodeRuntimeHasNpm(activeRuntimeDir) {
 		return ErrToolchainNotInstalled
 	}
 

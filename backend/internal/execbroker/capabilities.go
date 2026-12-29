@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 )
 
@@ -51,6 +52,7 @@ type ToolProbe struct {
 	Trusted         bool     `json:"trusted"`
 	ProvisionSource string   `json:"provisionSource,omitempty"` // "owner_pinned" | "host_discovered"
 	BinaryPath      string   `json:"-"`
+	BinaryArgs      []string `json:"-"`
 	ReadOnlyPaths   []string `json:"-"`
 	Reason          string   `json:"reason,omitempty"`
 }
@@ -101,154 +103,6 @@ type CapabilityReport struct {
 	LSPs         map[string]ToolProbe         `json:"lsps"`
 	Tasks        []TaskProfile                `json:"tasks"`
 	Policy       ExecutionPolicy              `json:"policy"`
-}
-
-var baseTaskProfiles = []TaskProfile{
-	{
-		ID:            "go_test",
-		Language:      "go",
-		Title:         "Go Test (./...)",
-		Category:      "test",
-		Tool:          "go",
-		Args:          []string{"test", "./..."},
-		RequiredFiles: []string{"go.mod"},
-		OfflineOnly:   true,
-	},
-	{
-		ID:            "go_build",
-		Language:      "go",
-		Title:         "Go Build (./...)",
-		Category:      "build",
-		Tool:          "go",
-		Args:          []string{"build", "./..."},
-		RequiredFiles: []string{"go.mod"},
-		OfflineOnly:   true,
-	},
-	{
-		ID:            "go_vet",
-		Language:      "go",
-		Title:         "Go Vet (./...)",
-		Category:      "check",
-		Tool:          "go",
-		Args:          []string{"vet", "./..."},
-		RequiredFiles: []string{"go.mod"},
-		OfflineOnly:   true,
-	},
-	{
-		ID:            "go_run_cli",
-		Language:      "go",
-		Title:         "Run Go CLI (.)",
-		Category:      "check",
-		Tool:          "go",
-		Args:          []string{"run", "."},
-		RequiredFiles: []string{"go.mod"},
-		OfflineOnly:   true,
-	},
-	{
-		ID:               "go_mod_download",
-		Language:         "go",
-		Title:            "Go Module Cold Restore",
-		Category:         "restore",
-		Tool:             "go",
-		Args:             []string{"mod", "download"},
-		RequiredFiles:    []string{"go.mod", "go.sum"},
-		RequiresLockfile: true,
-		OfflineOnly:      true,
-	},
-	{
-		ID:               "cargo_check",
-		Language:         "rust",
-		Title:            "Cargo Check (offline locked)",
-		Category:         "check",
-		Tool:             "cargo",
-		Args:             []string{"check", "--offline", "--locked"},
-		RequiredFiles:    []string{"Cargo.toml", "Cargo.lock"},
-		RequiresLockfile: true,
-		OfflineOnly:      true,
-	},
-	{
-		ID:               "cargo_test",
-		Language:         "rust",
-		Title:            "Cargo Test (offline locked)",
-		Category:         "test",
-		Tool:             "cargo",
-		Args:             []string{"test", "--offline", "--locked"},
-		RequiredFiles:    []string{"Cargo.toml", "Cargo.lock"},
-		RequiresLockfile: true,
-		OfflineOnly:      true,
-	},
-	{
-		ID:               "cargo_build",
-		Language:         "rust",
-		Title:            "Cargo Build (offline locked)",
-		Category:         "build",
-		Tool:             "cargo",
-		Args:             []string{"build", "--offline", "--locked"},
-		RequiredFiles:    []string{"Cargo.toml", "Cargo.lock"},
-		RequiresLockfile: true,
-		OfflineOnly:      true,
-	},
-	{
-		ID:               "cargo_fetch",
-		Language:         "rust",
-		Title:            "Cargo Cold Dependency Restore",
-		Category:         "restore",
-		Tool:             "cargo",
-		Args:             []string{"fetch", "--offline", "--locked"},
-		RequiredFiles:    []string{"Cargo.toml", "Cargo.lock"},
-		RequiresLockfile: true,
-		OfflineOnly:      true,
-	},
-	{
-		ID:            "node_test",
-		Language:      "node",
-		Title:         "Node Test Runner",
-		Category:      "test",
-		Tool:          "node",
-		Args:          []string{"--test"},
-		RequiredFiles: []string{"package.json"},
-		OfflineOnly:   true,
-	},
-	{
-		ID:            "tsc_check",
-		Language:      "typescript",
-		Title:         "TypeScript Typecheck (--noEmit)",
-		Category:      "check",
-		Tool:          "tsc",
-		Args:          []string{"--noEmit"},
-		RequiredFiles: []string{"tsconfig.json"},
-		OfflineOnly:   true,
-	},
-	{
-		ID:               "npm_ci",
-		Language:         "node",
-		Title:            "npm ci Cold Dependency Restore",
-		Category:         "restore",
-		Tool:             "npm",
-		Args:             []string{"ci", "--ignore-scripts", "--offline"},
-		RequiredFiles:    []string{"package.json", "package-lock.json"},
-		RequiresLockfile: true,
-		OfflineOnly:      true,
-	},
-	{
-		ID:            "node_run_cli",
-		Language:      "node",
-		Title:         "Run Node.js Entrypoint (index.mjs)",
-		Category:      "check",
-		Tool:          "node",
-		Args:          []string{"index.mjs"},
-		RequiredFiles: []string{"package.json", "index.mjs"},
-		OfflineOnly:   true,
-	},
-}
-
-var reservedPolicyTasks = map[string]string{
-	"go_get":         "adding or upgrading Go dependencies requires owner-approved dependency grant",
-	"cargo_add":      "adding or upgrading Cargo crates requires owner-approved dependency grant",
-	"npm_install":    "modifying package.json/lockfiles or running npm install scripts requires owner-approved dependency grant",
-	"shell":          "raw host or sandbox shell/PTY is reserved and disabled by default",
-	"pty":            "interactive PTY is reserved and disabled by default",
-	"arbitrary_exec": "arbitrary executables/commands are denied; use allowlisted task profiles",
 }
 
 // StrictExecutionReady unconditionally enforces filesystem, process, network, resource, and storage quota isolation,
@@ -382,43 +236,74 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// probeCandidate describes an executable to probe. On Windows Node-based managed tools
+// are invoked as node.exe with their JS entrypoint as BinaryArgs rather than .cmd shims.
+type probeCandidate struct {
+	path      string
+	prefix    []string
+	extraRead []string
+}
+
+func stringCandidates(paths []string) []probeCandidate {
+	out := make([]probeCandidate, 0, len(paths))
+	for _, p := range paths {
+		if p != "" {
+			out = append(out, probeCandidate{path: p})
+		}
+	}
+	return out
+}
+
 func probeBinary(name, language, role string, extraCandidates []string, rustSysroot string, args ...string) ToolProbe {
+	return probeBinaryCandidates(name, language, role, stringCandidates(extraCandidates), rustSysroot, args...)
+}
+
+func probeBinaryCandidates(name, language, role string, extraCandidates []probeCandidate, rustSysroot string, args ...string) ToolProbe {
 	probe := ToolProbe{
 		Name:     name,
 		Language: language,
 		Role:     role,
 		Status:   StatusUnavailable,
 	}
-	var candidates []string
+	var candidates []probeCandidate
 	provSource := "owner_pinned"
 	if pinned := pinnedEnvPath(name); pinned != "" {
-		candidates = []string{pinned}
+		candidates = []probeCandidate{{path: pinned}}
 	} else {
 		provSource = "host_discovered"
 		candidates = append(candidates, extraCandidates...)
 		if rustSysroot != "" {
-			candidates = append(candidates, filepath.Join(rustSysroot, "bin", name))
+			rustName := name
+			if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(rustName), ".exe") {
+				rustName += ".exe"
+			}
+			candidates = append(candidates, probeCandidate{path: filepath.Join(rustSysroot, "bin", rustName)})
 		}
 		if p, err := exec.LookPath(name); err == nil {
-			candidates = append(candidates, p)
+			candidates = append(candidates, probeCandidate{path: p})
 		}
 	}
 
 	var binPath, out, lastErrReason string
+	var binArgs []string
+	var foundExtraRead []string
 	env := probeSanitizedEnv(rustSysroot)
 	seen := make(map[string]bool, len(candidates))
 	for _, cand := range candidates {
-		if cand == "" || seen[cand] {
+		key := cand.path + "\x00" + strings.Join(cand.prefix, "\x00")
+		if cand.path == "" || seen[key] {
 			continue
 		}
-		seen[cand] = true
-		info, err := os.Stat(cand)
+		seen[key] = true
+		info, err := os.Stat(cand.path)
 		if err != nil || info.IsDir() {
 			continue
 		}
-		probeOut, runErr := runBoundedProbe(cand, env, args...)
+		probeOut, runErr := runBoundedProbe(cand.path, env, append(append([]string(nil), cand.prefix...), args...)...)
 		if runErr == nil {
-			binPath = cand
+			binPath = cand.path
+			binArgs = append([]string(nil), cand.prefix...)
+			foundExtraRead = append([]string(nil), cand.extraRead...)
 			out = probeOut
 			break
 		}
@@ -447,8 +332,21 @@ func probeBinary(name, language, role string, extraCandidates []string, rustSysr
 	probe.Version = out
 	probe.ProvisionSource = provSource
 	probe.BinaryPath = binPath
+	probe.BinaryArgs = binArgs
 	probe.BinarySHA256 = fileSHA256Hex(binPath)
 	probe.ReadOnlyPaths = collectReadOnlyPaths(binPath, name, rustSysroot)
+	for _, extra := range foundExtraRead {
+		valid, vErr := validateApprovedRoot(extra)
+		if vErr != nil {
+			probe.Status = StatusBlocked
+			probe.Reason = "managed toolchain root rejected: " + vErr.Error()
+			probe.BinaryPath = ""
+			probe.BinaryArgs = nil
+			return probe
+		}
+		probe.ReadOnlyPaths = append(probe.ReadOnlyPaths, valid)
+	}
+	probe.ReadOnlyPaths = uniqueSortedStrings(probe.ReadOnlyPaths)
 	return probe
 }
 
@@ -517,18 +415,47 @@ func collectReadOnlyPaths(binPath, name, rustSysroot string) []string {
 	return paths
 }
 
+func uniqueSortedStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func isWithinAnyRoot(target string, roots []string) bool {
 	cleanTarget := filepath.Clean(target)
 	for _, r := range roots {
 		cleanRoot := filepath.Clean(r)
-		if cleanTarget == cleanRoot || strings.HasPrefix(cleanTarget, cleanRoot+string(os.PathSeparator)) {
+		if windowsPathEqualFold(cleanTarget, cleanRoot) {
+			return true
+		}
+		prefix := cleanRoot + string(os.PathSeparator)
+		if runtime.GOOS == "windows" {
+			if strings.HasPrefix(strings.ToLower(cleanTarget), strings.ToLower(prefix)) {
+				return true
+			}
+		} else if strings.HasPrefix(cleanTarget, prefix) {
 			return true
 		}
 	}
 	return false
 }
 
-func managedToolchainCandidates(name string) []string {
+func windowsPathEqualFold(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func managedToolchainCandidates(name string) []probeCandidate {
 	var roots []string
 	if d := strings.TrimSpace(os.Getenv("SANDBOX_TOOLCHAINS_DIR")); d != "" {
 		roots = append(roots, d)
@@ -538,29 +465,92 @@ func managedToolchainCandidates(name string) []string {
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
 		roots = append(roots, filepath.Join(xdg, "mawam", "sandbox"))
+	}
+	if runtime.GOOS == "windows" {
+		roots = append(roots, config.ResolveXDGPaths().SandboxStateDir)
 	} else if home, err := os.UserHomeDir(); err == nil {
 		roots = append(roots, filepath.Join(home, ".local", "state", "mawam", "sandbox"))
 	}
-	var out []string
+	var out []probeCandidate
+	seen := map[string]bool{}
+	add := func(c probeCandidate) {
+		if c.path == "" {
+			return
+		}
+		key := c.path + "\x00" + strings.Join(c.prefix, "\x00")
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, c)
+	}
 	for _, root := range roots {
+		nodeRuntime := filepath.Join(root, "toolchains", "nodejs", "runtime")
+		nodeExe := filepath.Join(nodeRuntime, "bin", "node")
+		npmExe := filepath.Join(nodeRuntime, "bin", "npm")
+		tscExe := filepath.Join(root, "toolchains", "nodejs", "node_modules", ".bin", "tsc")
+		tslspStack := filepath.Join(root, "toolchains", "ts-lsp")
+		tslspBin := filepath.Join(tslspStack, "node_modules", ".bin", "typescript-language-server")
+		tslspTsc := filepath.Join(tslspStack, "node_modules", ".bin", "tsc")
+		raBinary := filepath.Join(root, "toolchains", "rust-lsp", "bin", "rust-analyzer")
+		goplsBinary := filepath.Join(root, "toolchains", "go-lsp", "bin", "gopls")
+		if runtime.GOOS == "windows" {
+			nodeExe += ".exe"
+			goplsBinary += ".exe"
+			raBinary += ".exe"
+			npmCLI := filepath.Join(nodeRuntime, "node_modules", "npm", "bin", "npm-cli.js")
+			tscJS := filepath.Join(root, "toolchains", "nodejs", "node_modules", "typescript", "bin", "tsc")
+			tslspCLI := filepath.Join(tslspStack, "node_modules", "typescript-language-server", "lib", "cli.mjs")
+			tslspTscJS := filepath.Join(tslspStack, "node_modules", "typescript", "bin", "tsc")
+			if info, err := os.Stat(nodeExe); err == nil && !info.IsDir() {
+				switch name {
+				case "npm":
+					if info, err := os.Stat(npmCLI); err == nil && !info.IsDir() {
+						add(probeCandidate{path: nodeExe, prefix: []string{npmCLI}, extraRead: []string{nodeRuntime}})
+					}
+				case "tsc":
+					if info, err := os.Stat(tscJS); err == nil && !info.IsDir() {
+						add(probeCandidate{path: nodeExe, prefix: []string{tscJS}, extraRead: []string{nodeRuntime, filepath.Join(root, "toolchains", "nodejs")}})
+					}
+					if info, err := os.Stat(tslspTscJS); err == nil && !info.IsDir() {
+						add(probeCandidate{path: nodeExe, prefix: []string{tslspTscJS}, extraRead: []string{nodeRuntime, tslspStack}})
+					}
+				case "typescript-language-server":
+					if info, err := os.Stat(tslspCLI); err == nil && !info.IsDir() {
+						add(probeCandidate{path: nodeExe, prefix: []string{tslspCLI}, extraRead: []string{nodeRuntime, tslspStack}})
+					}
+				}
+			}
+			if name == "rust-analyzer" {
+				add(probeCandidate{path: raBinary})
+			}
+			if name == "gopls" {
+				add(probeCandidate{path: goplsBinary})
+			}
+			continue
+		}
 		switch name {
 		case "tsc":
-			out = append(out,
-				filepath.Join(root, "toolchains", "nodejs", "node_modules", ".bin", "tsc"),
-				filepath.Join(root, "toolchains", "ts-lsp", "node_modules", ".bin", "tsc"),
-			)
+			add(probeCandidate{path: tscExe})
+			add(probeCandidate{path: tslspTsc})
 		case "typescript-language-server":
-			out = append(out, filepath.Join(root, "toolchains", "ts-lsp", "node_modules", ".bin", "typescript-language-server"))
+			add(probeCandidate{path: tslspBin})
+		case "npm":
+			add(probeCandidate{path: npmExe})
 		case "rust-analyzer":
-			out = append(out, filepath.Join(root, "toolchains", "rust-lsp", "bin", "rust-analyzer"))
+			add(probeCandidate{path: raBinary})
 		case "gopls":
-			out = append(out, filepath.Join(root, "toolchains", "go-lsp", "bin", "gopls"))
+			add(probeCandidate{path: goplsBinary})
 		}
 	}
 	return out
 }
 
 func probeWithPins(name, language, role string, extraCandidates []string, rustSysroot string, pins map[string]TrustedToolchainPin, pinsActive bool, pinErr error, args ...string) ToolProbe {
+	return probeWithPinsCandidates(name, language, role, stringCandidates(extraCandidates), rustSysroot, pins, pinsActive, pinErr, args...)
+}
+
+func probeWithPinsCandidates(name, language, role string, extraCandidates []probeCandidate, rustSysroot string, pins map[string]TrustedToolchainPin, pinsActive bool, pinErr error, args ...string) ToolProbe {
 	if pinErr != nil {
 		return ToolProbe{
 			Name:     name,
@@ -675,7 +665,7 @@ func probeWithPins(name, language, role string, extraCandidates []string, rustSy
 			ReadOnlyPaths:   append([]string(nil), pin.ApprovedRoots...),
 		}
 	}
-	return probeBinary(name, language, role, extraCandidates, rustSysroot, args...)
+	return probeBinaryCandidates(name, language, role, extraCandidates, rustSysroot, args...)
 }
 
 func goplsCandidates(goProbe ToolProbe) []string {
@@ -702,14 +692,15 @@ func DiscoverCapabilities() CapabilityReport {
 	}
 
 	goProbe := probeWithPins("go", "go", "toolchain", nil, "", pins, pinsActive, pinErr, "version")
-	goplsProbe := probeWithPins("gopls", "go", "lsp", append(goplsCandidates(goProbe), managedToolchainCandidates("gopls")...), "", pins, pinsActive, pinErr, "version")
+	goplsCandidatesAll := append(stringCandidates(goplsCandidates(goProbe)), managedToolchainCandidates("gopls")...)
+	goplsProbe := probeWithPinsCandidates("gopls", "go", "lsp", goplsCandidatesAll, "", pins, pinsActive, pinErr, "version")
 	rustcProbe := probeWithPins("rustc", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
 	cargoProbe := probeWithPins("cargo", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
-	raProbe := probeWithPins("rust-analyzer", "rust", "lsp", managedToolchainCandidates("rust-analyzer"), rustSysroot, pins, pinsActive, pinErr, "--version")
+	raProbe := probeWithPinsCandidates("rust-analyzer", "rust", "lsp", managedToolchainCandidates("rust-analyzer"), rustSysroot, pins, pinsActive, pinErr, "--version")
 	nodeProbe := probeWithPins("node", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
 	npmProbe := probeWithPins("npm", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
-	tscProbe := probeWithPins("tsc", "typescript", "toolchain", managedToolchainCandidates("tsc"), "", pins, pinsActive, pinErr, "--version")
-	tsLSPProbe := probeWithPins("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", pins, pinsActive, pinErr, "--version")
+	tscProbe := probeWithPinsCandidates("tsc", "typescript", "toolchain", managedToolchainCandidates("tsc"), "", pins, pinsActive, pinErr, "--version")
+	tsLSPProbe := probeWithPinsCandidates("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", pins, pinsActive, pinErr, "--version")
 	ffmpegProbe := probeWithPins("ffmpeg", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	ffprobeProbe := probeWithPins("ffprobe", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	makeProbe := probeWithPins("make", "make", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -236,7 +237,15 @@ func resolveMakeEnvironment(caps CapabilityReport, makeProbe ToolProbe) (makeBin
 	}
 	// Convenience PATH lookup roots inside the OS sandbox (not an executable allowlist;
 	// Makefile recipes are explicitly authorized sandbox workloads bounded by OS isolation and writable tmpfs quota).
-	for _, sysDir := range []string{"/usr/bin", "/bin"} {
+	sysDirs := []string{"/usr/bin", "/bin"}
+	if runtime.GOOS == "windows" {
+		sysRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
+		if sysRoot == "" {
+			sysRoot = `C:\Windows`
+		}
+		sysDirs = []string{filepath.Join(sysRoot, "System32"), sysRoot}
+	}
+	for _, sysDir := range sysDirs {
 		addDir(sysDir)
 	}
 
@@ -245,5 +254,5 @@ func resolveMakeEnvironment(caps CapabilityReport, makeProbe ToolProbe) (makeBin
 		roPaths = append(roPaths, p)
 	}
 	sort.Strings(roPaths)
-	return makeProbe.BinaryPath, roPaths, strings.Join(pathDirs, ":"), nil
+	return makeProbe.BinaryPath, roPaths, strings.Join(pathDirs, string(os.PathListSeparator)), nil
 }

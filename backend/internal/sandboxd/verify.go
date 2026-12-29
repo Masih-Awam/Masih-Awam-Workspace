@@ -52,13 +52,9 @@ func runToolStepWithOptions(ctx context.Context, dir, runtimeBinDir, name string
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	cmd.Env = buildWorkloadEnv(append([]string{
-		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"TEMP=" + tmpDir,
-		"TMP=" + tmpDir,
-	}, extraEnv...), nil, lim.MemoryMB)
+	baseEnv := append([]string{"PATH=" + sandboxPathEnv(runtimeBinDir)}, platformRuntimeEnv(homeDir, tmpDir)...)
+	baseEnv = append(baseEnv, extraEnv...)
+	cmd.Env = buildWorkloadEnv(baseEnv, nil, lim.MemoryMB)
 	cleanup, isoErr := prepareIsolatedWorkloadWithOptions("build:"+filepath.Base(dir), dir, cmd, SandboxOptions{
 		ToolchainDir:   inferToolchainRoot(runtimeBinDir),
 		ExtraReadPaths: extraRead,
@@ -89,6 +85,14 @@ func runToolStepWithOptions(ctx context.Context, dir, runtimeBinDir, name string
 		DurationMs: elapsed,
 		Output:     text,
 	}
+}
+
+func runNodeToolStepWithOptions(ctx context.Context, dir, toolchainDir, name string, extraEnv, extraRead []string, lim WorkloadLimits, toolName string, args ...string) toolchain.VerifyStep {
+	exe, argv, err := nodeToolInvocation(toolchainDir, toolchainDir, toolName, args...)
+	if err != nil {
+		return toolchain.VerifyStep{Name: name, OK: false, Output: err.Error()}
+	}
+	return runToolStepWithOptions(ctx, dir, stackRuntimeBinDir(toolchainDir), name, extraEnv, extraRead, lim, exe, argv...)
 }
 
 // VerifyOptions are the optional parts of a verification run.
@@ -147,15 +151,10 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	runCtx, cancel := context.WithTimeout(ctx, 240*time.Second)
 	defer cancel()
 
-	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
-	biomeBin := filepath.Join(toolchainDir, "node_modules", ".bin", "biome")
-	tscBin := filepath.Join(toolchainDir, "node_modules", ".bin", "tsc")
-	vitestBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vitest")
-
 	steps := make([]toolchain.VerifyStep, 0, 3)
 
 	// 1. Format & Lint with Biome (safe fixes + formatting only)
-	biomeStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Biome Format & Lint", biomeBin, "check", "--write", ".")
+	biomeStep := runNodeToolStepWithOptions(runCtx, tmpDir, toolchainDir, "Biome Format & Lint", nil, nil, DefaultBuildLimits(), "biome", "check", "--write", ".")
 	biomeStep.ID = "lint"
 	steps = append(steps, biomeStep)
 
@@ -171,13 +170,13 @@ func VerifyNodeJS(ctx context.Context, toolchainDir string, files []toolchain.Fi
 	}
 
 	// 2. TypeScript Typecheck
-	tscStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "TypeScript Typecheck", tscBin, "--noEmit")
+	tscStep := runNodeToolStepWithOptions(runCtx, tmpDir, toolchainDir, "TypeScript Typecheck", nil, nil, DefaultBuildLimits(), "tsc", "--noEmit")
 	tscStep.ID = "typecheck"
 	steps = append(steps, tscStep)
 
 	// 3. Vitest Unit Tests (the JSON report gives per-case outcomes; the generated tests write flow coverage)
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
-	vitestStep := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, vitestVerifyArgs(reportPath)...)
+	vitestStep := runNodeToolStepWithOptions(runCtx, tmpDir, toolchainDir, "Vitest Unit Tests", nil, nil, DefaultBuildLimits(), "vitest", vitestVerifyArgs(reportPath)...)
 	vitestStep.ID = "tests"
 	steps = append(steps, vitestStep)
 	cases, _ := readVitestCases(reportPath)
@@ -421,15 +420,13 @@ func RunNodeJSTests(ctx context.Context, toolchainDir string, files []toolchain.
 	runCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
 
-	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
-	vitestBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vitest")
 	reportPath := filepath.Join(tmpDir, ".vitest-report.json")
 
 	args := vitestTestArgs(reportPath)
 	if strings.TrimSpace(nameRegex) != "" {
 		args = append(args, "-t", nameRegex)
 	}
-	step := runToolStep(runCtx, tmpDir, runtimeBinDir, "Vitest Unit Tests", vitestBin, args...)
+	step := runNodeToolStepWithOptions(runCtx, tmpDir, toolchainDir, "Vitest Unit Tests", nil, nil, DefaultBuildLimits(), "vitest", args...)
 
 	res := toolchain.TestRunResult{
 		OK:         step.OK,

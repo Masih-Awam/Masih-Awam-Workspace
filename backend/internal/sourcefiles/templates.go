@@ -205,6 +205,14 @@ func newMux() *http.ServeMux {
 }
 
 func main() {
+	if port := os.Getenv("MAWAM_PREVIEW_PORT"); port != "" {
+		ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+		if err != nil {
+			panic(err)
+		}
+		_ = http.Serve(ln, newMux())
+		return
+	}
 	sock := os.Getenv("MAWAM_PREVIEW_SOCKET")
 	if sock == "" {
 		return
@@ -284,7 +292,10 @@ export function handleRequest(req, res) {
 }
 
 const sock = process.env.MAWAM_PREVIEW_SOCKET;
-if (sock) {
+const previewPort = Number(process.env.MAWAM_PREVIEW_PORT || 0);
+if (previewPort > 0) {
+  http.createServer(handleRequest).listen(previewPort, '127.0.0.1');
+} else if (sock) {
   try { fs.unlinkSync(sock); } catch {}
   http.createServer(handleRequest).listen(sock);
 }
@@ -355,7 +366,10 @@ export function handleRequest(req, res) {
 }
 
 const sock = process.env.MAWAM_PREVIEW_SOCKET;
-if (sock) {
+const previewPort = Number(process.env.MAWAM_PREVIEW_PORT || 0);
+if (previewPort > 0) {
+  http.createServer(handleRequest).listen(previewPort, '127.0.0.1');
+} else if (sock) {
   try { fs.unlinkSync(sock); } catch {}
   http.createServer(handleRequest).listen(sock);
 }

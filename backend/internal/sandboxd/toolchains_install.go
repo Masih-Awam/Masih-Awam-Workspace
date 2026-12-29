@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -103,13 +104,16 @@ func (s *ToolchainStore) approvedScriptsPolicy() map[string]bool {
 }
 
 func buildNpmInstallEnv(runtimeBinDir, homeDir, cacheDir string, ignoreScripts bool) []string {
-	env := []string{
-		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=" + homeDir,
+	tmpDir := filepath.Join(cacheDir, "tmp")
+	_ = os.MkdirAll(tmpDir, 0o700)
+	_ = os.MkdirAll(filepath.Join(homeDir, "AppData", "Local"), 0o700)
+	_ = os.MkdirAll(filepath.Join(homeDir, "AppData", "Roaming"), 0o700)
+	env := append([]string{
+		"PATH=" + sandboxPathEnv(runtimeBinDir),
 		"NPM_CONFIG_CACHE=" + cacheDir,
 		"NPM_CONFIG_STRICT_SSL=true",
 		"NO_COLOR=1",
-	}
+	}, platformRuntimeEnv(homeDir, tmpDir)...)
 	if ignoreScripts {
 		env = append(env, "NPM_CONFIG_IGNORE_SCRIPTS=true")
 		// npm downloads run in this isolated installer process, so only the trusted
@@ -410,6 +414,11 @@ func extractNodeArchive(ctx context.Context, archivePath, ext, runtimeDir string
 		return err
 	}
 	switch ext {
+	case "zip":
+		if err := extractZipArchive(archivePath, runtimeDir, 1, maxExtractedBytes); err != nil {
+			return err
+		}
+		return normalizeWindowsNodeRuntime(runtimeDir)
 	case "tar.gz":
 		f, err := os.Open(archivePath)
 		if err != nil {
@@ -453,6 +462,31 @@ func extractNodeArchive(ctx context.Context, archivePath, ext, runtimeDir string
 	}
 }
 
+// normalizeWindowsNodeRuntime moves node.exe into the same runtime/bin layout used by
+// Unix toolchains so every path helper and sandbox ACL stays uniform.
+func normalizeWindowsNodeRuntime(runtimeDir string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	rootNode := filepath.Join(runtimeDir, "node.exe")
+	binNode := nodeBinaryInRuntime(runtimeDir)
+	if info, err := os.Stat(binNode); err == nil && !info.IsDir() {
+		_ = os.Remove(rootNode)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(binNode), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(rootNode, binNode); err != nil {
+		return fmt.Errorf("place managed node.exe in runtime/bin: %w", err)
+	}
+	tmpDir := filepath.Join(runtimeDir, "tmp")
+	if os.MkdirAll(tmpDir, 0o700) != nil {
+		return fmt.Errorf("create managed node temp directory failed")
+	}
+	return nil
+}
+
 func (s *ToolchainStore) activateNodeRevision(toolchainsRoot, activeLink, stagingDir, targetVer string, profiles []string) (string, error) {
 	return atomicActivateNodeRevisionWithWriter(toolchainsRoot, activeLink, stagingDir, targetVer, profiles, s.symlinkFunc, s.renameFunc, s.writeRevisionMeta)
 }
@@ -465,10 +499,10 @@ func atomicActivateNodeRevisionWithWriter(
 	writeMeta func(dir, version string, profiles []string, revision string, verified bool, probeVersion, checkedAt string) error,
 ) (string, error) {
 	if symlinkFn == nil {
-		symlinkFn = os.Symlink
+		symlinkFn = platformSymlink
 	}
 	if renameFn == nil {
-		renameFn = os.Rename
+		renameFn = replacePlatformLink
 	}
 	revisionsDir := filepath.Join(toolchainsRoot, "nodejs-revisions")
 	if err := os.MkdirAll(revisionsDir, 0o755); err != nil {
@@ -566,7 +600,6 @@ func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagin
 		return err
 	}
 
-	npmBin := filepath.Join(runtimeDir, "bin", "npm")
 	runtimeBinDir := filepath.Join(runtimeDir, "bin")
 	homeDir := filepath.Join(npmCacheDir, "home")
 	if err := os.MkdirAll(homeDir, 0o700); err != nil {
@@ -575,7 +608,8 @@ func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagin
 
 	args := []string{"ci", "--ignore-scripts", "--no-audit", "--no-fund"}
 	var npmOut bytes.Buffer
-	npmCmd := exec.CommandContext(ctx, npmBin, args...)
+	npmExe, npmPrefix := npmCommandSpec(runtimeDir)
+	npmCmd := exec.CommandContext(ctx, npmExe, append(append([]string(nil), npmPrefix...), args...)...)
 	npmCmd.Dir = stagingDir
 	npmCmd.Env = buildNpmInstallEnv(runtimeBinDir, homeDir, npmCacheDir, true)
 	npmCmd.Stdout = &npmOut
@@ -598,7 +632,7 @@ func (s *ToolchainStore) installNodeDeps(ctx context.Context, runtimeDir, stagin
 				continue
 			}
 			var rebuildOut bytes.Buffer
-			rbCmd := exec.CommandContext(ctx, npmBin, "rebuild", pkg, "--no-audit", "--no-fund")
+			rbCmd := exec.CommandContext(ctx, npmExe, append(append([]string(nil), npmPrefix...), "rebuild", pkg, "--no-audit", "--no-fund")...)
 			rbCmd.Dir = stagingDir
 			rbCmd.Env = buildNpmInstallEnv(runtimeBinDir, homeDir, npmCacheDir, false)
 			rbCmd.Stdout = &rebuildOut
@@ -629,10 +663,13 @@ func (s *ToolchainStore) installNodeJS(ctx context.Context, targetVer string, pr
 	}
 
 	ext := "tar.xz"
-	if goos == "darwin" {
+	switch goos {
+	case "darwin":
 		ext = "tar.gz"
+	case "windows":
+		ext = "zip"
 	}
-	if goos != "linux" && goos != "darwin" {
+	if goos != "linux" && goos != "darwin" && goos != "windows" {
 		return "", fmt.Errorf("%w: unsupported OS %s for Node.js toolchain", ErrToolchainUnsupportedPlatform, goos)
 	}
 	if targetVer != nodeJSVersion {

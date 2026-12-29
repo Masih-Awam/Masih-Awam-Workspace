@@ -492,9 +492,10 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 		}
 	}
 
-	cmd := exec.CommandContext(sessCtx, lspProbe.BinaryPath, spec.args...)
+	lspArgs := append(append([]string(nil), lspProbe.BinaryArgs...), spec.args...)
+	cmd := exec.CommandContext(sessCtx, lspProbe.BinaryPath, lspArgs...)
 	cmd.Dir = workDir
-	cmd.Env = buildSanitizedToolEnv(combinedProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	cmd.Env = buildSanitizedToolEnv(combinedProbe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

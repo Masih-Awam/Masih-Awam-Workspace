@@ -24,7 +24,7 @@ export const DOWNLOAD_PLATFORMS: readonly DownloadPlatform[] = [
     icon: "windows",
     cliAsset: "mawam-cli-windows-amd64.exe",
     desktopAsset: "mawam-desktop-windows-amd64-setup.exe",
-    browserNote: "Use WSL2 for isolated builds and previews.",
+    browserNote: "Native AMD64 sandbox (one-time mawam sandbox-setup).",
   },
   {
     id: "linux",
@@ -124,7 +124,7 @@ export const FAQS: readonly FaqItem[] = [
     a: "Downloads are available for Windows x64, Linux x64 and Intel macOS. ",
     dynamicAvailability: true,
     aAfter:
-      " Windows workloads that require OS isolation should run in WSL2. ARM64 downloads are not available yet.",
+      " Windows AMD64 supports native OS-isolated workloads after a one-time `mawam sandbox-setup`; WSL2 and Docker remain optional. ARM64 downloads are not available yet.",
   },
 ] as const;
 

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,16 +21,26 @@ func trustedGoCandidates() ([]string, bool) {
 	}
 	var candidates []string
 	if root := strings.TrimSpace(os.Getenv("GOROOT")); root != "" {
-		candidates = append(candidates, filepath.Join(root, "bin", "go"))
+		candidates = append(candidates, filepath.Join(root, "bin", goBinaryFileName()))
 	}
-	for _, root := range []string{
+	roots := []string{
 		"/usr/local/go",
 		"/usr/lib/go",
 		"/usr/lib64/go",
 		"/opt/homebrew/opt/go/libexec",
 		"/usr/local/opt/go/libexec",
-	} {
-		candidates = append(candidates, filepath.Join(root, "bin", "go"))
+	}
+	if runtime.GOOS == "windows" {
+		roots = []string{
+			`C:\Program Files\Go`,
+			`C:\Program Files (x86)\Go`,
+		}
+		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+			roots = append(roots, filepath.Join(local, "Programs", "Go"))
+		}
+	}
+	for _, root := range roots {
+		candidates = append(candidates, filepath.Join(root, "bin", goBinaryFileName()))
 	}
 	return uniqueStrings(candidates), false
 }
@@ -47,29 +58,33 @@ func validateTrustedGoLocation(candidate string) (resolved, goroot, sum string, 
 		return "", "", "", fmt.Errorf("%w: resolve Go compiler path: %v", ErrMissingPrerequisite, err)
 	}
 	info, err := os.Stat(resolved)
-	if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+	if err != nil || info.IsDir() {
 		return "", "", "", fmt.Errorf("%w: Go compiler is not an executable regular file: %s", ErrMissingPrerequisite, resolved)
 	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return "", "", "", fmt.Errorf("%w: Go compiler executable must not be group/world writable: %s", ErrMissingPrerequisite, resolved)
+	if err := trustedGoExecutablePermissions(resolved, info); err != nil {
+		return "", "", "", err
 	}
 	base := filepath.Base(resolved)
-	if base != "go" && base != "go.exe" {
+	if !strings.EqualFold(base, goBinaryFileName()) {
 		return "", "", "", fmt.Errorf("%w: unexpected Go compiler executable name %q", ErrMissingPrerequisite, base)
 	}
-	if filepath.Base(filepath.Dir(resolved)) != "bin" {
+	if !strings.EqualFold(filepath.Base(filepath.Dir(resolved)), "bin") {
 		return "", "", "", fmt.Errorf("%w: Go compiler must reside in a GOROOT bin directory", ErrMissingPrerequisite)
 	}
 	goroot = filepath.Dir(filepath.Dir(resolved))
 	if info, statErr := os.Stat(filepath.Join(goroot, "src", "runtime")); statErr != nil || !info.IsDir() {
 		return "", "", "", fmt.Errorf("%w: Go compiler GOROOT is incomplete: %s", ErrMissingPrerequisite, goroot)
 	}
-	if gInfo, statErr := os.Stat(goroot); statErr != nil || gInfo.Mode().Perm()&0o022 != 0 {
-		return "", "", "", fmt.Errorf("%w: verified Go compiler GOROOT must not be group/world writable", ErrMissingPrerequisite)
+	gInfo, statErr := os.Stat(goroot)
+	if statErr != nil {
+		return "", "", "", fmt.Errorf("%w: cannot inspect verified Go compiler GOROOT: %v", ErrMissingPrerequisite, statErr)
+	}
+	if err := trustedGoRootPermissions(goroot, gInfo); err != nil {
+		return "", "", "", err
 	}
 	canonicalBin := filepath.Join(goroot, "bin", base)
 	canonicalResolved, err := filepath.EvalSymlinks(canonicalBin)
-	if err != nil || filepath.Clean(canonicalResolved) != resolved {
+	if err != nil || !platformPathsEqual(canonicalResolved, resolved) {
 		return "", "", "", fmt.Errorf("%w: Go compiler path does not match its GOROOT/bin identity", ErrMissingPrerequisite)
 	}
 	sum, err = fileSHA256(resolved)
@@ -102,16 +117,17 @@ func validateTrustedGo(ctx context.Context, candidate string) (string, string, s
 	if err != nil {
 		return "", "", "", "", err
 	}
-	env := []string{
-		"PATH=/usr/bin:/bin",
-		"GOROOT=" + goroot,
+	env := append([]string{"PATH=" + sandboxPathEnv(filepath.Dir(resolved))},
+		platformRuntimeEnv(os.TempDir(), os.TempDir())...)
+	env = append(env,
+		"GOROOT="+goroot,
 		"GOTOOLCHAIN=local",
 		"GOWORK=off",
 		"GOPROXY=off",
 		"GOSUMDB=off",
 		"LANG=C.UTF-8",
 		"NO_COLOR=1",
-	}
+	)
 	out, err := boundedCommand(ctx, 10*time.Second, resolved, []string{"version"}, env, "")
 	if err != nil {
 		return "", "", "", "", fmt.Errorf("%w: go version failed: %v", ErrMissingPrerequisite, err)
@@ -142,7 +158,7 @@ func validateTrustedGo(ctx context.Context, candidate string) (string, string, s
 	if err != nil {
 		envGoroot = filepath.Clean(strings.TrimSpace(gorootOut))
 	}
-	if filepath.Clean(envGoroot) != filepath.Clean(goroot) {
+	if !platformPathsEqual(envGoroot, goroot) {
 		return "", "", "", "", fmt.Errorf("%w: Go compiler reports GOROOT %q, expected %q", ErrMissingPrerequisite, envGoroot, goroot)
 	}
 	sumAfter, err := fileSHA256(resolved)
@@ -175,36 +191,33 @@ func resolveTrustedGo(ctx context.Context) (string, string, string, string, erro
 }
 
 func goProvisionEnv(goBin, goroot, homeDir, tmpDir, gopath, gomodcache, gocache string, proxyOff bool) []string {
-	path := filepath.Dir(goBin) + ":/usr/bin:/bin"
+	ensurePlatformHomeDirs(homeDir)
 	goproxy := "https://proxy.golang.org"
 	gosumdb := "sum.golang.org"
 	if proxyOff {
 		goproxy = "off"
 		gosumdb = "off"
 	}
-	env := []string{
-		"PATH=" + path,
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"TEMP=" + tmpDir,
-		"TMP=" + tmpDir,
+	env := []string{"PATH=" + sandboxPathEnv(filepath.Dir(goBin))}
+	env = append(env, platformRuntimeEnv(homeDir, tmpDir)...)
+	env = append(env,
 		"LANG=C.UTF-8",
 		"NO_COLOR=1",
-		"GOROOT=" + goroot,
+		"GOROOT="+goroot,
 		"GOTOOLCHAIN=local",
 		"GOWORK=off",
 		"GOFLAGS=-mod=readonly",
 		"CGO_ENABLED=0",
-		"GOPROXY=" + goproxy,
-		"GOSUMDB=" + gosumdb,
+		"GOPROXY="+goproxy,
+		"GOSUMDB="+gosumdb,
 		"GONOPROXY=",
 		"GONOSUMDB=",
 		"GOPRIVATE=",
 		"GOINSECURE=",
-		"GOPATH=" + gopath,
-		"GOMODCACHE=" + gomodcache,
-		"GOCACHE=" + gocache,
-	}
+		"GOPATH="+gopath,
+		"GOMODCACHE="+gomodcache,
+		"GOCACHE="+gocache,
+	)
 	if !proxyOff {
 		if p, err := toolchainProxyForURL(mustToolchainURL("https://proxy.golang.org/")); err == nil && p != nil {
 			env = append(env, "HTTPS_PROXY="+p.String(), "HTTP_PROXY="+p.String())
@@ -304,7 +317,8 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 	}
 	dependency.ReportEvent(ctx, "info", "Verified gopls module graph with go.sum and sum.golang.org.")
 	// Offline build from the verified module cache.
-	out, runErr = s.runIsolatedGo(ctx, goBin, goroot, stagingDir, tmpRoot, true, "build", "-mod=readonly", "-trimpath", "-o", filepath.Join(stagingDir, "bin", "gopls"), "golang.org/x/tools/gopls")
+	goplsOut := filepath.Join(stagingDir, "bin", goplsBinaryFileName())
+	out, runErr = s.runIsolatedGo(ctx, goBin, goroot, stagingDir, tmpRoot, true, "build", "-mod=readonly", "-trimpath", "-o", goplsOut, "golang.org/x/tools/gopls")
 	if runErr != nil {
 		dependency.ReportEvent(ctx, "error", "go build failed: "+boundOutput(out))
 		return "", "", depErr(dependency.CodeDependencyInstallFailed, dependency.PhaseDependencies,
@@ -312,7 +326,7 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 			"Review the operation log and retry.", true, fmt.Errorf("%w: %s", runErr, boundOutput(out)))
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseHealth)
-	if err := verifyGoBinaryMetadata(ctx, goBin, filepath.Join(stagingDir, "bin", "gopls"), targetVer); err != nil {
+	if err := verifyGoBinaryMetadata(ctx, goBin, goplsOut, targetVer); err != nil {
 		return "", "", err
 	}
 	if err := verifyGopls(ctx, stagingDir, targetVer); err != nil {
@@ -328,7 +342,9 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 }
 
 func verifyGoBinaryMetadata(ctx context.Context, goBin, binPath, expected string) error {
-	out, err := boundedCommand(ctx, 15*time.Second, goBin, []string{"version", "-m", binPath}, []string{"PATH=" + filepath.Dir(goBin) + ":/usr/bin:/bin", "GOTOOLCHAIN=local", "GOWORK=off"}, filepath.Dir(binPath))
+	env := append([]string{"PATH=" + sandboxPathEnv(filepath.Dir(goBin))}, platformRuntimeEnv(os.TempDir(), os.TempDir())...)
+	env = append(env, "GOTOOLCHAIN=local", "GOWORK=off")
+	out, err := boundedCommand(ctx, 15*time.Second, goBin, []string{"version", "-m", binPath}, env, filepath.Dir(binPath))
 	if err != nil {
 		return fmt.Errorf("%w: go version -m failed: %v (%s)", ErrToolchainVerify, err, dependency.SanitizeText(out))
 	}
@@ -343,11 +359,13 @@ func verifyGoBinaryMetadata(ctx context.Context, goBin, binPath, expected string
 }
 
 func verifyGopls(ctx context.Context, dir, expected string) error {
-	bin := filepath.Join(dir, "bin", "gopls")
+	bin := filepath.Join(dir, "bin", goplsBinaryFileName())
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: gopls binary missing", ErrToolchainVerify)
 	}
-	out, err := boundedCommand(ctx, 10*time.Second, bin, []string{"version"}, []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "NO_COLOR=1"}, dir)
+	binEnv := append([]string{"PATH=" + sandboxPathEnv(filepath.Dir(bin))}, platformRuntimeEnv(os.TempDir(), os.TempDir())...)
+	binEnv = append(binEnv, "LANG=C.UTF-8", "NO_COLOR=1")
+	out, err := boundedCommand(ctx, 10*time.Second, bin, []string{"version"}, binEnv, dir)
 	if err != nil {
 		return fmt.Errorf("%w: gopls version failed: %v (%s)", ErrToolchainVerify, err, dependency.SanitizeText(out))
 	}

@@ -12,7 +12,7 @@ func TestReviewedManifestPinsAndTargets(t *testing.T) {
 	if nodeJSVersion != "26.15.1" {
 		t.Fatalf("unexpected Node.js target %q", nodeJSVersion)
 	}
-	for _, key := range []string{"linux/amd64/tar.xz", "darwin/amd64/tar.gz"} {
+	for _, key := range []string{"linux/amd64/tar.xz", "darwin/amd64/tar.gz", "windows/amd64/zip"} {
 		pin, err := nodeArchivePin(strings.Split(key, "/")[0], strings.Split(key, "/")[1], strings.Split(key, "/")[2])
 		if err != nil {
 			t.Fatalf("node pin %s: %v", key, err)
@@ -21,13 +21,16 @@ func TestReviewedManifestPinsAndTargets(t *testing.T) {
 			t.Fatalf("invalid node pin %s: %+v", key, pin)
 		}
 	}
-	if _, err := nodeArchivePin("windows", "amd64", "zip"); !errors.Is(err, ErrTrustPinMissing) {
-		t.Fatalf("expected missing Windows pin, got %v", err)
+	if pin, err := nodeArchivePin("windows", "amd64", "zip"); err != nil || len(pin.SHA256) != 64 || !validSHA256Hex(pin.SHA256) || pin.Platform != "win-x64" {
+		t.Fatalf("Windows Node.js pin invalid: %+v %v", pin, err)
+	}
+	if _, err := nodeArchivePin("windows", "arm64", "zip"); !errors.Is(err, ErrTrustPinMissing) {
+		t.Fatalf("expected missing Windows arm64 pin, got %v", err)
 	}
 	if rustAnalyzerReleaseTag != "2026-12-21" || rustAnalyzerVersion != "0.3.3162" {
 		t.Fatalf("unexpected rust target %s/%s", rustAnalyzerReleaseTag, rustAnalyzerVersion)
 	}
-	for _, arch := range [][2]string{{"linux", "amd64"}, {"darwin", "amd64"}} {
+	for _, arch := range [][2]string{{"linux", "amd64"}, {"darwin", "amd64"}, {"windows", "amd64"}} {
 		asset, err := rustAnalyzerAsset(arch[0], arch[1])
 		if err != nil {
 			t.Fatalf("rust asset %v: %v", arch, err)
@@ -41,6 +44,12 @@ func TestReviewedManifestPinsAndTargets(t *testing.T) {
 	}
 	if pin, err := chromeHeadlessShellPin("darwin", "amd64"); err != nil || len(pin.SHA256) != 64 || pin.MD5 == "" || pin.Generation == "" || pin.Size <= 0 {
 		t.Fatalf("chrome pin darwin/amd64: %+v %v", pin, err)
+	}
+	if pin, err := chromeHeadlessShellPin("windows", "amd64"); err != nil || len(pin.SHA256) != 64 || pin.MD5 == "" || pin.Generation == "" || pin.Size <= 0 {
+		t.Fatalf("chrome pin windows/amd64: %+v %v", pin, err)
+	}
+	if _, err := videoCompositorPackage("windows", "amd64"); err != nil {
+		t.Fatalf("Windows Remotion compositor missing: %v", err)
 	}
 	if _, err := chromeHeadlessShellPin("linux", "arm64"); !errors.Is(err, ErrTrustPinMissing) {
 		t.Fatalf("expected arm64 video pin to fail closed, got %v", err)

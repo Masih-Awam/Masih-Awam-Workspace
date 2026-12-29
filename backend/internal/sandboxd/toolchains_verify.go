@@ -20,14 +20,13 @@ var ErrToolchainVerify = errors.New("toolchain health verification failed")
 
 type coreToolCheck struct {
 	name string
-	rel  string
 }
 
 var nodeCoreTools = []coreToolCheck{
-	{name: "node", rel: filepath.Join("runtime", "bin", "node")},
-	{name: "tsc", rel: filepath.Join("node_modules", ".bin", "tsc")},
-	{name: "biome", rel: filepath.Join("node_modules", ".bin", "biome")},
-	{name: "vitest", rel: filepath.Join("node_modules", ".bin", "vitest")},
+	{name: "node"},
+	{name: "tsc"},
+	{name: "biome"},
+	{name: "vitest"},
 }
 
 var (
@@ -39,9 +38,11 @@ var (
 // hasAllNodeCoreBinaries reports whether all 4 core Node.js toolchain executables
 // (node, tsc, biome, vitest) exist on disk under stackRoot as non-directory files.
 func hasAllNodeCoreBinaries(stackRoot string) bool {
-	for _, tool := range nodeCoreTools {
-		info, err := os.Stat(filepath.Join(stackRoot, tool.rel))
-		if err != nil || info.IsDir() {
+	if info, err := os.Stat(nodeStackBinary(stackRoot)); err != nil || info.IsDir() {
+		return false
+	}
+	for _, tool := range []string{"tsc", "biome", "vitest"} {
+		if !nodeToolOnDisk(stackRoot, tool) {
 			return false
 		}
 	}
@@ -111,20 +112,31 @@ func verifyNodeJSStaging(ctx context.Context, stagingDir, expectedNodeVersion st
 		return fmt.Errorf("%w: create verify home: %w", ErrToolchainVerify, err)
 	}
 	defer func() { _ = os.RemoveAll(tmpHome) }()
+	_ = os.MkdirAll(filepath.Join(tmpHome, "AppData", "Local"), 0o700)
+	_ = os.MkdirAll(filepath.Join(tmpHome, "AppData", "Roaming"), 0o700)
 
-	runtimeBinDir := filepath.Join(stagingDir, "runtime", "bin")
-	env := []string{
-		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=" + tmpHome,
+	runtimeBinDir := stackRuntimeBinDir(stagingDir)
+	env := append(platformRuntimeEnv(tmpHome, tmpHome),
+		"PATH="+sandboxPathEnv(runtimeBinDir),
 		"NPM_CONFIG_IGNORE_SCRIPTS=true",
 		"NODE_OPTIONS=--max-old-space-size=512",
 		"NO_COLOR=1",
-	}
-
+	)
 	for _, tool := range nodeCoreTools {
-		toolPath := filepath.Join(stagingDir, tool.rel)
+		var exe string
+		var args []string
+		if tool.name == "node" {
+			exe = nodeStackBinary(stagingDir)
+			args = []string{"--version"}
+		} else {
+			resolvedExe, resolvedArgs, invErr := nodeToolInvocation(stagingDir, stagingDir, tool.name, "--version")
+			if invErr != nil {
+				return fmt.Errorf("%w: resolve %s: %v", ErrToolchainVerify, tool.name, invErr)
+			}
+			exe, args = resolvedExe, resolvedArgs
+		}
 		toolCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		cmd := exec.CommandContext(toolCtx, toolPath, "--version")
+		cmd := exec.CommandContext(toolCtx, exe, args...)
 		cmd.Dir = stagingDir
 		cmd.Env = env
 		contain(cmd)

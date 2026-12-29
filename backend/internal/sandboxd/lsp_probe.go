@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -217,8 +218,7 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 		}
 	}
 
-	rootURI := "file://" + url.PathEscape(workDir)
-	rootURI = strings.ReplaceAll(rootURI, "%2F", "/")
+	rootURI := lspFileURI(workDir)
 	initParams := map[string]any{
 		"processId": nil,
 		"rootUri":   rootURI,
@@ -241,7 +241,7 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 
 	if spec.RequireDiagnostic {
 		filePath := filepath.Join(workDir, spec.File)
-		docURI := "file://" + strings.ReplaceAll(url.PathEscape(filePath), "%2F", "/")
+		docURI := lspFileURI(filePath)
 		_ = writeLSPMessage(stdin, map[string]any{
 			"jsonrpc": "2.0", "method": "textDocument/didOpen",
 			"params": map[string]any{"textDocument": map[string]any{
@@ -260,6 +260,19 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	_ = writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "method": "exit"})
 	_ = stdin.Close()
 	return nil
+}
+
+// lspFileURI builds an RFC 8089 file URI from a host path. Windows drive paths must
+// become file:///C:/... rather than file://C:%5C... for language servers to accept them.
+func lspFileURI(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	slashed := filepath.ToSlash(path)
+	if runtime.GOOS == "windows" && !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
 }
 
 func hasErrorDiagnostic(params json.RawMessage) bool {
@@ -305,16 +318,10 @@ func (b *limitedBuffer) String() string {
 }
 
 func newProbeEnv(homeDir, tmpDir, path string, extras ...string) []string {
-	env := []string{
-		"PATH=" + path,
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"TEMP=" + tmpDir,
-		"TMP=" + tmpDir,
-		"LANG=C.UTF-8",
-		"LANGUAGE=C.UTF-8",
-		"LC_ALL=C.UTF-8",
-	}
+	ensurePlatformHomeDirs(homeDir)
+	env := []string{"PATH=" + sandboxPathEnv(path)}
+	env = append(env, platformRuntimeEnv(homeDir, tmpDir)...)
+	env = append(env, "LANG=C.UTF-8", "LANGUAGE=C.UTF-8", "LC_ALL=C.UTF-8")
 	return append(env, extras...)
 }
 
@@ -333,6 +340,7 @@ func prepareProbeDirs() (home, tmp string, cleanup func(), err error) {
 		_ = os.RemoveAll(root)
 		return "", "", nil, err
 	}
+	ensurePlatformHomeDirs(home)
 	return home, tmp, func() { _ = os.RemoveAll(root) }, nil
 }
 

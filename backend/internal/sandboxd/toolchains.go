@@ -159,15 +159,18 @@ func (s *ToolchainStore) currentPlatform() (string, string) {
 
 // platformSupportFor evaluates whether a managed toolchain is supported on goos/goarch (MA-22).
 func platformSupportFor(_ string, goos, goarch string) (bool, string) {
-	supportedOS := goos == "linux" || goos == "darwin"
-	supportedArch := goarch == "amd64" || goarch == "arm64"
-	if supportedOS && supportedArch {
-		return true, ""
+	switch goos {
+	case "linux", "darwin":
+		if goarch == "amd64" || goarch == "arm64" {
+			return true, ""
+		}
+	case "windows":
+		if goarch == "amd64" {
+			return true, ""
+		}
+		return false, fmt.Sprintf("Managed toolchains on Windows require amd64; current platform %s/%s is unsupported.", goos, goarch)
 	}
-	if goos == "windows" {
-		return false, "Managed toolchains require Linux or macOS (amd64/arm64); on Windows, run the sandbox inside WSL2 or Docker."
-	}
-	return false, fmt.Sprintf("Managed toolchains require Linux or macOS (amd64/arm64); current platform %s/%s is unsupported.", goos, goarch)
+	return false, fmt.Sprintf("Managed toolchains require Linux or macOS (amd64/arm64) or Windows (amd64); current platform %s/%s is unsupported.", goos, goarch)
 }
 
 func (s *ToolchainStore) statePath() string { return filepath.Join(s.dir, "toolchains.json") }
@@ -363,7 +366,7 @@ func (s *ToolchainStore) recoverMissingNodeActiveLink(m map[string]toolchainStat
 	if rev := m["nodejs"].Revision; rev != "" {
 		revDir := filepath.Join(revRoot, rev)
 		if hasAllNodeCoreBinaries(revDir) {
-			if err := os.Symlink(filepath.Join("nodejs-revisions", rev), activeLink); err == nil {
+			if err := platformSymlink(filepath.Join("nodejs-revisions", rev), activeLink); err == nil {
 				return true
 			}
 		}
@@ -401,7 +404,7 @@ func (s *ToolchainStore) recoverMissingNodeActiveLink(m map[string]toolchainStat
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(candidates)))
 	for _, name := range candidates {
-		if err := os.Symlink(filepath.Join("nodejs-revisions", name), activeLink); err == nil {
+		if err := platformSymlink(filepath.Join("nodejs-revisions", name), activeLink); err == nil {
 			return true
 		}
 	}
