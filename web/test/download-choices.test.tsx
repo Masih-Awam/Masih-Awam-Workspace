@@ -101,7 +101,7 @@ describe("DownloadChoices unified OS download UX", () => {
       "href",
       `${GITHUB_URL}/releases/download/v0.1.0/mawam-cli-windows-amd64.exe`,
     );
-    expect(screen.getByText(/Use WSL2 for isolated builds/)).toBeInTheDocument();
+    expect(screen.getByText(/Native AMD64 sandbox \(one-time mawam sandbox-setup\)\./)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Intel macOS" }));
     expect(

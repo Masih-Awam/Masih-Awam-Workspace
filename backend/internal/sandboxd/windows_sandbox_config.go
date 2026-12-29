@@ -161,11 +161,6 @@ func readWindowsSandboxCredentials() (windowsSandboxCredentials, error) {
 	return c, nil
 }
 
-func dpapiEntropy() *windows.DataBlob {
-	entropy := []byte("MasihAwam.Workspace.WindowsSandbox.v1")
-	return &windows.DataBlob{Size: uint32(len(entropy)), Data: &entropy[0]}
-}
-
 func dpapiProtect(plain []byte) ([]byte, error) {
 	in := windows.DataBlob{Size: uint32(len(plain)), Data: &plain[0]}
 	entropy := []byte("MasihAwam.Workspace.WindowsSandbox.v1")

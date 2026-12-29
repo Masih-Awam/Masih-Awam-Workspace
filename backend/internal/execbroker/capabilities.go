@@ -254,10 +254,6 @@ func stringCandidates(paths []string) []probeCandidate {
 	return out
 }
 
-func probeBinary(name, language, role string, extraCandidates []string, rustSysroot string, args ...string) ToolProbe {
-	return probeBinaryCandidates(name, language, role, stringCandidates(extraCandidates), rustSysroot, args...)
-}
-
 func probeBinaryCandidates(name, language, role string, extraCandidates []probeCandidate, rustSysroot string, args ...string) ToolProbe {
 	probe := ToolProbe{
 		Name:     name,

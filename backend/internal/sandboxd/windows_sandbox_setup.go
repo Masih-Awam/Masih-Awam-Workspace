@@ -331,15 +331,5 @@ func relaunchElevatedWindowsSetup(stateDir string) (uint32, error) {
 	return 0, nil
 }
 
-func windowsEscapeArg(s string) string {
-	if s == "" {
-		return `""`
-	}
-	if !strings.ContainsAny(s, " \t\"") {
-		return s
-	}
-	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
-}
-
 // Ensure unused imports remain tied to the platform implementation.
 var _ = exec.Command

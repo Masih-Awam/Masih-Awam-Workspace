@@ -48,7 +48,6 @@ type shimSpec struct {
 	WindowsScratchRoot     string   `json:"windowsScratchRoot,omitempty"`
 	WindowsQuotaBytes      int64    `json:"windowsQuotaBytes,omitempty"`
 	WindowsQuotaDirs       []string `json:"windowsQuotaDirs,omitempty"`
-	WindowsReadOnlyPaths   []string `json:"windowsReadOnlyPaths,omitempty"`
 }
 
 func init() {

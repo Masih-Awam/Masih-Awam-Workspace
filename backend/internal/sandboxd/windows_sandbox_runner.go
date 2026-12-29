@@ -175,13 +175,6 @@ func windowsInheritableStdHandles() ([3]windows.Handle, []windows.Handle, error)
 	return hs, unique, nil
 }
 
-type windowsSecurityCapabilityToken struct {
-	AppContainerSid *windows.SID
-	Capabilities    *windows.SIDAndAttributes
-	CapabilityCount uint32
-	Reserved        uint32
-}
-
 func findLogonSID(groups *windows.Tokengroups) *windows.SID {
 	if groups == nil {
 		return nil

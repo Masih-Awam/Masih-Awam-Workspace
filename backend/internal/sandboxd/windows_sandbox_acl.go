@@ -319,14 +319,6 @@ type aceHeader struct {
 	AceSize  uint16
 }
 
-func windowsSIDMust(s string) (*windows.SID, error) {
-	sid, err := windows.StringToSid(strings.TrimSpace(s))
-	if err != nil {
-		return nil, err
-	}
-	return sid, nil
-}
-
 // windowsEnsureAncestorTraverse grants minimal traverse/read-attributes rights (never list/read)
 // on ancestor directories owned by the real user, and verifies existing OS ACLs cover the rest.
 func windowsEnsureAncestorTraverse(target string, accountSID, readCapSID *windows.SID) error {
@@ -395,15 +387,12 @@ func windowsEnsureAncestorTraverse(target string, accountSID, readCapSID *window
 
 var windowsReadMask = windows.ACCESS_MASK(windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE)
 var windowsWriteMask = windows.ACCESS_MASK(windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.FILE_GENERIC_EXECUTE | windows.DELETE | fileDeleteChild)
-var windowsAncestorTraverseMask = windows.ACCESS_MASK(windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
 
 type windowsGrantContext struct {
 	accountSID  *windows.SID
 	readCapSID  *windows.SID
 	writeCapSID *windows.SID // per-workload capability SID
 	cleanups    []windowsACLCleanup
-	// persistentReads memoizes paths already granted read to account+readCap in this process.
-	persistentReads map[string]bool
 }
 
 func (g *windowsGrantContext) grantRead(path string, writable bool, persistentShared bool) error {
