@@ -20,7 +20,7 @@ Outer Workload isolation is enforced by the OS (token/ACL/firewall/job), not by 
 | Item | Requirement |
 | --- | --- |
 | OS / architecture | Windows 10 (build 17763 / 1809 or newer) or Windows 11, **AMD64**. ARM64 is intentionally unsupported |
-| Sandbox setup | Run `mawam sandbox-setup` once from an elevated prompt (or approve the UAC prompt); provisions accounts, ACLs, firewall policy, WFP loopback filters, and a verified marker |
+| Sandbox setup | Run the bundled or standalone CLI once (UAC): see [Running setup on Windows](#running-setup-on-windows); provisions accounts, ACLs, firewall policy, WFP loopback filters, and a verified marker |
 | Windows Firewall | Service running with active profiles enabled; setup verifies the rules fail-closed |
 | PowerShell | Windows PowerShell 5.1 (`powershell.exe`) used only by setup/verification helpers |
 | Node.js / TypeScript LSP / video stacks | No host prerequisite; managed from reviewed Windows AMD64 pins into the sandbox state directory |
@@ -53,7 +53,7 @@ WSL2, Docker, and remote `SANDBOX_URL` remain optional alternatives only; they a
 
 Firewall rules are created by `mawam sandbox-setup` with `New-NetFirewallRule` scoped to each role's local user SDDL; `mawam doctor` and readiness verification read back enabled/action/direction/address/user filters and fail closed if anything differs.
 
-Windows Firewall does not filter loopback, so setup also installs persistent Windows Filtering Platform (WFP) filters at `FWPM_LAYER_ALE_AUTH_CONNECT_V4` and `FWPM_LAYER_ALE_AUTH_CONNECT_V6` for the offline and local account roles. Each filter matches the role account SID plus the shared read capability SID and the `FWPM_CONDITION_FLAGS` loopback flag, and blocks with `FWP_ACTION_BLOCK`. The filter security descriptor grants administrators full control and authenticated users read access only, so non-elevated readiness checks verify the filters with `FwpmFilterGetByKey0` instead of trusting the state marker. Setup deletes and replaces the deterministic filter keys under a WFP transaction, and readiness fails closed if any filter is missing, has the wrong layer, sublayer, action, or condition count.
+Windows Firewall does not filter loopback, so setup also installs persistent Windows Filtering Platform (WFP) filters at `FWPM_LAYER_ALE_AUTH_CONNECT_V4` and `FWPM_LAYER_ALE_AUTH_CONNECT_V6` for the offline and local account roles. Each filter matches the role account SID plus the shared read capability SID and the `FWPM_CONDITION_FLAGS` loopback flag, and blocks with `FWP_ACTION_BLOCK`. The filter security descriptor grants administrators full control and authenticated users read access only, so non-elevated readiness checks verify the filters with `FwpmFilterGetByKey0` instead of trusting the state marker. Setup deletes and replaces the deterministic filter keys under a WFP transaction, and readiness fails closed if any filter is missing, has the wrong layer, sublayer, provider, action, persistent/disabled state, condition field/match/value, or account/capability SID or mask, or contains unexpected conditions or ACEs.
 
 ### Windows-specific handling
 
@@ -64,6 +64,23 @@ Windows Firewall does not filter loopback, so setup also installs persistent Win
 - **Node tool execution:** Windows uses `node.exe` with package JS entrypoints (no `.cmd` shell shims) for `npm`, `tsc`, `biome`, `vitest`, and `typescript-language-server`; Node zip archives and Rust Analyzer/Chromium zip archives use a bounded `archive/zip` extractor that rejects traversal, symlinks, absolute/drive paths, and oversized payloads.
 - **Atomic activation:** Node revision directories are activated with directory junctions (unprivileged); a Windows-aware replace step swaps an existing active junction without requiring Developer Mode or elevation.
 - **Disk space:** available bytes are read with `GetDiskFreeSpaceExW` before provisioning.
+
+## Running setup on Windows
+
+The desktop installer does not add `mawam` to `PATH`. Run the installed executable directly or use the Start Menu shortcut it creates:
+
+| Install type | Exact command | Notes |
+| --- | --- | --- |
+| Desktop package (default per-user install) | PowerShell: `& "$env:LOCALAPPDATA\Programs\Masih Awam Workspace\mawam.exe" sandbox-setup` | Also available from **Start Menu → Masih Awam Workspace → Masih Awam Workspace CLI**, then `mawam.exe sandbox-setup`. For a custom install directory, run `<install dir>\mawam.exe sandbox-setup` |
+| Standalone CLI | `.\mawam-cli-windows-amd64.exe sandbox-setup` | From the directory containing the downloaded CLI |
+
+Approve the Windows UAC prompt. Setup elevates only for provisioning or repair, prints `Native Windows sandbox provisioned and verified.`, and fails closed if verification fails. After it completes, open **Settings → Toolchains & LSP** and select **Refresh** or **Recheck sandbox**. No app restart is required; reopen the desktop app only if the settings state does not refresh. Setup is idempotent and repairs missing or drifted accounts, firewall rules, and WFP filters. Confirm readiness with the same bundled executable:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Masih Awam Workspace\mawam.exe" doctor --json
+```
+
+The report must contain `"strictReady": true` and `"activeDriver": "windows-restricted"`.
 
 ## Verification
 
@@ -98,7 +115,7 @@ foreach ($stack in "nodejs","ts-lsp","rust-lsp","go-lsp","video") {
 }
 ```
 
-The release workflow runs these checks on the native Windows AMD64 job and requires `doctor --json` to report `strictReady=true` after `sandbox-setup` (not a degraded/unsupported status).
+The release workflow runs these checks on the native Windows AMD64 job and requires `doctor --json` to report `strictReady=true` after `sandbox-setup` (not a degraded/unsupported status). It also verifies the installed desktop package's bundled `mawam.exe sandbox-setup` (invoked by absolute path with `mawam` absent from `PATH`) and bundled `doctor --json` before launching the installed desktop application, and uploads the real Windows desktop screenshot artifact.
 
 ## Limitations
 

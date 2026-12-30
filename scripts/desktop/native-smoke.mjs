@@ -12,13 +12,14 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { verifyInstalledWindowsSandboxSetup } from "./windows-sandbox-smoke.mjs";
 
 function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (!key.startsWith("--")) throw new Error(`unexpected argument: ${key}`);
-    if (key === "--allow-headless-skip" || key === "--capability-only") {
+    if (key === "--allow-headless-skip" || key === "--capability-only" || key === "--verify-windows-sandbox-setup") {
       args[key.slice(2)] = true;
       continue;
     }
@@ -391,7 +392,6 @@ async function shutdownDesktop({ platform, child, instanceFile, instance }) {
   if (daemonAlive) throw new Error(`desktop shutdown left owned daemon pid ${instance.pid} running`);
 }
 
-
 async function cleanupFailedSession(platform, child, instanceFile) {
   if (child && child.exitCode === null) {
     if (platform === "windows") {
@@ -727,7 +727,7 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
   }
 }
 
-async function runDesktopSmoke({ platform, artifact, version, revision, args, allowHeadlessSkip, screenshot }) {
+async function runDesktopSmoke({ platform, artifact, version, revision, args, allowHeadlessSkip, screenshot, verifyWindowsSandboxSetup }) {
   const gui = interactiveCheck(platform);
   if (!gui.interactive) {
     if (allowHeadlessSkip) return { ok: true, skipped: true, reason: gui.reason, platform };
@@ -738,6 +738,9 @@ async function runDesktopSmoke({ platform, artifact, version, revision, args, al
   try {
     const darwinProbe = platform === "darwin" ? prepareDarwinWindowProbe(temp) : null;
     prepared = await prepareArtifact(platform, artifact, temp);
+    const windowsSandboxSetup = platform === "windows" && verifyWindowsSandboxSetup
+      ? verifyInstalledWindowsSandboxSetup({ launchPath: prepared.launchPath, temp })
+      : null;
     const normal = await runNormalSession({ platform, launchPath: prepared.launchPath, temp, darwinProbe, version, revision, args, screenshot });
     const security = await runSecuritySession({ platform, launchPath: prepared.launchPath, temp, version, revision });
     return {
@@ -753,6 +756,7 @@ async function runDesktopSmoke({ platform, artifact, version, revision, args, al
       screenshotCaptured: normal.evidence.screenshotCaptured,
       gracefulCleanup: true,
       externalBrowserHandoff: normal.externalBrowserHandoff,
+      windowsSandboxSetup,
       security,
     };
   } finally {
@@ -781,6 +785,7 @@ async function main() {
     args: args.args,
     allowHeadlessSkip: Boolean(args["allow-headless-skip"]),
     screenshot: args.screenshot,
+    verifyWindowsSandboxSetup: Boolean(args["verify-windows-sandbox-setup"]),
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

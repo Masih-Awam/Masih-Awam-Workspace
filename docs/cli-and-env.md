@@ -83,7 +83,7 @@ Write-Host "Verified $Asset"
   ./mawam-cli-linux-amd64 start --open
   ```
 
-  On Windows: `.\mawam-cli-windows-amd64.exe doctor` then `.\mawam-cli-windows-amd64.exe start --open`. For managed builds, previews, LSP, and video on native Windows AMD64, run the one-time elevated setup first: `.\mawam-cli-windows-amd64.exe sandbox-setup` (approve the UAC prompt). See [Native Windows Sandbox](windows-native-sandbox.md).
+  On Windows: `.\mawam-cli-windows-amd64.exe doctor` then `.\mawam-cli-windows-amd64.exe start --open`. For managed builds, previews, LSP, and video on native Windows AMD64, run the one-time elevated setup first: `.\mawam-cli-windows-amd64.exe sandbox-setup` (approve the UAC prompt). Desktop installs use the bundled CLI at `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe sandbox-setup` (no `PATH` entry is added); see [Running setup on Windows](windows-native-sandbox.md#running-setup-on-windows).
 
 - **Windows desktop installer:** run `mawam-desktop-windows-amd64-setup.exe`; keep WebView2 Evergreen available. It installs the app and bundled CLI; see [Desktop](desktop.md).
 - **Linux desktop AppImage:** `chmod +x mawam-desktop-linux-amd64.AppImage && ./mawam-desktop-linux-amd64.AppImage`. If FUSE is unavailable, use `APPIMAGE_EXTRACT_AND_RUN=1 ./mawam-desktop-linux-amd64.AppImage` or `--appimage-extract`.

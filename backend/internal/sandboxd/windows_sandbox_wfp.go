@@ -19,22 +19,14 @@ import (
 // WFP ALE_AUTH_CONNECT filters scoped to their account SID.
 
 const (
-	fwpActionBlock             = 0x1 | 0x1000
-	fwpMatchEqual              = 0
-	fwpMatchFlagsAllSet        = 6
 	fwpEmpty                   = 0
-	fwpUint32                  = 3
-	fwpSecurityDescriptorType  = 14
-	fwpActrlMatchFilter        = 1
 	fwpmProviderFlagPersistent = 1
 	fwpmSubLayerFlagPersistent = 1
-	fwpmFilterFlagPersistent   = 1
 	// WFP filter objects default to administrator-only access. Grant read access
 	// to authenticated users so non-elevated readiness checks can verify the
 	// persistent filters through FwpmFilterGetByKey0 without trusting a marker.
-	wfpFilterReadSDDL        = "D:(A;;0x000F07FF;;;BA)(A;;0x00000080;;;AU)"
-	fwpConditionFlagLoopback = 1
-	rpcCAuthNDefault         = 0xffffffff
+	wfpFilterReadSDDL = "D:(A;;0x000F07FF;;;BA)(A;;0x00000080;;;AU)"
+	rpcCAuthNDefault  = 0xffffffff
 
 	fwpEAlreadyExists  = 0x80320009
 	fwpEFilterNotFound = 0x80320003
@@ -371,7 +363,76 @@ func windowsInstallSandboxWFP(accounts map[string]windowsSandboxAccount, readCap
 	return nil
 }
 
-func wfpVerifyFilter(engine windows.Handle, key windows.GUID, layer windows.GUID) error {
+func wfpConditionDescriptorBytes(value uint64) ([]byte, error) {
+	if value == 0 {
+		return nil, errors.New("security descriptor condition value is null")
+	}
+	ptr := *(*unsafe.Pointer)(unsafe.Pointer(&value))
+	if ptr == nil {
+		return nil, errors.New("security descriptor condition blob is null")
+	}
+	blob := (*fwpByteBlob)(ptr)
+	if blob.Data == nil || blob.Size == 0 {
+		return nil, errors.New("security descriptor blob is empty")
+	}
+	if blob.Size > wfpMaxSecurityDescriptorSize {
+		return nil, fmt.Errorf("security descriptor blob is too large: %d bytes", blob.Size)
+	}
+	raw := unsafe.Slice(blob.Data, int(blob.Size))
+	return append([]byte(nil), raw...), nil
+}
+
+func wfpReadFilterSnapshot(ptr *fwpmFilter0) (wfpPolicySnapshot, error) {
+	snap := wfpPolicySnapshot{
+		FilterKey:        ptr.FilterKey.String(),
+		LayerKey:         ptr.LayerKey.String(),
+		SubLayerKey:      ptr.SubLayerKey.String(),
+		Flags:            ptr.Flags,
+		ActionType:       ptr.Action.Type,
+		ActionFilterType: ptr.Action.FilterType.String(),
+	}
+	if ptr.ProviderKey != nil {
+		snap.HasProvider = true
+		snap.ProviderKey = ptr.ProviderKey.String()
+	}
+	if ptr.NumFilterConditions > wfpMaxFilterConditions {
+		return snap, fmt.Errorf("unexpected condition count %d", ptr.NumFilterConditions)
+	}
+	if ptr.NumFilterConditions > 0 && ptr.FilterCondition == nil {
+		return snap, errors.New("filter conditions pointer is nil")
+	}
+	if ptr.NumFilterConditions == 0 {
+		return snap, nil
+	}
+	conditions := unsafe.Slice(ptr.FilterCondition, int(ptr.NumFilterConditions))
+	for i, cond := range conditions {
+		cs := wfpPolicyCondition{
+			FieldKey:  cond.FieldKey.String(),
+			MatchType: cond.MatchType,
+			ValueType: cond.ConditionValue.Type,
+		}
+		switch cond.FieldKey {
+		case fwpmConditionFlags:
+			cs.Uint32Value = uint32(cond.ConditionValue.Value)
+		case fwpmConditionALEUserID:
+			if cond.ConditionValue.Type == fwpSecurityDescriptorType {
+				raw, err := wfpConditionDescriptorBytes(cond.ConditionValue.Value)
+				if err != nil {
+					return snap, fmt.Errorf("condition %d: %w", i, err)
+				}
+				entries, err := parseWPFSecurityDescriptor(raw)
+				if err != nil {
+					return snap, fmt.Errorf("condition %d: %w", i, err)
+				}
+				cs.DescriptorEntries = entries
+			}
+		}
+		snap.Conditions = append(snap.Conditions, cs)
+	}
+	return snap, nil
+}
+
+func wfpVerifyFilter(engine windows.Handle, key windows.GUID, layer windows.GUID, accountSID, readCapSID string) error {
 	var ptr *fwpmFilter0
 	r1, _, _ := procFwpmFilterGetByKey0.Call(
 		uintptr(engine),
@@ -389,24 +450,31 @@ func wfpVerifyFilter(engine windows.Handle, key windows.GUID, layer windows.GUID
 		p := uintptr(unsafe.Pointer(ptr))
 		_, _, _ = procFwpmFreeMemory0.Call(uintptr(unsafe.Pointer(&p)))
 	}()
-	if ptr.LayerKey != layer {
-		return fmt.Errorf("WFP loopback filter %s layer mismatch", key.String())
+	snap, err := wfpReadFilterSnapshot(ptr)
+	runtime.KeepAlive(ptr)
+	if err != nil {
+		return fmt.Errorf("WFP loopback filter %s readback failed: %w", key.String(), err)
 	}
-	if ptr.Action.Type != fwpActionBlock {
-		return fmt.Errorf("WFP loopback filter %s action mismatch: 0x%X", key.String(), ptr.Action.Type)
+	expected := wfpPolicyExpectation{
+		FilterKey:         key.String(),
+		LayerKey:          layer.String(),
+		SubLayerKey:       fwpmMawamSubLayerKey.String(),
+		ProviderKey:       fwpmMawamProviderKey.String(),
+		ActionFilterType:  (windows.GUID{}).String(),
+		UserFieldKey:      fwpmConditionALEUserID.String(),
+		FlagsFieldKey:     fwpmConditionFlags.String(),
+		AccountSID:        accountSID,
+		ReadCapabilitySID: readCapSID,
 	}
-	if ptr.SubLayerKey != fwpmMawamSubLayerKey {
-		return fmt.Errorf("WFP loopback filter %s sublayer mismatch", key.String())
-	}
-	// Verify the filter blocks loopback flags for the expected account role.
-	if ptr.NumFilterConditions != 2 || ptr.FilterCondition == nil {
-		return fmt.Errorf("WFP loopback filter %s condition count mismatch", key.String())
+	if err := validateWFPFilterPolicy(snap, expected); err != nil {
+		return fmt.Errorf("WFP loopback filter %s policy mismatch: %w", key.String(), err)
 	}
 	return nil
 }
 
 // verifyWindowsSandboxWFP confirms the persistent loopback containment filters
-// exist for both offline and local sandbox roles.
+// exist for both offline and local sandbox roles and still match the intended
+// account, capability, layer, action, and condition policy.
 func verifyWindowsSandboxWFP(m windowsSandboxMarker) error {
 	for _, role := range []string{roleOffline, roleLocal} {
 		acct, ok := m.Accounts[role]
@@ -414,16 +482,24 @@ func verifyWindowsSandboxWFP(m windowsSandboxMarker) error {
 			return fmt.Errorf("Windows sandbox marker is missing the %s account SID for WFP verification", role)
 		}
 	}
+	readCapSID, err := windows.StringToSid(strings.TrimSpace(m.ReadCapabilitySID))
+	if err != nil {
+		return fmt.Errorf("invalid read capability SID for WFP verification: %w", err)
+	}
 	engine, err := wfpOpenEngine()
 	if err != nil {
 		return err
 	}
 	defer wfpCloseEngine(engine)
 	for _, role := range []string{roleOffline, roleLocal} {
-		if err := wfpVerifyFilter(engine, wfpRoleFilterKey(role, "v4"), fwpmLayerALEAuthConnectV4); err != nil {
+		acctSID, err := windows.StringToSid(strings.TrimSpace(m.Accounts[role].SID))
+		if err != nil {
+			return fmt.Errorf("invalid %s account SID for WFP verification: %w", role, err)
+		}
+		if err := wfpVerifyFilter(engine, wfpRoleFilterKey(role, "v4"), fwpmLayerALEAuthConnectV4, acctSID.String(), readCapSID.String()); err != nil {
 			return err
 		}
-		if err := wfpVerifyFilter(engine, wfpRoleFilterKey(role, "v6"), fwpmLayerALEAuthConnectV6); err != nil {
+		if err := wfpVerifyFilter(engine, wfpRoleFilterKey(role, "v6"), fwpmLayerALEAuthConnectV6, acctSID.String(), readCapSID.String()); err != nil {
 			return err
 		}
 	}

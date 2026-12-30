@@ -55,6 +55,20 @@ describe("WorkspaceToolchainsTab", () => {
     expect(screen.queryByRole("button", { name: /^Install$/ })).toBeNull();
   });
 
+  it("shows exact bundled and standalone Windows sandbox setup commands when setup is required", () => {
+    useDependenciesStore.setState({
+      toolchains: [
+        { stack: "nodejs", name: "Node.js 26", bundled: "26.15.1", tools: ["node", "npm"], supported: false, healthy: false, state: "blocked", installable: false, updatable: false, repairable: false, blockedReason: "BLOCKED: run `mawam sandbox-setup` to provision the native Windows sandbox." },
+      ],
+    });
+    render(<WorkspaceToolchainsTab requestedProfiles={[]} />);
+    expect(screen.getByText("Native Windows sandbox setup required")).toBeTruthy();
+    expect(screen.getByText(/\$env:LOCALAPPDATA.*mawam\.exe" sandbox-setup/)).toBeTruthy();
+    expect(screen.getByText(/\.\\mawam-cli-windows-amd64\.exe sandbox-setup/)).toBeTruthy();
+    expect(screen.getByText(/No app restart is needed/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Recheck sandbox/ })).toBeTruthy();
+  });
+
   it("passes reviewed profile selection with the operation request and renders real byte progress", async () => {
     startDependencyOperation.mockResolvedValue({ ok: false, problem: { status: 409, code: "operation_conflict", message: "busy" }, message: "busy" });
     render(<WorkspaceToolchainsTab requestedProfiles={["frontend", "fullstack"]} />);

@@ -642,7 +642,7 @@ jobs:
       - name: Native desktop smoke on Windows interactive session
         if: matrix.goos == 'windows'
         shell: bash
-        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot windows-desktop-smoke.png
+        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot windows-desktop-smoke.png --verify-windows-sandbox-setup
       - name: Upload Windows desktop smoke screenshot
         if: matrix.goos == 'windows'
         uses: actions/upload-artifact@v7
