@@ -86,6 +86,10 @@ type AuthSession struct {
 	Provenance string                 `json:"provenance"`
 	ExpiresAt  time.Time              `json:"expiresAt"`
 	Desktop    *DesktopSessionBinding `json:"desktop,omitempty"`
+	// BrowserID and BrowserEpoch bind a sealed session to the established
+	// stable browser credential and its server-side issuance revocation epoch.
+	BrowserID    string `json:"browserId,omitempty"`
+	BrowserEpoch uint64 `json:"browserEpoch,omitempty"`
 	// IDToken is populated only for the optional GitHub broker bearer path;
 	// device status drops it before sealing unless broker mode is configured.
 	IDToken string `json:"idToken,omitempty"`

@@ -48,7 +48,7 @@ func TestDesktopGenerationRotationSharesGitHubPersistenceLock(t *testing.T) {
 			Provenance: oidcclient.SessionProvenanceDevice,
 			ExpiresAt:  time.Now().UTC().Add(time.Hour),
 		}
-		return s.finishDesktopDeviceSignInLocked(c, sess, "/projects")
+		return s.finishDesktopDeviceSignInLocked(c, sess, "/projects", desktopInstanceCreds{InstanceID: instanceID, Generation: oldGen}, "browser-test")
 	})
 
 	// Simulate an old-generation GitHub callback inside its final

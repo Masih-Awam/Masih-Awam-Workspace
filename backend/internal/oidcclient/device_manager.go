@@ -24,6 +24,8 @@ const (
 	minRetryDelay                  = time.Second
 	deviceStartTimeout             = 30 * time.Second
 	devicePollTimeout              = 45 * time.Second
+	maxBrowserEpochs               = 4096
+	browserEpochRetention          = SessionLifetime + 5*time.Minute
 )
 
 var (
@@ -84,6 +86,11 @@ type startReservation struct {
 	cancel context.CancelFunc
 }
 
+type browserEpochRecord struct {
+	epoch     uint64
+	expiresAt time.Time
+}
+
 type deviceTransaction struct {
 	id                   string
 	bindingHash          []byte
@@ -108,25 +115,27 @@ type deviceTransaction struct {
 // DeviceManager owns the bounded, ephemeral, demand-driven device flow state
 // machine shared by browser and desktop Workspace deployments.
 type DeviceManager struct {
-	client       *Client
-	mu           sync.Mutex
-	txs          map[string]*deviceTransaction
-	browserTx    map[string]string
-	reservations map[string]*startReservation
-	maxActive    int
-	closed       bool
-	now          func() time.Time
+	client        *Client
+	mu            sync.Mutex
+	txs           map[string]*deviceTransaction
+	browserTx     map[string]string
+	reservations  map[string]*startReservation
+	browserEpochs map[string]browserEpochRecord
+	maxActive     int
+	closed        bool
+	now           func() time.Time
 }
 
 // NewDeviceManager creates an empty bounded transaction manager.
 func NewDeviceManager(client *Client) *DeviceManager {
 	return &DeviceManager{
-		client:       client,
-		txs:          make(map[string]*deviceTransaction),
-		browserTx:    make(map[string]string),
-		reservations: make(map[string]*startReservation),
-		maxActive:    DeviceMaxActiveTransactions,
-		now:          func() time.Time { return time.Now().UTC() },
+		client:        client,
+		txs:           make(map[string]*deviceTransaction),
+		browserTx:     make(map[string]string),
+		reservations:  make(map[string]*startReservation),
+		browserEpochs: make(map[string]browserEpochRecord),
+		maxActive:     DeviceMaxActiveTransactions,
+		now:           func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -390,6 +399,86 @@ func (m *DeviceManager) IsBrowserIdle(browserID string) bool {
 	}
 	_, active := m.browserTx[browserID]
 	return !active
+}
+
+func (m *DeviceManager) cleanupBrowserEpochsLocked(now time.Time) {
+	for id, rec := range m.browserEpochs {
+		if !now.Before(rec.expiresAt) {
+			delete(m.browserEpochs, id)
+		}
+	}
+}
+
+// BrowserEpoch returns the current server-side session issuance epoch for a
+// stable browser credential. New sessions are bound to this epoch.
+func (m *DeviceManager) BrowserEpoch(browserID string) uint64 {
+	if m == nil || browserID == "" {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.browserEpochs == nil {
+		m.browserEpochs = make(map[string]browserEpochRecord)
+	}
+	m.cleanupBrowserEpochsLocked(m.nowUTC())
+	return m.browserEpochs[browserID].epoch
+}
+
+// ValidateBrowserEpoch checks the sealed session epoch against the bounded
+// server-side revocation table. Absent records represent epoch 0 (the default
+// epoch) so sessions survive server restarts; logged-out browser credentials
+// carry a nonzero tombstone until the maximum session lifetime elapses.
+func (m *DeviceManager) ValidateBrowserEpoch(browserID string, epoch uint64) bool {
+	if m == nil || browserID == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.browserEpochs == nil {
+		return epoch == 0
+	}
+	m.cleanupBrowserEpochsLocked(m.nowUTC())
+	rec, ok := m.browserEpochs[browserID]
+	if !ok {
+		return epoch == 0
+	}
+	return rec.epoch == epoch
+}
+
+// RevokeBrowserSessions advances the browser's issuance epoch and retains a
+// bounded tombstone for at least the maximum sealed-session lifetime.
+func (m *DeviceManager) RevokeBrowserSessions(browserID string) {
+	if m == nil || browserID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.browserEpochs == nil {
+		m.browserEpochs = make(map[string]browserEpochRecord)
+	}
+	now := m.nowUTC()
+	m.cleanupBrowserEpochsLocked(now)
+	rec := m.browserEpochs[browserID]
+	rec.epoch++
+	if rec.epoch == 0 {
+		rec.epoch = 1
+	}
+	rec.expiresAt = now.Add(browserEpochRetention)
+	m.browserEpochs[browserID] = rec
+	for len(m.browserEpochs) > maxBrowserEpochs {
+		var oldestID string
+		var oldest time.Time
+		for id, candidate := range m.browserEpochs {
+			if oldestID == "" || candidate.expiresAt.Before(oldest) {
+				oldestID = id
+				oldest = candidate.expiresAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(m.browserEpochs, oldestID)
+	}
 }
 
 func (m *DeviceManager) checkBindingLocked(tx *deviceTransaction, secret string, desktop DeviceBinding) (matched, allowed bool) {

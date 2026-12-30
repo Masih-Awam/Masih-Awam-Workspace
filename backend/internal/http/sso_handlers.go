@@ -8,6 +8,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/launch"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 )
 
@@ -125,10 +126,13 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	if s.github != nil && sessHash != "" {
 		s.github.CancelDeviceFlowsForSession(sessHash)
 	}
-	// Cancel by stable browser session so even an overwritten/stale binding
-	// cookie and an in-flight start for this browser cannot outlive logout.
+	// Cancel by stable browser session and advance its server-side session
+	// issuance epoch so an already-built but delayed completion cookie cannot
+	// authenticate after logout.
 	if browserID != "" {
 		s.deviceAuth.CancelBrowser(browserID)
+		s.deviceAuth.RevokeBrowserSessions(browserID)
+		delete(s.desktopProvisional, browserID)
 	}
 	instanceID := ""
 	if hasDesktopInstance {
@@ -148,8 +152,15 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	if desktopRequest {
 		s.clearDesktopInstanceCookie(c)
 	}
-	// The stable browser pairing credential stays intact (no mutable binding
-	// cookie to clear); all its pending transactions were cancelled above.
+	// Rotate the stable browser credential cookie. Any delayed response carrying
+	// an older sealed session is bound to the old credential/epoch and rejected.
+	if newBrowserID, err := launch.RandomHex(24); err == nil && s.oidcRP != nil {
+		if err := s.setDeviceBrowserCookie(c, newBrowserID); err != nil {
+			s.clearDeviceBrowserCookie(c)
+		}
+	} else {
+		s.clearDeviceBrowserCookie(c)
+	}
 	s.clearCookie(c, ssoSessionCookie, "/")
 	if raw := c.Cookies(sessionCookie); raw != "" {
 		_ = s.svc.EndSession(c.UserContext(), raw)
@@ -175,13 +186,16 @@ func (s *server) ssoSessionHash(c *fiber.Ctx) string {
 // official-device provenance or were issued for a different issuer. Local
 // users/projects are untouched; those users simply re-pair once.
 func (s *server) validSSOSession(sess *oidcclient.AuthSession) bool {
-	if sess == nil || s.oidcRP == nil || sess.User.Sub == "" {
+	if sess == nil || s.oidcRP == nil || s.deviceAuth == nil || sess.User.Sub == "" {
 		return false
 	}
 	if sess.Provenance != oidcclient.SessionProvenanceDevice {
 		return false
 	}
 	if sess.Issuer != s.oidcRP.Config().Issuer {
+		return false
+	}
+	if sess.BrowserID == "" || !s.deviceAuth.ValidateBrowserEpoch(sess.BrowserID, sess.BrowserEpoch) {
 		return false
 	}
 	return time.Now().UTC().Before(sess.ExpiresAt)
@@ -204,6 +218,10 @@ func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {
 		return oidcclient.AuthSession{}, false
 	}
 	if !s.validSSOSession(&sess) {
+		return oidcclient.AuthSession{}, false
+	}
+	browserID, ok := s.readDeviceBrowserID(c)
+	if !ok || browserID != sess.BrowserID {
 		return oidcclient.AuthSession{}, false
 	}
 	return sess, true

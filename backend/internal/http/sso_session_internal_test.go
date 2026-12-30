@@ -16,13 +16,14 @@ func TestLegacyOrAmbiguousSealedSessionsRequireRepairingOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &server{oidcRP: rp}
+	s := &server{oidcRP: rp, deviceAuth: oidcclient.NewDeviceManager(nil)}
 	future := time.Now().UTC().Add(time.Hour)
 	valid := &oidcclient.AuthSession{
 		User:       oidcclient.AuthUser{Sub: "11111111-1111-4111-8111-111111111111", Email: "member@masihawam.com"},
 		Issuer:     issuer,
 		Provenance: oidcclient.SessionProvenanceDevice,
 		ExpiresAt:  future,
+		BrowserID:  "browser-credential-123456789012345678901234567890",
 	}
 	if !s.validSSOSession(valid) {
 		t.Fatal("current device-provenance session rejected")
@@ -47,5 +48,19 @@ func TestLegacyOrAmbiguousSealedSessionsRequireRepairingOnly(t *testing.T) {
 	noSub.User.Sub = ""
 	if s.validSSOSession(&noSub) {
 		t.Fatal("session without subject accepted")
+	}
+	noBrowser := *valid
+	noBrowser.BrowserID = ""
+	if s.validSSOSession(&noBrowser) {
+		t.Fatal("session without browser credential binding accepted")
+	}
+	revoked := *valid
+	s.deviceAuth.RevokeBrowserSessions(revoked.BrowserID)
+	if s.validSSOSession(&revoked) {
+		t.Fatal("session with revoked browser epoch accepted")
+	}
+	revoked.BrowserEpoch = s.deviceAuth.BrowserEpoch(revoked.BrowserID)
+	if !s.validSSOSession(&revoked) {
+		t.Fatal("fresh epoch session rejected")
 	}
 }

@@ -14,15 +14,21 @@ import (
 )
 
 const (
-	desktopInstanceCookie = "mawam_desktop_instance"
-	deviceBrowserCookie   = "mawam_device_browser"
-	deviceBrowserMaxAge   = 3600
-	desktopCompletionTTL  = 2 * time.Minute
-	desktopMaxTx          = 128
+	desktopInstanceCookie  = "mawam_desktop_instance"
+	deviceBrowserCookie    = "mawam_device_browser"
+	deviceBrowserMaxAge    = 3600
+	desktopCompletionTTL   = 2 * time.Minute
+	desktopMaxTx           = 128
+	maxProvisionalDesktops = 256
 )
 
 type deviceBrowserPayload struct {
 	ID string `json:"id"`
+}
+
+type provisionalDesktopBinding struct {
+	creds     desktopInstanceCreds
+	expiresAt time.Time
 }
 
 func isLoopbackPublicOrigin(raw string) bool {
@@ -54,12 +60,8 @@ func (s *server) setDeviceBrowserCookie(c *fiber.Ctx, browserID string) error {
 	return nil
 }
 
-func (s *server) readDeviceBrowserID(c *fiber.Ctx) (string, bool) {
-	if s.oidcRP == nil {
-		return "", false
-	}
-	raw := c.Cookies(deviceBrowserCookie)
-	if raw == "" {
+func (s *server) decodeDeviceBrowserCredential(raw string) (string, bool) {
+	if s.oidcRP == nil || raw == "" {
 		return "", false
 	}
 	plain, err := s.oidcRP.Open(raw)
@@ -74,6 +76,116 @@ func (s *server) readDeviceBrowserID(c *fiber.Ctx) (string, bool) {
 		return "", false
 	}
 	return payload.ID, true
+}
+
+func (s *server) readDeviceBrowserID(c *fiber.Ctx) (string, bool) {
+	return s.decodeDeviceBrowserCredential(c.Cookies(deviceBrowserCookie))
+}
+
+func (s *server) clearDeviceBrowserCookie(c *fiber.Ctx) {
+	c.Cookie(&fiber.Cookie{
+		Name:     deviceBrowserCookie,
+		Value:    "",
+		Path:     "/api/v1",
+		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
+		HTTPOnly: true,
+		Secure:   s.secureCookie(),
+		SameSite: "Lax",
+	})
+}
+
+func (s *server) cleanupProvisionalDesktopsLocked(now time.Time) {
+	for browserID, binding := range s.desktopProvisional {
+		if !now.Before(binding.expiresAt) {
+			delete(s.desktopProvisional, browserID)
+		}
+	}
+}
+
+// stableProvisionalDesktopLocked returns one provisional instance/generation
+// per established browser credential until the desktop completes and receives
+// its final rotated companion cookie. This makes concurrent/repeated starts
+// independent of companion-cookie response delivery order.
+func (s *server) stableProvisionalDesktopLocked(browserID string) (desktopInstanceCreds, error) {
+	now := time.Now().UTC()
+	if s.desktopProvisional == nil {
+		s.desktopProvisional = make(map[string]provisionalDesktopBinding)
+	}
+	s.cleanupProvisionalDesktopsLocked(now)
+	if binding, ok := s.desktopProvisional[browserID]; ok {
+		binding.expiresAt = now.Add(oidcclient.DeviceMaxTransactionTTL)
+		s.desktopProvisional[browserID] = binding
+		return binding.creds, nil
+	}
+	for len(s.desktopProvisional) >= maxProvisionalDesktops {
+		var oldestID string
+		var oldest time.Time
+		for id, candidate := range s.desktopProvisional {
+			if oldestID == "" || candidate.expiresAt.Before(oldest) {
+				oldestID, oldest = id, candidate.expiresAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(s.desktopProvisional, oldestID)
+	}
+	instanceID, err := launch.RandomHex(24)
+	if err != nil {
+		return desktopInstanceCreds{}, err
+	}
+	generation, err := launch.RandomHex(24)
+	if err != nil {
+		return desktopInstanceCreds{}, err
+	}
+	creds := desktopInstanceCreds{InstanceID: instanceID, Generation: generation}
+	s.desktopProvisional[browserID] = provisionalDesktopBinding{creds: creds, expiresAt: now.Add(oidcclient.DeviceMaxTransactionTTL)}
+	return creds, nil
+}
+
+func (s *server) rememberProvisionalDesktopLocked(browserID string, creds desktopInstanceCreds) {
+	if browserID == "" || creds.InstanceID == "" || creds.Generation == "" {
+		return
+	}
+	if s.desktopProvisional == nil {
+		s.desktopProvisional = make(map[string]provisionalDesktopBinding)
+	}
+	s.desktopProvisional[browserID] = provisionalDesktopBinding{creds: creds, expiresAt: time.Now().UTC().Add(oidcclient.DeviceMaxTransactionTTL)}
+}
+
+// resolveDesktopCredsLocked prefers a valid companion cookie (preserving
+// explicit cross-instance checks) and otherwise uses the stable provisional
+// binding for the established browser credential.
+func (s *server) resolveDesktopCredsLocked(c *fiber.Ctx, browserID string) (desktopInstanceCreds, bool) {
+	if creds, ok := s.desktopInstance(c); ok && !s.desktopSessions.needsFreshInstance(creds) {
+		return creds, true
+	}
+	if browserID == "" {
+		return desktopInstanceCreds{}, false
+	}
+	if s.desktopProvisional == nil {
+		return desktopInstanceCreds{}, false
+	}
+	now := time.Now().UTC()
+	s.cleanupProvisionalDesktopsLocked(now)
+	binding, ok := s.desktopProvisional[browserID]
+	if !ok {
+		return desktopInstanceCreds{}, false
+	}
+	binding.expiresAt = now.Add(oidcclient.DeviceMaxTransactionTTL)
+	s.desktopProvisional[browserID] = binding
+	return binding.creds, true
+}
+
+func (s *server) resolveDesktopBinding(c *fiber.Ctx, browserID string) oidcclient.DeviceBinding {
+	s.deviceSessionMu.Lock()
+	defer s.deviceSessionMu.Unlock()
+	creds, ok := s.resolveDesktopCredsLocked(c, browserID)
+	if !ok {
+		return oidcclient.DeviceBinding{}
+	}
+	return oidcclient.DeviceBinding{InstanceID: creds.InstanceID, Generation: creds.Generation}
 }
 
 // ensureDeviceBrowserID seeds the stable sealed browser credential used as the
@@ -91,14 +203,6 @@ func (s *server) ensureDeviceBrowserID(c *fiber.Ctx) (string, bool, error) {
 		return "", false, err
 	}
 	return id, true, nil
-}
-
-func (s *server) desktopBindingForRequest(c *fiber.Ctx) oidcclient.DeviceBinding {
-	creds, ok := s.desktopInstance(c)
-	if !ok {
-		return oidcclient.DeviceBinding{}
-	}
-	return oidcclient.DeviceBinding{InstanceID: creds.InstanceID, Generation: creds.Generation}
 }
 
 func (s *server) retainBrokerIDToken() bool {
@@ -143,23 +247,22 @@ func (s *server) deviceStart(c *fiber.Ctx) error {
 
 	desktopRequested := body.Desktop
 	creds, hasDesktopCookie := s.desktopInstance(c)
-	desktopNew := false
 	if !desktopRequested && hasDesktopCookie {
 		desktopRequested = true
 	}
 	if desktopRequested {
-		if !hasDesktopCookie || s.desktopSessions.needsFreshInstance(creds) {
-			instanceID, err := launch.RandomHex(24)
+		s.deviceSessionMu.Lock()
+		if hasDesktopCookie && !s.desktopSessions.needsFreshInstance(creds) {
+			// Existing valid companion binding is preserved for cross-instance isolation.
+		} else {
+			var err error
+			creds, err = s.stableProvisionalDesktopLocked(browserID)
 			if err != nil {
+				s.deviceSessionMu.Unlock()
 				return writeProblem(c, fiber.StatusInternalServerError, "oidc_unavailable", "Could not start sign-in.")
 			}
-			generation, err := launch.RandomHex(24)
-			if err != nil {
-				return writeProblem(c, fiber.StatusInternalServerError, "oidc_unavailable", "Could not start sign-in.")
-			}
-			creds = desktopInstanceCreds{InstanceID: instanceID, Generation: generation}
-			desktopNew = true
 		}
+		s.deviceSessionMu.Unlock()
 	}
 
 	started, err := s.deviceAuth.Start(c.UserContext(), oidcclient.StartOptions{
@@ -191,13 +294,8 @@ func (s *server) deviceStart(c *fiber.Ctx) error {
 		s.deviceSessionMu.Unlock()
 		return writeProblem(c, fiber.StatusConflict, "pairing_canceled", "Sign-in start was canceled. Start sign-in again.")
 	}
-	if desktopRequested && desktopNew {
-		if err := s.setDesktopInstanceCookie(c, creds); err != nil {
-			s.deviceAuth.CancelBinding(started.TransactionID, browserID)
-			s.deviceSessionMu.Unlock()
-			return writeProblem(c, fiber.StatusInternalServerError, "oidc_unavailable", "Could not start sign-in.")
-		}
-	}
+	// Startup emits no companion cookie; the stable provisional binding lives
+	// server-side until completion sets the final rotated cookie.
 	s.deviceSessionMu.Unlock()
 
 	expiresIn := int(math.Ceil(time.Until(started.ExpiresAt).Seconds()))
@@ -270,7 +368,7 @@ func (s *server) deviceStatus(c *fiber.Ctx) error {
 		}
 		return nil
 	}
-	desktopBinding := s.desktopBindingForRequest(c)
+	desktopBinding := s.resolveDesktopBinding(c, browserID)
 
 	// No global lock across provider network I/O. Manager per-transaction
 	// serialization enforces polling intervals and cancellation contexts.
@@ -285,15 +383,21 @@ func (s *server) deviceStatus(c *fiber.Ctx) error {
 	case "complete":
 		s.deviceSessionMu.Lock()
 		defer s.deviceSessionMu.Unlock()
-		session, consumed := s.deviceAuth.TakeCompleted(txID, browserID, s.desktopBindingForRequest(c))
+		session, consumed := s.deviceAuth.TakeCompleted(txID, browserID, desktopBinding)
 		if !consumed || session == nil {
 			return c.JSON(fiber.Map{"status": "expired"})
 		}
+		session.BrowserID = browserID
+		session.BrowserEpoch = s.deviceAuth.BrowserEpoch(browserID)
 		if !s.retainBrokerIDToken() {
 			session.IDToken = ""
 		}
 		if result.Desktop {
-			return s.finishDesktopDeviceSignInLocked(c, session, result.ReturnTo)
+			creds, ok := s.resolveDesktopCredsLocked(c, browserID)
+			if !ok {
+				return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
+			}
+			return s.finishDesktopDeviceSignInLocked(c, session, result.ReturnTo, creds, browserID)
 		}
 		if _, err := s.setSSOSessionCookie(c, session); err != nil {
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish sign-in.")
@@ -316,11 +420,10 @@ func (s *server) deviceStatus(c *fiber.Ctx) error {
 // activation/session finalization. The caller holds deviceSessionMu; this
 // function also takes desktopAuthTxMu in the same order as logout so final
 // GitHub callback persistence and desktop rotation cannot interleave.
-func (s *server) finishDesktopDeviceSignInLocked(c *fiber.Ctx, session *oidcclient.AuthSession, returnTo string) error {
+func (s *server) finishDesktopDeviceSignInLocked(c *fiber.Ctx, session *oidcclient.AuthSession, returnTo string, creds desktopInstanceCreds, browserID string) error {
 	s.desktopAuthTxMu.Lock()
 	defer s.desktopAuthTxMu.Unlock()
-	creds, ok := s.desktopInstance(c)
-	if !ok {
+	if creds.InstanceID == "" || creds.Generation == "" {
 		return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
 	}
 	if !s.desktopSessions.canActivate(creds.InstanceID, creds.Generation) {
@@ -354,6 +457,7 @@ func (s *server) finishDesktopDeviceSignInLocked(c *fiber.Ctx, session *oidcclie
 		return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish desktop sign-in.")
 	}
 	s.setSSOSessionCookieValue(c, sealed)
+	s.rememberProvisionalDesktopLocked(browserID, desktopInstanceCreds{InstanceID: creds.InstanceID, Generation: generation})
 	return c.JSON(fiber.Map{"status": "complete", "returnTo": returnTo})
 }
 
@@ -377,7 +481,11 @@ func (s *server) deviceCancel(c *fiber.Ctx) error {
 	}
 	s.deviceSessionMu.Lock()
 	defer s.deviceSessionMu.Unlock()
-	desktopBinding := s.desktopBindingForRequest(c)
+	creds, ok := s.resolveDesktopCredsLocked(c, browserID)
+	desktopBinding := oidcclient.DeviceBinding{}
+	if ok {
+		desktopBinding = oidcclient.DeviceBinding{InstanceID: creds.InstanceID, Generation: creds.Generation}
+	}
 	matched, cancelled := s.deviceAuth.Cancel(txID, browserID, desktopBinding)
 	if matched && !cancelled {
 		return writeProblem(c, fiber.StatusForbidden, "pairing_binding_invalid", "This sign-in request does not belong to this browser.")

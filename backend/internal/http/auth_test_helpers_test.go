@@ -32,6 +32,25 @@ const desktopIssuer = "http://localhost:8787"
 
 var testDeviceSessionSecret = bytes.Repeat([]byte{0x42}, 32)
 
+func openTestBrowserCredentialID(t *testing.T, sealed string) string {
+	t.Helper()
+	client, err := oidcclient.NewClient(oidcclient.Config{SessionSecret: testDeviceSessionSecret}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := client.Open(sealed)
+	if err != nil {
+		t.Fatalf("open browser credential: %v", err)
+	}
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(plain, &payload); err != nil || payload.ID == "" {
+		t.Fatalf("decode browser credential: %v %+v", err, payload)
+	}
+	return payload.ID
+}
+
 func openTestSSOSession(t *testing.T, sealed string) oidcclient.AuthSession {
 	t.Helper()
 	client, err := oidcclient.NewClient(oidcclient.Config{SessionSecret: testDeviceSessionSecret}, nil)

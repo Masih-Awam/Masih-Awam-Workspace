@@ -96,8 +96,8 @@ func TestDevicePairingRepeatedStartReplacesOldAndStaleResponseKeepsNewBinding(t 
 	if jar["mawam_sso_session"] != "" || jar["mawam_desktop_instance"] != "" {
 		t.Fatalf("logout did not clear local session cookies: %+v", jar)
 	}
-	if jar["mawam_device_browser"] != browserCred {
-		t.Fatalf("logout mutated stable browser credential: %+v", jar)
+	if jar["mawam_device_browser"] == "" || jar["mawam_device_browser"] == browserCred {
+		t.Fatalf("logout must rotate the browser session credential: %+v", jar)
 	}
 	staleAfterLogout := cookieJar{"mawam_device_browser": browserCred}
 	resp := requestApp(t, app, staleAfterLogout, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+secondTx+`"}`, map[string]string{"Origin": desktopIssuer})

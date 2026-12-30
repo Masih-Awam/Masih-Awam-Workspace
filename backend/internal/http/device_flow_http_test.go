@@ -224,10 +224,12 @@ func TestDevicePairingDesktopRotationIsolationLogoutAndCancel(t *testing.T) {
 	jar := cookieJar{}
 	body := startPairing(t, app, jar, desktopIssuer, `{"returnTo":"/projects","desktop":true}`)
 	txID := body["transactionId"].(string)
-	if body["desktop"] != true || jar["mawam_desktop_instance"] == "" {
+	if body["desktop"] != true || jar["mawam_device_browser"] == "" {
 		t.Fatalf("desktop start response/cookies: body=%+v jar=%+v", body, jar)
 	}
-	oldDesktopCookie := jar["mawam_desktop_instance"]
+	if jar["mawam_desktop_instance"] != "" {
+		t.Fatalf("desktop start must not emit a mutable provisional companion cookie: %+v", jar)
+	}
 
 	time.Sleep(1150 * time.Millisecond)
 	statusResp := requestApp(t, app, jar, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+txID+`"}`, map[string]string{"Origin": desktopIssuer})
@@ -235,15 +237,29 @@ func TestDevicePairingDesktopRotationIsolationLogoutAndCancel(t *testing.T) {
 	if statusResp.StatusCode != http.StatusOK || !strings.Contains(statusRaw, `"complete"`) {
 		t.Fatalf("desktop status = %d %s", statusResp.StatusCode, statusRaw)
 	}
-	if jar["mawam_desktop_instance"] == "" || jar["mawam_desktop_instance"] == oldDesktopCookie || jar["mawam_sso_session"] == "" {
-		t.Fatalf("desktop cookies after completion: %+v", jar)
+	firstDesktopCookie := jar["mawam_desktop_instance"]
+	if firstDesktopCookie == "" || jar["mawam_sso_session"] == "" {
+		t.Fatalf("desktop final companion/session cookies missing: %+v", jar)
 	}
 	meResp := requestApp(t, app, jar, http.MethodGet, "/api/v1/me", "", nil)
 	if meResp.StatusCode != http.StatusOK {
 		t.Fatalf("desktop me = %d: %s", meResp.StatusCode, readAll(t, meResp))
 	}
-	// Stale desktop companion cookie with the new sealed session fails closed.
-	staleJar := cookieJar{"mawam_sso_session": jar["mawam_sso_session"], "mawam_desktop_instance": oldDesktopCookie}
+	// Second desktop rotation makes the first companion cookie stale; that old
+	// generation must be denied with the new sealed session.
+	secondStart := startPairing(t, app, jar, desktopIssuer, `{"returnTo":"/projects","desktop":true}`)
+	if jar["mawam_desktop_instance"] != firstDesktopCookie {
+		t.Fatalf("start with existing desktop cookie mutated companion cookie: %+v", jar)
+	}
+	time.Sleep(1150 * time.Millisecond)
+	secondStatus := requestApp(t, app, jar, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+secondStart["transactionId"].(string)+`"}`, map[string]string{"Origin": desktopIssuer})
+	if raw := readAll(t, secondStatus); secondStatus.StatusCode != http.StatusOK || !strings.Contains(raw, `"complete"`) {
+		t.Fatalf("second desktop status = %d %s", secondStatus.StatusCode, raw)
+	}
+	if jar["mawam_desktop_instance"] == "" || jar["mawam_desktop_instance"] == firstDesktopCookie {
+		t.Fatalf("desktop generation cookie did not rotate: %+v", jar)
+	}
+	staleJar := cookieJar{"mawam_sso_session": jar["mawam_sso_session"], "mawam_desktop_instance": firstDesktopCookie}
 	staleMe := requestApp(t, app, staleJar, http.MethodGet, "/api/v1/me", "", nil)
 	if staleMe.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("stale desktop companion accepted: %d", staleMe.StatusCode)
@@ -258,7 +274,7 @@ func TestDevicePairingDesktopRotationIsolationLogoutAndCancel(t *testing.T) {
 	txIDA := bodyA["transactionId"].(string)
 	jarB := cookieJar{}
 	_ = startPairing(t, app2, jarB, desktopIssuer, `{"returnTo":"/projects","desktop":true}`)
-	crossJar := cookieJar{"mawam_device_browser": jarA["mawam_device_browser"], "mawam_desktop_instance": jarB["mawam_desktop_instance"]}
+	crossJar := cookieJar{"mawam_device_browser": jarB["mawam_device_browser"]}
 	cross := requestApp(t, app2, crossJar, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+txIDA+`"}`, map[string]string{"Origin": desktopIssuer})
 	if cross.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-instance status = %d: %s", cross.StatusCode, readAll(t, cross))

@@ -105,25 +105,28 @@ type server struct {
 	publishMu    sync.Mutex
 	publishLocks map[string]*sync.Mutex
 	// uploadLocks serializes the pieces of one chunked asset upload (see assets_uploads.go), keyed by upload id.
-	uploadLocks     sync.Map
-	events          *studio.EventBus
-	sourceFiles     *sourcefiles.Service
-	projectDeps     *projectdeps.Service
-	execBroker      *execbroker.Broker
-	lspManager      *execbroker.LSPManager
-	grants          *execbroker.GrantStore
-	previewMgr      *execbroker.PreviewManager
-	annotations     *execbroker.AnnotationStore
-	mediaMgr        *execbroker.MediaManager
-	artifacts       *execbroker.ArtifactRegistry
-	verifySvc       *execbroker.VerifyService
-	github          *githubsvc.Service
-	githubGrants    *execbroker.GitHubGrantStore
-	governance      *governance.Service
-	mcpHTTP         http.Handler
-	deviceAuth      *oidcclient.DeviceManager
-	desktopGitHub   *desktopGitHubManager
-	desktopSessions *desktopSessionRegistry
+	uploadLocks  sync.Map
+	events       *studio.EventBus
+	sourceFiles  *sourcefiles.Service
+	projectDeps  *projectdeps.Service
+	execBroker   *execbroker.Broker
+	lspManager   *execbroker.LSPManager
+	grants       *execbroker.GrantStore
+	previewMgr   *execbroker.PreviewManager
+	annotations  *execbroker.AnnotationStore
+	mediaMgr     *execbroker.MediaManager
+	artifacts    *execbroker.ArtifactRegistry
+	verifySvc    *execbroker.VerifyService
+	github       *githubsvc.Service
+	githubGrants *execbroker.GitHubGrantStore
+	governance   *governance.Service
+	mcpHTTP      http.Handler
+	deviceAuth   *oidcclient.DeviceManager
+	// desktopProvisional maps an established browser credential to its stable
+	// provisional desktop instance/generation before the companion cookie exists.
+	desktopProvisional map[string]provisionalDesktopBinding
+	desktopGitHub      *desktopGitHubManager
+	desktopSessions    *desktopSessionRegistry
 	// deviceSessionMu is a short finalization/cancellation lock only; it is
 	// never held across provider network I/O.
 	deviceSessionMu sync.Mutex
@@ -233,27 +236,28 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		govSvc = governance.NewService(nil)
 	}
 	s := &server{
-		svc:             svc,
-		oidcRP:          oidcRP,
-		opt:             opt,
-		tpl:             template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:          events,
-		sourceFiles:     srcSvc,
-		projectDeps:     projectDeps,
-		execBroker:      execBroker,
-		lspManager:      lspManager,
-		grants:          grants,
-		previewMgr:      previewMgr,
-		annotations:     annotations,
-		mediaMgr:        mediaMgr,
-		artifacts:       artifactReg,
-		verifySvc:       verifySvc,
-		github:          opt.GitHub,
-		githubGrants:    githubGrants,
-		governance:      govSvc,
-		deviceAuth:      oidcclient.NewDeviceManager(oidcRP),
-		desktopGitHub:   newDesktopGitHubManager(),
-		desktopSessions: newDesktopSessionRegistry(),
+		svc:                svc,
+		oidcRP:             oidcRP,
+		opt:                opt,
+		tpl:                template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:             events,
+		sourceFiles:        srcSvc,
+		projectDeps:        projectDeps,
+		execBroker:         execBroker,
+		lspManager:         lspManager,
+		grants:             grants,
+		previewMgr:         previewMgr,
+		annotations:        annotations,
+		mediaMgr:           mediaMgr,
+		artifacts:          artifactReg,
+		verifySvc:          verifySvc,
+		github:             opt.GitHub,
+		githubGrants:       githubGrants,
+		governance:         govSvc,
+		deviceAuth:         oidcclient.NewDeviceManager(oidcRP),
+		desktopProvisional: make(map[string]provisionalDesktopBinding),
+		desktopGitHub:      newDesktopGitHubManager(),
+		desktopSessions:    newDesktopSessionRegistry(),
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
