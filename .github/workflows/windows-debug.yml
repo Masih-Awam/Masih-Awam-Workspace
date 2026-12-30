@@ -19,11 +19,15 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
       - name: Run Windows diagnostic
         shell: bash
         working-directory: backend
         env:
           MAWAM_DEBUG_WINDOWS: "1"
+          MAWAM_DEBUG_HOST_NODE: "1"
           SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
           MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
         run: go test -count=1 -v -timeout 15m ./internal/sandboxd -run '^TestDebugWindowsDiagnose$'

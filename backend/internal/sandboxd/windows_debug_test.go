@@ -34,10 +34,21 @@ func TestDebugWindowsDiagnose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ts.InstallAction(ctx, "nodejs", nil, dependency.ActionInstall); err != nil {
-		t.Fatalf("install nodejs: %v", err)
+	var nodeBin, toolchainDir string
+	if os.Getenv("MAWAM_DEBUG_HOST_NODE") == "1" {
+		found, lookErr := exec.LookPath("node")
+		if lookErr != nil {
+			t.Fatalf("lookpath node: %v", lookErr)
+		}
+		nodeBin = found
+		toolchainDir = filepath.Dir(found)
+	} else {
+		if _, err := ts.InstallAction(ctx, "nodejs", nil, dependency.ActionInstall); err != nil {
+			t.Fatalf("install nodejs: %v", err)
+		}
+		nodeBin = nodeStackBinary(ts.stackDir("nodejs"))
+		toolchainDir = ts.stackDir("nodejs")
 	}
-	nodeBin := nodeStackBinary(ts.stackDir("nodejs"))
 	work := t.TempDir()
 	home, tmp, err := prepareWorkloadDirs(work)
 	if err != nil {
@@ -87,7 +98,7 @@ setTimeout(() => { log("timeout parent"); process.exit(0); }, 5000);
 	if err := os.WriteFile(filepath.Join(work, "main.mjs"), []byte(mainScript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := append([]string{"PATH=" + sandboxPathEnv(stackRuntimeBinDir(ts.stackDir("nodejs")))}, platformRuntimeEnv(home, tmp)...)
+	env := append([]string{"PATH=" + sandboxPathEnv(filepath.Dir(nodeBin))}, platformRuntimeEnv(home, tmp)...)
 	env = append(env, "DEBUG_OUT="+debugOut, "CHILD_PATH="+filepath.Join(work, "child.cjs"), "NODE_OPTIONS=--max-old-space-size=512")
 	cmd := exec.CommandContext(ctx, nodeBin, filepath.Join(work, "main.mjs"))
 	cmd.Dir = work
@@ -95,7 +106,7 @@ setTimeout(() => { log("timeout parent"); process.exit(0); }, 5000);
 	var out limitedBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cleanup, err := prepareIsolatedWorkloadWithOptions("debug-fork", work, cmd, SandboxOptions{
-		ToolchainDir: ts.stackDir("nodejs"),
+		ToolchainDir: toolchainDir,
 		TmpDir:       tmp,
 		IsolateNet:   true,
 		Limits:       toolchainInstallLimits(),
