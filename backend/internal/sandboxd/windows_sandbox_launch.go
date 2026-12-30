@@ -413,15 +413,23 @@ func createProcessWithLogon(user, domain, password, exe, cmdLine string, envBloc
 	if len(envBlock) > 0 {
 		envPtr = &envBlock[0]
 	}
+	sysRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
+	if sysRoot == "" {
+		sysRoot = `C:\Windows`
+	}
+	currentDir16, err := windows.UTF16PtrFromString(filepath.Join(sysRoot, "System32"))
+	if err != nil {
+		return nil, err
+	}
 	pi := new(windows.ProcessInformation)
 	const createProcessWithLogonLogonWithProfile = 0x00000001
 	r1, _, e1 := windowsProcCreateProcessWL.Call(
 		uintptr(unsafe.Pointer(user16)), uintptr(unsafe.Pointer(domain16)), uintptr(unsafe.Pointer(pass16)),
 		createProcessWithLogonLogonWithProfile,
 		uintptr(unsafe.Pointer(exe16)), uintptr(unsafe.Pointer(cmd16)),
-		uintptr(flags), uintptr(unsafe.Pointer(envPtr)), 0,
+		uintptr(flags), uintptr(unsafe.Pointer(envPtr)), uintptr(unsafe.Pointer(currentDir16)),
 		uintptr(unsafe.Pointer(si)), uintptr(unsafe.Pointer(pi)))
-	runtime.KeepAlive([]any{user16, domain16, pass16, exe16, cmd16, envBlock, si})
+	runtime.KeepAlive([]any{user16, domain16, pass16, exe16, cmd16, currentDir16, envBlock, si})
 	if r1 == 0 {
 		return nil, e1
 	}
@@ -508,6 +516,17 @@ func execSandboxTarget(spec shimSpec) error {
 	jinfo.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&jinfo)), uint32(unsafe.Sizeof(jinfo))); err != nil {
 		return err
+	}
+	// The runner binary itself must be readable by the sandbox account before
+	// CreateProcessWithLogonW can launch it. This shared read grant needs no
+	// per-launch logon SID and is intentionally persistent for the toolchain state.
+	preGrant := &windowsGrantContext{accountSID: accountSID, readCapSID: readCapSID}
+	if absSelf, aerr := filepath.Abs(self); aerr == nil {
+		if info, serr := os.Stat(absSelf); serr == nil && !info.IsDir() {
+			if gerr := preGrant.grantRead(absSelf, false, true); gerr != nil && !strings.Contains(strings.ToLower(gerr.Error()), "access is denied") {
+				return fmt.Errorf("grant sandbox runner executable read access: %w", gerr)
+			}
+		}
 	}
 	cmdLine := windows.EscapeArg(self) + " " + windowsRunnerArg
 	flags := uint32(windowsCreateUnicodeEnv | windowsCreateNoWindow | windowsCreateSuspended)
