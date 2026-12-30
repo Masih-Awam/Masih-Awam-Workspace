@@ -188,10 +188,11 @@ func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) e
 	}
 	wrapper := reflect.MakeFunc(cbField.Type(), func(in []reflect.Value) []reflect.Value {
 		if len(in) == 2 && !in[0].IsNil() && !in[1].IsNil() {
-			// Wails v3.2.0 registers a wildcard ALL filter, so inspect the
-			// event's resource context and only block document requests here.
+			// Wails v3.2.0 registers a wildcard ALL filter. Check every
+			// resource context fail-closed: an untrusted request must not
+			// escape even if a navigation race changes its context.
 			argsPtr := in[1].Pointer()
-			isDocument := true
+			resourceContext := uint32(windowsWebResourceContextDocument)
 			if argsPtr != 0 {
 				vtable := *(*unsafe.Pointer)(pointerAt(argsPtr))
 				if vtable != nil {
@@ -200,14 +201,14 @@ func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) e
 						var ctx uint32
 						hr, _, _ := syscall.SyscallN(table[windowsGetResourceContextVtableIndex], argsPtr, uintptr(unsafe.Pointer(&ctx)))
 						if int32(hr) >= 0 {
-							isDocument = ctx == windowsWebResourceContextDocument
+							resourceContext = ctx
 						}
 					}
 				}
 			}
 			getURI := in[0].MethodByName("GetUri")
 			putResp := in[1].MethodByName("PutResponse")
-			if isDocument && getURI.IsValid() && putResp.IsValid() {
+			if getURI.IsValid() && putResp.IsValid() {
 				res := getURI.Call(nil)
 				uri := ""
 				uriErr := false
@@ -216,7 +217,7 @@ func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) e
 					uriErr = !res[1].IsNil()
 				}
 				if uriErr || uri == "" || !launch.IsTrustedSubframeURL(state.origin, uri) {
-					slog.Warn("Windows native policy blocked untrusted document request", "url", uri)
+					slog.Warn("Windows native policy blocked untrusted request", "url", uri, "resourceContext", resourceContext)
 					// HTTP 204 keeps the current document view intact per RFC 9110 §15.3.5
 					// while preventing the untrusted HTTP request from leaving WebView2.
 					respRes := createResp.Call([]reflect.Value{
@@ -228,13 +229,13 @@ func windowsRegisterDocumentBlock(chromium reflect.Value, state *desktopState) e
 					if len(respRes) == 2 && respRes[1].IsNil() && !respRes[0].IsNil() {
 						putRes := putResp.Call([]reflect.Value{respRes[0]})
 						if len(putRes) > 0 && !putRes[0].IsNil() {
-							slog.Warn("Windows PutResponse failed for blocked document request", "url", uri, "err", putRes[0].Interface())
+							slog.Warn("Windows PutResponse failed for blocked request", "url", uri, "err", putRes[0].Interface())
 						}
 						if rel := respRes[0].MethodByName("Release"); rel.IsValid() {
 							rel.Call(nil)
 						}
 					} else if len(respRes) == 2 && !respRes[1].IsNil() {
-						slog.Warn("Windows CreateWebResourceResponse failed for blocked document request", "url", uri, "err", respRes[1].Interface())
+						slog.Warn("Windows CreateWebResourceResponse failed for blocked request", "url", uri, "err", respRes[1].Interface())
 					}
 					return nil
 				}
