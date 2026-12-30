@@ -30,6 +30,7 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 	caps.FilesystemIsolation = true
 	caps.NetworkIsolation = true
 	caps.ResourceLimits = true
+	caps.Resources = ResourceCapabilities{CPUTime: true, MaxFileSize: true, MaxOpenFiles: true}
 	return caps
 }
 

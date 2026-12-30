@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 310" width="920" height="310" role="img" aria-labelledby="cs-title cs-desc">
   <title id="cs-title">CLI binary and OS sandbox drivers</title>
-  <desc id="cs-desc">Single pure-Go mawam binary runs across Linux (bwrap or Landlock), Intel macOS (Seatbelt sandbox-exec), and Windows (native CLI plus WSL2 or remote sandbox for isolation), sharing local XDG state.</desc>
+  <desc id="cs-desc">Single pure-Go mawam binary runs across Linux (bwrap or Landlock), Intel macOS (Seatbelt sandbox-exec), and Windows (native restricted-token sandbox with ACLs, Job Objects, per-account firewall policy, and WFP loopback filters), sharing local XDG state.</desc>
   <style>
     .bg { fill: #f7faf8; stroke: #d7e2dc; }
     .card { fill: #ffffff; stroke: #c5d4cd; }
@@ -77,8 +77,8 @@
   <g transform="translate(356,204)">
     <rect class="card" width="522" height="72" rx="12" stroke-width="1.5"/>
     <text class="ink" x="24" y="34" font-size="15" font-weight="700">Windows AMD64</text>
-    <text class="muted" x="24" y="55" font-size="12.5">Native CLI · WSL2 or remote sandbox</text>
-    <rect class="warn" x="352" y="21" width="146" height="30" rx="15" stroke-width="1.2"/>
-    <text class="w-ink" x="425" y="41" text-anchor="middle" font-size="12.5" font-weight="700">WSL2 for sandbox</text>
+    <text class="muted mono" x="24" y="55" font-size="12.5">Restricted token + ACLs + Job Object + firewall/WFP</text>
+    <rect class="accent" x="352" y="21" width="146" height="30" rx="15" stroke-width="1.2"/>
+    <text class="a-ink" x="425" y="41" text-anchor="middle" font-size="12.5" font-weight="700">Full OS isolation</text>
   </g>
 </svg>

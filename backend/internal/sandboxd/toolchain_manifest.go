@@ -44,6 +44,7 @@ var nodeArchivePins = map[string]pinnedAsset{
 	"linux/arm64/tar.xz":  {Platform: "linux/arm64", Name: "node-v26.15.1-linux-arm64.tar.xz", URL: "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.xz", SHA256: "47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420"},
 	"darwin/amd64/tar.gz": {Platform: "darwin/x64", Name: "node-v26.15.1-darwin-x64.tar.gz", URL: "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-x64.tar.gz", SHA256: "e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32"},
 	"darwin/arm64/tar.gz": {Platform: "darwin/arm64", Name: "node-v26.15.1-darwin-arm64.tar.gz", URL: "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz", SHA256: "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"},
+	"windows/amd64/zip":   {Platform: "win-x64", Name: "node-v26.15.1-win-x64.zip", URL: "https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip", SHA256: "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e", Size: 41382715},
 }
 
 // rustAnalyzerAssets maps the reviewed upstream release asset name to its published SHA-256 digest
@@ -53,6 +54,12 @@ var rustAnalyzerAssets = map[string]pinnedAsset{
 	"rust-analyzer-x86_64-apple-darwin.gz":       {Platform: "darwin/amd64", Name: "rust-analyzer-x86_64-apple-darwin.gz", URL: "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-apple-darwin.gz", SHA256: "fab6a5fbfcfd6acfd5367de920f25b2cc48a2be6fb20eb3e6a15afdd1db04bd1", Size: 15263093},
 	"rust-analyzer-aarch64-unknown-linux-gnu.gz": {Platform: "linux/arm64", Name: "rust-analyzer-aarch64-unknown-linux-gnu.gz", URL: "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-unknown-linux-gnu.gz", SHA256: "4f541d0f7a0d2960bceb84429d4bf572ae50bc5aca9dc05034cb5529e3ab257d", Size: 15277638},
 	"rust-analyzer-aarch64-apple-darwin.gz":      {Platform: "darwin/arm64", Name: "rust-analyzer-aarch64-apple-darwin.gz", URL: "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-apple-darwin.gz", SHA256: "eb71f5344cb3ab3c91ebd392390388d829c82fe2629a421871cc7247534aad7d", Size: 14555362},
+	"rust-analyzer-x86_64-pc-windows-msvc.zip": {
+		Platform: "windows/amd64", Name: "rust-analyzer-x86_64-pc-windows-msvc.zip",
+		URL:    "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-pc-windows-msvc.zip",
+		SHA256: "7017954a289487bf62a7d72a95f122ad70278a24bbbb8914b30492bb73ab7138",
+		Size:   18325094,
+	},
 }
 
 // chromeHeadlessShellPins covers the Remotion 4.0.551 tested Chrome Headless Shell revision
@@ -74,6 +81,14 @@ var chromeHeadlessShellPins = map[string]pinnedAsset{
 		Size:       112123268,
 		MD5:        "sh+FpHIPioKhIfocZB3zPw==",
 		Generation: "1793117450280772",
+	},
+	"windows/amd64": {
+		Platform: "win64", Name: "chrome-headless-shell-win64.zip",
+		URL:        "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.2/win64/chrome-headless-shell-win64.zip",
+		SHA256:     "66548abaeeb064c27879f7f67bc0ebdb8e72488626ceb15a390543dbfae1cb5e",
+		Size:       128504099,
+		MD5:        "PAylnzHPYM0VW3+X6dHbIQ==",
+		Generation: "1793110000593572",
 	},
 }
 
@@ -98,6 +113,8 @@ func rustAnalyzerAsset(goos, goarch string) (pinnedAsset, error) {
 		return rustAnalyzerAssets["rust-analyzer-aarch64-apple-darwin.gz"], nil
 	case "darwin/amd64":
 		return rustAnalyzerAssets["rust-analyzer-x86_64-apple-darwin.gz"], nil
+	case "windows/amd64":
+		return rustAnalyzerAssets["rust-analyzer-x86_64-pc-windows-msvc.zip"], nil
 	default:
 		return pinnedAsset{}, fmt.Errorf("%w: rust-analyzer standalone binary unsupported on %s/%s", ErrToolchainUnsupportedPlatform, goos, goarch)
 	}

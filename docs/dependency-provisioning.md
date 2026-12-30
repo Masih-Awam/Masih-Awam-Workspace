@@ -24,7 +24,7 @@ The **Installation Activity** card shows the latest operation for the selected t
 | --- | --- | --- |
 | **Linux AMD64** | Supported (OS sandbox required) | `sqlite`, `postgres`, `mysql`, `mariadb` |
 | **Intel macOS AMD64** | Supported (Seatbelt required) | `sqlite`, `postgres`, `mysql`, `mariadb` |
-| **Windows AMD64** | Use WSL2 or remote `SANDBOX_URL` | `sqlite`, `postgres`, `mysql`, `mariadb` |
+| **Windows AMD64** | Supported natively (one-time `mawam sandbox-setup`; Windows 10 1809+; OS isolation required) | `sqlite`, `postgres`, `mysql`, `mariadb` |
 
 ## Troubleshooting
 
@@ -32,7 +32,8 @@ The **Installation Activity** card shows the latest operation for the selected t
 | --- | --- |
 | `checksum_mismatch` / `trust_pin_missing` | Update Workspace to a reviewed build; never bypass verification |
 | `missing_prerequisite` | Install host prerequisite (`rustc`/`rust-src`, verified Go `>= 1.27.0`, or Linux libs) and retry |
-| `unsupported_platform` on Windows | Use WSL2 or a remote sandbox for managed toolchains |
+| Windows reports sandbox setup required | Run the bundled or standalone CLI `sandbox-setup` once from an administrator account with same-account UAC consent, then Refresh/Repair; exact commands in [Running setup on Windows](windows-native-sandbox.md#running-setup-on-windows) |
+| `unsupported_platform` on Windows ARM64 | Use an AMD64 host; Windows ARM64 is not supported |
 | Settings closed during install | Reopen Settings; server-owned operations persist across reloads |
 
 Pinned versions, operations API, actor-scoping, and recovery contracts live in [`docs/agent-references/verification-and-platform-evidence.md`](agent-references/verification-and-platform-evidence.md). Pre-redesign technical reference details are archived at the pinned commit linked from [`docs/agent-references/historical-evidence-archive.md`](agent-references/historical-evidence-archive.md).

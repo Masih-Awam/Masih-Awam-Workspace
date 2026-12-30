@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 )
 
 var exitFunc = os.Exit
@@ -47,6 +48,8 @@ func main() {
 		err = runLogs(args)
 	case "doctor":
 		err = runDoctor(args)
+	case "sandbox-setup":
+		err = sandboxd.RunWindowsSandboxSetupCLI(args)
 	case "reset-admin-password":
 		err = runResetAdminPassword(args)
 	case "healthcheck":
@@ -87,6 +90,7 @@ Commands:
   status                  Show daemon status and local URL
   logs                    Show or follow daemon logs (-f, --tail N)
   doctor                  Check OS sandbox drivers, directories, runtime, and health (--json)
+  sandbox-setup           Provision or repair the native Windows sandbox (same-account administrator UAC approval)
   reset-admin-password    Reset admin password (TTY prompt, --password-file, --password-stdin, or ADMIN_PASSWORD_FILE)
   healthcheck             Exit 0 if the local server responds to /healthz
   version                 Print version/revision

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -425,8 +426,23 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 	if quotaBytes <= 0 {
 		quotaBytes = defaultActiveQuotaBytes
 	}
-	env := buildSanitizedToolEnv(probe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
-	env = append(env, "MAWAM_PREVIEW_SOCKET=/sandbox-sock/preview.sock")
+	sockPath := filepath.Join(sockDir, "preview.sock")
+	previewPort := 0
+	if runtime.GOOS == "windows" {
+		port, portErr := allocatePreviewPort()
+		if portErr != nil {
+			cancel()
+			failClean()
+			return PreviewStatus{}, portErr
+		}
+		previewPort = port
+		sockPath = fmt.Sprintf("127.0.0.1:%d", port)
+	}
+	env := buildSanitizedToolEnv(probe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+	env = append(env, "MAWAM_PREVIEW_SOCKET="+sandboxd.SandboxSocketPath(sockDir))
+	if previewPort > 0 {
+		env = append(env, fmt.Sprintf("MAWAM_PREVIEW_PORT=%d", previewPort))
+	}
 	if isWebPreview {
 		env = append(env, "MAWAM_PREVIEW_ROOT="+webServeRoot)
 	}
@@ -444,7 +460,7 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		driver:       string(caps.Sandbox.ActiveDriver),
 		workDir:      workDir,
 		sockDir:      sockDir,
-		sockPath:     filepath.Join(sockDir, "preview.sock"),
+		sockPath:     sockPath,
 		cacheRelease: cacheRelease,
 		leaseRelease: leaseRelease,
 		cancel:       cancel,
@@ -458,7 +474,7 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 	cleanup, err := sandboxd.PrepareIsolatedWorkload("preview-"+projectID, workDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(probe.BinaryPath),
 		ExtraReadPaths:   extraRO,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(workDir),
 		SocketBindDir:    sockDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   quotaBytes,
@@ -503,7 +519,13 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 	// Wait for actual HTTP readiness (HTTP status < 500) over the Unix socket.
 	readyDeadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(readyDeadline) {
-		if _, statErr := os.Stat(entry.sockPath); statErr == nil {
+		readySocket := runtime.GOOS == "windows"
+		if !readySocket {
+			if _, statErr := os.Stat(entry.sockPath); statErr == nil {
+				readySocket = true
+			}
+		}
+		if readySocket {
 			if resp, pErr := m.proxyDirect(ctx, entry.sockPath, http.MethodGet, "/health", "", nil, ""); pErr == nil && resp.StatusCode < 500 {
 				return m.Status(ctx, projectID)
 			}
@@ -645,7 +667,11 @@ func (m *PreviewManager) proxyDirect(ctx context.Context, sockPath, method, relP
 		},
 		Transport: &http.Transport{
 			DialContext: func(dCtx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dCtx, "unix", sockPath)
+				network := "unix"
+				if runtime.GOOS == "windows" {
+					network = "tcp"
+				}
+				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dCtx, network, sockPath)
 			},
 		},
 	}

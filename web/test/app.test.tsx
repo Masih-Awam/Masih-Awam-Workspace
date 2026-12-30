@@ -132,7 +132,7 @@ describe("Workspace cinematic v7 landing App", () => {
         .length,
     ).toBeGreaterThan(0);
     expect(
-      within(faqPanel).getByText(/Windows workloads that require OS isolation should run in WSL2\./),
+      within(faqPanel).getByText(/Windows AMD64 supports native OS-isolated workloads after a one-time/),
     ).toBeInTheDocument();
     expect(
       within(faqPanel).getByText(/ARM64 downloads are not available yet\./),

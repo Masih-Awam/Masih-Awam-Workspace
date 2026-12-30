@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +76,11 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	if cleanupWork != nil {
 		defer cleanupWork()
 	}
+	resolvedWork, err := canonicalWorkloadPath(workDir)
+	if err != nil {
+		return fmt.Errorf("%w: resolve probe workspace: %v", ErrToolchainVerify, err)
+	}
+	workDir = resolvedWork
 	if spec.File == "" {
 		spec.File = "main.txt"
 	}
@@ -189,13 +195,52 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 		}
 	}()
 
-	waitID := func(id int, wait time.Duration) (lspMessage, error) {
+	respondToServerRequest := func(msg lspMessage) {
+		// Some language servers issue client/registerCapability or
+		// workspace/configuration requests even for a minimal client; answer them
+		// so the server can finish initialization and publish diagnostics.
+		var result any
+		if msg.Method == "workspace/configuration" {
+			var p struct {
+				Items []json.RawMessage `json:"items"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			values := make([]any, len(p.Items))
+			for i := range values {
+				values[i] = map[string]any{}
+			}
+			result = values
+		}
+		_ = writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(msg.ID), "result": result})
+	}
+	waitID := func(label string, id int, wait time.Duration) (lspMessage, error) {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		idRaw, _ := json.Marshal(id)
+		seen := 0
+		var recent []string
 		for {
 			select {
 			case msg := <-msgCh:
+				seen++
+				if msg.Method != "" {
+					entry := msg.Method
+					if len(msg.Params) > 0 {
+						entry += ": " + dependency.SanitizeText(string(msg.Params))
+						if len(entry) > 600 {
+							entry = entry[:600]
+						}
+					}
+					recent = append(recent, entry)
+					if len(recent) > 6 {
+						recent = recent[len(recent)-6:]
+					}
+				}
+				if len(msg.ID) > 0 && msg.Method != "" {
+					// Server-to-client request: always answer so the server can make progress.
+					respondToServerRequest(msg)
+					continue
+				}
 				if len(msg.ID) > 0 && bytes.Equal(bytes.TrimSpace(msg.ID), idRaw) {
 					return msg, nil
 				}
@@ -206,19 +251,19 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 				}
 			case err := <-readErr:
 				if err == io.EOF {
-					return lspMessage{}, fmt.Errorf("%w: language server exited before replying (%s)", ErrToolchainVerify, dependency.SanitizeText(stderr.String()))
+					return lspMessage{}, fmt.Errorf("%w: language server exited before replying during %s (%s)", ErrToolchainVerify, label, dependency.SanitizeText(stderr.String()))
 				}
-				return lspMessage{}, fmt.Errorf("%w: read language server response: %v", ErrToolchainVerify, err)
+				return lspMessage{}, fmt.Errorf("%w: read language server response during %s: %v", ErrToolchainVerify, label, err)
 			case <-timer.C:
-				return lspMessage{}, fmt.Errorf("%w: language server probe timed out (%s)", ErrToolchainVerify, dependency.SanitizeText(stderr.String()))
+				return lspMessage{}, fmt.Errorf("%w: language server probe timed out during %s after %s (messages=%d recent=%q stderr=%q)",
+					ErrToolchainVerify, label, wait, seen, strings.Join(recent, " | "), dependency.SanitizeText(stderr.String()))
 			case <-probeCtx.Done():
-				return lspMessage{}, fmt.Errorf("%w: language server probe canceled", ErrToolchainVerify)
+				return lspMessage{}, fmt.Errorf("%w: language server probe canceled during %s", ErrToolchainVerify, label)
 			}
 		}
 	}
 
-	rootURI := "file://" + url.PathEscape(workDir)
-	rootURI = strings.ReplaceAll(rootURI, "%2F", "/")
+	rootURI := lspFileURI(workDir)
 	initParams := map[string]any{
 		"processId": nil,
 		"rootUri":   rootURI,
@@ -234,32 +279,45 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	if err := writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initParams}); err != nil {
 		return fmt.Errorf("%w: send initialize: %v", ErrToolchainVerify, err)
 	}
-	if _, err := waitID(1, 15*time.Second); err != nil {
+	if _, err := waitID("initialize", 1, 30*time.Second); err != nil {
 		return err
 	}
 	_ = writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
 
 	if spec.RequireDiagnostic {
 		filePath := filepath.Join(workDir, spec.File)
-		docURI := "file://" + strings.ReplaceAll(url.PathEscape(filePath), "%2F", "/")
+		docURI := lspFileURI(filePath)
 		_ = writeLSPMessage(stdin, map[string]any{
 			"jsonrpc": "2.0", "method": "textDocument/didOpen",
 			"params": map[string]any{"textDocument": map[string]any{
 				"uri": docURI, "languageId": spec.Language, "version": 1, "text": spec.Content,
 			}},
 		})
-		if _, err := waitID(-999, 25*time.Second); err != nil {
+		if _, err := waitID("diagnostics", -999, 45*time.Second); err != nil {
 			return err
 		}
 	}
 
 	_ = writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": nil})
-	if _, err := waitID(2, 5*time.Second); err != nil {
+	if _, err := waitID("shutdown", 2, 5*time.Second); err != nil {
 		return err
 	}
 	_ = writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "method": "exit"})
 	_ = stdin.Close()
 	return nil
+}
+
+// lspFileURI builds an RFC 8089 file URI from a host path. Windows drive paths must
+// become file:///C:/... rather than file://C:%5C... for language servers to accept them.
+func lspFileURI(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	slashed := filepath.ToSlash(path)
+	if runtime.GOOS == "windows" && !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
 }
 
 func hasErrorDiagnostic(params json.RawMessage) bool {
@@ -305,16 +363,10 @@ func (b *limitedBuffer) String() string {
 }
 
 func newProbeEnv(homeDir, tmpDir, path string, extras ...string) []string {
-	env := []string{
-		"PATH=" + path,
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"TEMP=" + tmpDir,
-		"TMP=" + tmpDir,
-		"LANG=C.UTF-8",
-		"LANGUAGE=C.UTF-8",
-		"LC_ALL=C.UTF-8",
-	}
+	ensurePlatformHomeDirs(homeDir)
+	env := []string{"PATH=" + sandboxPathEnv(path)}
+	env = append(env, platformRuntimeEnv(homeDir, tmpDir)...)
+	env = append(env, "LANG=C.UTF-8", "LANGUAGE=C.UTF-8", "LC_ALL=C.UTF-8")
 	return append(env, extras...)
 }
 
@@ -333,6 +385,7 @@ func prepareProbeDirs() (home, tmp string, cleanup func(), err error) {
 		_ = os.RemoveAll(root)
 		return "", "", nil, err
 	}
+	ensurePlatformHomeDirs(home)
 	return home, tmp, func() { _ = os.RemoveAll(root) }, nil
 }
 

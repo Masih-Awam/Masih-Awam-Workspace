@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
@@ -210,25 +209,23 @@ func buildSanitizedToolEnv(probe ToolProbe, homeDir, tmpDir, cacheDir string, me
 		}
 	}
 	sort.Strings(binDirs)
-	pathVal := strings.Join(append(binDirs, "/usr/local/bin", "/usr/bin", "/bin"), ":")
+	pathVal := sandboxd.WorkloadPathEnv(binDirs...)
 
-	base := []string{
-		"PATH=" + pathVal,
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
+	base := append([]string{"PATH=" + pathVal}, sandboxd.WorkloadPlatformEnv(homeDir, tmpDir)...)
+	base = append(base,
 		"LANG=C.UTF-8",
-		"GOCACHE=" + filepath.Join(cacheDir, "go-build"),
-		"GOMODCACHE=" + filepath.Join(cacheDir, "go-mod"),
-		"GOPATH=" + filepath.Join(cacheDir, "gopath"),
+		"GOCACHE="+filepath.Join(cacheDir, "go-build"),
+		"GOMODCACHE="+filepath.Join(cacheDir, "go-mod"),
+		"GOPATH="+filepath.Join(cacheDir, "gopath"),
 		"GOPROXY=off",
 		"GOSUMDB=off",
-		"CARGO_HOME=" + filepath.Join(cacheDir, "cargo"),
+		"CARGO_HOME="+filepath.Join(cacheDir, "cargo"),
 		"CARGO_NET_OFFLINE=true",
-		"CARGO_TARGET_DIR=" + filepath.Join(cacheDir, "cargo-target"),
+		"CARGO_TARGET_DIR="+filepath.Join(cacheDir, "cargo-target"),
 		"CARGO_INCREMENTAL=0",
-		"npm_config_cache=" + filepath.Join(cacheDir, "npm"),
+		"npm_config_cache="+filepath.Join(cacheDir, "npm"),
 		"npm_config_offline=true",
 		"npm_config_ignore_scripts=true",
-	}
+	)
 	return sandboxd.BuildWorkloadEnv(base, nil, memMB)
 }

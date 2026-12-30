@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -68,8 +69,9 @@ const TYPES = {
   ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2",
 };
 const chromePath =
-  findExecutable(path.join(videoRoot, ".cache"), ["chrome-headless-shell", "chrome", "chromium"]) ||
-  findExecutable(path.join(videoRoot, "node_modules"), ["chrome-headless-shell", "chrome", "chromium"]);
+  findExecutable(path.join(videoRoot, ".browser"), ["chrome-headless-shell", "chrome", "chromium", "chrome-headless-shell.exe", "chrome.exe"]) ||
+  findExecutable(path.join(videoRoot, ".cache"), ["chrome-headless-shell", "chrome", "chromium", "chrome-headless-shell.exe", "chrome.exe"]) ||
+  findExecutable(path.join(videoRoot, "node_modules"), ["chrome-headless-shell", "chrome", "chromium", "chrome-headless-shell.exe", "chrome.exe"]);
 const errors = [];
 const done = (ok) => {
   console.log("` + browserResultMarker + `" + JSON.stringify({ ok, viewports: viewports.map((v) => v.name), routes, errors: errors.slice(0, 40) }));
@@ -88,10 +90,12 @@ const appendServerOutput = (chunk) => {
   serverOutput = (serverOutput + String(chunk)).slice(-8000);
 };
 async function startNextServer() {
-  const nextBin = process.env.NEXT_BIN;
-  if (!nextBin) throw new Error("Next.js preview binary was not configured.");
+  let nextCmd = [];
+  try { nextCmd = JSON.parse(process.env.NEXT_CMD || "[]"); } catch { nextCmd = []; }
+  if ((!Array.isArray(nextCmd) || nextCmd.length === 0) && process.env.NEXT_BIN) nextCmd = [process.env.NEXT_BIN];
+  if (!Array.isArray(nextCmd) || nextCmd.length === 0) throw new Error("Next.js preview command was not configured.");
   try {
-    nextServer = spawn(nextBin, ["start", "--hostname", "127.0.0.1", "--port", NEXT_PORT], {
+    nextServer = spawn(nextCmd[0], [...nextCmd.slice(1), "start", "--hostname", "127.0.0.1", "--port", NEXT_PORT], {
       cwd: process.cwd(),
       env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1", NODE_ENV: "production" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -196,15 +200,13 @@ func concreteRoute(route string) string {
 // runBrowserCheck builds the app for production and renders every route at every viewport in headless Chromium,
 // inside the same isolated build workload (own UID, cgroup limits, loopback-only network namespace).
 func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, routes []string, nextJS bool) ([]toolchain.VerifyStep, *toolchain.BrowserCheck) {
-	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
 	buildName := "Vite Production Build"
-	buildBin := filepath.Join(toolchainDir, "node_modules", ".bin", "vite")
-	buildArgs := []string{"build"}
+	buildTool := "vite"
 	if nextJS {
 		buildName = "Next.js Production Build"
-		buildBin = filepath.Join(toolchainDir, "node_modules", ".bin", "next")
+		buildTool = "next"
 	}
-	buildStep := runToolStepWithOptions(ctx, dir, runtimeBinDir, buildName, []string{"NEXT_TELEMETRY_DISABLED=1"}, nil, DefaultBuildLimits(), buildBin, buildArgs...)
+	buildStep := runNodeToolStepWithOptions(ctx, dir, toolchainDir, buildName, []string{"NEXT_TELEMETRY_DISABLED=1"}, nil, DefaultBuildLimits(), buildTool, "build")
 	buildStep.ID = "build"
 	if !buildStep.OK {
 		return []toolchain.VerifyStep{buildStep}, nil
@@ -238,16 +240,27 @@ func runBrowserCheck(ctx context.Context, dir, toolchainDir, videoDir string, ro
 	lim.MemoryMB = 1024
 	lim.MaxProcs = 0
 	lim.MaxNoFile = 2048
-	step := runToolStepWithOptions(ctx, dir, runtimeBinDir, "Playwright Browser Check", append([]string{
-		"LD_LIBRARY_PATH=" + videoSysrootLDLibraryPath(sysrootDir),
+	browserEnv := []string{
 		"VIDEO_TOOLCHAIN_DIR=" + videoDir,
 		"DIST_DIR=" + filepath.Join(dir, "dist"),
 		"NEXT_MODE=" + strconv.FormatBool(nextJS),
-		"NEXT_BIN=" + filepath.Join(toolchainDir, "node_modules", ".bin", "next"),
 		"NEXT_PORT=4173",
 		"ROUTES=" + string(routesJSON),
 		"VIEWPORTS=" + string(vpJSON),
-	}, videoSysrootFontEnv(sysrootDir)...), []string{videoDir}, lim, filepath.Join(runtimeBinDir, "node"), scriptPath)
+	}
+	if nextJS {
+		nextExe, nextArgs, invErr := nodeToolInvocation(toolchainDir, dir, "next")
+		if invErr != nil {
+			return []toolchain.VerifyStep{buildStep, {ID: "browser", Name: "Playwright Browser Check", OK: false, Output: invErr.Error()}}, nil
+		}
+		nextCmd, _ := json.Marshal(append([]string{nextExe}, nextArgs...))
+		browserEnv = append(browserEnv, "NEXT_CMD="+string(nextCmd))
+	}
+	if runtime.GOOS == "linux" {
+		browserEnv = append(browserEnv, "LD_LIBRARY_PATH="+videoSysrootLDLibraryPath(sysrootDir))
+		browserEnv = append(browserEnv, videoSysrootFontEnv(sysrootDir)...)
+	}
+	step := runToolStepWithOptions(ctx, dir, stackRuntimeBinDir(toolchainDir), "Playwright Browser Check", browserEnv, []string{videoDir}, lim, nodeStackBinary(toolchainDir), scriptPath)
 	step.ID = "browser"
 
 	check := &toolchain.BrowserCheck{OK: false, Viewports: browserCheckViewports, Routes: concrete}

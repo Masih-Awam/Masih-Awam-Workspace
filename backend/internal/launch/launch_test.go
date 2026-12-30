@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
@@ -432,4 +434,24 @@ func TestDesktopSingleWindowLockIsNonBlockingAndReusable(t *testing.T) {
 		t.Fatalf("desktop lock after release acquired=%v err=%v", thirdAcquired, err)
 	}
 	thirdRelease()
+}
+
+func TestProcessAliveTreatsZombieAsExited(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX zombie semantics do not apply on Windows")
+	}
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start helper process: %v", err)
+	}
+	pid := cmd.Process.Pid
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && ProcessAlive(pid) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	alive := ProcessAlive(pid)
+	_ = cmd.Wait()
+	if alive {
+		t.Fatalf("exited zombie process %d must not be reported alive", pid)
+	}
 }

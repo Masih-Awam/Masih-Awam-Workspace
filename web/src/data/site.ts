@@ -24,7 +24,7 @@ export const DOWNLOAD_PLATFORMS: readonly DownloadPlatform[] = [
     icon: "windows",
     cliAsset: "mawam-cli-windows-amd64.exe",
     desktopAsset: "mawam-desktop-windows-amd64-setup.exe",
-    browserNote: "Use WSL2 for isolated builds and previews.",
+    browserNote: "Native AMD64 sandbox (one-time mawam sandbox-setup).",
   },
   {
     id: "linux",
@@ -116,7 +116,7 @@ export const FAQS: readonly FaqItem[] = [
   {
     id: "safe",
     q: "Is my data and code safe?",
-    a: "Workspace stores project data locally and encrypts stored database credentials. Supported Linux and macOS environments provide OS sandboxing. Connected AI providers and external services may receive data when you use them.",
+    a: "Workspace stores project data locally and encrypts stored database credentials. Supported Linux, macOS, and Windows AMD64 environments provide OS sandboxing. Connected AI providers and external services may receive data when you use them.",
   },
   {
     id: "platforms",
@@ -124,7 +124,7 @@ export const FAQS: readonly FaqItem[] = [
     a: "Downloads are available for Windows x64, Linux x64 and Intel macOS. ",
     dynamicAvailability: true,
     aAfter:
-      " Windows workloads that require OS isolation should run in WSL2. ARM64 downloads are not available yet.",
+      " Windows AMD64 supports native OS-isolated workloads after a one-time `mawam sandbox-setup`; WSL2 remains optional. ARM64 downloads are not available yet.",
   },
 ] as const;
 

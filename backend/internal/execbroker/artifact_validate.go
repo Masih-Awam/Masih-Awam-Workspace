@@ -228,7 +228,7 @@ func validateMediaArtifact(ctx context.Context, stagePath, kind string, policy A
 
 	stageDir := filepath.Dir(stagePath)
 	base := filepath.Base(stagePath)
-	inSandbox := "/sandbox-out/" + base
+	inSandbox := sandboxd.SandboxOutputPath(stageDir, base)
 	pCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -238,13 +238,13 @@ func validateMediaArtifact(ctx context.Context, stagePath, kind string, policy A
 		"-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,channels:format=format_name,duration,bit_rate",
 		"-of", "json", inSandbox,
 	)
-	cmd.Env = buildSanitizedToolEnv(fpProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	cmd.Env = buildSanitizedToolEnv(fpProbe, sandboxd.SandboxHomeDir(stageDir), sandboxd.SandboxTmpDir(stageDir), sandboxd.SandboxScratchRoot(stageDir), limits.MemoryMB)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cleanup, sbErr := sandboxd.PrepareIsolatedWorkload("art-probe-"+base, stageDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(fpProbe.BinaryPath),
 		ExtraReadPaths:   fpProbe.ReadOnlyPaths,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(stageDir),
 		OutputBindDir:    stageDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   defaultActiveQuotaBytes,
@@ -330,11 +330,11 @@ func validateMediaArtifact(ctx context.Context, stagePath, kind string, policy A
 	}
 
 	dCmd := exec.CommandContext(pCtx, ffProbe.BinaryPath, "-v", "error", "-i", inSandbox, "-f", "null", "-")
-	dCmd.Env = buildSanitizedToolEnv(ffProbe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
+	dCmd.Env = buildSanitizedToolEnv(ffProbe, sandboxd.SandboxHomeDir(stageDir), sandboxd.SandboxTmpDir(stageDir), sandboxd.SandboxScratchRoot(stageDir), limits.MemoryMB)
 	dClean, dErr := sandboxd.PrepareIsolatedWorkload("art-dec-"+base, stageDir, dCmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(ffProbe.BinaryPath),
 		ExtraReadPaths:   ffProbe.ReadOnlyPaths,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(stageDir),
 		OutputBindDir:    stageDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   defaultActiveQuotaBytes,

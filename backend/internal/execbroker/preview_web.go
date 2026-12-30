@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const sock = process.env.MAWAM_PREVIEW_SOCKET;
+const previewPort = Number(process.env.MAWAM_PREVIEW_PORT || 0);
 const root = path.resolve(process.env.MAWAM_PREVIEW_ROOT || ".");
 const mime = {
   ".html": "text/html; charset=utf-8",
@@ -30,7 +32,7 @@ const mime = {
   ".woff2": "font/woff2",
   ".ico": "image/x-icon",
 };
-try { fs.unlinkSync(sock); } catch {}
+if (previewPort <= 0) { try { if (sock) fs.unlinkSync(sock); } catch {} }
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
   const clean = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, "");
@@ -45,7 +47,8 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { "Content-Type": mime[ext] || "application/octet-stream" });
   fs.createReadStream(target).pipe(res);
 });
-server.listen(sock, () => {});
+if (previewPort > 0) server.listen(previewPort, "127.0.0.1");
+else server.listen(sock);
 `
 
 func isWebStaticPreviewTool(tool string) bool {
@@ -204,4 +207,18 @@ func inlineLocalAssetsIntoHTML(workDir, distDir string) error {
 		return "<script>\n" + safeJS + "\n</script>"
 	})
 	return os.WriteFile(filepath.Join(distDir, "index.html"), []byte(html), 0o640)
+}
+
+// allocatePreviewPort returns a currently free loopback TCP port for Windows previews.
+func allocatePreviewPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = ln.Close() }()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return 0, fmt.Errorf("unexpected listener address")
+	}
+	return addr.Port, nil
 }

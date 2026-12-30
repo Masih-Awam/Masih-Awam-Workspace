@@ -369,6 +369,34 @@ export function WorkspaceToolchainsTab({
         </div>
       )}
 
+      {items.some((item) => `${item.blockedReason ?? ""} ${item.compatibilityNote ?? ""}`.includes("sandbox-setup")) && (
+        <div role="status" className="rounded-xl border border-border/80 bg-muted/30 px-3.5 py-3 text-xs leading-relaxed text-foreground">
+          <p className="font-medium">Native Windows sandbox setup required</p>
+          <p className="mt-1 text-muted-foreground">
+            Installed desktop package: open Start Menu → Masih Awam Workspace → Masih Awam Workspace CLI, or run this in PowerShell (no PATH entry is needed):
+          </p>
+          <pre className="mt-2 w-fit max-w-full overflow-x-auto rounded-lg border border-border/70 bg-card px-2.5 py-1.5 font-mono text-[11px] text-foreground select-all">&amp; "$env:LOCALAPPDATA\Programs\Masih Awam Workspace\mawam.exe" sandbox-setup</pre>
+          <p className="mt-2 text-muted-foreground">Standalone CLI:</p>
+          <pre className="mt-1 w-fit max-w-full overflow-x-auto rounded-lg border border-border/70 bg-card px-2.5 py-1.5 font-mono text-[11px] text-foreground select-all">.\mawam-cli-windows-amd64.exe sandbox-setup</pre>
+          <p className="mt-2 text-muted-foreground">
+            Run this from an administrator account and approve the same-account Windows UAC consent prompt once; cross-account administrator credentials are not supported. After setup reports "Native Windows sandbox provisioned and verified.", select Refresh (or Recheck sandbox). No app restart is needed; reopen the app only if the status does not refresh. Untrusted workloads never run elevated.
+          </p>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="mt-2"
+            disabled={refreshing}
+            onClick={() => {
+              const ac = new AbortController();
+              void refreshToolchains(ac.signal);
+            }}
+          >
+            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} /> Recheck sandbox
+          </Button>
+        </div>
+      )}
+
       {actionError && (
         <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-destructive">
           <span>{actionError.remediation ? `${actionError.message} ${actionError.remediation}` : actionError.message}</span>

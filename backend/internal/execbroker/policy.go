@@ -67,7 +67,10 @@ func validateApprovedRoot(root string) (string, error) {
 			return "", fmt.Errorf("%w: forbidden user home root %q", ErrInvalidPinConfig, resolved)
 		}
 	}
-	lower := strings.ToLower(resolved)
+	lower := strings.ToLower(filepath.ToSlash(resolved))
+	if vol := filepath.VolumeName(resolved); vol != "" && filepath.Clean(resolved) == vol+string(os.PathSeparator) {
+		return "", fmt.Errorf("%w: forbidden broad root %q", ErrInvalidPinConfig, resolved)
+	}
 	for _, seg := range []string{"/.cargo", "/.ssh", "/.config", "/.aws", "/.gnupg", "/.kube", "/.docker"} {
 		if strings.HasSuffix(lower, seg) || strings.Contains(lower, seg+"/") {
 			return "", fmt.Errorf("%w: forbidden credential/config root %q", ErrInvalidPinConfig, resolved)

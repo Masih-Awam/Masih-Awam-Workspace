@@ -39,7 +39,7 @@ func linkReadOnlyNodeModules(srcDir, dstDir string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if err := os.Symlink(filepath.Join(srcDir, entry.Name()), filepath.Join(dstDir, entry.Name())); err != nil {
+		if err := linkNodeModulesEntry(filepath.Join(srcDir, entry.Name()), filepath.Join(dstDir, entry.Name())); err != nil {
 			return err
 		}
 	}
@@ -297,6 +297,12 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 	if err != nil {
 		return toolchain.RuntimeStatus{}, err
 	}
+	canonicalDir, err := canonicalWorkloadPath(workDir)
+	if err != nil {
+		_ = os.RemoveAll(workDir)
+		return toolchain.RuntimeStatus{}, err
+	}
+	workDir = canonicalDir
 	if err := os.Chmod(workDir, 0o700); err != nil {
 		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
@@ -326,8 +332,8 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		return toolchain.RuntimeStatus{}, err
 	}
 
-	runtimeBinDir := filepath.Join(toolchainDir, "runtime", "bin")
-	nodeBin := filepath.Join(runtimeBinDir, "node")
+	runtimeBinDir := stackRuntimeBinDir(toolchainDir)
+	nodeBin := nodeStackBinary(toolchainDir)
 	if _, err := os.Stat(nodeBin); err != nil {
 		nodeBin = "node"
 	}
@@ -340,22 +346,13 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		}
 		cmd = exec.Command(nodeBin, "server.mjs")
 		cmd.Dir = workDir
-		cmd.Env = buildWorkloadEnv([]string{
-			"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-			"HOME=" + homeDir,
-			"TMPDIR=" + tmpDir,
-			"TEMP=" + tmpDir,
-			"TMP=" + tmpDir,
-			"HOST=127.0.0.1",
-			"PORT=" + strconv.Itoa(port),
-			"BASE_PATH=/api/runtime/" + projectID,
-			"NODE_ENV=production",
-		}, nil, lim.MemoryMB)
+		baseEnv := append([]string{"PATH=" + sandboxPathEnv(runtimeBinDir)}, platformRuntimeEnv(homeDir, tmpDir)...)
+		baseEnv = append(baseEnv, "HOST=127.0.0.1", "PORT="+strconv.Itoa(port), "BASE_PATH=/api/runtime/"+projectID, "NODE_ENV=production")
+		cmd.Env = buildWorkloadEnv(baseEnv, nil, lim.MemoryMB)
 		return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 	}
 	if stack == "nextjs" {
-		nextBin := filepath.Join(workDir, "node_modules", ".bin", "next")
-		buildStep := runToolStepWithOptions(ctx, workDir, runtimeBinDir, "next build", []string{"NEXT_TELEMETRY_DISABLED=1"}, nil, DefaultBuildLimits(), nextBin, "build")
+		buildStep := runNodeToolStepWithOptions(ctx, workDir, toolchainDir, "next build", []string{"NEXT_TELEMETRY_DISABLED=1"}, nil, DefaultBuildLimits(), "next", "build")
 		if !buildStep.OK {
 			st := toolchain.RuntimeStatus{
 				ProjectID: projectID,
@@ -373,7 +370,11 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		if err != nil {
 			return toolchain.RuntimeStatus{}, err
 		}
-		cmd = exec.Command(nextBin, "start", "-H", runtimeBindHost(), "-p", strconv.Itoa(port))
+		nextExe, nextPrefix, nextInvErr := nodeToolInvocation(toolchainDir, workDir, "next", "start", "-H", runtimeBindHost(), "-p", strconv.Itoa(port))
+		if nextInvErr != nil {
+			return toolchain.RuntimeStatus{}, nextInvErr
+		}
+		cmd = exec.Command(nextExe, nextPrefix...)
 		cmd.Dir = workDir
 		combinedEnv := map[string]string{}
 		for k, v := range req.Env {
@@ -382,23 +383,14 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		for k, v := range req.PublicEnv {
 			combinedEnv[k] = v
 		}
-		cmd.Env = buildWorkloadEnv([]string{
-			"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-			"HOME=" + homeDir,
-			"TMPDIR=" + tmpDir,
-			"TEMP=" + tmpDir,
-			"TMP=" + tmpDir,
-			"HOST=" + runtimeBindHost(),
-			"PORT=" + strconv.Itoa(port),
-			"NEXT_TELEMETRY_DISABLED=1",
-			"NODE_ENV=production",
-		}, combinedEnv, lim.MemoryMB)
+		baseEnv := append([]string{"PATH=" + sandboxPathEnv(runtimeBinDir)}, platformRuntimeEnv(homeDir, tmpDir)...)
+		baseEnv = append(baseEnv, "HOST="+runtimeBindHost(), "PORT="+strconv.Itoa(port), "NEXT_TELEMETRY_DISABLED=1", "NODE_ENV=production")
+		cmd.Env = buildWorkloadEnv(baseEnv, combinedEnv, lim.MemoryMB)
 		return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 	}
 	if stack == "react" {
-		viteBin := filepath.Join(workDir, "node_modules", ".bin", "vite")
 		// The app has a port and an origin of its own, so it lives at the root of it.
-		buildStep := runToolStep(ctx, workDir, runtimeBinDir, "vite", viteBin, "build", "--base=/")
+		buildStep := runNodeToolStepWithOptions(ctx, workDir, toolchainDir, "vite", nil, nil, DefaultBuildLimits(), "vite", "build", "--base=/")
 		if !buildStep.OK {
 			st := toolchain.RuntimeStatus{
 				ProjectID: projectID,
@@ -429,28 +421,19 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 		}
 		cmd = exec.Command(nodeBin, "server.mjs")
 		cmd.Dir = workDir
-		cmd.Env = buildWorkloadEnv([]string{
-			"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-			"HOME=" + homeDir,
-			"TMPDIR=" + tmpDir,
-			"TEMP=" + tmpDir,
-			"TMP=" + tmpDir,
-			"HOST=" + runtimeBindHost(),
-			"PORT=" + strconv.Itoa(port),
-			"BASE_PATH=",
-			"NODE_ENV=production",
-		}, publicEnv, lim.MemoryMB)
+		baseEnv := append([]string{"PATH=" + sandboxPathEnv(runtimeBinDir)}, platformRuntimeEnv(homeDir, tmpDir)...)
+		baseEnv = append(baseEnv, "HOST="+runtimeBindHost(), "PORT="+strconv.Itoa(port), "BASE_PATH=", "NODE_ENV=production")
+		cmd.Env = buildWorkloadEnv(baseEnv, publicEnv, lim.MemoryMB)
 
 		// Use allocated port below
 		return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 	}
 
-	tscBin := filepath.Join(workDir, "node_modules", ".bin", "tsc")
 	tscArgs := []string{"--noEmit", "false"}
 	if _, statErr := os.Stat(filepath.Join(workDir, "tsconfig.build.json")); statErr == nil {
 		tscArgs = []string{"-p", "tsconfig.build.json"}
 	}
-	compileStep := runToolStep(ctx, workDir, runtimeBinDir, "tsc", tscBin, tscArgs...)
+	compileStep := runNodeToolStepWithOptions(ctx, workDir, toolchainDir, "tsc", nil, nil, DefaultBuildLimits(), "tsc", tscArgs...)
 	if !compileStep.OK {
 		st := toolchain.RuntimeStatus{
 			ProjectID: projectID,
@@ -472,16 +455,9 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 
 	cmd = exec.Command(nodeBin, "--env-file-if-exists=.env", "dist/server.js")
 	cmd.Dir = workDir
-	cmd.Env = buildWorkloadEnv([]string{
-		"PATH=" + runtimeBinDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"TEMP=" + tmpDir,
-		"TMP=" + tmpDir,
-		"HOST=127.0.0.1",
-		"PORT=" + strconv.Itoa(port),
-		"NODE_ENV=development",
-	}, req.Env, lim.MemoryMB)
+	baseEnv := append([]string{"PATH=" + sandboxPathEnv(runtimeBinDir)}, platformRuntimeEnv(homeDir, tmpDir)...)
+	baseEnv = append(baseEnv, "HOST=127.0.0.1", "PORT="+strconv.Itoa(port), "NODE_ENV=development")
+	cmd.Env = buildWorkloadEnv(baseEnv, req.Env, lim.MemoryMB)
 	return rm.launchProcessWithOptions(ctx, projectID, gen, stack, workDir, toolchainDir, port, cmd, lim)
 }
 

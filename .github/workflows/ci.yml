@@ -480,18 +480,40 @@ jobs:
           go -C backend build -trimpath \
             -ldflags "-s -w -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${RELEASE_VERSION} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${SOURCE_REVISION}" \
             -o "../dist-release/${{ matrix.asset }}" ./cmd/mawam
+      - name: Provision native Windows sandbox
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/mawam-windows-sandbox-state"
+          rm -rf "$state"
+          mkdir -p "$state"
+          win_state="$(cygpath -w "$state")"
+          ./dist-release/mawam-cli-windows-amd64.exe sandbox-setup --state-dir "$win_state"
+          export SANDBOX_STATE_DIR="$win_state"
+          echo "SANDBOX_STATE_DIR=$win_state" >> "$GITHUB_ENV"
+          ./dist-release/mawam-cli-windows-amd64.exe doctor --json
       - name: Smoke verify native binary
+        env:
+          MAWAM_SMOKE_REQUIRE_STRICT: ${{ matrix.platform == 'windows' && '1' || '' }}
         run: node scripts/release/smoke.mjs --binary "dist-release/${{ matrix.asset }}" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --goos "${{ matrix.goos }}"
       - name: Native packaged connector and SQLite protocol smoke
         shell: bash
         run: node scripts/release/dependency-smoke.mjs --binary "dist-release/${{ matrix.asset }}" --platform "${{ matrix.platform }}"
-      - name: Verify honest Windows managed-toolchain unsupported capability
+      - name: Native Windows sandbox unit tests
         if: matrix.platform == 'windows'
         shell: bash
         working-directory: backend
-        run: go test -count=1 -v ./internal/sandboxd -run '^TestManagedToolchainsUnsupportedOnWindows$'
+        run: go test -count=1 -v ./internal/sandboxd -run '^(TestManagedToolchainsWindowsCapabilities|TestWindowsSandboxHonestStatusWhenUnprovisioned|TestWindowsSandboxUnprovisionedAdmissionFailsClosed|TestWindowsSandboxPathCanonicalizationAndContainment|TestWindowsSandboxSensitiveGrantPathsRejected|TestWindowsJunctionRoundTrip|TestWindowsACLGrantPropagationAndCleanup|TestWindowsDriveTraverseExistingAncestors|TestWindowsRunnerSpecValidation|TestWindowsEnvBlockFormatting|TestWindowsCredentialProtectionRoundTrip|TestLSPFileURIWindowsDrivePath|TestWindowsElevationProcessWaitSemantics|TestWindowsSandboxSetupRejectsCrossAccountOwnerSID)$'
+      - name: Native Windows sandbox real isolation tests
+        if: matrix.platform == 'windows'
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_WINDOWS_SANDBOX_TEST_FIXTURE: "1"
+        run: go test -count=1 -v -timeout 10m ./internal/sandboxd -run '^TestWindowsSandbox(RealIsolation|NetworkDenial|ProcessTreeCleanup|CrossWorkloadFilesystemIsolation|StorageQuota)$'
       - name: Real AMD64 managed dependency provisioning smoke
-        if: matrix.platform == 'linux' || matrix.platform == 'darwin'
+        if: matrix.platform == 'linux' || matrix.platform == 'darwin' || matrix.platform == 'windows'
         shell: bash
         working-directory: backend
         env:
@@ -500,6 +522,28 @@ jobs:
           MAWAM_REQUIRE_LINUX_SYSROOT: ${{ matrix.platform == 'linux' && '1' || '' }}
         run: |
           set -euo pipefail
+          state="$RUNNER_TEMP/mawam-provision-smoke"
+          rm -rf "$state"
+          mkdir -p "$state"
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            export PATH="$HOME/.cargo/bin:$PATH"
+            if ! command -v rustup >/dev/null 2>&1; then
+              curl -sSfL https://win.rustup.rs/x86_64 -o "$RUNNER_TEMP/rustup-init.exe"
+              "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain stable
+              export PATH="$HOME/.cargo/bin:$PATH"
+            fi
+            rustup component add rust-src
+            goroot="$(go env GOROOT)"
+            go_bin="${goroot}/bin/go.exe"
+            ls -ld "$(cygpath -u "$goroot")" "$(cygpath -u "$go_bin")"
+            export MAWAM_GO_BIN="$go_bin"
+            export MAWAM_GO_BIN_SHA256="$(sha256sum "$(cygpath -u "$go_bin")" | awk '{print $1}')"
+            win_state="$(cygpath -w "$state")"
+            for stack in nodejs ts-lsp rust-lsp go-lsp video; do
+              MAWAM_SMOKE_STATE="$win_state" MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 25m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
+            done
+            exit 0
+          fi
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           fi
@@ -513,9 +557,6 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends xz-utils
           fi
-          state="$RUNNER_TEMP/mawam-provision-smoke"
-          rm -rf "$state"
-          mkdir -p "$state"
           goroot="$(cd -P "$(go env GOROOT)" && pwd)"
           go_bin="$goroot/bin/go"
           ls -ld "$goroot" "$go_bin"
@@ -543,6 +584,20 @@ jobs:
               exit 1
             fi
           done
+      - name: Native Windows managed workload build/test/preview/LSP smoke
+        if: matrix.platform == 'windows'
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_WINDOWS_E2E: "1"
+          MAWAM_SMOKE_STATE: "${{ runner.temp }}\\mawam-provision-smoke"
+        run: |
+          set -euo pipefail
+          goroot="$(go env GOROOT)"
+          go_bin="${goroot}/bin/go.exe"
+          export MAWAM_GO_BIN="$go_bin"
+          export MAWAM_GO_BIN_SHA256="$(sha256sum "$(cygpath -u "$go_bin")" | awk '{print $1}')"
+          go test -count=1 -v -timeout 20m ./internal/sandboxd -run '^TestWindowsNativeWorkloadSmoke$'
       - name: Install Linux desktop build and virtual-display dependencies
         if: matrix.goos == 'linux'
         run: |
@@ -587,7 +642,15 @@ jobs:
       - name: Native desktop smoke on Windows interactive session
         if: matrix.goos == 'windows'
         shell: bash
-        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot windows-desktop-smoke.png --verify-windows-sandbox-setup
+      - name: Upload Windows desktop smoke screenshot
+        if: matrix.goos == 'windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-desktop-smoke-screenshot
+          path: windows-desktop-smoke.png
+          if-no-files-found: error
+          overwrite: true
       - name: Native desktop smoke on macOS Aqua session
         if: matrix.goos == 'darwin'
         run: node scripts/desktop/native-smoke.mjs --platform darwin --artifact "dist-release/mawam-desktop-macos-amd64.dmg" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"

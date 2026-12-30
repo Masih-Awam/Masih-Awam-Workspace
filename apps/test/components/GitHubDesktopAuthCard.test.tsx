@@ -54,5 +54,6 @@ describe("GitHubDesktopAuthCard", () => {
     expect(screen.getByRole("alert").textContent).toContain("cancelled");
     fireEvent.click(screen.getByRole("button", { name: /Try Again/i }));
     await waitFor(() => expect(mocks.start).toHaveBeenCalledTimes(2));
+    await screen.findByRole("alert");
   });
 });

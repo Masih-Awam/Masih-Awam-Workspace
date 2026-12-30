@@ -69,6 +69,12 @@ func runDoctor(args []string) error {
 			return err
 		}
 		if !r.OK {
+			if r.Sandbox.SetupRequired && r.Sandbox.SetupCommand != "" {
+				return fmt.Errorf("native Windows sandbox setup is required: run `%s` and approve the UAC prompt", r.Sandbox.SetupCommand)
+			}
+			if r.Sandbox.BlockedReason != "" {
+				return fmt.Errorf("strict OS sandbox is not ready: %s", r.Sandbox.BlockedReason)
+			}
 			return fmt.Errorf("strict OS sandbox required but active driver is %s", r.Sandbox.ActiveDriver)
 		}
 		return nil
@@ -82,6 +88,14 @@ func runDoctor(args []string) error {
 	fmt.Printf("  Embedded web UI: %t\n", r.EmbeddedWebUI)
 	fmt.Printf("  Sandbox driver:  %s (bwrap=%t, landlock_abi=%d, seatbelt=%t, strict_ready=%t)\n",
 		r.Sandbox.ActiveDriver, r.Sandbox.BwrapAvailable, r.Sandbox.LandlockABI, r.Sandbox.Seatbelt, r.StrictReady)
+	fmt.Printf("  Sandbox policy:  filesystem=%t process=%t network=%t resources=%t storage_quota=%t\n",
+		r.Sandbox.FilesystemIsolation, r.Sandbox.ProcessIsolation, r.Sandbox.NetworkIsolation, r.Sandbox.ResourceLimits, r.Sandbox.StorageQuotaIsolation)
+	if r.Sandbox.BlockedReason != "" {
+		fmt.Printf("  Sandbox guidance: %s\n", r.Sandbox.BlockedReason)
+	}
+	if r.Sandbox.SetupCommand != "" {
+		fmt.Printf("  Setup command:   %s\n", r.Sandbox.SetupCommand)
+	}
 	if r.BwrapPath != "" {
 		fmt.Printf("  bwrap path:      %s\n", r.BwrapPath)
 	}
@@ -91,7 +105,13 @@ func runDoctor(args []string) error {
 	fmt.Printf("  Server healthy:  %t\n", r.ServerHealthy)
 
 	if !r.OK {
-		return fmt.Errorf("WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, or macOS sandbox-exec")
+		if r.Sandbox.SetupRequired {
+			return fmt.Errorf("native Windows sandbox setup is required: run `%s` and approve the UAC prompt", r.Sandbox.SetupCommand)
+		}
+		if r.Sandbox.BlockedReason != "" {
+			return fmt.Errorf("strict OS sandbox is not ready: %s", r.Sandbox.BlockedReason)
+		}
+		return fmt.Errorf("WORKLOAD_REQUIRE_OS_SANDBOX=true requires bwrap, Linux Landlock, macOS sandbox-exec, or the native Windows restricted driver")
 	}
 	return nil
 }

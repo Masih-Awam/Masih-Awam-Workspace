@@ -3,8 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-
-	"github.com/adrg/xdg"
 )
 
 // XDGPaths holds standard user-writable directories following the XDG Base Directory Specification
@@ -38,9 +36,10 @@ func ResolveXDGPaths() XDGPaths {
 		stateDir = filepath.Join(home, "state")
 		configDir = filepath.Join(home, "config")
 	} else {
-		dataDir = filepath.Join(xdg.DataHome, "mawam")
-		stateDir = filepath.Join(xdg.StateHome, "mawam")
-		configDir = filepath.Join(xdg.ConfigHome, "mawam")
+		dataHome, stateHome, configHome := defaultXDGHomes()
+		dataDir = filepath.Join(dataHome, "mawam")
+		stateDir = filepath.Join(stateHome, "mawam")
+		configDir = filepath.Join(configHome, "mawam")
 	}
 	return XDGPaths{
 		DataDir:         dataDir,

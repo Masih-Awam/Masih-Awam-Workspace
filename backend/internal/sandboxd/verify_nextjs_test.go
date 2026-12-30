@@ -19,7 +19,7 @@ func TestVerifyNodeJSUsesNextProductionBuildAndPreview(t *testing.T) {
 	}
 	nodeScript := `#!/bin/sh
 script="$1"
-grep -Fq 'spawn(nextBin, ["start"' "$script" || exit 31
+grep -Fq 'spawn(nextCmd[0], [...nextCmd.slice(1), "start"' "$script" || exit 31
 grep -Fq 'NEXT_MODE ? ORIGIN + appRoute' "$script" || exit 32
 grep -Fq 'fetch(ORIGIN + "/api/health",' "$script" || exit 33
 echo 'MAWAM_BROWSER_RESULT {"ok":true,"viewports":["1440x900","390x844"],"routes":["/items/1"],"errors":[]}'

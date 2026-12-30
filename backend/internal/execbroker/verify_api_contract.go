@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -161,14 +162,27 @@ func evaluateAPIRuntimeContractGate(
 	}
 	defer func() { _ = os.RemoveAll(sockDir) }()
 	sockPath := filepath.Join(sockDir, "preview.sock")
+	previewPort := 0
+	if runtime.GOOS == "windows" {
+		port, portErr := allocatePreviewPort()
+		if portErr != nil {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "api_runtime_contract", Name: checkName, Status: "failed", Required: true, Detail: portErr.Error()})
+			return
+		}
+		previewPort = port
+		sockPath = fmt.Sprintf("127.0.0.1:%d", port)
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	limits := sandboxd.DefaultRuntimeLimits()
 	cmd := exec.CommandContext(runCtx, probe.BinaryPath, desc.Preview.Args...)
 	cmd.Dir = workDir
-	env := buildSanitizedToolEnv(probe, "/sandbox-rw/home", "/sandbox-rw/tmp", "/sandbox-rw", limits.MemoryMB)
-	env = append(env, "MAWAM_PREVIEW_SOCKET=/sandbox-sock/preview.sock")
+	env := buildSanitizedToolEnv(probe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+	env = append(env, "MAWAM_PREVIEW_SOCKET="+sandboxd.SandboxSocketPath(sockDir))
+	if previewPort > 0 {
+		env = append(env, fmt.Sprintf("MAWAM_PREVIEW_PORT=%d", previewPort))
+	}
 	cmd.Env = env
 	outBuf := &boundedBuffer{limit: maxVerifyOutputBytes}
 	cmd.Stdout = outBuf
@@ -177,7 +191,7 @@ func evaluateAPIRuntimeContractGate(
 	cleanup, sbErr := sandboxd.PrepareIsolatedWorkload("apicontract-"+uuid.NewString()[:8], workDir, cmd, sandboxd.SandboxOptions{
 		ToolchainDir:     filepath.Dir(probe.BinaryPath),
 		ExtraReadPaths:   probe.ReadOnlyPaths,
-		TmpDir:           "/sandbox-rw/tmp",
+		TmpDir:           sandboxd.SandboxTmpDir(workDir),
 		SocketBindDir:    sockDir,
 		ReadOnlyWorkDir:  true,
 		TmpfsSizeBytes:   defaultActiveQuotaBytes,
@@ -242,7 +256,11 @@ func evaluateAPIRuntimeContractGate(
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
 			DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(c, "unix", sockPath)
+				network := "unix"
+				if runtime.GOOS == "windows" {
+					network = "tcp"
+				}
+				return (&net.Dialer{}).DialContext(c, network, sockPath)
 			},
 		},
 	}

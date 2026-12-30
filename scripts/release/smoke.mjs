@@ -26,13 +26,13 @@ export function parseBinaryVersionOutput(output) {
   return { version: match[1], revision: match[2] };
 }
 
-export function doctorExitAllowed({ platform, exitCode, report }) {
+export function doctorExitAllowed({ platform, exitCode, report, requireStrict = false }) {
   if (exitCode === 0) return true;
-  if (platform !== "win32") return false;
+  if (requireStrict || platform !== "win32") return false;
   return Boolean(report && typeof report === "object" && report.strictReady === false);
 }
 
-export function validateDoctorReport(report, { version, revision, goos, platform }) {
+export function validateDoctorReport(report, { version, revision, goos, platform, requireStrict = false }) {
   const errors = [];
   if (!report || typeof report !== "object") return ["doctor report is not valid JSON object"];
   if (report.version !== version) errors.push(`doctor version ${JSON.stringify(report.version)} != ${JSON.stringify(version)}`);
@@ -40,7 +40,7 @@ export function validateDoctorReport(report, { version, revision, goos, platform
   if (report.os !== goos) errors.push(`doctor os ${JSON.stringify(report.os)} != ${JSON.stringify(goos)}`);
   if (report.arch !== "amd64") errors.push(`doctor arch ${JSON.stringify(report.arch)} != "amd64"`);
   if (report.embeddedWebUI !== true) errors.push("doctor report must confirm embeddedWebUI=true");
-  if (platform !== "win32" && report.strictReady !== true) errors.push("doctor report must confirm strictReady=true on Linux/macOS");
+  if ((platform !== "win32" || requireStrict) && report.strictReady !== true) errors.push("doctor report must confirm strictReady=true");
   return errors;
 }
 
@@ -107,7 +107,7 @@ async function stopChild(child, logs) {
   }
 }
 
-export async function runSmoke({ binary, version, revision, goos, platform = process.platform }) {
+export async function runSmoke({ binary, version, revision, goos, platform = process.platform, requireStrict = process.env.MAWAM_SMOKE_REQUIRE_STRICT === "1" }) {
   const binaryPath = path.resolve(binary);
   if (!existsSync(binaryPath)) throw new Error(`binary not found: ${binaryPath}`);
 
@@ -134,15 +134,15 @@ export async function runSmoke({ binary, version, revision, goos, platform = pro
   } catch {
     throw new Error(`doctor --json did not emit JSON (exit ${doctorRes.code}): ${doctorRes.stdout}\n${doctorRes.stderr}`);
   }
-  if (!doctorExitAllowed({ platform, exitCode: doctorRes.code, report: doctorReport })) {
+  if (!doctorExitAllowed({ platform, exitCode: doctorRes.code, report: doctorReport, requireStrict })) {
     throw new Error(`doctor --json exited ${doctorRes.code}: ${doctorRes.stderr}`);
   }
-  const doctorErrors = validateDoctorReport(doctorReport, { version, revision, goos, platform });
+  const doctorErrors = validateDoctorReport(doctorReport, { version, revision, goos, platform, requireStrict });
   if (doctorErrors.length > 0) throw new Error(`doctor report invalid: ${doctorErrors.join("; ")}`);
-  if (doctorRes.code !== 0) {
+  if (doctorRes.code !== 0 && !requireStrict) {
     console.warn(
-      `NOTE: Windows CLI verified in degraded sandbox mode (${doctorReport.sandbox?.activeDriver ?? "basic"}); ` +
-        "native OS sandboxing and sandbox Node.js provisioning require Linux or macOS.",
+      `NOTE: Windows CLI doctor reported strictReady=false (${doctorReport.sandbox?.activeDriver ?? "basic"}); ` +
+        `provision the native sandbox with \`mawam sandbox-setup\` before running managed workloads.`,
     );
   }
 

@@ -19,17 +19,22 @@ func (s *ToolchainStore) resolveTargetVersion(_ context.Context, _ string, spec 
 }
 
 func (s *ToolchainStore) capabilityFor(stack, goos, goarch string) (bool, string) {
-	supportedOS := goos == "linux" || goos == "darwin"
-	supportedArch := goarch == "amd64" || goarch == "arm64"
-	if !supportedOS || !supportedArch {
-		_, note := platformSupportFor(stack, goos, goarch)
+	if supported, note := platformSupportFor(stack, goos, goarch); !supported {
 		return false, note
+	}
+	if goos == "windows" {
+		if ok, note := platformToolchainSandboxGate(); !ok {
+			return false, note
+		}
 	}
 	switch stack {
 	case "nodejs":
 		ext := "tar.xz"
-		if goos == "darwin" {
+		switch goos {
+		case "darwin":
 			ext = "tar.gz"
+		case "windows":
+			ext = "zip"
 		}
 		if _, err := nodeArchivePin(goos, goarch, ext); err != nil {
 			return false, "BLOCKED: " + err.Error()
@@ -55,6 +60,9 @@ func (s *ToolchainStore) capabilityFor(stack, goos, goarch string) (bool, string
 		}
 	case "video":
 		if _, err := chromeHeadlessShellPin(goos, goarch); err != nil {
+			return false, "BLOCKED: " + err.Error()
+		}
+		if _, err := videoCompositorPackage(goos, goarch); err != nil {
 			return false, "BLOCKED: " + err.Error()
 		}
 		if len(videoPackageJSON) == 0 || len(videoPackageLock) == 0 {
@@ -86,11 +94,13 @@ func (s *ToolchainStore) onDiskHealthyInDir(stack string, st toolchainState, dir
 	case "nodejs":
 		return hasAllNodeCoreBinaries(dir)
 	case "video":
-		if _, err := os.Stat(filepath.Join(s.stackDir("nodejs"), "runtime", "bin", "node")); err != nil {
+		if _, err := os.Stat(nodeStackBinary(s.stackDir("nodejs"))); err != nil {
+			return false
+		}
+		if !nodeToolOnDisk(dir, "remotion") {
 			return false
 		}
 		for _, rel := range []string{
-			filepath.Join("node_modules", ".bin", "remotion"),
 			filepath.Join("node_modules", "playwright-core", "package.json"),
 			filepath.Join("node_modules", "remotion", "package.json"),
 			filepath.Join("node_modules", "@remotion", "renderer", "package.json"),
@@ -125,10 +135,10 @@ func (s *ToolchainStore) onDiskHealthyInDir(stack string, st toolchainState, dir
 		return readPackageVersion(filepath.Join(dir, "node_modules", "typescript-language-server", "package.json")) == pinnedTSLSPVersion &&
 			readPackageVersion(filepath.Join(dir, "node_modules", "typescript", "package.json")) == pinnedTSVersion
 	case "rust-lsp":
-		info, err := os.Stat(filepath.Join(dir, "bin", "rust-analyzer"))
+		info, err := os.Stat(filepath.Join(dir, "bin", rustAnalyzerBinaryName()))
 		return err == nil && !info.IsDir()
 	case "go-lsp":
-		info, err := os.Stat(filepath.Join(dir, "bin", "gopls"))
+		info, err := os.Stat(filepath.Join(dir, "bin", goplsBinaryFileName()))
 		return err == nil && !info.IsDir()
 	}
 	return false
@@ -292,7 +302,7 @@ func capabilityErrorCode(note string) string {
 		return dependency.CodeTrustPinMissing
 	case strings.Contains(lower, "prerequisite"):
 		return dependency.CodeMissingPrerequisite
-	case strings.Contains(lower, "unsupported") || strings.Contains(lower, "windows") || strings.Contains(lower, "current platform") || strings.Contains(lower, "require linux or macos"):
+	case strings.Contains(lower, "unsupported") || strings.Contains(lower, "current platform") || strings.Contains(lower, "require linux or macos"):
 		return dependency.CodeUnsupportedPlatform
 	default:
 		return dependency.CodeFailed

@@ -137,14 +137,15 @@ func AuditNodeJS(ctx context.Context, toolchainDir string, pkgJSONRaw string) to
 		}
 	}
 
-	// Run npm audit --json if npm binary is available in the toolchain
-	npmBin := filepath.Join(toolchainDir, "runtime", "bin", "npm")
-	if _, statErr := os.Stat(npmBin); statErr != nil {
+	// Run npm audit --json if npm is available in the toolchain
+	runtimeDir := filepath.Join(toolchainDir, "runtime")
+	npmExe, npmPrefix := npmCommandSpec(runtimeDir)
+	if !nodeRuntimeHasNpm(runtimeDir) {
 		report.Error = "npm is not available in the toolchain; vulnerability audit did not run."
 	} else if len(visited) == 0 {
 		report.Error = "No resolved packages were found in the toolchain lockfile; audit did not run."
 	} else {
-		runNpmAudit(ctx, toolchainDir, npmBin, pkgJSONRaw, &pkg, &lock, visited, &report)
+		runNpmAudit(ctx, toolchainDir, npmExe, npmPrefix, pkgJSONRaw, &pkg, &lock, visited, &report)
 	}
 
 	vulnByPkg := make(map[string][]toolchain.DependencyVulnerability)
@@ -189,7 +190,9 @@ func AuditNodeJS(ctx context.Context, toolchainDir string, pkgJSONRaw string) to
 
 func runNpmAudit(
 	ctx context.Context,
-	toolchainDir, npmBin, pkgJSONRaw string,
+	toolchainDir, npmExe string,
+	npmPrefix []string,
+	pkgJSONRaw string,
 	pkg *rawPkgJSON,
 	lock *rawLockFile,
 	visited map[string]bool,
@@ -237,15 +240,13 @@ func runNpmAudit(
 		return
 	}
 
+	ensurePlatformHomeDirs(tmpDir)
 	auditCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(auditCtx, npmBin, "audit", "--json", "--no-update-notifier")
+	auditArgs := append(append([]string(nil), npmPrefix...), "audit", "--json", "--no-update-notifier")
+	cmd := exec.CommandContext(auditCtx, npmExe, auditArgs...)
 	cmd.Dir = tmpDir
-	cmd.Env = []string{
-		"PATH=" + filepath.Join(toolchainDir, "runtime", "bin") + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME=" + tmpDir,
-		"TMPDIR=" + tmpDir,
-	}
+	cmd.Env = append([]string{"PATH=" + sandboxPathEnv(stackRuntimeBinDir(toolchainDir))}, platformRuntimeEnv(tmpDir, tmpDir)...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut

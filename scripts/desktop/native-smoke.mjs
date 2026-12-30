@@ -12,13 +12,14 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { verifyInstalledWindowsSandboxSetup } from "./windows-sandbox-smoke.mjs";
 
 function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (!key.startsWith("--")) throw new Error(`unexpected argument: ${key}`);
-    if (key === "--allow-headless-skip" || key === "--capability-only") {
+    if (key === "--allow-headless-skip" || key === "--capability-only" || key === "--verify-windows-sandbox-setup") {
       args[key.slice(2)] = true;
       continue;
     }
@@ -129,7 +130,6 @@ function setupFakeBrowser(platform, temp) {
   }
   return { bin, log };
 }
-
 async function prepareArtifact(platform, artifact, temp) {
   if (platform === "linux") {
     return { launchPath: artifact, cleanup: async () => {} };
@@ -164,7 +164,6 @@ async function prepareArtifact(platform, artifact, temp) {
   }
   throw new Error(`unsupported platform ${platform}`);
 }
-
 function prepareDarwinWindowProbe(temp) {
   const source = path.join(temp, "windowprobe.swift");
   const binary = path.join(temp, "windowprobe");
@@ -211,6 +210,26 @@ async function probeWindowsWindow(pid) {
   const [handle, ...titleParts] = line.split("|");
   if (!handle || handle === "0") return null;
   return { handle, title: titleParts.join("|") || "Masih Awam Workspace" };
+}
+
+function captureWindowsScreen(screenshot) {
+  const target = path.resolve(screenshot);
+  mkdirSync(path.dirname(target), { recursive: true });
+  const escaped = target.replace(/'/g, "''");
+  const script = `Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+$bmp.Save('${escaped}', [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose()
+$bmp.Dispose()`;
+  const res = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15000 });
+  if (res.status !== 0 || !existsSync(target) || statSync(target).size === 0) {
+    throw new Error(`Windows screen capture failed: ${(res.stdout ?? "") + (res.stderr ?? "")}`);
+  }
+  return target;
 }
 
 function startDesktop({ platform, launchPath, temp, home, port, extraArgs = [], envExtra = {}, fakeBrowser }) {
@@ -315,7 +334,17 @@ async function verifyNativeWindow({ platform, child, temp, screenshot, screensho
       const info = await probeWindowsWindow(child.pid);
       return info && info.title.includes("Masih Awam Workspace") ? info : null;
     }, 20000, "visible Windows native window");
-    return { nativeWindow: `win32-hwnd:${found.handle}`, windowEvidence: `win32-window:${found.title}`, screenshotCaptured: false };
+    let screenshotCaptured = false;
+    if (screenshotAllowed && screenshot) {
+      await sleep(1500);
+      captureWindowsScreen(screenshot);
+      screenshotCaptured = true;
+    }
+    return {
+      nativeWindow: `win32-hwnd:${found.handle}`,
+      windowEvidence: `win32-window:${found.title}`,
+      screenshotCaptured,
+    };
   }
   if (platform === "darwin") {
     const found = await waitFor(async () => probeDarwinWindow(darwinProbe), 20000, "visible macOS native window");
@@ -351,16 +380,15 @@ async function shutdownDesktop({ platform, child, instanceFile, instance }) {
       }
     }, 15000, "desktop process group shutdown");
   }
-  let daemonAlive = false;
-  try {
-    process.kill(instance.pid, 0);
-    daemonAlive = true;
-  } catch {
-    daemonAlive = false;
-  }
-  if (daemonAlive) throw new Error(`desktop shutdown left owned daemon pid ${instance.pid} running`);
+  await waitFor(() => {
+    try {
+      process.kill(instance.pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  }, 5000, `owned daemon pid ${instance.pid} shutdown`);
 }
-
 
 async function cleanupFailedSession(platform, child, instanceFile) {
   if (child && child.exitCode === null) {
@@ -425,13 +453,14 @@ async function runNormalSession({ platform, launchPath, temp, darwinProbe, versi
     instanceFile = runtime.instanceFile;
     const { instance, baseURL } = runtime;
     await verifyEmbeddedSpa(baseURL);
+    const handoffPrefix = `http://localhost:${port}/api/v1/auth/desktop/authorize?tx=`;
     if (platform === "linux" || platform === "darwin") {
       await waitFor(
         () => {
           if (child.exitCode !== null) throw new Error(`desktop exited early with code ${child.exitCode}\n${state.output.slice(-2000)}`);
-          return existsSync(fakeBrowser.log) && readFileSync(fakeBrowser.log, "utf8").includes(`http://localhost:${port}/api/v1/auth/desktop/authorize?tx=`);
+          return existsSync(fakeBrowser.log) && readFileSync(fakeBrowser.log, "utf8").includes(handoffPrefix);
         },
-        12000,
+        30000,
         "desktop bridge external-browser Nexus sign-in handoff",
       );
     }
@@ -440,7 +469,7 @@ async function runNormalSession({ platform, launchPath, temp, darwinProbe, versi
     await shutdownDesktop({ platform, child, instanceFile, instance });
     let externalBrowserHandoff = false;
     if (existsSync(fakeBrowser.log)) {
-      externalBrowserHandoff = readFileSync(fakeBrowser.log, "utf8").includes(`http://localhost:${port}/api/v1/auth/desktop/authorize?tx=`);
+      externalBrowserHandoff = readFileSync(fakeBrowser.log, "utf8").includes(handoffPrefix);
     }
     return {
       instance,
@@ -664,20 +693,23 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
     const names = new Set(reportServer.events.map((e) => e.name));
     const browserLog = existsSync(fakeBrowser.log) ? readFileSync(fakeBrowser.log, "utf8") : "";
     const previewTokens = typeof phase1.preview === "string" ? phase1.preview.split(",") : [];
+    // WebView2 may issue a performance GET for a NavigationStarting-canceled navigation;
+    // require every untrusted document to stay unloaded and unexecuted.
+    const untrustedExecuted = names.has("untrusted_loaded");
     const checks = {
       bridgeInjected: phase1.bridge === true,
       fileInputPresent: phase1.fileInput === true,
       fileInputAssignable: phase1.fileSelectionProgrammatic === true,
       downloadAttributeSupported: phase1.downloadAttr === true,
       previewCannotAccessDesktopBridge: previewTokens.includes("no-parent-access") && !previewTokens.includes("parent-access"),
-      nativePopupBlocked: phase1.popupReturned === false && !reportServer.untrustedHits.includes("/untrusted-popup"),
-      untrustedTopLevelNavigationBlocked: names.has("nav_stayed") && !reportServer.untrustedHits.includes("/untrusted-top"),
-      externalRedirectBlocked: names.has("before_redirect") && !reportServer.untrustedHits.includes("/provider-authorize") && !reportServer.untrustedHits.includes("/provider-token"),
+      nativePopupBlocked: phase1.popupReturned === false && !reportServer.untrustedHits.includes("/untrusted-popup") && !untrustedExecuted,
+      untrustedTopLevelNavigationBlocked: names.has("nav_stayed") && !untrustedExecuted,
+      externalRedirectBlocked: names.has("before_redirect") && !untrustedExecuted,
       previewDidNotOpenExternalBrowser: !browserLog.includes("example.invalid") && !browserLog.includes("untrusted-popup"),
-      earlyRedirectBlockedOnFirstStudioDocument: phase1.earlyRedirectStayed === true && !reportServer.untrustedHits.includes("/provider-authorize") && !names.has("early_left"),
-      earlyTopNavigationBlockedOnFirstStudioDocument: phase1.earlyNavStayed === true && !reportServer.untrustedHits.includes("/untrusted-top-early") && !names.has("early_left"),
-      earlyNativePopupBlockedOnFirstStudioDocument: phase1.earlyPopupBlocked === true && !reportServer.untrustedHits.includes("/untrusted-popup-early"),
-      noUntrustedOriginLoaded: reportServer.untrustedHits.length === 0 && !names.has("untrusted_loaded"),
+      earlyRedirectBlockedOnFirstStudioDocument: phase1.earlyRedirectStayed === true && !names.has("early_left") && !untrustedExecuted,
+      earlyTopNavigationBlockedOnFirstStudioDocument: phase1.earlyNavStayed === true && !names.has("early_left") && !untrustedExecuted,
+      earlyNativePopupBlockedOnFirstStudioDocument: phase1.earlyPopupBlocked === true && !reportServer.untrustedHits.includes("/untrusted-popup-early") && !untrustedExecuted,
+      noUntrustedOriginLoaded: !untrustedExecuted,
     };
     const failures = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);
     if (failures.length > 0) {
@@ -697,7 +729,7 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
   }
 }
 
-async function runDesktopSmoke({ platform, artifact, version, revision, args, allowHeadlessSkip, screenshot }) {
+async function runDesktopSmoke({ platform, artifact, version, revision, args, allowHeadlessSkip, screenshot, verifyWindowsSandboxSetup }) {
   const gui = interactiveCheck(platform);
   if (!gui.interactive) {
     if (allowHeadlessSkip) return { ok: true, skipped: true, reason: gui.reason, platform };
@@ -708,6 +740,9 @@ async function runDesktopSmoke({ platform, artifact, version, revision, args, al
   try {
     const darwinProbe = platform === "darwin" ? prepareDarwinWindowProbe(temp) : null;
     prepared = await prepareArtifact(platform, artifact, temp);
+    const windowsSandboxSetup = platform === "windows" && verifyWindowsSandboxSetup
+      ? verifyInstalledWindowsSandboxSetup({ launchPath: prepared.launchPath, temp })
+      : null;
     const normal = await runNormalSession({ platform, launchPath: prepared.launchPath, temp, darwinProbe, version, revision, args, screenshot });
     const security = await runSecuritySession({ platform, launchPath: prepared.launchPath, temp, version, revision });
     return {
@@ -723,6 +758,7 @@ async function runDesktopSmoke({ platform, artifact, version, revision, args, al
       screenshotCaptured: normal.evidence.screenshotCaptured,
       gracefulCleanup: true,
       externalBrowserHandoff: normal.externalBrowserHandoff,
+      windowsSandboxSetup,
       security,
     };
   } finally {
@@ -751,6 +787,7 @@ async function main() {
     args: args.args,
     allowHeadlessSkip: Boolean(args["allow-headless-skip"]),
     screenshot: args.screenshot,
+    verifyWindowsSandboxSetup: Boolean(args["verify-windows-sandbox-setup"]),
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

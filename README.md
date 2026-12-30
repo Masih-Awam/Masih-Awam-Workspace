@@ -35,7 +35,7 @@ The AMD64 release contract defines six assets plus `checksums.txt`:
 - **Standalone CLI (headless/terminal):** `mawam-cli-linux-amd64`, `mawam-cli-windows-amd64.exe`, `mawam-cli-macos-amd64`
 - **Desktop App (GUI + bundled CLI):** `mawam-desktop-linux-amd64.AppImage`, `mawam-desktop-windows-amd64-setup.exe`, `mawam-desktop-macos-amd64.dmg`
 
-Verify your downloaded file with the [fail-closed checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset) before running or installing it. Desktop packages are unsigned; Windows needs WebView2 and Intel macOS needs macOS 12+. See [Desktop](docs/desktop.md) for install, update, and bundled CLI details.
+Verify your downloaded file with the [fail-closed checksum recipe](docs/cli-and-env.md#verify-a-downloaded-release-asset) before running or installing it. Desktop packages are unsigned; Windows needs WebView2 (and a one-time `mawam sandbox-setup` for native OS-isolated managed workloads), and Intel macOS needs macOS 12+. See [Native Windows Sandbox](docs/windows-native-sandbox.md). See [Desktop](docs/desktop.md) for install, update, and bundled CLI details.
 
 ## Two Modes, One Workspace
 
