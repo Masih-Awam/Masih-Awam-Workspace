@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -196,8 +197,15 @@ export function checkFrontendGraph(files, srcRoot, edges = ALLOWED_FRONTEND_FEAT
     for (const spec of extractSpecifiers(source)) {
       const resolved = resolveFrontendImport(spec, path.resolve(file), path.resolve(srcRoot));
       if (!resolved) continue;
-      const match = candidateFiles(resolved).find((candidate) => existing.has(path.resolve(candidate)));
-      if (!match) continue;
+      let match = candidateFiles(resolved).find((candidate) => existing.has(path.resolve(candidate)));
+      if (!match) {
+        if (existsSync(resolved) && statSync(resolved).isFile()) {
+          match = resolved;
+        } else {
+          violations.push(`${from.rel} has unresolved internal import ${spec}`);
+          continue;
+        }
+      }
       const targetAbs = path.resolve(match);
       const to = frontendFileKind(targetAbs, path.resolve(srcRoot));
       if (from.isFeature) {
@@ -257,18 +265,8 @@ export function collectFrontendFiles(srcRoot) {
 }
 
 export function selfTest() {
-  const srcRoot = "/virtual/apps/src";
-  const mk = (rel, source) => ({ file: path.join(srcRoot, rel), source });
-  const files = [
-    mk("features/ide/ProjectIdePage.tsx", 'import { x } from "@/shared/lib";'),
-    mk("features/studio/StudioPage.tsx", 'import { ProjectIdePage } from "@/features/ide";'),
-    mk("components/Shell.tsx", 'import { ProjectIdePage } from "@/features/ide";'),
-    mk("shared/lib.ts", "export const x = 1;"),
-  ];
-  const tempDir = path.join(process.cwd(), ".boundary-selftest");
-  // In-memory check by materializing synthetic files under a temporary directory.
   const fs = requireFs();
-  fs.mkdirSync(tempDir, { recursive: true });
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mawam-boundary-selftest-"));
   try {
     const syntheticRoot = path.join(tempDir, "apps", "src");
     const write = (rel, source) => {
@@ -276,16 +274,25 @@ export function selfTest() {
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, source);
     };
-    for (const item of files) {
-      const rel = path.relative(srcRoot, item.file);
-      write(rel, item.source);
-    }
-    const syntheticFiles = collectFrontendFiles(syntheticRoot);
-    const allowed = checkFrontendGraph(syntheticFiles, syntheticRoot);
-    if (allowed.violations.length) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+    write("features/ide/index.ts", 'export const ProjectIdePage = () => null;\n');
+    write("features/ide/ProjectIdePage.tsx", 'import { x } from "@/shared/lib";\nexport const ProjectIdePage = () => x;\n');
+    write("features/studio/index.ts", 'export const StudioPage = () => null;\n');
+    write("features/studio/StudioPage.tsx", 'import { ProjectIdePage } from "@/features/ide";\nexport const StudioPage = () => ProjectIdePage;\n');
+    write("components/Shell.tsx", 'import { ProjectIdePage } from "@/features/ide";\nexport const Shell = () => ProjectIdePage;\n');
+    write("app/App.tsx", 'import { StudioPage } from "@/features/studio";\nexport const App = () => StudioPage;\n');
+    write("shared/lib.ts", "export const x = 1;\n");
+    const allowed = checkFrontendGraph(collectFrontendFiles(syntheticRoot), syntheticRoot);
+    if (allowed.violations.length > 0) {
       throw new Error(`self-test valid frontend graph failed: ${allowed.violations.join("; ")}`);
     }
+    if (allowed.edgeCount !== 1) {
+      throw new Error(`self-test expected exactly 1 declared public feature edge, got ${allowed.edgeCount}`);
+    }
+    const undeclared = checkFrontendGraph(collectFrontendFiles(syntheticRoot), syntheticRoot, new Set());
+    if (!undeclared.violations.some((v) => v.includes("undeclared feature contract"))) {
+      throw new Error(`self-test missing undeclared public edge violation: ${undeclared.violations.join("; ")}`);
+    }
+
     write("features/studio/Bad.tsx", 'import { x } from "@/features/ide/ProjectIdePage";');
     write("components/BadShell.tsx", 'import { ProjectIdePage } from "@/features/ide/ProjectIdePage";');
     write("features/ide/domain/pure.ts", 'import { useState } from "react";');
@@ -295,13 +302,36 @@ export function selfTest() {
         throw new Error(`self-test missing frontend violation containing ${needle}: ${rejected.violations.join("; ")}`);
       }
     }
+
+    write("features/ide/Cycle.tsx", 'import { StudioPage } from "@/features/studio";\nexport const Cycle = () => StudioPage;\n');
+    const cyc = checkFrontendGraph(
+      collectFrontendFiles(syntheticRoot),
+      syntheticRoot,
+      new Set(["studio->ide", "ide->studio"]),
+    );
+    if (!cyc.violations.some((v) => v.includes("frontend feature cycle"))) {
+      throw new Error(`self-test missing frontend cycle violation: ${cyc.violations.join("; ")}`);
+    }
+
+    const unresolvedRoot = path.join(tempDir, "unresolved", "src");
+    fs.mkdirSync(path.join(unresolvedRoot, "features", "ide"), { recursive: true });
+    fs.mkdirSync(path.join(unresolvedRoot, "components"), { recursive: true });
+    fs.writeFileSync(path.join(unresolvedRoot, "features", "ide", "ProjectIdePage.tsx"), "export const x = 1;\n");
+    fs.writeFileSync(
+      path.join(unresolvedRoot, "components", "Shell.tsx"),
+      'import { ProjectIdePage } from "@/features/ide";\nexport const Shell = () => ProjectIdePage;\n',
+    );
+    const unresolved = checkFrontendGraph(collectFrontendFiles(unresolvedRoot), unresolvedRoot);
+    if (!unresolved.violations.some((v) => v.includes("unresolved internal import @/features/ide"))) {
+      throw new Error(`self-test missing unresolved public entrypoint violation: ${unresolved.violations.join("; ")}`);
+    }
+
     const backendAllowed = checkBackendGraph([
       { path: "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker", imports: ["github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"] },
       { path: "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles", imports: ["github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"] },
       { path: "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain", imports: [] },
-      { path: "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker", imports: [] },
     ]);
-    if (backendAllowed.violations.filter((v) => v.includes("must not")).length > 0) {
+    if (backendAllowed.violations.length > 0) {
       throw new Error(`self-test valid backend graph failed: ${backendAllowed.violations.join("; ")}`);
     }
     const backendRejected = checkBackendGraph([

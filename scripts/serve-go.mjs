@@ -1,8 +1,15 @@
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import {
+  goBuildInvocation,
+  npmInvocation,
+  platformBinaryPath,
+  runSpawnSync,
+} from "./lib/commands.mjs";
+import { isSpaBuildFresh, recordSpaBuild } from "./lib/spa-freshness.mjs";
 import { syncWebui } from "./sync-webui.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -11,9 +18,7 @@ const bindHost = process.env.BIND_HOST || "0.0.0.0";
 const issuer = process.env.ISSUER || process.env.APP_URL || `http://localhost:${port}`;
 const mawamHome = process.env.MAWAM_HOME || path.join(rootDir, ".mawam-data");
 const webDir = path.join(rootDir, "apps", "dist");
-const binName = process.platform === "win32" ? "mawam.exe" : "mawam";
-const binPath = path.join(rootDir, "bin", binName);
-const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+const binPath = platformBinaryPath(rootDir);
 
 function normalizeFrameAncestors(raw) {
   if (!raw) return "";
@@ -27,49 +32,29 @@ function normalizeFrameAncestors(raw) {
 const frameAncestors = process.env.FRAME_ANCESTORS || normalizeFrameAncestors(process.env.CSP_HEADER_VALUE);
 
 function runOrExit(command, args, cwd = rootDir) {
-  const res = spawnSync(command, args, { cwd, stdio: "inherit", env: process.env });
+  let res;
+  try {
+    res = runSpawnSync(command, args, { cwd, stdio: "inherit", env: process.env });
+  } catch (error) {
+    console.error(`[start] ${error.message}`);
+    process.exit(1);
+  }
   if ((res.status ?? 1) !== 0) {
     process.exit(res.status ?? 1);
   }
 }
 
-function latestMtime(target) {
-  if (!existsSync(target)) return 0;
-  const info = lstatSync(target);
-  if (info.isSymbolicLink()) return 0;
-  if (info.isFile()) return info.mtimeMs;
-  if (!info.isDirectory()) return 0;
-  let latest = 0;
-  for (const entry of readdirSync(target, { withFileTypes: true })) {
-    const full = path.join(target, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "testdata" || entry.name === ".git") continue;
-      latest = Math.max(latest, latestMtime(full));
-    } else if (entry.isFile()) {
-      if (full.endsWith("_test.go")) continue;
-      latest = Math.max(latest, lstatSync(full).mtimeMs);
-    }
-  }
-  return latest;
-}
-
-function backendBinaryIsFresh() {
-  if (!existsSync(binPath)) return false;
-  const binMtime = statSync(binPath).mtimeMs;
-  const backend = path.join(rootDir, "backend");
-  let latest = latestMtime(path.join(backend, "internal"));
-  latest = Math.max(latest, latestMtime(path.join(backend, "cmd", "mawam")));
-  for (const file of ["go.mod", "go.sum"]) {
-    const abs = path.join(backend, file);
-    if (existsSync(abs)) latest = Math.max(latest, statSync(abs).mtimeMs);
-  }
-  latest = Math.max(latest, latestMtime(path.join(backend, "internal", "webui", "dist")));
-  latest = Math.max(latest, latestMtime(path.join(backend, "internal", "webui", "skills")));
-  return binMtime >= latest;
-}
-
-if (!existsSync(path.join(webDir, "index.html"))) {
-  runOrExit(npmCmd, ["run", "build:web"]);
+// Freshness contract:
+// - SPA output is rebuilt when its complete source-content fingerprint or actual
+//   output-content digest differs from the last recorded production build
+//   (missing file, edit, deletion, preserved mtime, or corrupted output).
+// - Embedded assets are content-synced (no-op when identical).
+// - Go build is always invoked so the normal Go cache handles deletions/mtime
+//   safely (~100 ms warm); stale binaries are never trusted by timestamp alone.
+if (!isSpaBuildFresh(rootDir)) {
+  const npm = npmInvocation(["run", "build:web"]);
+  runOrExit(npm.command, npm.args);
+  recordSpaBuild(rootDir);
 }
 try {
   syncWebui({ rootDir });
@@ -77,9 +62,9 @@ try {
   console.error(`[start] embedded asset sync failed: ${error?.message ?? error}`);
   process.exit(1);
 }
-if (!backendBinaryIsFresh()) {
-  runOrExit("go", ["-C", path.join(rootDir, "backend"), "build", "-o", binPath, "./cmd/mawam"]);
-}
+mkdirSync(path.dirname(binPath), { recursive: true });
+const go = goBuildInvocation({ backendDir: path.join(rootDir, "backend"), output: binPath });
+runOrExit(go.command, go.args);
 
 const child = spawn(
   binPath,

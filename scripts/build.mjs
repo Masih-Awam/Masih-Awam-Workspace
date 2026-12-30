@@ -1,18 +1,28 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import {
+  goBuildInvocation,
+  npmInvocation,
+  platformBinaryPath,
+  runSpawnSync,
+} from "./lib/commands.mjs";
+import { recordSpaBuild } from "./lib/spa-freshness.mjs";
+import { syncWebui } from "./sync-webui.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-const binName = process.platform === "win32" ? "mawam.exe" : "mawam";
-const binPath = path.join(rootDir, "bin", binName);
+const binPath = platformBinaryPath(rootDir);
 
 export function runStage(label, command, args, cwd = rootDir) {
   const started = Date.now();
   console.log(`[build] ${label}: ${command} ${args.join(" ")}`);
-  const result = spawnSync(command, args, { cwd, stdio: "inherit", env: process.env });
+  let result;
+  try {
+    result = runSpawnSync(command, args, { cwd, stdio: "inherit", env: process.env });
+  } catch (error) {
+    throw new Error(`${label} failed to start: ${error.message}`);
+  }
   const elapsed = Date.now() - started;
   if ((result.status ?? 1) !== 0) {
     throw new Error(`${label} failed with exit ${result.status ?? "signal"} after ${elapsed} ms`);
@@ -32,33 +42,34 @@ export function validateProductionAssets() {
   }
 }
 
-export function buildProduction() {
+export function buildProduction({ backendOnly = false } = {}) {
   const stages = {};
-  stages.typecheckAndSpa = runStage("typecheck + production SPA", npmCmd, [
-    "run",
-    "build:web",
-  ]);
+  if (!backendOnly) {
+    const npm = npmInvocation(["run", "build:web"]);
+    stages.typecheckAndSpa = runStage("typecheck + production SPA", npm.command, npm.args);
+    recordSpaBuild(rootDir);
+  } else if (!existsSync(path.join(rootDir, "apps", "dist", "index.html"))) {
+    throw new Error("production backend build requires apps/dist/index.html; run `npm run build:web` first");
+  }
   stages.syncAndValidate = runStage("sync embedded assets", process.execPath, ["scripts/sync-webui.mjs"]);
   validateProductionAssets();
-  stages.backend = runStage("Go production binary", "go", [
-    "-C",
-    "backend",
-    "build",
-    "-o",
-    path.relative(path.join(rootDir, "backend"), binPath),
-    "./cmd/mawam",
-  ]);
+  mkdirSync(path.dirname(binPath), { recursive: true });
+  const go = goBuildInvocation({ backendDir: path.join(rootDir, "backend"), output: binPath });
+  stages.backend = runStage("Go production binary", go.command, go.args);
+  if (!existsSync(binPath) || statSync(binPath).size === 0) {
+    throw new Error(`production binary missing or empty: ${binPath}`);
+  }
   validateProductionAssets();
   console.log(`[build] complete; binary=${path.relative(rootDir, binPath)}`);
   return stages;
 }
 
 const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   try {
-    buildProduction();
+    const args = new Set(process.argv.slice(2));
+    buildProduction({ backendOnly: args.has("--backend-only") });
   } catch (error) {
     console.error(`[build] ${error?.message ?? error}`);
     process.exit(1);

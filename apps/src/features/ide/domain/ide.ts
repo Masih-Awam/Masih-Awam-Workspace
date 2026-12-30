@@ -215,6 +215,7 @@ export interface IdeToolProbe {
   status: IdeCapabilityStatus;
   version?: string;
   reason?: string;
+  evidence?: string;
 }
 
 export interface IdeTaskProfile {
@@ -296,6 +297,7 @@ export interface IdeLSPServerStatus {
   version?: string;
   active: boolean;
   reason?: string;
+  evidence?: string;
 }
 
 export interface IdeLSPDiagnostic {

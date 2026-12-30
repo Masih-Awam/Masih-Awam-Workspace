@@ -14,7 +14,7 @@
     "dev:backend": "node scripts/dev.mjs --backend-only",
     "build": "node scripts/build.mjs",
     "build:web": "npm run build --workspace=masih-awam-workspace-app",
-    "build:backend": "go -C backend build -o ../bin/mawam ./cmd/mawam",
+    "build:backend": "node scripts/build.mjs --backend-only",
     "sync:webui": "node scripts/sync-webui.mjs",
     "sync:spa": "node scripts/sync-webui.mjs --spa-only",
     "sync:skills": "node scripts/sync-webui.mjs --skills-only",

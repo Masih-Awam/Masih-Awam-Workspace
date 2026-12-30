@@ -71,6 +71,19 @@ func (snap managedSnapshot) metadataStackReady(stack string) (string, string, ma
 			return "", "", managedToolchainState{}, false
 		}
 	}
+	switch stack {
+	case "nodejs":
+		if !metadataRegularPresence(realDir, "runtime/bin/"+managedExe("node")) {
+			return "", "", managedToolchainState{}, false
+		}
+	case "ts-lsp":
+		if _, nodeReal, _, nodeOK := snap.metadataStackReady("nodejs"); !nodeOK || !metadataRegularPresence(nodeReal, "runtime/bin/"+managedExe("node")) {
+			return "", "", managedToolchainState{}, false
+		}
+		if !metadataRegularPresence(realDir, "node_modules/typescript-language-server/lib/cli.mjs") {
+			return "", "", managedToolchainState{}, false
+		}
+	}
 	return dir, realDir, st, true
 }
 
@@ -143,11 +156,38 @@ func (snap managedSnapshot) metadataPairingCompatible(stack string, st managedTo
 	}
 }
 
-func metadataBlocked(name, language, role, source, reason string) ToolProbe {
+func metadataBlocked(name, language, role, source, reason string, evidence ...string) ToolProbe {
+	label := "metadata_unverified"
+	if len(evidence) > 0 && evidence[0] != "" {
+		label = evidence[0]
+	}
 	return ToolProbe{
 		Name: name, Language: language, Role: role, Status: StatusBlocked,
-		ProvisionSource: source, Reason: reason, Trusted: false, Evidence: "last_verified_metadata",
+		ProvisionSource: source, Reason: reason, Trusted: false, Evidence: label,
 	}
+}
+
+func metadataRegularPresence(root, rel string) bool {
+	joined := filepath.Join(root, filepath.FromSlash(rel))
+	clean := filepath.Clean(joined)
+	if !isWithinAnyRoot(clean, []string{filepath.Clean(root)}) {
+		return false
+	}
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		resolved, linkErr := filepath.EvalSymlinks(clean)
+		if linkErr != nil || !isWithinAnyRoot(resolved, []string{filepath.Clean(root)}) {
+			return false
+		}
+		info, err = os.Stat(resolved)
+		if err != nil {
+			return false
+		}
+	}
+	return info.Mode().IsRegular()
 }
 
 func (snap managedSnapshot) metadataHostCompanionProbe(name, language, role string) (ToolProbe, bool) {
@@ -194,6 +234,86 @@ func (snap managedSnapshot) metadataHostCompanionProbe(name, language, role stri
 	}
 }
 
+func (snap managedSnapshot) nodeOrTSProbeMetadata(name, language, role, stack string) (ToolProbe, bool) {
+	var realDir, nodeReal, nodeBin string
+	var st managedToolchainState
+	if stack == "nodejs" {
+		var ok bool
+		_, realDir, st, ok = snap.metadataStackReady("nodejs")
+		if !ok || !metadataRegularPresence(realDir, "runtime/bin/"+managedExe("node")) {
+			return metadataBlocked(name, language, role, "managed", "managed Node.js runtimes or node executable are missing/incomplete", "metadata_presence_failed"), true
+		}
+		nodeReal = realDir
+		nodeBin = filepath.Join(realDir, "runtime", "bin", managedExe("node"))
+	} else {
+		var nodeOK bool
+		_, nodeReal, _, nodeOK = snap.metadataStackReady("nodejs")
+		if !nodeOK || !metadataRegularPresence(nodeReal, "runtime/bin/"+managedExe("node")) {
+			return metadataBlocked(name, language, role, "managed", "Node.js prerequisite (nodejs) is missing or incomplete", "metadata_presence_failed"), true
+		}
+		var ok bool
+		_, realDir, st, ok = snap.metadataStackReady("ts-lsp")
+		if !ok {
+			return metadataBlocked(name, language, role, "managed", "managed TypeScript language server files are missing/incomplete", "metadata_presence_failed"), true
+		}
+		nodeBin = filepath.Join(nodeReal, "runtime", "bin", managedExe("node"))
+	}
+	nodeRuntime := filepath.Join(nodeReal, "runtime")
+	probe := ToolProbe{
+		Name: name, Language: language, Role: role, Status: StatusSupported,
+		Version: st.ProbeVersion, ProvisionSource: "managed", Trusted: false,
+		Evidence: "last_verified_metadata", BinaryPath: nodeBin,
+		BinDirs: []string{filepath.Join(nodeRuntime, "bin")},
+	}
+	if stack == "ts-lsp" {
+		probe.ReadOnlyPaths = []string{realDir, nodeReal}
+	} else {
+		probe.ReadOnlyPaths = []string{realDir}
+	}
+	switch name {
+	case "node":
+		return probe, true
+	case "npm":
+		if runtime.GOOS == "windows" {
+			if !metadataRegularPresence(nodeReal, "runtime/node_modules/npm/bin/npm-cli.js") {
+				return metadataBlocked(name, language, role, "managed", "npm CLI entrypoint runtime/node_modules/npm/bin/npm-cli.js is missing", "metadata_presence_failed"), true
+			}
+			probe.BinaryArgs = []string{filepath.Join(nodeRuntime, "node_modules", "npm", "bin", "npm-cli.js")}
+		} else {
+			if !metadataRegularPresence(nodeReal, "runtime/bin/npm") {
+				return metadataBlocked(name, language, role, "managed", "npm entrypoint runtime/bin/npm is missing", "metadata_presence_failed"), true
+			}
+			probe.BinaryPath = filepath.Join(nodeRuntime, "bin", "npm")
+		}
+		return probe, true
+	case "tsc":
+		if stack == "ts-lsp" {
+			if !metadataRegularPresence(realDir, "node_modules/typescript/bin/tsc") {
+				return metadataBlocked(name, language, role, "managed", "TypeScript compiler entrypoint node_modules/typescript/bin/tsc is missing", "metadata_presence_failed"), true
+			}
+			probe.BinaryArgs = []string{filepath.Join(realDir, "node_modules", "typescript", "bin", "tsc")}
+			return probe, true
+		}
+		if metadataRegularPresence(nodeReal, "node_modules/typescript/bin/tsc") {
+			probe.BinaryArgs = []string{filepath.Join(nodeReal, "node_modules", "typescript", "bin", "tsc")}
+			return probe, true
+		}
+		if metadataRegularPresence(nodeReal, "node_modules/.bin/"+managedExe("tsc")) {
+			probe.BinaryPath = filepath.Join(nodeReal, "node_modules", ".bin", managedExe("tsc"))
+			return probe, true
+		}
+		return metadataBlocked(name, language, role, "managed", "TypeScript compiler entrypoint node_modules/typescript/bin/tsc is missing", "metadata_presence_failed"), true
+	case "typescript-language-server":
+		if stack != "ts-lsp" || !metadataRegularPresence(realDir, "node_modules/typescript-language-server/lib/cli.mjs") {
+			return metadataBlocked(name, language, role, "managed", "TypeScript language server entrypoint node_modules/typescript-language-server/lib/cli.mjs is missing", "metadata_presence_failed"), true
+		}
+		probe.BinaryArgs = []string{filepath.Join(realDir, "node_modules", "typescript-language-server", "lib", "cli.mjs")}
+		return probe, true
+	default:
+		return ToolProbe{}, false
+	}
+}
+
 func (snap managedSnapshot) managedProbeMetadata(name, language, role string) (ToolProbe, bool) {
 	stackFor := func() string {
 		switch name {
@@ -228,61 +348,7 @@ func (snap managedSnapshot) managedProbeMetadata(name, language, role string) (T
 		return ToolProbe{}, false
 	}
 	if stack == "nodejs" || stack == "ts-lsp" {
-		_, realDir, healthy := snap.healthy(stack)
-		if !healthy {
-			return metadataBlocked(name, language, role, "managed", "managed toolchain state is incomplete or unverified"), true
-		}
-		st := snap.states[stack]
-		probe := ToolProbe{
-			Name: name, Language: language, Role: role, Status: StatusSupported,
-			Version: st.ProbeVersion, ProvisionSource: "managed", Trusted: false,
-			Evidence: "last_verified_metadata",
-		}
-		if stack == "nodejs" {
-			runtimeDir := filepath.Join(realDir, "runtime")
-			nodeBin := filepath.Join(runtimeDir, "bin", managedExe("node"))
-			probe.BinDirs = []string{filepath.Join(runtimeDir, "bin")}
-			probe.ReadOnlyPaths = []string{realDir}
-			switch name {
-			case "node":
-				probe.BinaryPath = nodeBin
-			case "npm":
-				if runtime.GOOS == "windows" {
-					probe.BinaryPath = nodeBin
-					probe.BinaryArgs = []string{filepath.Join(runtimeDir, "node_modules", "npm", "bin", "npm-cli.js")}
-				} else {
-					probe.BinaryPath = filepath.Join(runtimeDir, "bin", "npm")
-				}
-			case "tsc":
-				js := filepath.Join(realDir, "node_modules", "typescript", "bin", "tsc")
-				if info, sErr := os.Stat(js); sErr == nil && !info.IsDir() {
-					probe.BinaryPath = nodeBin
-					probe.BinaryArgs = []string{js}
-				} else {
-					probe.BinaryPath = filepath.Join(realDir, "node_modules", ".bin", managedExe("tsc"))
-				}
-			}
-			return probe, true
-		}
-		nodeStack := snap.stackDir("nodejs")
-		nodeReal := nodeStack
-		if _, nr, ok := snap.healthy("nodejs"); ok {
-			nodeReal = nr
-		}
-		nodeRuntime := filepath.Join(nodeReal, "runtime")
-		nodeBin := filepath.Join(nodeRuntime, "bin", managedExe("node"))
-		probe.BinDirs = []string{filepath.Join(nodeRuntime, "bin")}
-		probe.ReadOnlyPaths = []string{realDir}
-		if nodeReal != "" {
-			probe.ReadOnlyPaths = append(probe.ReadOnlyPaths, nodeReal)
-		}
-		probe.BinaryPath = nodeBin
-		if name == "typescript-language-server" {
-			probe.BinaryArgs = []string{filepath.Join(realDir, "node_modules", "typescript-language-server", "lib", "cli.mjs")}
-		} else {
-			probe.BinaryArgs = []string{filepath.Join(realDir, "node_modules", "typescript", "bin", "tsc")}
-		}
-		return probe, true
+		return snap.nodeOrTSProbeMetadata(name, language, role, stack)
 	}
 	dir, realDir, st, ok := snap.metadataStackReady(stack)
 	if !ok {
@@ -395,23 +461,27 @@ func metadataPinProbe(name, language, role string, pins map[string]TrustedToolch
 }
 
 func metadataHostProbe(name, language, role string) ToolProbe {
+	found := ""
 	if pathValue := strings.TrimSpace(os.Getenv("MAWAM_TOOLCHAIN_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")))); pathValue != "" {
 		if info, err := os.Stat(pathValue); err == nil && !info.IsDir() {
-			return ToolProbe{
-				Name: name, Language: language, Role: role, Status: StatusSupported,
-				ProvisionSource: "host_discovered", Evidence: "host_presence_only", Trusted: false, BinaryPath: pathValue,
-			}
+			found = pathValue
 		}
 	}
-	if found, err := exec.LookPath(name); err == nil {
+	if found == "" {
+		if pathValue, err := exec.LookPath(name); err == nil {
+			found = pathValue
+		}
+	}
+	if found == "" {
 		return ToolProbe{
-			Name: name, Language: language, Role: role, Status: StatusSupported,
-			ProvisionSource: "host_discovered", Evidence: "host_presence_only", Trusted: false, BinaryPath: found,
+			Name: name, Language: language, Role: role, Status: StatusBlocked,
+			ProvisionSource: "host_discovered", Evidence: "host_presence_only", Trusted: false,
+			Reason: name + " binary not present on PATH",
 		}
 	}
 	return ToolProbe{
-		Name: name, Language: language, Role: role, Status: StatusUnavailable,
-		ProvisionSource: "host_discovered", Evidence: "host_presence_only", Trusted: false,
-		Reason: name + " binary not present on PATH",
+		Name: name, Language: language, Role: role, Status: StatusBlocked,
+		ProvisionSource: "host_discovered", Evidence: "host_presence_only", Trusted: false, BinaryPath: found,
+		Reason: "untrusted host PATH presence only; execution admission requires an operator pin or managed toolchain",
 	}
 }

@@ -80,7 +80,7 @@ chmod +x mawam-cli-linux-amd64
 Or build from source (Go 1.27.5+ and Node.js 26 LTS):
 
 ```bash
-npm install
+npm --prefix apps ci --workspaces=false
 npm run build        # production typecheck + SPA + content-aware embed sync + native binary
 ./bin/mawam serve    # or: npm start
 ```
@@ -88,6 +88,7 @@ npm run build        # production typecheck + SPA + content-aware embed sync + n
 ### Development flow
 
 ```bash
+npm --prefix apps ci --workspaces=false
 npm run dev          # loopback Vite HMR (localhost:5173) + Go backend watcher (127.0.0.1:3000)
 npm run dev:web      # frontend-only Vite dev server
 npm run dev:backend  # backend-only rebuild/restart watcher

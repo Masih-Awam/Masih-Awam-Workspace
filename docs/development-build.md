@@ -2,6 +2,15 @@
 
 Workspace stays one native Go binary with embedded release SPA and skills. Development separates the UI dev server from the backend so UI edits never trigger Go compilation, asset embedding, or production bundling.
 
+## Clean checkout install
+
+```bash
+npm --prefix apps ci --workspaces=false   # existing app lockfile authority
+npm run dev                               # or npm run dev:web / npm run dev:backend
+```
+
+A fresh Git checkout has **no** embedded production SPA (`backend/internal/webui/dist/` is generated/ignored). Development builds explicitly use `-tags mawam_dev` (`scripts/dev.mjs`), which selects `backend/internal/webui/embed_dev.go` (no embedded SPA; `DistFS` returns false) and syncs canonical skills on first backend startup. `npm run dev` and `npm run dev:backend` work from that clean checkout without a production SPA build. Default/production Go builds use `embed_prod.go` (`!mawam_dev`), which fails closed at compile time if `dist/index.html` is absent, never packaging placeholders or dev endpoints.
+
 ## Quick commands
 
 | Goal | Command |
@@ -11,6 +20,7 @@ Workspace stays one native Go binary with embedded release SPA and skills. Devel
 | Backend-only dev watcher/build-run | `npm run dev:backend` |
 | Production SPA typecheck + build | `npm run build:web` |
 | Production embedded Go binary | `npm run build` |
+| Production backend binary only | `npm run build:backend` (validates/syncs existing production SPA; fails if absent) |
 | Production serving path | `npm start` |
 | Frontend typecheck (app + tests) | `npm run typecheck` |
 | Production app typecheck only | `npm --workspace=masih-awam-workspace-app run typecheck:app` |
@@ -27,9 +37,11 @@ Workspace stays one native Go binary with embedded release SPA and skills. Devel
 
 - `npm run dev` starts **Vite** on the loopback interface (`localhost:5173` by default, configurable with `MAWAM_DEV_PORT`/`MAWAM_DEV_HOST`) and runs the Go backend on `127.0.0.1:3000` (`MAWAM_BACKEND_PORT`). The backend issuer is set to the dev origin (`http://localhost:5173`) so cookies, OIDC, same-origin/CSRF checks, SSE and WebSocket preview paths continue to work through the same-origin Vite proxy.
 - Vite proxies `/api`, `/mcp`, `/oidc`, `/oauth`, `/.well-known`, `/healthz`, `/openapi.json`, and `/docs` to the loopback backend. The dev server does not enable permissive CORS, `allowedHosts: true`, or disable CSRF/CSP. Remote/LAN dev hosts are explicit opt-in via `MAWAM_DEV_ALLOWED_HOSTS` (comma-separated allowlist) plus `MAWAM_DEV_HOST`; no anonymous tunnel is provided.
-- The backend watcher ignores `_test.go`, testdata, generated `webui/dist`, `webui/skills`, desktop module files, and all UI files. A Go edit builds to a temporary `bin/mawam-dev-*` binary, stops the previous backend, and starts the new one. A UI edit produces a Vite HMR update only (measured ~152 ms in the agent sandbox) with zero Go build and zero production Vite build.
-- A skills edit triggers `sync-webui.mjs --skills-only`, then refreshes the Go backend because skills are embedded in the binary. It never invokes SPA production build or SPA sync.
-- `scripts/serve-go.mjs` (`npm start`) remains the production serving path. It ensures the SPA exists, runs the content-aware sync (no-op when unchanged), and rebuilds the Go binary only when backend/assets/skills inputs are newer than `bin/mawam`.
+- The backend watcher uses the shared classifier in `scripts/lib/backend-inputs.mjs`: Go module/source inputs **plus every non-Go `go:embed` input** (HTTP templates, codegen React runtime/runtime_tests, sandboxd manifests, toolchain lockfiles, `internal/skills/agent_installer.mjs`). It ignores `_test.go`, testdata, generated `webui/dist`, `webui/skills`, desktop module files, and all UI files. Edit, deletion, rename, and preserved-mtime content changes trigger rebuild; test-only Go edits do not. A Go edit builds to a temporary `bin/mawam-dev-*` binary, stops the previous backend, and starts the new one. A UI edit produces a Vite HMR update only (measured ~152 ms in the agent sandbox) with zero Go build and zero production Vite build.
+- A skills edit triggers `sync-webui.mjs --skills-only`, then refreshes the Go backend because skills are embedded in the binary. It never invokes SPA production build or SPA sync. Canonical skills are also synced once on initial backend startup.
+- Status evidence: `DiscoverCapabilitiesStatus`/LSP status distinguish `last_verified_metadata`, `host_presence_only` (blocked untrusted PATH presence), `owner_pinned_metadata_pending_admission`, and `metadata_presence_failed`/`metadata_unverified`; metadata probes stay `Trusted=false` and Node/TS checks require actual runtime/entrypoint presence and the Node.js prerequisite for TS LSP/tsc.
+- `scripts/serve-go.mjs` (`npm start`) remains the production serving path. **Freshness contract:** it computes a complete content fingerprint of production SPA source inputs (including deletions and preserved mtimes) and the actual `apps/dist` output content digest; if either differs from the last recorded build under `node_modules/.cache/mawam/spa-build.json`, it rebuilds the SPA with the real production command and records the new fingerprints. It then runs content-aware sync and always invokes the normal cached Go build (so deleted/embedded inputs can never be skipped by an mtime heuristic). Missing/corrupt output fails closed at the production embed stage.
+- Native Windows command safety: `scripts/lib/commands.mjs` resolves the actual npm CLI JavaScript via `npm_execpath`/Node installation paths and invokes it as `process.execPath [npm-cli.js, ...args]` (no `spawnSync("npm.cmd")` shell shim, no shell string interpolation; paths with spaces and spawn errors handled). `build.mjs`, `serve-go.mjs`, `dev.mjs` and root `build:backend` normalize `bin/mawam.exe` vs `bin/mawam` and dev temporary binaries consistently.
 
 ## Production build contract
 

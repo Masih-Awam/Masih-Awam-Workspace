@@ -4,6 +4,23 @@ import type { AuthoringMode } from "@/domain/project";
 import { requestProjectSyncReconcile } from "@/lib/project-sync";
 import { useProjectSyncStatus } from "@/store/sync-store";
 
+function evidenceLabel(evidence?: string): string {
+  switch (evidence) {
+    case "last_verified_metadata":
+      return "last verified";
+    case "host_presence_only":
+      return "presence only";
+    case "owner_pinned_metadata_pending_admission":
+      return "pin pending admission";
+    case "metadata_presence_failed":
+      return "missing/incomplete";
+    case "metadata_unverified":
+      return "unverified";
+    default:
+      return "";
+  }
+}
+
 interface Props {
   projectId?: string;
   mode: AuthoringMode;
@@ -61,7 +78,13 @@ export function IdeFooter({
             ? telemetryLoading && !capabilities
               ? "Sandbox: checking... · LSP: checking..."
               : `Sandbox: ${capabilities?.strictReady ? capabilities.sandbox.activeDriver : "blocked"} · LSP: ${
-                  lspServers.filter((s) => s.status === "supported").map((s) => s.server).join(", ") || "unavailable"
+                  lspServers
+                    .filter((s) => s.status === "supported")
+                    .map((s) => {
+                      const label = evidenceLabel(s.evidence);
+                      return label ? `${s.server} (${label})` : s.server;
+                    })
+                    .join(", ") || "unavailable"
                 }`
             : "Read-only artifact browser"}
         </span>

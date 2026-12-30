@@ -39,6 +39,7 @@ type LSPServerStatus struct {
 	Version  string `json:"version,omitempty"`
 	Active   bool   `json:"active"`
 	Reason   string `json:"reason,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // LSPDiagnostic is a sanitized editor diagnostic bound to a project-relative path.
@@ -241,6 +242,7 @@ func (m *LSPManager) Status(projectID string) []LSPServerStatus {
 			Version:  probe.Version,
 			Active:   activeLangs[lang],
 			Reason:   reason,
+			Evidence: probe.Evidence,
 		})
 	}
 	return out

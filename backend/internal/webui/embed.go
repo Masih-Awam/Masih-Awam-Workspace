@@ -1,15 +1,18 @@
-// Package webui embeds the built Workspace frontend SPA (apps/dist) inside the Go binary.
+// Package webui embeds the production Workspace SPA and exposes the embedded
+// filesystem. Production builds require the synced apps/dist output; dev builds
+// use the mawam_dev tag and serve the UI from Vite instead.
 package webui
 
 import (
-	"embed"
+	"errors"
 	"io/fs"
 )
 
-//go:embed all:dist
-var embeddedFS embed.FS
+type emptyFS struct{}
 
-var embedded fs.FS = embeddedFS
+func (emptyFS) Open(string) (fs.File, error) { return nil, errors.New("no embedded SPA") }
+
+var embedded fs.FS = emptyFS{}
 
 // DistFS returns the embedded apps/dist filesystem when a built index.html is present.
 func DistFS() (fs.FS, bool) {

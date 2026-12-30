@@ -3,12 +3,14 @@ import { existsSync, mkdirSync, rmSync, watch } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { isBackendDevInput } from "./lib/backend-inputs.mjs";
+import { goBuildInvocation, resolveViteBin, runSpawnSync } from "./lib/commands.mjs";
+import { syncWebui } from "./sync-webui.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const appsDir = path.join(rootDir, "apps");
 const backendDir = path.join(rootDir, "backend");
 const skillsDir = path.join(rootDir, "skills");
-const viteBin = path.join(rootDir, "node_modules", "vite", "bin", "vite.js");
 const exeSuffix = process.platform === "win32" ? ".exe" : "";
 const args = new Set(process.argv.slice(2));
 const webOnly = args.has("--web-only");
@@ -29,6 +31,7 @@ let backendRebuildQueued = false;
 let backendRestartTimer = null;
 let skillTimer = null;
 let currentBackendBinary = "";
+let initialSkillsSynced = false;
 const watchers = [];
 
 function log(message) {
@@ -77,11 +80,19 @@ function buildBackendToTemp() {
   const binDir = path.join(rootDir, "bin");
   const target = path.join(binDir, `mawam-dev-${process.pid}-${Date.now()}${exeSuffix}`);
   mkdirSync(binDir, { recursive: true });
-  const result = spawnSync("go", ["-C", backendDir, "build", "-o", target, "./cmd/mawam"], {
-    cwd: rootDir,
-    stdio: "inherit",
-    env: process.env,
-  });
+  const go = goBuildInvocation({ backendDir, output: target, tags: ["mawam_dev"] });
+  let result;
+  try {
+    result = runSpawnSync(go.command, go.args, {
+      cwd: rootDir,
+      stdio: "inherit",
+      env: process.env,
+    });
+  } catch (error) {
+    log(`backend build failed to start: ${error.message}`);
+    cleanupBinary(target);
+    return "";
+  }
   if ((result.status ?? 1) !== 0) {
     cleanupBinary(target);
     return "";
@@ -91,6 +102,17 @@ function buildBackendToTemp() {
 
 async function startBackend() {
   if (webOnly) return;
+  if (!initialSkillsSynced) {
+    try {
+      // Fresh checkouts may only have canonical skills/; sync embedded skills
+      // before the first dev build (no production SPA build/copy required).
+      syncWebui({ rootDir, spa: false, skills: true, quiet: true });
+      initialSkillsSynced = true;
+    } catch (error) {
+      log(`initial skills sync failed: ${error?.message ?? error}`);
+      return;
+    }
+  }
   const binary = buildBackendToTemp();
   if (!binary) {
     log("backend build failed; waiting for the next Go change");
@@ -161,30 +183,15 @@ async function runBackendRebuild() {
   }
 }
 
-function isGoInput(filename) {
-  const rel = filename.split(path.sep).join("/");
-  if (!rel) return false;
-  if (
-    rel.startsWith("cmd/mawam-desktop/") ||
-    rel.startsWith("internal/webui/dist/") ||
-    rel.startsWith("internal/webui/skills/") ||
-    rel.startsWith("testdata/") ||
-    rel.includes("/testdata/") ||
-    rel.includes("/node_modules/") ||
-    rel.includes("/.git/")
-  ) {
-    return false;
-  }
-  if (rel === "go.mod" || rel === "go.sum") return true;
-  return rel.endsWith(".go") && !rel.endsWith("_test.go");
-}
-
 function startBackendWatcher() {
   if (webOnly) return;
   try {
     const watcher = watch(backendDir, { recursive: true }, (_event, filename) => {
-      if (!filename) return;
-      if (isGoInput(String(filename))) scheduleBackendRebuild(String(filename));
+      if (!filename) {
+        scheduleBackendRebuild("unknown backend change");
+        return;
+      }
+      if (isBackendDevInput(String(filename))) scheduleBackendRebuild(String(filename));
     });
     watcher.on("error", (error) => log(`backend watcher error: ${error.message}`));
     watchers.push(watcher);
@@ -217,8 +224,9 @@ function startSkillsWatcher() {
 
 function startVite() {
   if (backendOnly) return;
-  if (!existsSync(viteBin)) {
-    log(`Vite binary not found at ${viteBin}; install npm dependencies first`);
+  const viteBin = resolveViteBin(rootDir, appsDir);
+  if (!viteBin) {
+    log("Vite CLI not found in root or apps node_modules; run npm dependency install first");
     process.exitCode = 1;
     return;
   }

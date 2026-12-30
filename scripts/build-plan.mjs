@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { isBackendProductionInput, isBackendTestOnlyInput } from "./lib/backend-inputs.mjs";
 
 export const FRONTEND_FEATURE_DEPENDENTS = {
   ide: ["studio"],
@@ -90,23 +91,20 @@ export function planForChanges(rawPaths) {
       continue;
     }
     if (rel.startsWith("backend/")) {
-      if (rel.endsWith("_test.go") || rel.startsWith("backend/test/")) {
+      if (isBackendTestOnlyInput(rel)) {
         result.stages.add("test:backend");
         continue;
       }
-      if (rel.endsWith(".go") || rel === "backend/go.mod" || rel === "backend/go.sum") {
+      if (isBackendProductionInput(rel)) {
         result.stages.add("build:backend");
-        result.stages.add("test:backend");
-        const pkg = path.posix.dirname(rel).replace(/^backend\//, "./");
-        if (pkg.startsWith("./internal/") || pkg.startsWith("./cmd/")) result.backendPackages.add(pkg);
-        continue;
-      }
-      if (rel.startsWith("backend/internal/webui/dist/") || rel.startsWith("backend/internal/webui/skills/")) {
-        result.stages.add("build:backend");
+        if (rel.endsWith("_test.go") === false) result.stages.add("test:backend");
+        if (rel.endsWith(".go")) {
+          const pkg = path.posix.dirname(rel).replace(/^backend\//, "./");
+          if (pkg.startsWith("./internal/") || pkg.startsWith("./cmd/")) result.backendPackages.add(pkg);
+        }
         continue;
       }
       result.notes.push(`backend auxiliary change: ${rel}`);
-      result.stages.add("build:backend");
       continue;
     }
     if (rel.startsWith("web/")) {
