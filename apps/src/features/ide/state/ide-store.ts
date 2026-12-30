@@ -11,7 +11,7 @@ import {
   revertSourceRevisionApi,
   searchSnapshotApi,
   searchSourceFilesApi,
-} from "@/adapters/ide-api";
+} from "@/features/ide/api/ide-api";
 import {
   fetchRemoteConflictTabState,
   fetchTreeAndHistory,
@@ -25,7 +25,7 @@ import { createIdeSyncController } from "./ide-sync";
 import {
   isTabDirty,
   type IdeTabState,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 
 export type { IdeDiffViewState, IdeSidebarTab, IdeSseStatus };
 

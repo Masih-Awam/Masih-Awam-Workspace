@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { App } from "./app/App";
 import { consumeDesktopLaunchMarker, installDesktopGuards, signalWailsRuntimeReady } from "./adapters/desktop-api";
 import "./index.css";
 

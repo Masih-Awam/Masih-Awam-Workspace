@@ -1,6 +1,6 @@
 import { ListTree, SlidersHorizontal, SquarePen, Terminal, Wrench, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useStudioStore, type MobilePane } from "@/store/studio-store";
+import { useStudioStore, type MobilePane } from "@/features/studio/state/studio-store";
 
 const PANES: readonly { id: MobilePane; label: string; icon: LucideIcon }[] = [
   { id: "elements", label: "Elements", icon: ListTree },

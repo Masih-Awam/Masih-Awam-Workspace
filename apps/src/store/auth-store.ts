@@ -4,7 +4,7 @@ import { isDesktopMode } from "@/adapters/desktop-api";
 import type { User } from "@/domain/auth";
 import { useGitHubStore } from "./github-store";
 import { useMigrationsStore } from "./migrations-store";
-import { useProjectsStore } from "./projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { useDependenciesStore } from "./dependencies-store";
 import { useSettingsStore } from "./settings-store";
 

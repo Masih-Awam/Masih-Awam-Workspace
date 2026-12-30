@@ -1,5 +1,5 @@
-import { fetchJSON, type ApiResult } from "@/adapters/ide-api";
-import type { IdeArtifactRecord, IdeArtifactsResponse, IdeDocumentPreview } from "@/domain/artifacts";
+import { fetchJSON, type ApiResult } from "@/adapters/http";
+import type { IdeArtifactRecord, IdeArtifactsResponse, IdeDocumentPreview } from "@/features/ide/domain/artifacts";
 
 export function listIdeArtifactsApi(
   projectId: string,

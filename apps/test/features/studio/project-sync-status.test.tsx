@@ -12,7 +12,7 @@ vi.mock("@/lib/project-sync", () => ({
 }));
 
 import { ProjectSyncStatus } from "@/features/studio/shell/ProjectSyncStatus";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import {
   resetSyncStore,
   setProjectSyncResource,

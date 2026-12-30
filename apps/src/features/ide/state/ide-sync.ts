@@ -2,13 +2,13 @@ import {
   getSourceFileApi,
   getSourceHistoryApi,
   getSourceTreeApi,
-} from "@/adapters/ide-api";
+} from "@/features/ide/api/ide-api";
 import {
   isTabDirty,
   type IdeFileContent,
   type IdeRevisionMeta,
   type IdeTabState,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 import type { ProjectSyncHead, SourceSyncBatch, SyncApplyResult } from "@/domain/sync";
 import type { IdeState } from "./ide-store-helpers";
 

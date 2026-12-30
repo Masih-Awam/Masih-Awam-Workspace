@@ -7,8 +7,8 @@ import { addParameter, NODE_DEFS, removeParameter } from "@/domain/flow";
 import { isFlowElement, type FlowElement, type ModelElement, type ParameterGroup, type StructureElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { NodeProperties } from "../shell/NodeProperties";
 import { ParameterProperties } from "../shell/ParameterProperties";
 

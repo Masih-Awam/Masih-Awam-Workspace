@@ -6,8 +6,8 @@ import { OVERVIEW_SCOPE } from "@/domain/diagram";
 import type { EntityElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 interface Props {
   project: Project;

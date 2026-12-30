@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { changesSince } from "@/domain/pending";
 import type { Project } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 /**
  * Floats over the bottom of the editor while the project has unsaved edits, so it never moves the content

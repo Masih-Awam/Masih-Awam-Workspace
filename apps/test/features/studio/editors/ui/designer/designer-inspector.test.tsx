@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createProject } from "../../../../../../src/domain/factories";
 import type { BlockStyle, ScreenElement, Widget } from "../../../../../../src/domain/model";
-import { useProjectsStore } from "../../../../../../src/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { AddItemDrawer } from "../../../../../../src/features/studio/editors/ui/designer/AddItemDrawer";
 import { SpacingBoxModel } from "../../../../../../src/features/studio/editors/ui/designer/SpacingBoxModel";
 import { ColorPickerPopover } from "../../../../../../src/features/studio/editors/ui/designer/ColorPickerPopover";

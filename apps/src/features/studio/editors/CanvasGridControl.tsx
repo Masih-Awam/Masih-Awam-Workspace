@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CANVAS_GRID_SIZES, type CanvasGridSize } from "@/domain/canvas-grid";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 const GRID_LABELS: Record<CanvasGridSize, string> = {
   16: "16px (Compact)",

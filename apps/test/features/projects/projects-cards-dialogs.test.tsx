@@ -2,10 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { BrandLogo } from "@/features/projects/BrandLogo";
+import { BrandLogo } from "@/shared/components/database/BrandLogo";
 import { ConfirmDeleteDialog } from "@/features/projects/ConfirmDeleteDialog";
 import { NameDialog } from "@/features/projects/NameDialog";
-import { OptionCard } from "@/features/projects/OptionCard";
+import { OptionCard } from "@/shared/components/database/OptionCard";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { ProjectCard } from "@/features/projects/ProjectCard";
 import type { Project } from "@/domain/project";

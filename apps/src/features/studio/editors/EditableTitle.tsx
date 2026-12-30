@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { InlineNameInput } from "@/components/inline-name-input";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 interface Props {
   projectId: string;

@@ -3,8 +3,8 @@ import {
   issueIdeGrantApi,
   listIdeGrantsApi,
   revokeIdeGrantApi,
-} from "@/adapters/ide-api";
-import type { IdeExecutionGrant, IdeGrantAuditEvent, IdeMCPCredential } from "@/domain/ide";
+} from "@/features/ide/api/ide-api";
+import type { IdeExecutionGrant, IdeGrantAuditEvent, IdeMCPCredential } from "@/features/ide/domain/ide";
 
 export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
   const [grants, setGrants] = useState<IdeExecutionGrant[]>([]);

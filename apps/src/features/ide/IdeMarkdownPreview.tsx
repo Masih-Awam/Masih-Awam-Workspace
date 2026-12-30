@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { AlertCircle, AlertTriangle, Flame, Info, Lightbulb } from "lucide-react";
 import { IdeMermaidView } from "./IdeMermaidView";
-import { isMermaidDocPath } from "@/domain/ide";
+import { isMermaidDocPath } from "@/features/ide/domain/ide";
 
 function safeHref(raw: string): string | null {
   const t = raw.trim();

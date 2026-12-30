@@ -8,7 +8,7 @@ import type { Project } from "@/domain/project";
 import { tabOfKind } from "@/domain/tree";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
-import { useStudioStore, type BottomTab } from "@/store/studio-store";
+import { useStudioStore, type BottomTab } from "@/features/studio/state/studio-store";
 import { BottomResizeHandle } from "./BottomResizeHandle";
 import { clampBottomHeight, DEFAULT_BOTTOM_HEIGHT } from "./bottom-panel-height";
 import type { ExternalPublishState } from "./CodegenPublishPanel";

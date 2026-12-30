@@ -511,3 +511,12 @@ func VerifyManagedComponentIdentity(stack, dir string, components map[string]str
 	}
 	return verifyStackComponentsForPlatform(stack, dir, components, goos, goarch)
 }
+
+// VerifyManagedComponentPresence performs the metadata-only component manifest
+// shape and regular non-symlink file presence check for broker status reads.
+func VerifyManagedComponentPresence(stack, dir string, components map[string]string, goos, goarch string) error {
+	if !isManagedTrustStack(stack) {
+		return fmt.Errorf("%w: unsupported managed trust stack %q", ErrToolchainVerify, stack)
+	}
+	return verifyStackComponentsPresenceForPlatform(stack, dir, components, goos, goarch)
+}

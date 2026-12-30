@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IdeJobsPanel } from "../../src/features/ide/IdeJobsPanel";
 import { ScopedGrantsCard } from "../../src/components/ScopedGrantsCard";
-import { useProjectsStore } from "../../src/store/projects-store";
-import type { IdeWorkspaceSnapshot } from "../../src/domain/ide";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import type { IdeWorkspaceSnapshot } from "@/features/ide/domain/ide";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

@@ -5,8 +5,8 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ProjectIdePage } from "../../src/features/ide/ProjectIdePage";
 import { requestProjectSyncReconcile } from "../../src/lib/project-sync";
-import { useIdeStore } from "../../src/store/ide-store";
-import { useProjectsStore } from "../../src/store/projects-store";
+import { useIdeStore } from "@/features/ide/state/ide-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { resetSyncStore, useSyncStore } from "../../src/store/sync-store";
 
 class FakeEventSource {

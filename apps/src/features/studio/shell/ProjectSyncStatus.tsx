@@ -1,6 +1,6 @@
 import { SyncStatusPill } from "@/components/SyncStatusPill";
 import { requestProjectSyncReconcile } from "@/lib/project-sync";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { useProjectSyncStatus } from "@/store/sync-store";
 
 /** Compact Low-Code sync state for the existing Studio header; never claims success on failures. */

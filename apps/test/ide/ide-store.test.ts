@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useIdeStore } from "../../src/store/ide-store";
+import { useIdeStore } from "@/features/ide/state/ide-store";
 
 function mockSourceFetch(opts: {
   revision: number;

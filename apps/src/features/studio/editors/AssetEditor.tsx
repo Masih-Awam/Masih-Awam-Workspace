@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { AssetElement, AssetKind } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { IMAGE_ACCEPT, isSupportedImageFile } from "../shell/photo-upload";
 import { EditableTitle } from "./EditableTitle";
 

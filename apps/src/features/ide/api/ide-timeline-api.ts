@@ -1,7 +1,5 @@
-import { fetchJSON, type ApiResult } from "@/adapters/ide-api";
+import { fetchJSON, JSON_HEADERS, type ApiResult } from "@/adapters/http";
 import type { IdeMediaTimeline, IdeTimelineResponse } from "@/domain/timeline";
-
-const JSON_HEADERS = { "Content-Type": "application/json" };
 
 export function getIdeTimelineApi(
   projectId: string,

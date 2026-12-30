@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeleteProjectResult, ProjectResult, ProjectsResult } from "../../src/adapters/projects-api";
+import type { DeleteProjectResult, ProjectResult, ProjectsResult } from "@/adapters/projects-api";
 import type { Project } from "../../src/domain/project";
 
 const fetchProject = vi.fn<(id: string) => Promise<ProjectResult>>();
@@ -20,7 +20,7 @@ const setItem = vi.fn();
 vi.stubGlobal("localStorage", { setItem, getItem: () => null, removeItem: vi.fn() });
 vi.stubGlobal("sessionStorage", { setItem, getItem: () => null, removeItem: vi.fn() });
 
-const { useProjectsStore } = await import("../../src/store/projects-store");
+const { useProjectsStore } = await import("@/shared/state/projects-store");
 
 const sample: Project = {
   id: "proj-1",

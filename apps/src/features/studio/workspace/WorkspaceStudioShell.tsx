@@ -46,8 +46,8 @@ import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
 import { useLayout } from "@/lib/use-layout";
-import { useProjectsStore } from "@/store/projects-store";
-import { elementIdForTab, isDataTab, useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { elementIdForTab, isDataTab, useStudioStore } from "@/features/studio/state/studio-store";
 import { startRun, stopRun } from "../debug";
 import { CanvasGridControl } from "../editors/CanvasGridControl";
 import { EditorFor } from "../editors/EditorFor";
@@ -55,7 +55,7 @@ import { TableDataEditor } from "../editors/TableDataEditor";
 import { FlowCanvas } from "../editors/flow/FlowCanvas";
 import { SqlSchemaToolbox } from "../editors/sql/SqlSchemaToolbox";
 import { LogicNodeDrawer } from "../frontend/LogicNodeDrawer";
-import { PanelResizeHandle } from "../frontend/PanelResizeHandle";
+import { PanelResizeHandle } from "@/shared/components/panel/PanelResizeHandle";
 import { StudioLayerSwitch } from "../frontend/StudioLayerSwitch";
 import { StudioPublishChip } from "../frontend/StudioPublishChip";
 import {
@@ -64,7 +64,7 @@ import {
   MIN_LEFT_WIDTH,
   MIN_RIGHT_WIDTH,
   useResizablePanels,
-} from "../frontend/use-resizable-panels";
+} from "@/shared/components/panel/use-resizable-panels";
 import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { BottomPanel } from "../shell/BottomPanel";
 import type { ExternalPublishState } from "../shell/CodegenPublishPanel";

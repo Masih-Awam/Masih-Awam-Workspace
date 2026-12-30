@@ -30,7 +30,7 @@ import { linkedDatabaseProjects } from "@/domain/sharing";
 import { buildSqlCatalog, inferQuerySchema } from "@/domain/sql-autocomplete";
 import { classifyDuration, formatDurationMs } from "@/domain/profiler";
 import { detectDestructiveSql } from "@/domain/sql-query";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { useQueryStore } from "@/store/query-store";
 import { SqlCodeEditor } from "./SqlCodeEditor";
 import { SqlResultGrid } from "./SqlResultGrid";

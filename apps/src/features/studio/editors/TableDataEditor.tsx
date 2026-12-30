@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, CircleAlert, Database, Loader2, Plus, Refres
 import { TableRowsSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ConnectorPanel } from "@/features/projects/ConnectorPanel";
+import { ConnectorPanel } from "@/shared/components/database/ConnectorPanel";
 import { columnDrift, PAGE_SIZE, pageRange } from "@/domain/data";
 import { engineOf, entitySchema, type DbEngineId } from "@/domain/database";
 import { buildApplyTables } from "@/domain/database-apply";

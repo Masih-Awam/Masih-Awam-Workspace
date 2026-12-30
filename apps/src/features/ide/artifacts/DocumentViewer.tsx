@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, FileText, ZoomIn, ZoomOut } from "lucide-react";
-import { getIdeArtifactPreviewApi } from "@/adapters/ide-artifacts-api";
+import { getIdeArtifactPreviewApi } from "@/features/ide/api/ide-artifacts-api";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
-import type { IdeArtifactRecord, IdeDocumentPreview } from "@/domain/artifacts";
+import type { IdeArtifactRecord, IdeDocumentPreview } from "@/features/ide/domain/artifacts";
 
 export function DocumentViewer({ artifact }: { artifact: IdeArtifactRecord }) {
   const [preview, setPreview] = useState<IdeDocumentPreview | null>(null);

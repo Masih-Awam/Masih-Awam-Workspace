@@ -4,13 +4,13 @@ import {
   getIdePreviewStatusApi,
   startIdePreviewApi,
   stopIdePreviewApi,
-} from "@/adapters/ide-workloads-api";
+} from "@/features/ide/api/ide-workloads-api";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { subscribeProjectSync } from "@/lib/project-sync";
 import { Input } from "@/components/ui/input";
-import type { IdePreviewStatus } from "@/domain/ide";
+import type { IdePreviewStatus } from "@/features/ide/domain/ide";
 
 interface IdePreviewPanelProps {
   projectId: string;

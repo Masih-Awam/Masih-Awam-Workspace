@@ -3,7 +3,7 @@ import { isFlowElement, isUiElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
 import type { Issue } from "@/domain/validate";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { BottomPanel } from "./shell/BottomPanel";
 import type { ExternalPublishState } from "./shell/CodegenPublishPanel";
 import { EditorArea } from "./shell/EditorArea";

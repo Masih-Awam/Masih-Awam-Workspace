@@ -13,7 +13,7 @@ import { structuresFor } from "@/domain/service-imports";
 import { isStructureAllowedIn } from "@/domain/types";
 import { retype } from "@/domain/types";
 import { handlerChoices, lifecycleFor, newBlockEvent, patchBlockEvent, removeBlockEvent, setEventParams, setHandler } from "@/domain/ui";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { TypeSelect } from "../editors/TypeSelect";
 import { Row } from "./PropertyRow";
 

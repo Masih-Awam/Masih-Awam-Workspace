@@ -7,8 +7,8 @@ import {
   getIdeWorkspaceApi,
   listIdeJobsApi,
   startIdeJobApi,
-} from "@/adapters/ide-api";
-import { getIdeWorkloadApi } from "@/adapters/ide-workloads-api";
+} from "@/features/ide/api/ide-api";
+import { getIdeWorkloadApi } from "@/features/ide/api/ide-workloads-api";
 import type {
   IdeCapabilityReport,
   IdeJobDetail,
@@ -16,7 +16,7 @@ import type {
   IdeLSPServerStatus,
   IdeWorkloadDescriptor,
   IdeWorkspaceSnapshot,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 

@@ -5,7 +5,7 @@ import { GitHubToolbarButton } from "@/components/GitHubToolbarButton";
 import { Button } from "@/components/ui/button";
 import type { Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 /**
  * Shared 1-Click Publish / Open App action pill + error toast used across Frontend

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="360" viewBox="0 0 980 360" role="img" aria-label="Development and production build flows">
+  <rect width="980" height="360" fill="#0f172a"/>
+  <text x="24" y="34" fill="#f8fafc" font-family="sans-serif" font-size="20" font-weight="700">Development vs Production Build Flow</text>
+  <g font-family="sans-serif" font-size="13" fill="#e2e8f0">
+    <rect x="24" y="60" width="450" height="260" rx="10" fill="#1e293b" stroke="#38bdf8"/>
+    <text x="42" y="88" font-weight="700" fill="#7dd3fc">npm run dev (loopback only)</text>
+    <text x="42" y="118">UI edit → Vite HMR over WebSocket (~152 ms) → browser</text>
+    <text x="42" y="144">zero Go build · zero embed sync · zero production bundle</text>
+    <text x="42" y="176">Go edit → watcher (ignores *_test.go, dist, skills, UI)</text>
+    <text x="42" y="202">build temp bin/mawam-dev-* → restart backend only</text>
+    <text x="42" y="234">Skills edit → sync-webui --skills-only → backend refresh</text>
+    <text x="42" y="260">no SPA build · no dist rewrite</text>
+    <text x="42" y="292">Vite proxies /api /mcp /oidc /.well-known /healthz</text>
+    <text x="42" y="312">backend 127.0.0.1:3000 · issuer = dev origin</text>
+    <rect x="506" y="60" width="450" height="260" rx="10" fill="#1e293b" stroke="#34d399"/>
+    <text x="524" y="88" font-weight="700" fill="#6ee7b7">npm run build / npm start (production)</text>
+    <text x="524" y="118">tsc -b tsconfig.app.json (incremental cache) + vite build</text>
+    <text x="524" y="144">↓</text>
+    <text x="524" y="168">sync-webui: hash real contents · write changed only</text>
+    <text x="524" y="192">atomic rename · remove obsolete · corrupt recovery</text>
+    <text x="524" y="216">↓ validate dist/index.html + embedded skills</text>
+    <text x="524" y="244">go -C backend build → bin/mawam (embedded SPA)</text>
+    <text x="524" y="270">npm start: freshness check skips rebuild when unchanged</text>
+    <text x="524" y="296">one native binary · one port · no Node/Vite runtime</text>
+    <text x="524" y="312">release packaging contract unchanged</text>
+  </g>
+</svg>

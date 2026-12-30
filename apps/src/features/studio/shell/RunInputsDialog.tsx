@@ -31,8 +31,8 @@ import {
 } from "@/domain/run-inputs";
 import { structuresFor } from "@/domain/service-imports";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore, type PendingRunRequest } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore, type PendingRunRequest } from "@/features/studio/state/studio-store";
 import { startRun } from "../debug";
 import { InfoHint, ParameterFieldGroup } from "./InputFieldsEditor";
 

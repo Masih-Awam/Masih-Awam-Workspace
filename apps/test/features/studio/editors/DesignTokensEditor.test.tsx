@@ -9,7 +9,7 @@ import { DesignTokensEditor } from "@/features/studio/editors/DesignTokensEditor
 
 const updateElementMock = vi.fn();
 
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: (selector: (s: { updateElement: typeof updateElementMock; projects: Project[] }) => unknown) =>
     selector({ updateElement: updateElementMock, projects: [] }),
 }));

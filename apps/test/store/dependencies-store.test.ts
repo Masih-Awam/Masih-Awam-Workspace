@@ -25,7 +25,7 @@ vi.mock("@/adapters/connectors-api", async (importOriginal) => {
   return { ...actual, fetchConnectorsInventory: (...a: unknown[]) => fetchConnectorsInventory(...a) };
 });
 vi.mock("@/adapters/codegen-api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/adapters/codegen-api")>();
+  const actual = await importOriginal<typeof import("@/adapters/codegen-api")>();
   return { ...actual, fetchToolchainsApi: (...a: unknown[]) => fetchToolchainsApi(...a) };
 });
 

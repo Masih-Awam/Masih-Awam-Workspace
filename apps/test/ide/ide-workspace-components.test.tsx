@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IdeJobsPanel } from "../../src/features/ide/IdeJobsPanel";
-import { getIdeLspDiagnosticsApi, getIdeWorkspaceApi, startIdeJobApi } from "../../src/adapters/ide-api";
-import type { IdeWorkspaceSnapshot } from "../../src/domain/ide";
+import { getIdeLspDiagnosticsApi, getIdeWorkspaceApi, startIdeJobApi } from "@/features/ide/api/ide-api";
+import type { IdeWorkspaceSnapshot } from "@/features/ide/domain/ide";
 
 const workspace: IdeWorkspaceSnapshot = {
   projectId: "proj-1",

@@ -6,7 +6,7 @@ import {
   migrateIdeSqlApi,
   requestIdePreviewApi,
   verifyIdeOpenApiApi,
-} from "@/adapters/ide-workloads-api";
+} from "@/features/ide/api/ide-workloads-api";
 import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import type {
   IdeOpenAPIInspection,
   IdeSQLInspection,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 
 export function IdeApiTab({ projectId }: { projectId: string }) {
   const [info, setInfo] = useState<IdeOpenAPIInspection | null>(null);

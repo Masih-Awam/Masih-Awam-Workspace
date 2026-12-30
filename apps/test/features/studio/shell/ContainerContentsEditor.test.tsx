@@ -6,7 +6,7 @@ import { createProject } from "@/domain/factories";
 import { LAYOUT_PATTERNS } from "@/domain/shadcn-patterns";
 import type { ScreenElement } from "@/domain/model";
 import { ContainerContentsEditor } from "@/features/studio/shell/ContainerContentsEditor";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 afterEach(() => {
   cleanup();

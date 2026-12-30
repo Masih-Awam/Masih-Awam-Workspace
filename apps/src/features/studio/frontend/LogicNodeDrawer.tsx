@@ -6,8 +6,8 @@ import { NODE_DRAG_TYPE, nextPosition, nodesFor, owningBlock, placeNode } from "
 import type { FlowElement, NodeType } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { NODE_ICONS, nodeTint } from "../editors/flow/node-style";
 
 const GROUPS = ["Control", "Data", "Logic", "Service", "Other"] as const;

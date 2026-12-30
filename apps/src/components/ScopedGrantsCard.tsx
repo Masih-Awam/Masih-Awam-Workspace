@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, ShieldAlert } from "lucide-react";
-import { getIdeWorkspaceApi, issueIdeGrantApi, listIdeGrantsApi, revokeIdeGrantApi } from "@/adapters/ide-api";
+import { getIdeWorkspaceApi, issueIdeGrantApi, listIdeGrantsApi, revokeIdeGrantApi } from "@/features/ide";
 import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { IdeExecutionGrant, IdeGrantAuditEvent, IdeMCPCredential } from "@/domain/ide";
+import type { IdeExecutionGrant, IdeGrantAuditEvent, IdeMCPCredential } from "@/features/ide";
 import { authoringModeOf } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 const BASE_DEV_TASKS = [
   "go_test",

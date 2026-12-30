@@ -20,7 +20,7 @@ import {
 import {
   type RelationshipRoute,
   type RelationshipSide } from "@/domain/model";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 export type DiagramPositions = Record<string, { x: number; y: number }>;
 export type RelationshipEdgeData = {

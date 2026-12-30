@@ -42,16 +42,16 @@ import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { DialogOverlaySkeleton, EditorCanvasSkeleton } from "@/components/PageSkeletons";
 import { useLayout } from "@/lib/use-layout";
-import { PanelResizeHandle } from "./PanelResizeHandle";
+import { PanelResizeHandle } from "@/shared/components/panel/PanelResizeHandle";
 import {
   MAX_LEFT_WIDTH,
   MAX_RIGHT_WIDTH,
   MIN_LEFT_WIDTH,
   MIN_RIGHT_WIDTH,
   useResizablePanels,
-} from "./use-resizable-panels";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+} from "@/shared/components/panel/use-resizable-panels";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { startRun, stopRun } from "../debug";
 import { CanvasGridControl } from "../editors/CanvasGridControl";
 import { StructureEditor } from "../editors/StructureEditor";

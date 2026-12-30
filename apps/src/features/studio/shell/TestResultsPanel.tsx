@@ -8,8 +8,8 @@ import { formatDurationMs } from "@/domain/profiler";
 import type { Project } from "@/domain/project";
 import { layerTestBadge } from "@/domain/testing";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { LAYER_ORDER, orderedProjectTestSuites, runSuitesInStudio } from "../test-runner-client";
 
 const LAYER_LABELS: Record<TestLayer, string> = {

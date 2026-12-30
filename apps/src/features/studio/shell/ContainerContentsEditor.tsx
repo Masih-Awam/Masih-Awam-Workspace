@@ -5,7 +5,7 @@ import { quoteLiteral, unquoteLiteral } from "@/domain/expression";
 import type { UiElement, Widget } from "@/domain/model";
 import { duplicateWidget, patchWidget, removeWidget } from "@/domain/widgets";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { LogoCloudContentsEditor } from "./LogoCloudContentsEditor";
 
 interface EditableLeaf {

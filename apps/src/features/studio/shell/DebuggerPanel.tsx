@@ -8,7 +8,7 @@ import type { Project } from "@/domain/project";
 import type { RunLevel } from "@/domain/run";
 import { needsInputPrompt } from "@/domain/run-inputs";
 import { cn } from "@/lib/utils";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { startRun, stopRun } from "../debug";
 
 const LEVEL_STYLE: Record<RunLevel, string> = {

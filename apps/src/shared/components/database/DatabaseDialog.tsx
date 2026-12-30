@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { DialogBody, ScrollableDialogContent } from "@/components/scrollable-dialog";
 import { defaultConnection, validateConnection, type DbConnection } from "@/domain/database";
-import { DatabaseForm } from "@/features/projects/DatabaseForm";
+import { DatabaseForm } from "./DatabaseForm";
 
 interface Props {
   /** The project whose connection this is: Save keeps it, with the password, in the sandbox. */

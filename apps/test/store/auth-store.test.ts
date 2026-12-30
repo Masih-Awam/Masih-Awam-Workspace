@@ -14,7 +14,7 @@ vi.mock("@/adapters/auth-api", () => ({
   signOut: () => mockSignOut(),
 }));
 
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: { getState: () => ({ reset: mockResetProjects }) },
 }));
 

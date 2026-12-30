@@ -8,8 +8,8 @@ import {
   listIdeReceiptsApi,
   publishIdeSourceApi,
   verifyIdeSourceApi,
-} from "@/adapters/ide-workloads-api";
-import type { IdePublishedArtifact, IdeVerificationReceipt } from "@/domain/ide";
+} from "@/features/ide/api/ide-workloads-api";
+import type { IdePublishedArtifact, IdeVerificationReceipt } from "@/features/ide/domain/ide";
 
 export function IdeVerifyTab({ projectId, revision, diagnosticIssues = 0, onPublished }: { projectId: string; revision: number; diagnosticIssues?: number; onPublished?: () => void }) {
   const [receipts, setReceipts] = useState<IdeVerificationReceipt[]>([]);

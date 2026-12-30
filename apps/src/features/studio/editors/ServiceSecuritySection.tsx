@@ -2,7 +2,7 @@ import { InfoTip } from "@/components/info-tip";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ExternalServiceElement, ServiceTlsMode } from "@/domain/model";
 import { changeTlsMode, defaultTls, setTlsFile } from "@/domain/services";
-import { CertInput } from "@/features/projects/CertInput";
+import { CertInput } from "@/shared/components/database/CertInput";
 
 type Update = (change: (current: ExternalServiceElement) => ExternalServiceElement) => void;
 

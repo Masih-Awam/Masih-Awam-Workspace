@@ -1,4 +1,4 @@
-import { fetchJSON, type ApiResult } from "@/adapters/ide-api";
+import { fetchJSON, JSON_HEADERS, type ApiResult } from "@/adapters/http";
 import type {
   IdeMediaRenderRecord,
   IdeMediaSpec,
@@ -9,9 +9,7 @@ import type {
   IdeSQLInspection,
   IdeVerificationReceipt,
   IdeWorkloadDescriptor,
-} from "@/domain/ide";
-
-const JSON_HEADERS = { "Content-Type": "application/json" };
+} from "@/features/ide/domain/ide";
 
 export function getIdeWorkloadApi(projectId: string, signal?: AbortSignal): Promise<ApiResult<IdeWorkloadDescriptor>> {
   return fetchJSON<IdeWorkloadDescriptor>(`/api/v1/projects/${encodeURIComponent(projectId)}/ide/workload`, { signal });

@@ -16,3 +16,10 @@ backend/internal/webui/dist/*
 !backend/internal/webui/dist/.keep
 coverage/
 *.coverprofile
+
+# Content-aware sync manifests and interrupted temp files (generated, never committed)
+backend/internal/webui/.sync-manifest.json
+backend/internal/webui/dist/.mawam-sync-*
+backend/internal/webui/skills/.mawam-sync-*
+backend/internal/webui/.sync-stage-*
+backend/internal/webui/.mawam-sync-*

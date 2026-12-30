@@ -3,8 +3,8 @@ import { ELEMENT_LABELS, isFlowElement, isUiElement, type ModelElement } from "@
 import type { Project } from "@/domain/project";
 import { linkedDatabaseProjects } from "@/domain/sharing";
 import { useLayout } from "@/lib/use-layout";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { SqlSchemaToolbox } from "../editors/sql/SqlSchemaToolbox";
 import { AddItemDrawer } from "../editors/ui/designer/AddItemDrawer";
 import { LogicNodeDrawer } from "../frontend/LogicNodeDrawer";

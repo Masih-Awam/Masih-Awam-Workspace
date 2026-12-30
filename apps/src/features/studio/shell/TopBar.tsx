@@ -18,8 +18,8 @@ import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { kindLabel, techLabel, type Project } from "@/domain/project";
 import type { PublishButtonState } from "@/domain/publish-state";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { ProjectSyncStatus } from "./ProjectSyncStatus";
 
 const ToolchainsDialog = lazy(() =>

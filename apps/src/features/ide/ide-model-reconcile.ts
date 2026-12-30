@@ -1,6 +1,6 @@
 import type { ProjectSyncHead } from "@/domain/sync";
 import type { SyncResourceResult } from "@/lib/project-sync-types";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { useSyncStore } from "@/store/sync-store";
 
 export function syncErrorResult(error: unknown): SyncResourceResult {

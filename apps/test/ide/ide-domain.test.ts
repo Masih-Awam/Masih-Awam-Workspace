@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFileTree, detectLanguage, formatBytes, hasUnsavedChanges } from "../../src/domain/ide";
+import { buildFileTree, detectLanguage, formatBytes, hasUnsavedChanges } from "@/features/ide/domain/ide";
 import { authoringModeOf, techLabel } from "../../src/domain/project";
 
 describe("ide domain helpers", () => {

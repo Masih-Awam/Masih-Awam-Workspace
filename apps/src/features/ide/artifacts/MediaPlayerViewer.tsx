@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Download, Maximize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatDurationSec, type IdeArtifactRecord } from "@/domain/artifacts";
+import { formatDurationSec, type IdeArtifactRecord } from "@/features/ide/domain/artifacts";
 
 function checkMediaPlayability(mediaType: string, metadata: IdeArtifactRecord["metadata"], isVideo: boolean): string | null {
   if (typeof document === "undefined") return null;

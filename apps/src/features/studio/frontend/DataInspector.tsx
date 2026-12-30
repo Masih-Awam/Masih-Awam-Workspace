@@ -6,7 +6,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { resolveEnvVisibility } from "@/domain/env-visibility";
 import { VARIABLE_TITLES, type StructureElement, type VariableElement, type VariableKind } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 const EXPR_PREFIX: Record<VariableKind, string> = {
   siteProperty: "Env",

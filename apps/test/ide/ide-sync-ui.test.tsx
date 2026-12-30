@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IdeFooter } from "../../src/features/ide/IdeFooter";
-import type { IdeTabState } from "../../src/domain/ide";
+import type { IdeTabState } from "@/features/ide/domain/ide";
 import { resetSyncStore, useSyncStore } from "../../src/store/sync-store";
 
 const { requestReconcileMock } = vi.hoisted(() => ({ requestReconcileMock: vi.fn() }));

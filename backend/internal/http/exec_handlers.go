@@ -82,7 +82,7 @@ func (s *server) getIDECapabilities(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	report := execbroker.DiscoverCapabilities()
+	report := execbroker.DiscoverCapabilitiesStatus()
 	return c.JSON(fiber.Map{
 		"projectId":     p.ID,
 		"authoringMode": domain.NormalizeAuthoringMode(p.AuthoringMode),

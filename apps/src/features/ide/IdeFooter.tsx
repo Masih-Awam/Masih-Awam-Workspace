@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import type { IdeCapabilityReport, IdeLSPServerStatus, IdeTabState } from "@/domain/ide";
+import type { IdeCapabilityReport, IdeLSPServerStatus, IdeTabState } from "@/features/ide/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
 import { requestProjectSyncReconcile } from "@/lib/project-sync";
 import { useProjectSyncStatus } from "@/store/sync-store";

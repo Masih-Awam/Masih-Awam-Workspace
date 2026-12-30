@@ -4,8 +4,8 @@ import { findWidget } from "@/domain/widgets";
 import { kindLabel, type Project } from "@/domain/project";
 import { importersOfProject, importedTables } from "@/domain/sharing";
 import { frameworkLabel, stackLabel } from "@/domain/stacks";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { lazy, Suspense, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { DialogOverlaySkeleton } from "@/components/PageSkeletons";
@@ -14,7 +14,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { connectionSummary, entitySchema, projectSchemas, supportsSchemas } from "@/domain/database";
 
 const DatabaseDialog = lazy(() =>
-  import("./DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
+  import("@/shared/components/database/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
 );
 import { NodeProperties } from "./NodeProperties";
 import { ParameterProperties } from "./ParameterProperties";

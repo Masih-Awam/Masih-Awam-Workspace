@@ -3,7 +3,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { isUiElement, type TestLayer } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import type { Issue } from "@/domain/validate";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { WidgetTree } from "../editors/ui/WidgetTree";
 import { ElementTree, ElementTreeList, ElementTreeTabs } from "./ElementTree";
 import { TestTreePanel } from "./TestTreePanel";

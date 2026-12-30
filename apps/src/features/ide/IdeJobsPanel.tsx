@@ -12,8 +12,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { getIdeMakefileApi } from "@/adapters/ide-api";
-import { getIdePreviewLogsApi } from "@/adapters/ide-workloads-api";
+import { getIdeMakefileApi } from "@/features/ide/api/ide-api";
+import { getIdePreviewLogsApi } from "@/features/ide/api/ide-workloads-api";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,7 @@ import type {
   IdeLSPDiagnostic,
   IdeMakefileTarget,
   IdeWorkspaceSnapshot,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 
 interface IdeJobsPanelProps {
   projectId?: string;

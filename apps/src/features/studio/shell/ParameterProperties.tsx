@@ -7,8 +7,8 @@ import type { Project } from "@/domain/project";
 import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
 import { isStructureAllowedIn, layerOf } from "@/domain/types";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { TypeSelect } from "../editors/TypeSelect";
 import { ReadOnly, Row } from "./PropertyRow";
 

@@ -8,7 +8,7 @@ import {
   parseETagVersion,
   saveProjectRequest,
   subscribeProjectEvents,
-} from "../../src/adapters/projects-api";
+} from "@/adapters/projects-api";
 import type { Project } from "../../src/domain/project";
 
 const sample: Project = {

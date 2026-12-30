@@ -49,14 +49,14 @@ import {
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { entitiesFor, entityChoices } from "@/domain/sharing";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { dataTypeLabel } from "@/domain/data-types";
 import { defaultKind } from "@/domain/default-value";
 import { DataTypeSelect } from "./DataTypeSelect";
 import { DefaultValueInput } from "./DefaultValueInput";
 import { EditableTitle } from "./EditableTitle";
 import { RecordsEditor } from "./RecordsEditor";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { useRowReorder } from "./use-row-reorder";
 
 type Props = { project: Project; element: EntityElement };

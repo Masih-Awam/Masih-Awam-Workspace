@@ -9,7 +9,7 @@ const { mockSelectNode, mockUpdateElement } = vi.hoisted(() => ({
   mockUpdateElement: vi.fn(),
 }));
 
-vi.mock("@/store/studio-store", () => ({
+vi.mock("@/features/studio/state/studio-store", () => ({
   useStudioStore: (selector: (s: unknown) => unknown) =>
     selector({
       selectedNodeId: null,
@@ -17,7 +17,7 @@ vi.mock("@/store/studio-store", () => ({
     }),
 }));
 
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: (selector: (s: unknown) => unknown) =>
     selector({
       updateElement: mockUpdateElement,

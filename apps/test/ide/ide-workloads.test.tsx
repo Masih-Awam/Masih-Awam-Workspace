@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdePreviewPanel } from "@/features/ide/IdePreviewPanel";
 import { IdeApiTab, IdeSqlTab } from "@/features/ide/IdeWorkloadTabs";
 import { IdeArtifactsTab as IdeMediaTab } from "@/features/ide/artifacts/IdeArtifactsTab";
-import * as api from "@/adapters/ide-workloads-api";
-import * as artifactsApi from "@/adapters/ide-artifacts-api";
+import * as api from "@/features/ide/api/ide-workloads-api";
+import * as artifactsApi from "@/features/ide/api/ide-artifacts-api";
 
 describe("M5 Preview & Workloads UI", () => {
   afterEach(() => {

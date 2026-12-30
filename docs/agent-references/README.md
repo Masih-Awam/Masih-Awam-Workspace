@@ -6,6 +6,7 @@ Detailed engineering contracts, tool inventories, parity matrices, branch-protec
 
 | Reference | Contents | Primary human guide |
 | --- | --- | --- |
+| [architecture-module-map.md](architecture-module-map.md) | Feature-based modular monolith ownership/layer matrix, allowed dependency directions, old->new migration map, build/dev invalidation matrix, before/after Issue #103 benchmark evidence, carryover IDE capability metadata status | [architecture.md](../architecture.md) · [development-build.md](../development-build.md) |
 | [contribution-and-release-policy.md](contribution-and-release-policy.md) | Ruleset IDs, issue/handoff/review templates, full local gates, artifact retry internals, installer trust boundary, reconciliation | [CONTRIBUTING.md](../../CONTRIBUTING.md) · [ci-and-releases.md](../ci-and-releases.md) |
 | [mcp-contracts-and-inventory.md](mcp-contracts-and-inventory.md) | 15 MCP resources, 118 registered tools (84 core + 34 GitHub), transport-separated parity matrix, LC-B01–LC-B12 findings, 24 Agent Skills | [mcp-architecture.md](../mcp-architecture.md) |
 | [realtime-sync-contracts.md](realtime-sync-contracts.md) | SSE event payload contract, ordering/backpressure invariants, cross-process watcher, coordinator state machine, domain matrix, Issue #77 browser evidence | [realtime-sync.md](../realtime-sync.md) |

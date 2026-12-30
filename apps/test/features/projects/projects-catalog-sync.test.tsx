@@ -28,7 +28,7 @@ vi.mock("@/lib/project-sync", () => ({
   requestProjectSyncReconcile: vi.fn(),
   requestCatalogSyncReconcile: h.requestCatalogSyncReconcile,
 }));
-vi.mock("@/store/projects-store", () => ({ useProjectsStore: h.mockProjectsStore }));
+vi.mock("@/shared/state/projects-store", () => ({ useProjectsStore: h.mockProjectsStore }));
 vi.mock("@/store/migrations-store", () => ({
   useMigrationsStore: { getState: () => ({ checkPublishStatus: vi.fn(async () => ({ ok: true })) }) },
 }));
@@ -37,7 +37,7 @@ vi.mock("@/adapters/data-api", () => ({ saveConnection: vi.fn() }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <button type="button">Theme</button> }));
 vi.mock("@/components/use-is-dark", () => ({ useIsDark: () => false }));
 vi.mock("@/components/user-menu", () => ({ UserMenu: () => <button type="button">User</button> }));
-vi.mock("@/features/studio/shell/DatabaseDialog", () => ({ DatabaseDialog: () => null }));
+vi.mock("@/shared/components/database/DatabaseDialog", () => ({ DatabaseDialog: () => null }));
 
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { CatalogSyncStatus } from "@/features/projects/CatalogSyncStatus";

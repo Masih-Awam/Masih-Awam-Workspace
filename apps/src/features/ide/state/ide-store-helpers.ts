@@ -2,7 +2,7 @@ import {
   getSourceFileApi,
   getSourceHistoryApi,
   getSourceTreeApi,
-} from "@/adapters/ide-api";
+} from "@/features/ide/api/ide-api";
 import type {
   IdeDiffResponse,
   IdeFileEntry,
@@ -10,7 +10,7 @@ import type {
   IdeSearchMatch,
   IdeSnapshotSummary,
   IdeTabState,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
 import type { ProjectSyncHead, SourceSyncBatch, SyncApplyResult } from "@/domain/sync";
 

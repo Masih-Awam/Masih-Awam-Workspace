@@ -29,8 +29,8 @@ import type { Project } from "@/domain/project";
 import { createSuiteForTarget, layerTestBadge } from "@/domain/testing";
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { orderedProjectTestSuites, runSuitesInStudio } from "../test-runner-client";
 import { InfoHint } from "./InputFieldsEditor";
 

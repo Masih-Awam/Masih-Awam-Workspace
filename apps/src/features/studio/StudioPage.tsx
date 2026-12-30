@@ -16,16 +16,17 @@ import { isUiElement } from "@/domain/model";
 import { requestProjectSyncReconcile, subscribeProjectSync } from "@/lib/project-sync";
 import { useLayout } from "@/lib/use-layout";
 import { useMigrationsStore } from "@/store/migrations-store";
-import { useProjectsStore } from "@/store/projects-store";
-import { elementIdForTab, isDataTab, useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { elementIdForTab, isDataTab, useStudioStore } from "@/features/studio/state/studio-store";
 import type { ExternalPublishState } from "./shell/CodegenPublishPanel";
+import { ProjectIdePage } from "@/features/ide";
 
 const RunInputsDialog = lazy(() =>
   import("./shell/RunInputsDialog").then((module) => ({ default: module.RunInputsDialog })),
 );
 
 const DatabaseDialog = lazy(() =>
-  import("./shell/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
+  import("@/shared/components/database/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
 );
 const PublishDialog = lazy(() =>
   import("./shell/PublishDialog").then((module) => ({ default: module.PublishDialog })),
@@ -45,9 +46,6 @@ const DataStudioShell = lazy(() =>
 );
 const WorkspaceStudioShell = lazy(() =>
   import("./workspace/WorkspaceStudioShell").then((module) => ({ default: module.WorkspaceStudioShell })),
-);
-const ProjectIdePage = lazy(() =>
-  import("@/features/ide/ProjectIdePage").then((module) => ({ default: module.ProjectIdePage })),
 );
 
 /** Loads the Google Fonts a project's screens use, while it is open, so the canvas draws them as they will look. */

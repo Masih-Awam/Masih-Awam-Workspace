@@ -67,6 +67,9 @@ jobs:
       - name: Build apps
         working-directory: apps
         run: npm run build
+      - name: Typecheck tests
+        working-directory: apps
+        run: npm run typecheck:test
       - name: Install web dependencies
         working-directory: web
         run: npm ci --workspaces=false
@@ -81,6 +84,9 @@ jobs:
         run: npm test
       - run: node scripts/sync-webui.mjs
       - run: node scripts/check-max-lines.mjs
+      - run: node scripts/check-boundaries.mjs --self-test
+      - run: node scripts/check-boundaries.mjs
+      - run: node --test scripts/*.test.mjs
       - run: diff -rq skills/ backend/internal/webui/skills/
       - run: node --test cli/test/*.test.mjs
       - name: Upload built SPA artifact

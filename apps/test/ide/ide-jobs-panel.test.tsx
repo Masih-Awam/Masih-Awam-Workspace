@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { IdeJobsPanel } from "@/features/ide/IdeJobsPanel";
 import { WorkspaceToolchainsTab } from "@/components/WorkspaceToolchainsTab";
-import * as workloadsApi from "@/adapters/ide-workloads-api";
+import * as workloadsApi from "@/features/ide/api/ide-workloads-api";
 
 afterEach(() => {
   cleanup();

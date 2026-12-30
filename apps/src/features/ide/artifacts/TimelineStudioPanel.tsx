@@ -17,8 +17,8 @@ import {
 import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { getIdeTimelineApi, saveIdeTimelineApi } from "@/adapters/ide-timeline-api";
-import type { IdeArtifactRecord } from "@/domain/artifacts";
+import { getIdeTimelineApi, saveIdeTimelineApi } from "@/features/ide/api/ide-timeline-api";
+import type { IdeArtifactRecord } from "@/features/ide/domain/artifacts";
 import {
   formatTimecodeShort,
   mergeCues,

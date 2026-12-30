@@ -62,13 +62,13 @@ vi.mock("@/features/studio/workspace/WorkspaceStudioShell", () => ({
 vi.mock("@/features/studio/StudioMobile", () => ({
   StudioMobile: () => <div data-testid="mobile-shell" />,
 }));
-vi.mock("@/features/studio/shell/DatabaseDialog", () => ({ DatabaseDialog: () => null }));
+vi.mock("@/shared/components/database/DatabaseDialog", () => ({ DatabaseDialog: () => null }));
 vi.mock("@/features/studio/shell/PublishDialog", () => ({ PublishDialog: () => null }));
 vi.mock("@/features/studio/shell/RunInputsDialog", () => ({ RunInputsDialog: () => null }));
 
 import { StudioPage } from "@/features/studio/StudioPage";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 const screenA = {
   id: "scr-a",

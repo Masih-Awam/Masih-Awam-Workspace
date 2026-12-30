@@ -23,7 +23,7 @@ import {
   allowedAssertionKinds,
   detectedCalleesOf } from "@/domain/testing";
 import { cn } from "@/lib/utils";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 const ALL_OPERATORS: readonly AssertionOperator[] = ["eq", "neq", "contains", "gt", "gte", "lt", "lte", "exists"];
 

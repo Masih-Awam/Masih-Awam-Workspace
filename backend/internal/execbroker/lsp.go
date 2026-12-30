@@ -214,7 +214,7 @@ func (m *LSPManager) reapIdleLoop() {
 
 // Status reports real availability and active session state for Go, Rust, and TypeScript LSPs.
 func (m *LSPManager) Status(projectID string) []LSPServerStatus {
-	caps := DiscoverCapabilities()
+	caps := DiscoverCapabilitiesStatus()
 	m.mu.Lock()
 	activeLangs := map[string]bool{}
 	for _, s := range m.sessions {

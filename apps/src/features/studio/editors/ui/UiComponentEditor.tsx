@@ -12,7 +12,7 @@ import { WIDGET_DEFS, codeClasses, componentFields, walkWidgets } from "@/domain
 import { buildShadcnChildren } from "@/domain/shadcn-templates";
 import { newScreen } from "@/domain/ui";
 import { tailwindTheme } from "@/lib/tailwind-theme";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { ClassCodeEditor, ClassManualEditor } from "../../shell/ClassStyleEditor";
 import { EditableTitle } from "../EditableTitle";
 import { WidgetPreview } from "./WidgetPreview";

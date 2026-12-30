@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { IdeFileEntry } from "@/domain/ide";
+import type { IdeFileEntry } from "@/features/ide/domain/ide";
 import { cn } from "@/lib/utils";
 
 interface QuickOpenDialogProps {

@@ -3,13 +3,13 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdeArtifactsTab } from "@/features/ide/artifacts/IdeArtifactsTab";
-import * as artifactsApi from "@/adapters/ide-artifacts-api";
-import * as ideApi from "@/adapters/ide-api";
-import type { IdeArtifactsResponse } from "@/domain/artifacts";
+import * as artifactsApi from "@/features/ide/api/ide-artifacts-api";
+import * as ideApi from "@/features/ide/api/ide-api";
+import type { IdeArtifactsResponse } from "@/features/ide/domain/artifacts";
 
-vi.mock("@/adapters/ide-artifacts-api");
-vi.mock("@/adapters/ide-api", async (orig) => {
-  const actual = await orig<typeof import("@/adapters/ide-api")>();
+vi.mock("@/features/ide/api/ide-artifacts-api");
+vi.mock("@/features/ide/api/ide-api", async (orig) => {
+  const actual = await orig<typeof import("@/features/ide/api/ide-api")>();
   return {
     ...actual,
     startIdeJobApi: vi.fn(),

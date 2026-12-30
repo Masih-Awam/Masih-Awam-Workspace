@@ -23,8 +23,8 @@ import {
 import {   type FlowNode, type FlowElement } from "@/domain/model";
 import { entitiesFor } from "@/domain/sharing";
 import type { Project } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { ExpressionField } from "../expression/ExpressionField";
 
 interface Props {

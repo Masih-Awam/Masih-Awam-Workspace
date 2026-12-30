@@ -15,7 +15,7 @@ import { TimelineStudioPanel } from "../src/features/ide/artifacts/TimelineStudi
 const mockGetTimeline = vi.fn();
 const mockSaveTimeline = vi.fn();
 
-vi.mock("../src/adapters/ide-timeline-api", () => ({
+vi.mock("@/features/ide/api/ide-timeline-api", () => ({
   getIdeTimelineApi: (...args: unknown[]) => mockGetTimeline(...args),
   saveIdeTimelineApi: (...args: unknown[]) => mockSaveTimeline(...args),
 }));

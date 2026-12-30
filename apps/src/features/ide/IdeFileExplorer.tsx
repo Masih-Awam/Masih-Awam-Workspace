@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { buildFileTree, formatBytes, type IdeFileEntry, type IdeTreeNode } from "@/domain/ide";
+import { buildFileTree, formatBytes, type IdeFileEntry, type IdeTreeNode } from "@/features/ide/domain/ide";
 import { cn } from "@/lib/utils";
 
 interface IdeFileExplorerProps {
