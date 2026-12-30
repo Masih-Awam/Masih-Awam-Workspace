@@ -32,17 +32,22 @@ func TestDevicePairingRepeatedStartReplacesOldAndStaleResponseKeepsNewBinding(t 
 
 	first := startPairing(t, app, jar, desktopIssuer, `{"returnTo":"/projects"}`)
 	firstTx := first["transactionId"].(string)
-	firstBinding := jar["mawam_device_binding"]
-	firstBrowser := jar["mawam_device_browser"]
-	if firstBinding == "" || firstBrowser == "" {
-		t.Fatalf("missing browser/binding cookies: %+v", jar)
+	browserCred := jar["mawam_device_browser"]
+	if browserCred == "" {
+		t.Fatalf("missing stable browser credential: %+v", jar)
+	}
+	if _, exists := jar["mawam_device_binding"]; exists {
+		t.Fatalf("mutable binding cookie present: %+v", jar)
 	}
 
 	// A second start from the same browser deterministically replaces the abandoned transaction.
 	second := startPairing(t, app, jar, desktopIssuer, `{"returnTo":"/projects/p1"}`)
 	secondTx := second["transactionId"].(string)
-	if secondTx == firstTx || jar["mawam_device_binding"] == firstBinding {
-		t.Fatalf("second start did not replace old transaction/cookie: %+v", jar)
+	if secondTx == firstTx {
+		t.Fatalf("second start did not replace old transaction: %s", secondTx)
+	}
+	if jar["mawam_device_browser"] != browserCred {
+		t.Fatalf("stable browser credential changed across starts: %+v", jar)
 	}
 	provider.mu.Lock()
 	startCalls := provider.deviceAuthCalls
@@ -51,25 +56,31 @@ func TestDevicePairingRepeatedStartReplacesOldAndStaleResponseKeepsNewBinding(t 
 		t.Fatalf("start calls = %d, want 2", startCalls)
 	}
 
-	// A stale response for the abandoned transaction must not clear the newer binding cookie.
-	staleJar := cookieJar{"mawam_device_browser": firstBrowser, "mawam_device_binding": firstBinding}
+	// A stale response for the abandoned transaction cannot affect the newer binding.
+	staleJar := cookieJar{"mawam_device_browser": browserCred}
 	staleResp := requestApp(t, app, staleJar, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+firstTx+`"}`, map[string]string{"Origin": desktopIssuer})
 	staleRaw := readAll(t, staleResp)
 	if staleResp.StatusCode != http.StatusOK || !strings.Contains(staleRaw, `"expired"`) {
 		t.Fatalf("stale transaction status = %d %s", staleResp.StatusCode, staleRaw)
 	}
-	if staleJar["mawam_device_binding"] != firstBinding {
-		t.Fatalf("stale response cleared its own binding unexpectedly: %+v", staleJar)
+	if staleJar["mawam_device_browser"] != browserCred {
+		t.Fatalf("stale response changed browser credential: %+v", staleJar)
 	}
-	if jar["mawam_device_binding"] == "" {
-		t.Fatal("newer binding cookie missing")
+
+	// Stale cancel after replacement must not cancel or erase B.
+	staleCancel := requestApp(t, app, staleJar, http.MethodPost, "/api/v1/auth/device/cancel", `{"transactionId":"`+firstTx+`"}`, map[string]string{"Origin": desktopIssuer})
+	if staleCancel.StatusCode != http.StatusOK {
+		t.Fatalf("stale cancel = %d %s", staleCancel.StatusCode, readAll(t, staleCancel))
+	}
+	if staleJar["mawam_device_browser"] != browserCred || staleJar["mawam_device_binding"] != "" {
+		t.Fatalf("stale cancel changed cookies: %+v", staleJar)
 	}
 
 	// An independent browser can start and keep its own transaction below the per-browser cap.
 	otherJar := cookieJar{}
 	startPairing(t, app, otherJar, desktopIssuer, `{"returnTo":"/projects"}`)
-	if otherJar["mawam_device_binding"] == "" || otherJar["mawam_device_binding"] == jar["mawam_device_binding"] {
-		t.Fatalf("independent browser cookie isolation failed: %+v", otherJar)
+	if otherJar["mawam_device_browser"] == "" || otherJar["mawam_device_browser"] == browserCred {
+		t.Fatalf("independent browser credential isolation failed: %+v", otherJar)
 	}
 	provider.mu.Lock()
 	if provider.deviceAuthCalls != 3 {
@@ -77,18 +88,18 @@ func TestDevicePairingRepeatedStartReplacesOldAndStaleResponseKeepsNewBinding(t 
 	}
 	provider.mu.Unlock()
 
-	secondBrowser := jar["mawam_device_browser"]
-	secondBinding := jar["mawam_device_binding"]
-	// Logout cancels the browser's active transaction by stable browser cookie.
+	// Logout cancels the browser's active transaction by stable browser credential.
 	logout := requestApp(t, app, jar, http.MethodPost, "/api/v1/auth/logout", `{}`, map[string]string{"Origin": desktopIssuer})
 	if logout.StatusCode != http.StatusOK {
 		t.Fatalf("logout = %d", logout.StatusCode)
 	}
-	if jar["mawam_device_binding"] != "" || jar["mawam_device_browser"] != "" {
-		t.Fatalf("logout did not clear device cookies: %+v", jar)
+	if jar["mawam_sso_session"] != "" || jar["mawam_desktop_instance"] != "" {
+		t.Fatalf("logout did not clear local session cookies: %+v", jar)
 	}
-	// Active second transaction was canceled, so polling it cannot reach upstream.
-	staleAfterLogout := cookieJar{"mawam_device_browser": secondBrowser, "mawam_device_binding": secondBinding}
+	if jar["mawam_device_browser"] != browserCred {
+		t.Fatalf("logout mutated stable browser credential: %+v", jar)
+	}
+	staleAfterLogout := cookieJar{"mawam_device_browser": browserCred}
 	resp := requestApp(t, app, staleAfterLogout, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+secondTx+`"}`, map[string]string{"Origin": desktopIssuer})
 	if resp.StatusCode != http.StatusOK || !strings.Contains(readAll(t, resp), `"expired"`) {
 		t.Fatalf("transaction survived logout: %d", resp.StatusCode)
@@ -154,7 +165,10 @@ func TestDevicePairingConcurrentStartsBoundPerBrowserAndAdmitIndependentBrowsers
 	provider.mu.Unlock()
 
 	// Independent browser is admitted while the first provider call is still in flight.
-	independent := runStart(cookieJar{})
+	independentSeed := cookieJar{}
+	seedResp := requestApp(t, app, independentSeed, http.MethodGet, "/api/v1/auth/status", "", nil)
+	_ = readAll(t, seedResp)
+	independent := runStart(cookieJar{"mawam_device_browser": independentSeed["mawam_device_browser"]})
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
@@ -170,7 +184,7 @@ func TestDevicePairingConcurrentStartsBoundPerBrowserAndAdmitIndependentBrowsers
 	release()
 	select {
 	case res := <-firstCh:
-		if res.status != http.StatusOK || res.jar["mawam_device_binding"] == "" {
+		if res.status != http.StatusOK || res.jar["mawam_device_browser"] == "" {
 			t.Fatalf("first start = %d %s %+v", res.status, res.body, res.jar)
 		}
 	case <-time.After(3 * time.Second):
@@ -178,7 +192,7 @@ func TestDevicePairingConcurrentStartsBoundPerBrowserAndAdmitIndependentBrowsers
 	}
 	select {
 	case res := <-independent:
-		if res.status != http.StatusOK || res.jar["mawam_device_binding"] == "" {
+		if res.status != http.StatusOK || res.jar["mawam_device_browser"] == "" {
 			t.Fatalf("independent start = %d %s %+v", res.status, res.body, res.jar)
 		}
 	case <-time.After(3 * time.Second):
@@ -305,7 +319,7 @@ func TestDevicePairingLogoutCancelsInFlightStartWithoutGlobalIOWait(t *testing.T
 	}
 	select {
 	case res := <-startCh:
-		if res.status == http.StatusOK || res.jar["mawam_device_binding"] != "" {
+		if res.status == http.StatusOK || res.jar["mawam_sso_session"] != "" {
 			t.Fatalf("start survived logout: %d %s %+v", res.status, res.body, res.jar)
 		}
 		if !strings.Contains(res.body, "pairing_canceled") && !strings.Contains(res.body, "oidc_unavailable") {

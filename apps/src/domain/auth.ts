@@ -51,6 +51,7 @@ export const AUTH_ERROR_MESSAGES: Record<string, string> = {
   device_limit: "Too many pending sign-in requests. Wait a moment and try again.",
   device_start_in_progress: "A sign-in request is already starting in this browser. Wait a moment and try again.",
   pairing_canceled: "Sign-in was canceled or replaced. Start sign-in again.",
+  device_browser_init_required: "Sign-in browser session initialized. Please try the sign-in button again.",
   identity_verification_failed: "Could not verify your Masih Awam account. Please try again.",
   provider_unavailable: "Masih Awam Nexus is temporarily unavailable. Please try again.",
   provider_response_invalid: "Masih Awam Nexus returned an unexpected response. Please try again.",

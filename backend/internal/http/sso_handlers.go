@@ -117,7 +117,6 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	defer s.deviceSessionMu.Unlock()
 
 	browserID, _ := s.readDeviceBrowserID(c)
-	binding, hasBinding := s.readDeviceBinding(c)
 	desktopCreds, hasDesktopInstance := s.desktopInstance(c)
 	sess, hasSSOSession := s.readSSOSession(c)
 	desktopSession := hasSSOSession && sess.Desktop != nil
@@ -130,9 +129,6 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	// cookie and an in-flight start for this browser cannot outlive logout.
 	if browserID != "" {
 		s.deviceAuth.CancelBrowser(browserID)
-	}
-	if hasBinding {
-		s.deviceAuth.CancelBinding(binding.TransactionID, binding.Secret)
 	}
 	instanceID := ""
 	if hasDesktopInstance {
@@ -152,8 +148,8 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	if desktopRequest {
 		s.clearDesktopInstanceCookie(c)
 	}
-	s.clearDeviceBindingCookie(c)
-	s.clearDeviceBrowserCookie(c)
+	// The stable browser pairing credential stays intact (no mutable binding
+	// cookie to clear); all its pending transactions were cancelled above.
 	s.clearCookie(c, ssoSessionCookie, "/")
 	if raw := c.Cookies(sessionCookie); raw != "" {
 		_ = s.svc.EndSession(c.UserContext(), raw)

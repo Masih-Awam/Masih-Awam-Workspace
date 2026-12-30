@@ -139,6 +139,7 @@ func openapiPathsCore() map[string]any {
 		"403": oaProblem("Cross-origin or CSRF request refused."),
 		"413": oaProblem("Request body too large."),
 		"415": oaProblem("JSON content type required."),
+		"428": oaProblem("Stable browser pairing credential initialized; retry sign-in with the returned HttpOnly cookie."),
 		"429": oaProblemRetry("Pairing rate/concurrency limit reached."),
 		"500": oaProblem("Internal error."),
 		"503": oaProblemRetry("Provider unavailable or HTTPS required."),

@@ -442,8 +442,11 @@ func TestStartDeviceAuthorizationValidationAndContract(t *testing.T) {
 		{"credentialed verification", map[string]any{"verification_uri": "https://u:p@127.0.0.1/oidc/device"}, 0},
 		{"zero expiry", map[string]any{"expires_in": 0}, 0},
 		{"oversized expiry", map[string]any{"expires_in": 999999}, 0},
+		{"overflow raw expires_in", map[string]any{"expires_in": int(^uint(0) >> 1)}, 0},
+		{"overflow raw expires_in maxint", map[string]any{"expires_in": int(^uint(0)>>1) - 1}, 0},
 		{"negative interval", map[string]any{"interval": -1}, 0},
 		{"huge interval", map[string]any{"interval": int(maxProviderInterval/time.Second) + 1}, 0},
+		{"overflow raw interval", map[string]any{"interval": int(^uint(0) >> 1)}, 0},
 		{"bad complete uri", map[string]any{"verification_uri_complete": "https://evil.example/device?user_code=x"}, 0},
 		{"provider 500", nil, 500},
 	}

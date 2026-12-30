@@ -12,8 +12,21 @@ import (
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
 )
 
+func seedBrowserSession(t *testing.T, app *fiber.App, jar cookieJar) {
+	t.Helper()
+	if jar == nil || jar["mawam_device_browser"] != "" {
+		return
+	}
+	resp := requestApp(t, app, jar, http.MethodGet, "/api/v1/auth/status", "", nil)
+	_ = readAll(t, resp)
+	if resp.StatusCode != http.StatusOK || jar["mawam_device_browser"] == "" {
+		t.Fatalf("auth status did not establish browser credential: %d %+v", resp.StatusCode, jar)
+	}
+}
+
 func startPairing(t *testing.T, app *fiber.App, jar cookieJar, origin, body string) map[string]any {
 	t.Helper()
+	seedBrowserSession(t, app, jar)
 	resp := requestApp(t, app, jar, http.MethodPost, "/api/v1/auth/device/start", body, map[string]string{"Origin": origin})
 	raw := readAll(t, resp)
 	if resp.StatusCode != http.StatusOK {
@@ -45,8 +58,11 @@ func TestDevicePairingWebFlowBindingReplayAndProviderContract(t *testing.T) {
 	if !strings.HasPrefix(body["verificationUri"].(string), provider.url+"/oidc/device") {
 		t.Fatalf("unexpected verification URI: %v", body["verificationUri"])
 	}
-	if len(jar["mawam_device_binding"]) < 32 {
-		t.Fatalf("missing browser binding cookie: %+v", jar)
+	if len(jar["mawam_device_browser"]) < 32 {
+		t.Fatalf("missing stable browser credential cookie: %+v", jar)
+	}
+	if _, exists := jar["mawam_device_binding"]; exists {
+		t.Fatalf("mutable transaction binding cookie must not exist: %+v", jar)
 	}
 
 	provider.mu.Lock()
@@ -93,8 +109,11 @@ func TestDevicePairingWebFlowBindingReplayAndProviderContract(t *testing.T) {
 	if okResp.StatusCode != http.StatusOK || okBody["status"] != "complete" {
 		t.Fatalf("complete status = %d %+v", okResp.StatusCode, okBody)
 	}
-	if jar["mawam_sso_session"] == "" || jar["mawam_device_binding"] != "" {
+	if jar["mawam_sso_session"] == "" || jar["mawam_device_browser"] == "" {
 		t.Fatalf("cookies after completion: %+v", jar)
+	}
+	if _, exists := jar["mawam_device_binding"]; exists {
+		t.Fatalf("mutable transaction binding cookie must not exist: %+v", jar)
 	}
 	if strings.Contains(jar["mawam_sso_session"], "test-access-token") || strings.Contains(jar["mawam_sso_session"], "test-refresh-token") {
 		t.Fatal("raw upstream token leaked into session cookie")
@@ -125,8 +144,8 @@ func TestDevicePairingWebFlowBindingReplayAndProviderContract(t *testing.T) {
 	}
 	provider.mu.Unlock()
 
-	// Replaying the completion with the previously captured binding cookie is rejected.
-	replayJar := cookieJar{"mawam_device_binding": jar["mawam_device_binding"]}
+	// Replaying the completion with the same stable browser credential is rejected.
+	replayJar := cookieJar{"mawam_device_browser": jar["mawam_device_browser"]}
 	replay := requestApp(t, app, replayJar, http.MethodPost, statusPath, `{"transactionId":"`+txID+`"}`, map[string]string{"Origin": desktopIssuer})
 	replayRaw := readAll(t, replay)
 	if replayJar["mawam_sso_session"] != "" {
@@ -239,22 +258,23 @@ func TestDevicePairingDesktopRotationIsolationLogoutAndCancel(t *testing.T) {
 	txIDA := bodyA["transactionId"].(string)
 	jarB := cookieJar{}
 	_ = startPairing(t, app2, jarB, desktopIssuer, `{"returnTo":"/projects","desktop":true}`)
-	crossJar := cookieJar{"mawam_device_binding": jarA["mawam_device_binding"], "mawam_desktop_instance": jarB["mawam_desktop_instance"]}
+	crossJar := cookieJar{"mawam_device_browser": jarA["mawam_device_browser"], "mawam_desktop_instance": jarB["mawam_desktop_instance"]}
 	cross := requestApp(t, app2, crossJar, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+txIDA+`"}`, map[string]string{"Origin": desktopIssuer})
 	if cross.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-instance status = %d: %s", cross.StatusCode, readAll(t, cross))
 	}
 
 	// Logout cancels pending pairing, clears local session and never returns an end-session redirect.
-	savedBinding := jar["mawam_device_binding"]
-	_ = savedBinding
 	logout := requestApp(t, app, jar, http.MethodPost, "/api/v1/auth/logout", `{}`, map[string]string{"Origin": desktopIssuer})
 	logoutRaw := readAll(t, logout)
 	if logout.StatusCode != http.StatusOK || strings.Contains(logoutRaw, "end_session_url") {
 		t.Fatalf("logout = %d %s", logout.StatusCode, logoutRaw)
 	}
 	if jar["mawam_sso_session"] != "" || jar["mawam_desktop_instance"] != "" {
-		t.Fatalf("cookies after logout: %+v", jar)
+		t.Fatalf("session/desktop cookies after logout: %+v", jar)
+	}
+	if jar["mawam_device_browser"] == "" {
+		t.Fatal("stable browser pairing credential should remain ordering-independent after logout")
 	}
 	afterLogoutMe := requestApp(t, app, jar, http.MethodGet, "/api/v1/me", "", nil)
 	if afterLogoutMe.StatusCode != http.StatusUnauthorized {
@@ -268,13 +288,13 @@ func TestDevicePairingDesktopRotationIsolationLogoutAndCancel(t *testing.T) {
 	browserJar := cookieJar{}
 	webBody := startPairing(t, app3, browserJar, desktopIssuer, `{"returnTo":"/projects"}`)
 	webTx := webBody["transactionId"].(string)
-	webBinding := browserJar["mawam_device_binding"]
+	webBrowser := browserJar["mawam_device_browser"]
 	cancelLogout := requestApp(t, app3, browserJar, http.MethodPost, "/api/v1/auth/logout", `{}`, map[string]string{"Origin": desktopIssuer})
 	if cancelLogout.StatusCode != http.StatusOK {
 		t.Fatalf("web logout = %d", cancelLogout.StatusCode)
 	}
 	time.Sleep(1150 * time.Millisecond)
-	lateJar := cookieJar{"mawam_device_binding": webBinding}
+	lateJar := cookieJar{"mawam_device_browser": webBrowser}
 	late := requestApp(t, app3, lateJar, http.MethodPost, "/api/v1/auth/device/status", `{"transactionId":"`+webTx+`"}`, map[string]string{"Origin": desktopIssuer})
 	lateRaw := readAll(t, late)
 	if lateJar["mawam_sso_session"] != "" || strings.Contains(lateRaw, `"complete"`) {
@@ -349,20 +369,27 @@ func TestDevicePairingCustomHTTPSOriginsUseSamePublicClientNoCallback(t *testing
 	for _, origin := range []string{"https://alpha.example", "https://beta.example"} {
 		app := newDeviceHTTPEnv(t, provider, origin, httpapi.Options{})
 		jar := cookieJar{}
+		statusResp := requestApp(t, app, jar, http.MethodGet, "/api/v1/auth/status", "", nil)
+		_ = readAll(t, statusResp)
+		var secureBrowser, hostOnly bool
+		for _, cookie := range statusResp.Cookies() {
+			if cookie.Name == "mawam_device_browser" {
+				secureBrowser = cookie.Secure
+				hostOnly = cookie.Domain == ""
+			}
+		}
+		if !secureBrowser || !hostOnly {
+			t.Fatalf("origin %s browser credential cookie must be Secure and host-only: %+v", origin, statusResp.Cookies())
+		}
 		resp := requestApp(t, app, jar, http.MethodPost, "/api/v1/auth/device/start", `{"returnTo":"/projects"}`, map[string]string{"Origin": origin})
 		raw := readAll(t, resp)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("origin %s start = %d: %s", origin, resp.StatusCode, raw)
 		}
-		var secureBinding, hostOnly bool
 		for _, cookie := range resp.Cookies() {
 			if cookie.Name == "mawam_device_binding" {
-				secureBinding = cookie.Secure
-				hostOnly = cookie.Domain == ""
+				t.Fatalf("origin %s start emitted mutable binding cookie: %+v", origin, resp.Cookies())
 			}
-		}
-		if !secureBinding || !hostOnly {
-			t.Fatalf("origin %s binding cookie must be Secure and host-only: %+v", origin, resp.Cookies())
 		}
 	}
 	provider.mu.Lock()

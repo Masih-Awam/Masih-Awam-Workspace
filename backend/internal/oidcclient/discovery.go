@@ -220,10 +220,12 @@ func (c *Client) StartDeviceAuthorization(ctx context.Context) (DeviceAuthorizat
 			return DeviceAuthorization{}, fmt.Errorf("%w: invalid verification_uri_complete", ErrOIDCUnavailable)
 		}
 	}
-	if auth.ExpiresIn <= 0 || time.Duration(auth.ExpiresIn)*time.Second > maxDeviceExpiresIn {
+	maxExpiresSeconds := int(maxDeviceExpiresIn / time.Second)
+	if auth.ExpiresIn <= 0 || auth.ExpiresIn > maxExpiresSeconds {
 		return DeviceAuthorization{}, fmt.Errorf("%w: invalid expires_in", ErrOIDCUnavailable)
 	}
-	if auth.Interval < 0 || time.Duration(auth.Interval)*time.Second > maxProviderInterval {
+	maxIntervalSeconds := int(maxProviderInterval / time.Second)
+	if auth.Interval < 0 || auth.Interval > maxIntervalSeconds {
 		return DeviceAuthorization{}, fmt.Errorf("%w: invalid interval", ErrOIDCUnavailable)
 	}
 	if auth.Interval == 0 {

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -45,8 +44,8 @@ type StartOptions struct {
 	Desktop           bool
 }
 
-// StartedDevicePairing is the server-side start result. BindingSecret is
-// placed only in an HttpOnly sealed cookie and never in JSON responses.
+// StartedDevicePairing is the server-side start result. BindingSecret matches
+// the stable sealed browser credential and is never returned in JSON.
 type StartedDevicePairing struct {
 	TransactionID           string
 	BindingSecret           string
@@ -137,14 +136,6 @@ func randomHex(nBytes int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
-}
-
-func randomSecret() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func hashBinding(secret string) []byte {
@@ -298,11 +289,9 @@ func (m *DeviceManager) Start(ctx context.Context, opts StartOptions) (StartedDe
 		m.releaseReservation(browserID, reservationToken)
 		return StartedDevicePairing{}, ErrOIDCUnavailable
 	}
-	bindingSecret, err := randomSecret()
-	if err != nil {
-		m.releaseReservation(browserID, reservationToken)
-		return StartedDevicePairing{}, ErrOIDCUnavailable
-	}
+	// The stable sealed browser credential is the transaction binding proof;
+	// there is no mutable per-transaction binding cookie to race on delivery.
+	bindingSecret := browserID
 
 	now = m.nowUTC()
 	expiresAt := now.Add(time.Duration(auth.ExpiresIn) * time.Second)
@@ -388,8 +377,7 @@ func (m *DeviceManager) IsActive(txID, bindingSecret string) bool {
 }
 
 // IsBrowserIdle reports whether no transaction or start reservation is active
-// for browserID. It is used before clearing an old binding cookie so stale
-// responses cannot erase a newer binding.
+// for browserID.
 func (m *DeviceManager) IsBrowserIdle(browserID string) bool {
 	if m == nil || browserID == "" {
 		return false
@@ -577,8 +565,8 @@ func (m *DeviceManager) Cancel(txID, bindingSecret string, desktop DeviceBinding
 	return true, true
 }
 
-// CancelBinding cancels a transaction using only its browser binding secret.
-// It is used during logout after the browser proves it owns the binding cookie.
+// CancelBinding cancels a transaction using only its browser binding secret
+// (the stable sealed browser credential).
 func (m *DeviceManager) CancelBinding(txID, bindingSecret string) bool {
 	if m == nil {
 		return false
