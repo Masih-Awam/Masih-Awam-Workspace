@@ -150,7 +150,7 @@ func (s *ToolchainStore) renamePath(oldpath, newpath string) error {
 	if s.renameFunc != nil {
 		return s.renameFunc(oldpath, newpath)
 	}
-	return os.Rename(oldpath, newpath)
+	return renamePathWithRetry(oldpath, newpath)
 }
 
 type stackActivation struct {

@@ -517,7 +517,7 @@ func atomicActivateNodeRevisionWithWriter(
 	}
 
 	revDir := filepath.Join(revisionsDir, revID)
-	if err := os.Rename(stagingDir, revDir); err != nil {
+	if err := renamePathWithRetry(stagingDir, revDir); err != nil {
 		return "", fmt.Errorf("move staged toolchain into revision dir: %w", err)
 	}
 
@@ -533,7 +533,7 @@ func atomicActivateNodeRevisionWithWriter(
 	var legacyDir string
 	if linfo, lerr := os.Lstat(activeLink); lerr == nil && linfo.Mode()&os.ModeSymlink == 0 {
 		legacyDir = filepath.Join(revisionsDir, "legacy-"+randHex(6))
-		if err := os.Rename(activeLink, legacyDir); err != nil {
+		if err := renamePathWithRetry(activeLink, legacyDir); err != nil {
 			_ = os.Remove(tmpLink)
 			_ = os.RemoveAll(revDir)
 			return "", fmt.Errorf("relocate legacy toolchain dir: %w", err)
@@ -542,7 +542,7 @@ func atomicActivateNodeRevisionWithWriter(
 
 	if err := renameFn(tmpLink, activeLink); err != nil {
 		if legacyDir != "" {
-			_ = os.Rename(legacyDir, activeLink)
+			_ = renamePathWithRetry(legacyDir, activeLink)
 		}
 		_ = os.Remove(tmpLink)
 		_ = os.RemoveAll(revDir)
