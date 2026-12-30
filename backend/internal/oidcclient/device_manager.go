@@ -24,8 +24,7 @@ const (
 	minRetryDelay                  = time.Second
 	deviceStartTimeout             = 30 * time.Second
 	devicePollTimeout              = 45 * time.Second
-	maxBrowserEpochs               = 4096
-	browserEpochRetention          = SessionLifetime + 5*time.Minute
+	defaultMaxBrowserSessions      = 4096
 )
 
 var (
@@ -86,8 +85,8 @@ type startReservation struct {
 	cancel context.CancelFunc
 }
 
-type browserEpochRecord struct {
-	epoch     uint64
+type browserSessionRecord struct {
+	browserID string
 	expiresAt time.Time
 }
 
@@ -115,27 +114,29 @@ type deviceTransaction struct {
 // DeviceManager owns the bounded, ephemeral, demand-driven device flow state
 // machine shared by browser and desktop Workspace deployments.
 type DeviceManager struct {
-	client        *Client
-	mu            sync.Mutex
-	txs           map[string]*deviceTransaction
-	browserTx     map[string]string
-	reservations  map[string]*startReservation
-	browserEpochs map[string]browserEpochRecord
-	maxActive     int
-	closed        bool
-	now           func() time.Time
+	client             *Client
+	mu                 sync.Mutex
+	txs                map[string]*deviceTransaction
+	browserTx          map[string]string
+	reservations       map[string]*startReservation
+	browserSessions    map[string]browserSessionRecord
+	maxActive          int
+	maxBrowserSessions int
+	closed             bool
+	now                func() time.Time
 }
 
 // NewDeviceManager creates an empty bounded transaction manager.
 func NewDeviceManager(client *Client) *DeviceManager {
 	return &DeviceManager{
-		client:        client,
-		txs:           make(map[string]*deviceTransaction),
-		browserTx:     make(map[string]string),
-		reservations:  make(map[string]*startReservation),
-		browserEpochs: make(map[string]browserEpochRecord),
-		maxActive:     DeviceMaxActiveTransactions,
-		now:           func() time.Time { return time.Now().UTC() },
+		client:             client,
+		txs:                make(map[string]*deviceTransaction),
+		browserTx:          make(map[string]string),
+		reservations:       make(map[string]*startReservation),
+		browserSessions:    make(map[string]browserSessionRecord),
+		maxActive:          DeviceMaxActiveTransactions,
+		maxBrowserSessions: defaultMaxBrowserSessions,
+		now:                func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -401,83 +402,108 @@ func (m *DeviceManager) IsBrowserIdle(browserID string) bool {
 	return !active
 }
 
-func (m *DeviceManager) cleanupBrowserEpochsLocked(now time.Time) {
-	for id, rec := range m.browserEpochs {
+func (m *DeviceManager) cleanupBrowserSessionsLocked(now time.Time) {
+	for id, rec := range m.browserSessions {
 		if !now.Before(rec.expiresAt) {
-			delete(m.browserEpochs, id)
+			delete(m.browserSessions, id)
 		}
 	}
 }
 
-// BrowserEpoch returns the current server-side session issuance epoch for a
-// stable browser credential. New sessions are bound to this epoch.
-func (m *DeviceManager) BrowserEpoch(browserID string) uint64 {
-	if m == nil || browserID == "" {
-		return 0
+func (m *DeviceManager) browserSessionLimit() int {
+	if m.maxBrowserSessions > 0 {
+		return m.maxBrowserSessions
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.browserEpochs == nil {
-		m.browserEpochs = make(map[string]browserEpochRecord)
-	}
-	m.cleanupBrowserEpochsLocked(m.nowUTC())
-	return m.browserEpochs[browserID].epoch
+	return defaultMaxBrowserSessions
 }
 
-// ValidateBrowserEpoch checks the sealed session epoch against the bounded
-// server-side revocation table. Absent records represent epoch 0 (the default
-// epoch) so sessions survive server restarts; logged-out browser credentials
-// carry a nonzero tombstone until the maximum session lifetime elapses.
-func (m *DeviceManager) ValidateBrowserEpoch(browserID string, epoch uint64) bool {
-	if m == nil || browserID == "" {
+// RegisterBrowserSession adds a positive live-session record. Missing, expired
+// or evicted records fail closed; eviction invalidates the oldest session
+// rather than ever authorizing an absent record.
+func (m *DeviceManager) RegisterBrowserSession(browserID, sessionID string, expiresAt time.Time) bool {
+	if m == nil || browserID == "" || sessionID == "" {
 		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.browserEpochs == nil {
-		return epoch == 0
+	if m.closed {
+		return false
 	}
-	m.cleanupBrowserEpochsLocked(m.nowUTC())
-	rec, ok := m.browserEpochs[browserID]
-	if !ok {
-		return epoch == 0
+	now := m.nowUTC()
+	if !expiresAt.After(now) {
+		return false
 	}
-	return rec.epoch == epoch
+	if m.browserSessions == nil {
+		m.browserSessions = make(map[string]browserSessionRecord)
+	}
+	m.cleanupBrowserSessionsLocked(now)
+	if _, exists := m.browserSessions[sessionID]; exists {
+		return false
+	}
+	limit := m.browserSessionLimit()
+	for len(m.browserSessions) >= limit {
+		var oldestID string
+		var oldest time.Time
+		for id, candidate := range m.browserSessions {
+			if oldestID == "" || candidate.expiresAt.Before(oldest) {
+				oldestID, oldest = id, candidate.expiresAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(m.browserSessions, oldestID)
+	}
+	m.browserSessions[sessionID] = browserSessionRecord{browserID: browserID, expiresAt: expiresAt}
+	return true
 }
 
-// RevokeBrowserSessions advances the browser's issuance epoch and retains a
-// bounded tombstone for at least the maximum sealed-session lifetime.
+// ValidateBrowserSession requires a positive, live, non-expired record for the
+// exact BrowserID + SessionID pair.
+func (m *DeviceManager) ValidateBrowserSession(browserID, sessionID string) bool {
+	if m == nil || browserID == "" || sessionID == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.browserSessions == nil {
+		return false
+	}
+	now := m.nowUTC()
+	m.cleanupBrowserSessionsLocked(now)
+	rec, ok := m.browserSessions[sessionID]
+	if !ok {
+		return false
+	}
+	return rec.browserID == browserID && now.Before(rec.expiresAt)
+}
+
+// RevokeBrowserSessions removes every positive live-session record for one
+// established browser credential. Missing records therefore stay invalid.
 func (m *DeviceManager) RevokeBrowserSessions(browserID string) {
 	if m == nil || browserID == "" {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.browserEpochs == nil {
-		m.browserEpochs = make(map[string]browserEpochRecord)
-	}
-	now := m.nowUTC()
-	m.cleanupBrowserEpochsLocked(now)
-	rec := m.browserEpochs[browserID]
-	rec.epoch++
-	if rec.epoch == 0 {
-		rec.epoch = 1
-	}
-	rec.expiresAt = now.Add(browserEpochRetention)
-	m.browserEpochs[browserID] = rec
-	for len(m.browserEpochs) > maxBrowserEpochs {
-		var oldestID string
-		var oldest time.Time
-		for id, candidate := range m.browserEpochs {
-			if oldestID == "" || candidate.expiresAt.Before(oldest) {
-				oldestID = id
-				oldest = candidate.expiresAt
-			}
+	for id, rec := range m.browserSessions {
+		if rec.browserID == browserID {
+			delete(m.browserSessions, id)
 		}
-		if oldestID == "" {
-			break
-		}
-		delete(m.browserEpochs, oldestID)
+	}
+}
+
+// RevokeBrowserSession removes a single positive record (used when issuance
+// fails after registration).
+func (m *DeviceManager) RevokeBrowserSession(browserID, sessionID string) {
+	if m == nil || browserID == "" || sessionID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.browserSessions[sessionID]
+	if ok && rec.browserID == browserID {
+		delete(m.browserSessions, sessionID)
 	}
 }
 
@@ -717,6 +743,9 @@ func (m *DeviceManager) Shutdown() {
 	}
 	for id := range m.txs {
 		m.removeTxLocked(id)
+	}
+	for id := range m.browserSessions {
+		delete(m.browserSessions, id)
 	}
 }
 

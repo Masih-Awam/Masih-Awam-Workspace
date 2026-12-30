@@ -8,7 +8,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/launch"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 )
 
@@ -118,6 +117,10 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	defer s.deviceSessionMu.Unlock()
 
 	browserID, _ := s.readDeviceBrowserID(c)
+	rawSession, hasRawSession := s.openRawSSOSession(c)
+	if browserID == "" && hasRawSession {
+		browserID = rawSession.BrowserID
+	}
 	desktopCreds, hasDesktopInstance := s.desktopInstance(c)
 	sess, hasSSOSession := s.readSSOSession(c)
 	desktopSession := hasSSOSession && sess.Desktop != nil
@@ -126,9 +129,9 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	if s.github != nil && sessHash != "" {
 		s.github.CancelDeviceFlowsForSession(sessHash)
 	}
-	// Cancel by stable browser session and advance its server-side session
-	// issuance epoch so an already-built but delayed completion cookie cannot
-	// authenticate after logout.
+	// Cancel by stable browser session and remove every positive live-session
+	// record for that credential. A delayed completion cookie therefore cannot
+	// authenticate after logout; missing/revoked records fail closed.
 	if browserID != "" {
 		s.deviceAuth.CancelBrowser(browserID)
 		s.deviceAuth.RevokeBrowserSessions(browserID)
@@ -152,15 +155,8 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	if desktopRequest {
 		s.clearDesktopInstanceCookie(c)
 	}
-	// Rotate the stable browser credential cookie. Any delayed response carrying
-	// an older sealed session is bound to the old credential/epoch and rejected.
-	if newBrowserID, err := launch.RandomHex(24); err == nil && s.oidcRP != nil {
-		if err := s.setDeviceBrowserCookie(c, newBrowserID); err != nil {
-			s.clearDeviceBrowserCookie(c)
-		}
-	} else {
-		s.clearDeviceBrowserCookie(c)
-	}
+	// Keep the stable browser credential value: live-session revocation is
+	// positive and server-side, so stale cookie responses cannot restore auth.
 	s.clearCookie(c, ssoSessionCookie, "/")
 	if raw := c.Cookies(sessionCookie); raw != "" {
 		_ = s.svc.EndSession(c.UserContext(), raw)
@@ -195,13 +191,13 @@ func (s *server) validSSOSession(sess *oidcclient.AuthSession) bool {
 	if sess.Issuer != s.oidcRP.Config().Issuer {
 		return false
 	}
-	if sess.BrowserID == "" || !s.deviceAuth.ValidateBrowserEpoch(sess.BrowserID, sess.BrowserEpoch) {
+	if sess.BrowserID == "" || sess.SessionID == "" || !s.deviceAuth.ValidateBrowserSession(sess.BrowserID, sess.SessionID) {
 		return false
 	}
 	return time.Now().UTC().Before(sess.ExpiresAt)
 }
 
-func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {
+func (s *server) openRawSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {
 	if s.oidcRP == nil {
 		return oidcclient.AuthSession{}, false
 	}
@@ -215,6 +211,14 @@ func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {
 	}
 	var sess oidcclient.AuthSession
 	if err := json.Unmarshal(plain, &sess); err != nil {
+		return oidcclient.AuthSession{}, false
+	}
+	return sess, true
+}
+
+func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {
+	sess, ok := s.openRawSSOSession(c)
+	if !ok {
 		return oidcclient.AuthSession{}, false
 	}
 	if !s.validSSOSession(&sess) {

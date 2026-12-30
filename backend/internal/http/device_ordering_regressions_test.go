@@ -51,9 +51,8 @@ func TestDelayedWebCompletionCookieCannotResurrectSessionAfterLogout(t *testing.
 	if logoutResp.StatusCode != http.StatusOK {
 		t.Fatalf("logout = %d %s", logoutResp.StatusCode, readAll(t, logoutResp))
 	}
-	newBrowserCred := browserJar["mawam_device_browser"]
-	if newBrowserCred == "" || newBrowserCred == oldBrowserCred {
-		t.Fatalf("logout did not rotate browser credential: %+v", browserJar)
+	if browserJar["mawam_device_browser"] != oldBrowserCred {
+		t.Fatalf("logout changed stable browser credential unexpectedly: %+v", browserJar)
 	}
 	if browserJar["mawam_sso_session"] != "" {
 		t.Fatalf("logout did not clear session cookie: %+v", browserJar)
@@ -71,14 +70,14 @@ func TestDelayedWebCompletionCookieCannotResurrectSessionAfterLogout(t *testing.
 	}
 
 	// Even replaying the old browser credential + old session cookie is rejected
-	// by the server-side browser issuance epoch revoked at logout.
+	// because logout removed the positive live-session record.
 	oldPairJar := cookieJar{"mawam_device_browser": oldBrowserCred, "mawam_sso_session": oldSessionCookie}
 	oldReplay := requestApp(t, app, oldPairJar, http.MethodGet, "/api/v1/me", "", nil)
 	if oldReplay.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked browser epoch session accepted: %d %s", oldReplay.StatusCode, readAll(t, oldReplay))
 	}
 
-	// A fresh pairing using the rotated browser credential must still succeed.
+	// A fresh pairing using the same stable browser credential must still succeed.
 	freshStart := startPairing(t, app, browserJar, desktopIssuer, `{"returnTo":"/projects"}`)
 	freshTx := freshStart["transactionId"].(string)
 	time.Sleep(1150 * time.Millisecond)
@@ -91,8 +90,9 @@ func TestDelayedWebCompletionCookieCannotResurrectSessionAfterLogout(t *testing.
 		t.Fatalf("fresh pairing session rejected: %d %s", meFresh.StatusCode, readAll(t, meFresh))
 	}
 	freshSession := openTestSSOSession(t, browserJar["mawam_sso_session"])
-	if freshSession.BrowserID != openTestBrowserCredentialID(t, newBrowserCred) || freshSession.BrowserEpoch != 0 {
-		t.Fatalf("fresh session not bound to rotated browser credential/epoch: %+v", freshSession)
+	oldSession := openTestSSOSession(t, oldSessionCookie)
+	if freshSession.BrowserID != openTestBrowserCredentialID(t, browserJar["mawam_device_browser"]) || freshSession.SessionID == "" || freshSession.SessionID == oldSession.SessionID {
+		t.Fatalf("fresh session not bound to new positive live-session record: fresh=%+v old=%+v", freshSession, oldSession)
 	}
 }
 

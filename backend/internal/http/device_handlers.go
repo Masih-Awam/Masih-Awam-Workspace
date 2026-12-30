@@ -16,7 +16,7 @@ import (
 const (
 	desktopInstanceCookie  = "mawam_desktop_instance"
 	deviceBrowserCookie    = "mawam_device_browser"
-	deviceBrowserMaxAge    = 3600
+	deviceBrowserMaxAge    = ssoSessionMaxAge + 300
 	desktopCompletionTTL   = 2 * time.Minute
 	desktopMaxTx           = 128
 	maxProvisionalDesktops = 256
@@ -48,15 +48,7 @@ func (s *server) setDeviceBrowserCookie(c *fiber.Ctx, browserID string) error {
 	if err != nil {
 		return err
 	}
-	c.Cookie(&fiber.Cookie{
-		Name:     deviceBrowserCookie,
-		Value:    sealed,
-		Path:     "/api/v1",
-		MaxAge:   deviceBrowserMaxAge,
-		HTTPOnly: true,
-		Secure:   s.secureCookie(),
-		SameSite: "Lax",
-	})
+	s.setDeviceBrowserCookieValue(c, sealed)
 	return nil
 }
 
@@ -76,6 +68,26 @@ func (s *server) decodeDeviceBrowserCredential(raw string) (string, bool) {
 		return "", false
 	}
 	return payload.ID, true
+}
+
+func (s *server) setDeviceBrowserCookieValue(c *fiber.Ctx, value string) {
+	c.Cookie(&fiber.Cookie{
+		Name:     deviceBrowserCookie,
+		Value:    value,
+		Path:     "/api/v1",
+		MaxAge:   deviceBrowserMaxAge,
+		HTTPOnly: true,
+		Secure:   s.secureCookie(),
+		SameSite: "Lax",
+	})
+}
+
+// refreshDeviceBrowserCookie extends the existing stable credential's lifetime
+// without changing its identity/value, so stale responses cannot rotate it.
+func (s *server) refreshDeviceBrowserCookie(c *fiber.Ctx) {
+	if raw := c.Cookies(deviceBrowserCookie); raw != "" {
+		s.setDeviceBrowserCookieValue(c, raw)
+	}
 }
 
 func (s *server) readDeviceBrowserID(c *fiber.Ctx) (string, bool) {
@@ -294,8 +306,10 @@ func (s *server) deviceStart(c *fiber.Ctx) error {
 		s.deviceSessionMu.Unlock()
 		return writeProblem(c, fiber.StatusConflict, "pairing_canceled", "Sign-in start was canceled. Start sign-in again.")
 	}
-	// Startup emits no companion cookie; the stable provisional binding lives
-	// server-side until completion sets the final rotated cookie.
+	// Startup emits no mutable companion cookie; refresh only the stable browser
+	// credential's expiry (same identity/value). The provisional desktop binding
+	// lives server-side until completion sets the final rotated cookie.
+	s.refreshDeviceBrowserCookie(c)
 	s.deviceSessionMu.Unlock()
 
 	expiresIn := int(math.Ceil(time.Until(started.ExpiresAt).Seconds()))
@@ -388,18 +402,28 @@ func (s *server) deviceStatus(c *fiber.Ctx) error {
 			return c.JSON(fiber.Map{"status": "expired"})
 		}
 		session.BrowserID = browserID
-		session.BrowserEpoch = s.deviceAuth.BrowserEpoch(browserID)
+		sessionID, err := launch.RandomHex(32)
+		if err != nil {
+			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish sign-in.")
+		}
+		session.SessionID = sessionID
+		if !s.deviceAuth.RegisterBrowserSession(browserID, sessionID, session.ExpiresAt) {
+			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish sign-in.")
+		}
 		if !s.retainBrokerIDToken() {
 			session.IDToken = ""
 		}
+		s.refreshDeviceBrowserCookie(c)
 		if result.Desktop {
 			creds, ok := s.resolveDesktopCredsLocked(c, browserID)
 			if !ok {
+				s.deviceAuth.RevokeBrowserSession(browserID, sessionID)
 				return writeProblem(c, fiber.StatusForbidden, "desktop_instance_invalid", "This request does not belong to the initiating desktop instance.")
 			}
 			return s.finishDesktopDeviceSignInLocked(c, session, result.ReturnTo, creds, browserID)
 		}
 		if _, err := s.setSSOSessionCookie(c, session); err != nil {
+			s.deviceAuth.RevokeBrowserSession(browserID, sessionID)
 			return writeProblem(c, fiber.StatusInternalServerError, "session_failed", "Could not finish sign-in.")
 		}
 		return c.JSON(fiber.Map{"status": "complete", "returnTo": result.ReturnTo})

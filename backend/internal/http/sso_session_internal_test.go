@@ -24,6 +24,10 @@ func TestLegacyOrAmbiguousSealedSessionsRequireRepairingOnly(t *testing.T) {
 		Provenance: oidcclient.SessionProvenanceDevice,
 		ExpiresAt:  future,
 		BrowserID:  "browser-credential-123456789012345678901234567890",
+		SessionID:  "positive-session-123456789012345678901234567890123456789012345678",
+	}
+	if !s.deviceAuth.RegisterBrowserSession(valid.BrowserID, valid.SessionID, valid.ExpiresAt) {
+		t.Fatal("register live session")
 	}
 	if !s.validSSOSession(valid) {
 		t.Fatal("current device-provenance session rejected")
@@ -54,13 +58,29 @@ func TestLegacyOrAmbiguousSealedSessionsRequireRepairingOnly(t *testing.T) {
 	if s.validSSOSession(&noBrowser) {
 		t.Fatal("session without browser credential binding accepted")
 	}
-	revoked := *valid
-	s.deviceAuth.RevokeBrowserSessions(revoked.BrowserID)
-	if s.validSSOSession(&revoked) {
-		t.Fatal("session with revoked browser epoch accepted")
+	noSessionID := *valid
+	noSessionID.SessionID = ""
+	if s.validSSOSession(&noSessionID) {
+		t.Fatal("session without positive live-session record accepted")
 	}
-	revoked.BrowserEpoch = s.deviceAuth.BrowserEpoch(revoked.BrowserID)
-	if !s.validSSOSession(&revoked) {
-		t.Fatal("fresh epoch session rejected")
+	missing := *valid
+	missing.SessionID = "missing-positive-session-record-000000000000000000000000000000000000"
+	if s.validSSOSession(&missing) {
+		t.Fatal("missing positive live-session record accepted")
+	}
+	s.deviceAuth.RevokeBrowserSessions(valid.BrowserID)
+	if s.validSSOSession(valid) {
+		t.Fatal("revoked live session accepted")
+	}
+	fresh := *valid
+	fresh.SessionID = "fresh-session-1234567890123456789012345678901234567890123456789012"
+	if !s.deviceAuth.RegisterBrowserSession(fresh.BrowserID, fresh.SessionID, fresh.ExpiresAt) {
+		t.Fatal("register fresh live session")
+	}
+	if !s.validSSOSession(&fresh) {
+		t.Fatal("fresh live session rejected")
+	}
+	if s.validSSOSession(valid) {
+		t.Fatal("old revoked session became valid after fresh issuance")
 	}
 }
