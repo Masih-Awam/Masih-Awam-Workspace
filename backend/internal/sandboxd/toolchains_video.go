@@ -433,11 +433,16 @@ func (s *ToolchainStore) installVideoSysroot(ctx context.Context, sysrootDir str
 		return fmt.Errorf("%w: %v", ErrToolchainStateWrite, err)
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
-	sysrootCtx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+	// The sysroot is fetched from live distro mirrors. Bound individual apt network
+	// stalls and retry transient failures so one slow request cannot silently consume
+	// the whole operation deadline, while keeping a generous overall cap.
+	const sysrootTimeout = 12 * time.Minute
+	sysrootCtx, cancel := context.WithTimeout(ctx, sysrootTimeout)
 	defer cancel()
 	script := `set -eu
 mkdir -p "$WORK/state/lists/partial" "$WORK/cache/archives/partial" "$WORK/debs" "$WORK/empty"
-APT_OPTS="-o Dir::Etc::Parts=$WORK/empty -o Dir::State=$WORK/state -o Dir::State::Lists=$WORK/state/lists -o Dir::Cache=$WORK/cache -o Dir::Cache::archives=$WORK/cache/archives -o Dir::State::status=/var/lib/dpkg/status -o APT::Get::AllowUnauthenticated=false"
+APT_OPTS="-o Dir::Etc::Parts=$WORK/empty -o Dir::State=$WORK/state -o Dir::State::Lists=$WORK/state/lists -o Dir::Cache=$WORK/cache -o Dir::Cache::archives=$WORK/cache/archives -o Dir::State::status=/var/lib/dpkg/status -o APT::Get::AllowUnauthenticated=false -o Acquire::ForceIPv4=true -o Acquire::Languages=none -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::ftp::Timeout=30 -o Acquire::Retries=3"
+echo "refreshing distro package metadata" >&2
 apt-get $APT_OPTS update -qq
 ROOT_CANDIDATES="libnss3 libnspr4 libatk1.0-0 libatk1.0-0t64 libatk-bridge2.0-0 libatk-bridge2.0-0t64 libcups2 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libasound2 libpango-1.0-0 libcairo2 libdbus-1-3 libexpat1 libfontconfig1 libglib2.0-0 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxext6 libxi6 libxrender1 libxss1 libxtst6 fonts-liberation"
 ROOT_PKGS=""
@@ -470,7 +475,13 @@ if [ -z "$TO_DL" ]; then
   echo "no packages selected for isolated sysroot" >&2; exit 3
 fi
 cd "$WORK/debs"
-apt-get $APT_OPTS download $TO_DL >/dev/null
+for p in $TO_DL; do
+  echo "downloading $p" >&2
+  if ! apt-get $APT_OPTS download "$p" >"$WORK/apt-download.log" 2>&1; then
+    cat "$WORK/apt-download.log" >&2
+    exit 5
+  fi
+done
 count=0
 for deb in *.deb; do dpkg-deb -x "$deb" "$SYSROOT"; count=$((count+1)); done
 if [ "$count" -eq 0 ]; then
@@ -478,7 +489,7 @@ if [ "$count" -eq 0 ]; then
 fi
 if [ ! -d "$SYSROOT/usr/lib" ]; then
   for p in $ROOT_PKGS; do
-    apt-get $APT_OPTS download "$p" >/dev/null || continue
+    apt-get $APT_OPTS download "$p" >"$WORK/apt-download.log" 2>&1 || continue
     for deb in "$p"_*.deb; do [ -f "$deb" ] && dpkg-deb -x "$deb" "$SYSROOT"; done
     [ -d "$SYSROOT/usr/lib" ] && break
   done
@@ -495,12 +506,17 @@ fi
 	}
 	cmd.Stdout = &out
 	cmd.Stderr = &out
+	contain(cmd)
 	if err := cmd.Run(); err != nil {
+		outText := boundOutput(out.String())
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && (exitErr.ExitCode() == 3 || exitErr.ExitCode() == 4) {
-			return fmt.Errorf("%w: isolated Chromium sysroot could not select verified distro packages (%s)", ErrMissingPrerequisite, boundOutput(out.String()))
+			return fmt.Errorf("%w: isolated Chromium sysroot could not select verified distro packages (%s)", ErrMissingPrerequisite, outText)
 		}
-		return fmt.Errorf("%w: isolated Chromium sysroot download failed: %v (%s)", ErrToolchainDownload, err, boundOutput(out.String()))
+		if errors.Is(sysrootCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			return fmt.Errorf("%w: isolated Chromium sysroot preparation timed out after %s (%s)", ErrToolchainDownload, sysrootTimeout, outText)
+		}
+		return fmt.Errorf("%w: isolated Chromium sysroot download failed: %v (%s)", ErrToolchainDownload, err, outText)
 	}
 	return nil
 }
