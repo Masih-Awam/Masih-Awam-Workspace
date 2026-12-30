@@ -124,13 +124,6 @@ export function openAppDestination(raw: string): boolean {
   }
 }
 
-export interface DesktopLoginStart {
-  transactionId: string;
-  browserUrl: string;
-}
-
-export type DesktopLoginStatus = "pending" | "complete" | "error" | "cancelled" | "expired";
-
 async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method: "POST",
@@ -156,36 +149,6 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
     throw new Error(detail);
   }
   return parsed as T;
-}
-
-export async function startDesktopLogin(returnTo: string, signal?: AbortSignal): Promise<DesktopLoginStart> {
-  const safeReturn = safeReturnTo(returnTo);
-  const result = await postJson<{ transactionId?: unknown; browserUrl?: unknown }>(
-    "/api/v1/auth/desktop/start",
-    { returnTo: safeReturn },
-    signal,
-  );
-  if (typeof result.transactionId !== "string" || typeof result.browserUrl !== "string") {
-    throw new Error("Desktop sign-in could not be started.");
-  }
-  await waitForDesktopBridge();
-  if (!openExternalUrl(result.browserUrl)) {
-    await cancelDesktopLogin(result.transactionId).catch(() => {});
-    throw new Error("Could not open the system browser for sign-in.");
-  }
-  return { transactionId: result.transactionId, browserUrl: result.browserUrl };
-}
-
-export async function pollDesktopLogin(transactionId: string, signal?: AbortSignal): Promise<{ status: DesktopLoginStatus; error?: string }> {
-  return postJson<{ status: DesktopLoginStatus; error?: string }>(
-    "/api/v1/auth/desktop/status",
-    { transactionId },
-    signal,
-  );
-}
-
-export async function cancelDesktopLogin(transactionId: string): Promise<void> {
-  await postJson("/api/v1/auth/desktop/cancel", { transactionId });
 }
 
 export interface DesktopGitHubStart {

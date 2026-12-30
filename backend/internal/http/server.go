@@ -121,7 +121,7 @@ type server struct {
 	githubGrants    *execbroker.GitHubGrantStore
 	governance      *governance.Service
 	mcpHTTP         http.Handler
-	desktopAuth     *desktopAuthManager
+	deviceAuth      *oidcclient.DeviceManager
 	desktopGitHub   *desktopGitHubManager
 	desktopSessions *desktopSessionRegistry
 	// desktopAuthTxMu serializes desktop login completion/logout and the final
@@ -172,6 +172,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	oidcRP := opt.OIDCRP
 	if oidcRP == nil {
 		oidcRP, _ = oidcclient.NewClient(oidcclient.LoadConfigFromEnv(svc.Issuer()), nil)
+	}
+	for _, warning := range oidcclient.LegacyEnvWarnings() {
+		slog.Warn(warning)
 	}
 	var srcSvc *sourcefiles.Service
 	var execBroker *execbroker.Broker
@@ -245,7 +248,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		github:          opt.GitHub,
 		githubGrants:    githubGrants,
 		governance:      govSvc,
-		desktopAuth:     newDesktopAuthManager(),
+		deviceAuth:      oidcclient.NewDeviceManager(oidcRP),
 		desktopGitHub:   newDesktopGitHubManager(),
 		desktopSessions: newDesktopSessionRegistry(),
 	}
@@ -340,6 +343,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		if previewMgr != nil {
 			previewMgr.Shutdown()
 		}
+		s.deviceAuth.Shutdown()
 		events.Close()
 		return nil
 	})

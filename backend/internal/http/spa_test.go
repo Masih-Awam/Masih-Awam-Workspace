@@ -38,7 +38,7 @@ func newSPAEnv(t *testing.T) *env {
 
 func TestSPAServesIndexAndClientRoutes(t *testing.T) {
 	e := newSPAEnv(t)
-	for _, p := range []string{"/", "/login", "/auth/callback", "/projects", "/projects/abc-123"} {
+	for _, p := range []string{"/", "/login", "/projects", "/projects/abc-123"} {
 		r := e.do("GET", p, nil, nil)
 		if r.StatusCode != 200 || readBody(r) != indexHTML {
 			t.Errorf("GET %s: want index.html, got %d", p, r.StatusCode)

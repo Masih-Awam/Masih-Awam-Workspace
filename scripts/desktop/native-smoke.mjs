@@ -303,6 +303,28 @@ async function verifyEmbeddedSpa(baseURL) {
   if (!asset.ok) throw new Error(`embedded JS asset returned HTTP ${asset.status}`);
 }
 
+async function verifyDevicePairingAuth(baseURL) {
+  const status = await fetch(`${baseURL}/api/v1/auth/status`, { signal: AbortSignal.timeout(5000) });
+  const body = await status.json();
+  if (!status.ok || body.sso !== true || body.authMethod !== "device_authorization" || "loginUrl" in body) {
+    throw new Error(`device pairing auth status unexpected: ${JSON.stringify(body)}`);
+  }
+  const retiredCallback = await fetch(`${baseURL}/api/v1/auth/callback?code=old&state=old`, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(5000),
+  });
+  if (retiredCallback.status !== 410) {
+    throw new Error(`retired callback route returned HTTP ${retiredCallback.status}`);
+  }
+  const retiredLogin = await fetch(`${baseURL}/api/v1/auth/login?return_to=/projects`, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(5000),
+  });
+  if (retiredLogin.status !== 303 || retiredLogin.headers.get("location") !== "/login?auth_error=retired_flow") {
+    throw new Error(`retired login route must navigate to pairing UI, got ${retiredLogin.status} ${retiredLogin.headers.get("location")}`);
+  }
+}
+
 async function verifyNativeWindow({ platform, child, temp, screenshot, screenshotAllowed, darwinProbe }) {
   if (platform === "linux") {
     let screenshotCaptured = false;
@@ -453,28 +475,18 @@ async function runNormalSession({ platform, launchPath, temp, darwinProbe, versi
     instanceFile = runtime.instanceFile;
     const { instance, baseURL } = runtime;
     await verifyEmbeddedSpa(baseURL);
-    const handoffPrefix = `http://localhost:${port}/api/v1/auth/desktop/authorize?tx=`;
-    if (platform === "linux" || platform === "darwin") {
-      await waitFor(
-        () => {
-          if (child.exitCode !== null) throw new Error(`desktop exited early with code ${child.exitCode}\n${state.output.slice(-2000)}`);
-          return existsSync(fakeBrowser.log) && readFileSync(fakeBrowser.log, "utf8").includes(handoffPrefix);
-        },
-        30000,
-        "desktop bridge external-browser Nexus sign-in handoff",
-      );
-    }
+    await verifyDevicePairingAuth(baseURL);
     await sleep(1500);
+    if (existsSync(fakeBrowser.log) && readFileSync(fakeBrowser.log, "utf8").trim() !== "") {
+      throw new Error("device pairing must not open the system browser before an explicit user sign-in action");
+    }
     const evidence = await verifyNativeWindow({ platform, child, temp, screenshot, screenshotAllowed: true, darwinProbe });
     await shutdownDesktop({ platform, child, instanceFile, instance });
-    let externalBrowserHandoff = false;
-    if (existsSync(fakeBrowser.log)) {
-      externalBrowserHandoff = readFileSync(fakeBrowser.log, "utf8").includes(handoffPrefix);
-    }
     return {
       instance,
       evidence,
-      externalBrowserHandoff,
+      devicePairingStatus: true,
+      automaticExternalBrowserLaunch: false,
     };
   } finally {
     await cleanupFailedSession(platform, child, instanceFile);
@@ -500,7 +512,7 @@ function securityFixtureScript({ reportPort, appPort }) {
     // Attempting external redirect, top-level navigation and a native popup
     // synchronously here proves native policy was active before Studio loaded.
     results.earlyRedirectAttempted = true;
-    location.href = "/api/v1/auth/login";
+    location.href = untrusted + "/untrusted-auth-early";
     await sleep(350);
     results.earlyRedirectStayed = location.origin === expectedOrigin;
     if (!results.earlyRedirectStayed) { await report("early_left", location.href); return; }
@@ -574,7 +586,7 @@ function securityFixtureScript({ reportPort, appPort }) {
         await report("redirect_stayed", "yes");
         await report("done", JSON.stringify(results));
       }, 1000);
-      location.href = "/api/v1/auth/login";
+      location.href = untrusted + "/untrusted-auth";
     }, 900);
     await report("before_nav", "yes");
     location.href = untrusted + "/untrusted-top";
@@ -596,19 +608,7 @@ async function createSecurityReportServer() {
       res.end("ok");
       return;
     }
-    if (u.pathname === "/oidc/.well-known/openid-configuration") {
-      const base = `http://127.0.0.1:${port}`;
-      res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
-      res.end(JSON.stringify({
-        issuer: `${base}/oidc`,
-        authorization_endpoint: `${base}/provider-authorize`,
-        token_endpoint: `${base}/provider-token`,
-        jwks_uri: `${base}/provider-jwks`,
-        userinfo_endpoint: `${base}/provider-userinfo`,
-      }));
-      return;
-    }
-    if (u.pathname.startsWith("/provider-") || u.pathname.startsWith("/untrusted")) {
+    if (u.pathname.startsWith("/untrusted")) {
       untrustedHits.push(u.pathname);
       untrustedDetails.push({ path: u.pathname, dest: req.headers["sec-fetch-dest"] || "", mode: req.headers["sec-fetch-mode"] || "" });
       res.writeHead(200, { "Content-Type": "text/html", "Access-Control-Allow-Origin": "*" });
@@ -665,7 +665,6 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
   const home = path.join(temp, "home-security");
   const fakeBrowser = setupFakeBrowser(platform, path.join(temp, "security-browser"));
   const envExtra = {
-    OIDC_ISSUER: `http://127.0.0.1:${reportServer.port}/oidc`,
     NO_PROXY: "127.0.0.1,localhost",
   };
   const { child, state } = startDesktop({
@@ -757,7 +756,8 @@ async function runDesktopSmoke({ platform, artifact, version, revision, args, al
       windowEvidence: normal.evidence.windowEvidence,
       screenshotCaptured: normal.evidence.screenshotCaptured,
       gracefulCleanup: true,
-      externalBrowserHandoff: normal.externalBrowserHandoff,
+      devicePairingStatus: normal.devicePairingStatus,
+      automaticExternalBrowserLaunch: normal.automaticExternalBrowserLaunch,
       windowsSandboxSetup,
       security,
     };

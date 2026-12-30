@@ -5,40 +5,57 @@ import { MemoryRouter } from "react-router-dom";
 
 const {
   mockUseAuthStore,
+  mockGetState,
   mockFetchAuthStatus,
-  mockStartNexusLogin,
+  mockStartDevicePairing,
+  mockPollDevicePairing,
+  mockCancelDevicePairing,
   mockIsDesktopMode,
-  mockStartDesktopLogin,
-  mockPollDesktopLogin,
-  mockCancelDesktopLogin,
   mockOpenExternalUrl,
+  mockWaitForDesktopBridge,
 } = vi.hoisted(() => ({
   mockUseAuthStore: vi.fn(),
+  mockGetState: vi.fn(),
   mockFetchAuthStatus: vi.fn(),
-  mockStartNexusLogin: vi.fn(),
+  mockStartDevicePairing: vi.fn(),
+  mockPollDevicePairing: vi.fn(),
+  mockCancelDevicePairing: vi.fn(),
   mockIsDesktopMode: vi.fn(),
-  mockStartDesktopLogin: vi.fn(),
-  mockPollDesktopLogin: vi.fn(),
-  mockCancelDesktopLogin: vi.fn(),
   mockOpenExternalUrl: vi.fn(),
+  mockWaitForDesktopBridge: vi.fn(),
 }));
 
 vi.mock("@/store/auth-store", () => ({
   SSO_LOGGED_OUT_KEY: "mawam.sso.loggedOut",
-  useAuthStore: (selector: (s: unknown) => unknown) => mockUseAuthStore(selector),
+  useAuthStore: Object.assign(
+    (selector: (s: unknown) => unknown) => mockUseAuthStore(selector),
+    { getState: () => mockGetState() },
+  ),
 }));
 
-vi.mock("@/adapters/auth-api", () => ({
-  fetchAuthStatus: () => mockFetchAuthStatus(),
-  startNexusLogin: (returnTo?: string) => mockStartNexusLogin(returnTo),
-}));
+vi.mock("@/adapters/auth-api", () => {
+  class DeviceAuthError extends Error {
+    code: string;
+    status: number;
+    constructor(code: string, message: string, status = 0) {
+      super(message);
+      this.code = code;
+      this.status = status;
+    }
+  }
+  return {
+    DeviceAuthError,
+    fetchAuthStatus: () => mockFetchAuthStatus(),
+    startDevicePairing: (...args: unknown[]) => mockStartDevicePairing(...args),
+    pollDevicePairing: (...args: unknown[]) => mockPollDevicePairing(...args),
+    cancelDevicePairing: (...args: unknown[]) => mockCancelDevicePairing(...args),
+  };
+});
 
 vi.mock("@/adapters/desktop-api", () => ({
   isDesktopMode: () => mockIsDesktopMode(),
-  startDesktopLogin: (...args: unknown[]) => mockStartDesktopLogin(...args),
-  pollDesktopLogin: (...args: unknown[]) => mockPollDesktopLogin(...args),
-  cancelDesktopLogin: (...args: unknown[]) => mockCancelDesktopLogin(...args),
   openExternalUrl: (...args: unknown[]) => mockOpenExternalUrl(...args),
+  waitForDesktopBridge: (...args: unknown[]) => mockWaitForDesktopBridge(...args),
 }));
 
 vi.mock("@/components/theme-toggle", () => ({
@@ -55,116 +72,259 @@ interface AuthState {
   check: () => Promise<void>;
 }
 
+let authState: AuthState;
+
 function setAuthState(state: AuthState) {
-  mockUseAuthStore.mockImplementation((selector: (s: AuthState) => unknown) => selector(state));
+  authState = state;
+  mockUseAuthStore.mockImplementation((selector: (s: AuthState) => unknown) => selector(authState));
+  mockGetState.mockImplementation(() => authState);
 }
 
-describe("LoginPage Nexus SSO", () => {
+const pairingStart = {
+  transactionId: "a".repeat(64),
+  userCode: "ABCD-EFGH",
+  verificationUri: "https://masihawam.com/oidc/device",
+  expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+  expiresIn: 600,
+  interval: 1,
+  returnTo: "/projects/p1",
+  desktop: false,
+};
+
+function mockAvailableStatus() {
+  mockFetchAuthStatus.mockResolvedValue({
+    status: "ok",
+    issuer: "https://masihawam.com/oidc",
+    available: true,
+    httpsRequired: false,
+  });
+}
+
+describe("LoginPage Nexus device pairing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockIsDesktopMode.mockReturnValue(false);
-    mockCancelDesktopLogin.mockResolvedValue(undefined);
+    mockWaitForDesktopBridge.mockResolvedValue(true);
     mockOpenExternalUrl.mockReturnValue(true);
+    mockCancelDevicePairing.mockResolvedValue(undefined);
+    mockPollDevicePairing.mockResolvedValue({ status: "pending", retryAfter: 5 });
+    mockStartDevicePairing.mockResolvedValue(pairingStart);
+    mockAvailableStatus();
+    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn().mockResolvedValue(undefined) });
     window.sessionStorage.removeItem(SSO_LOGGED_OUT_KEY);
   });
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
-  it("auto-redirects directly to Nexus SSO preserving safe return_to", async () => {
-    mockFetchAuthStatus.mockResolvedValue({
-      status: "ok",
-      issuer: "http://localhost:8790/oidc",
-      loginUrl: "/api/v1/auth/login",
-    });
-    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn() });
-
+  it("never starts sign-in on page load and starts only on explicit click", async () => {
     render(
       <MemoryRouter initialEntries={["/login?return_to=%2Fprojects%2Fp1"]}>
         <LoginPage />
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(mockStartNexusLogin).toHaveBeenCalledWith("/projects/p1"));
-    expect(screen.getByText(/Signing in\.\.\./i)).toBeTruthy();
+    const button = await screen.findByRole("button", { name: /Sign in with Nexus/i });
+    expect(mockStartDevicePairing).not.toHaveBeenCalled();
+    fireEvent.click(button);
+
+    await waitFor(() => expect(mockStartDevicePairing).toHaveBeenCalledTimes(1));
+    expect(mockStartDevicePairing).toHaveBeenCalledWith("/projects/p1", false);
+    const code = await screen.findByLabelText("Verification code");
+    expect(code.textContent).toBe("ABCD-EFGH");
+    const link = screen.getByRole("link", { name: /Continue to Masih Awam/i });
+    expect(link.getAttribute("href")).toBe("https://masihawam.com/oidc/device");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.getByText(/Only continue if you started this sign-in/i)).toBeTruthy();
+    expect(screen.getByText(/Code expires in/i)).toBeTruthy();
   });
 
-  it("does not auto-redirect right after logout and lets user sign back in manually", async () => {
-    window.sessionStorage.setItem(SSO_LOGGED_OUT_KEY, "1");
-    mockFetchAuthStatus.mockResolvedValue({
-      status: "ok",
-      issuer: "http://localhost:8790/oidc",
-      loginUrl: "/api/v1/auth/login",
-    });
-    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn() });
-
+  it("copies the code and keeps the verification link on the official page", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(
       <MemoryRouter initialEntries={["/login"]}>
         <LoginPage />
       </MemoryRouter>,
     );
-
-    const status = await screen.findByText(/You have been signed out\./i);
-    expect(status.closest('[role="status"]')).not.toBeNull();
-    expect(mockStartNexusLogin).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Nexus/i }));
-    expect(mockStartNexusLogin).toHaveBeenCalledWith("/projects");
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Nexus/i }));
+    const copy = await screen.findByRole("button", { name: /Copy verification code/i });
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("ABCD-EFGH"));
+    expect(await screen.findByText("Copied")).toBeTruthy();
   });
 
-  it("does not auto-redirect when ?auth_error= is present and allows manual retry", async () => {
-    mockFetchAuthStatus.mockResolvedValue({
-      status: "ok",
-      issuer: "http://localhost:8790/oidc",
-      loginUrl: "/api/v1/auth/login",
-    });
-    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn() });
-
+  it("prevents repeated starts while a start request is pending", async () => {
+    let resolveStart: (value: typeof pairingStart) => void = () => {};
+    mockStartDevicePairing.mockReturnValue(new Promise((resolve) => (resolveStart = resolve)));
     render(
-      <MemoryRouter initialEntries={["/login?auth_error=issuer_mismatch"]}>
+      <MemoryRouter initialEntries={["/login"]}>
         <LoginPage />
       </MemoryRouter>,
     );
+    const button = await screen.findByRole("button", { name: /Sign in with Nexus/i });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mockStartDevicePairing).toHaveBeenCalledTimes(1);
+    resolveStart(pairingStart);
+    expect(await screen.findByLabelText("Verification code")).toBeTruthy();
+  });
 
+  it("opens the official link through the desktop system-browser opener and supports cancel", async () => {
+    mockIsDesktopMode.mockReturnValue(true);
+    render(
+      <MemoryRouter initialEntries={["/login?return_to=%2Fprojects%2Fp1"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Nexus/i }));
+    await waitFor(() => expect(mockStartDevicePairing).toHaveBeenCalledWith("/projects/p1", true));
+    await waitFor(() => expect(mockOpenExternalUrl).toHaveBeenCalledWith("https://masihawam.com/oidc/device"));
+    expect(mockWaitForDesktopBridge).toHaveBeenCalled();
+
+    const link = await screen.findByRole("link", { name: /Continue to Masih Awam/i });
+    fireEvent.click(link);
+    await waitFor(() => expect(mockOpenExternalUrl).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    await waitFor(() => expect(mockCancelDevicePairing).toHaveBeenCalledWith(pairingStart.transactionId));
+    expect(await screen.findByText(/Sign-in canceled\./i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sign in with Nexus/i })).toBeTruthy();
+  });
+
+  it("polls while waiting, handles denial, and allows explicit retry", async () => {
+    mockPollDevicePairing.mockResolvedValue({ status: "denied", error: "access_denied" });
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Nexus/i }));
+    const alert = await screen.findByRole("alert", {}, { timeout: 2500 });
+    expect(alert.textContent).toContain("canceled or denied");
+    const retry = screen.getByRole("button", { name: /Try again/i });
+    fireEvent.click(retry);
+    await waitFor(() => expect(mockStartDevicePairing).toHaveBeenCalledTimes(2));
+  });
+
+  it("stops polling on expiry and allows retry", async () => {
+    mockPollDevicePairing.mockResolvedValue({ status: "expired" });
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Nexus/i }));
+    const alert = await screen.findByRole("alert", {}, { timeout: 2500 });
+    expect(alert.textContent).toContain("expired");
+    expect(screen.getByRole("button", { name: /Try again/i })).toBeTruthy();
+  });
+
+  it("completes automatically via status polling and checks the new session once", async () => {
+    const check = vi.fn().mockImplementation(async () => {
+      authState = { ...authState, user: { email: "member@masihawam.com", name: "Member" }, sessionStatus: "authenticated" };
+      mockGetState.mockImplementation(() => authState);
+    });
+    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check });
+    mockPollDevicePairing.mockResolvedValue({ status: "complete", returnTo: "/projects/p2" });
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Nexus/i }));
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1), { timeout: 2500 });
+    await waitFor(() => expect(screen.queryByLabelText("Verification code")).toBeNull());
+  });
+
+  it("does not poll while the document is hidden and resumes when visible", async () => {
+    let hidden = true;
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Nexus/i }));
+    await screen.findByLabelText("Verification code");
+    await new Promise((resolve) => setTimeout(resolve, 1150));
+    expect(mockPollDevicePairing).not.toHaveBeenCalled();
+    hidden = false;
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(mockPollDevicePairing).toHaveBeenCalledTimes(1));
+    void hidden;
+  });
+
+  it("shows actionable HTTPS requirement and does not offer sign-in when unavailable", async () => {
+    mockFetchAuthStatus.mockResolvedValue({
+      status: "ok",
+      issuer: "https://masihawam.com/oidc",
+      available: false,
+      httpsRequired: true,
+      message: "Sign-in requires HTTPS. Configure the Workspace public issuer with https://.",
+    });
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("verify");
-    expect(mockStartNexusLogin).not.toHaveBeenCalled();
-    expect(screen.queryByText(/PKCE/i)).toBeNull();
-    expect(screen.queryByText(/Provider:/i)).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: /Continue with Nexus/i }));
-    expect(mockStartNexusLogin).toHaveBeenCalledWith("/projects");
+    expect(alert.textContent).toContain("HTTPS");
+    expect(screen.queryByRole("button", { name: /Sign in with Nexus/i })).toBeNull();
+    expect(mockStartDevicePairing).not.toHaveBeenCalled();
   });
 
   it("renders unreachable retry state when backend status check fails", async () => {
     const check = vi.fn().mockResolvedValue(undefined);
     mockFetchAuthStatus.mockResolvedValue({ status: "unreachable" });
     setAuthState({ user: null, checked: true, sessionStatus: "unreachable", check });
-
     render(
       <MemoryRouter initialEntries={["/login"]}>
         <LoginPage />
       </MemoryRouter>,
     );
-
     const retry = await screen.findByRole("button", { name: /Retry/i });
     fireEvent.click(retry);
     expect(check).toHaveBeenCalledTimes(1);
-    expect(mockStartNexusLogin).not.toHaveBeenCalled();
+    expect(mockStartDevicePairing).not.toHaveBeenCalled();
   });
 
-  it("keeps the desktop login split in two columns without 12-column spans", async () => {
-    mockFetchAuthStatus.mockResolvedValue({ status: "unreachable" });
-    setAuthState({ user: null, checked: true, sessionStatus: "unreachable", check: vi.fn() });
+  it("shows retired-flow and logged-out messages without auto-starting", async () => {
+    window.sessionStorage.setItem(SSO_LOGGED_OUT_KEY, "1");
+    render(
+      <MemoryRouter initialEntries={["/login?auth_error=retired_flow"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("retired");
+    expect(mockStartDevicePairing).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Sign in with Nexus/i }));
+    await waitFor(() => expect(mockStartDevicePairing).toHaveBeenCalledWith("/projects", false));
+  });
 
+  it("sanitizes unsafe return_to before sending start", async () => {
+    render(
+      <MemoryRouter initialEntries={["/login?return_to=https%3A%2F%2Fevil.example"]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Nexus/i }));
+    await waitFor(() => expect(mockStartDevicePairing).toHaveBeenCalledWith("/projects", false));
+  });
+
+  it("keeps the login split in two columns without 12-column spans", async () => {
     render(
       <MemoryRouter initialEntries={["/login"]}>
         <LoginPage />
       </MemoryRouter>,
     );
-
-    await screen.findByRole("button", { name: /Retry/i });
+    await screen.findByRole("button", { name: /Sign in with Nexus/i });
     const aside = screen.getByRole("complementary", { name: "Workspace highlights" });
     expect(aside.className).not.toContain("col-span-6");
     expect(aside.className).toContain("bg-card");
@@ -172,90 +332,5 @@ describe("LoginPage Nexus SSO", () => {
     expect(aside.className).not.toContain("bg-[#020202]");
     expect(aside.parentElement?.className).toContain("lg:grid-cols-[minmax(440px,1.05fr)_1fr]");
     expect(screen.getByText(/LOCAL-FIRST WORKSPACE/i).className).toContain("text-primary");
-  });
-
-  it("desktop mode starts external-browser sign-in, shows waiting/cancel state, and completes via polling", async () => {
-    mockIsDesktopMode.mockReturnValue(true);
-    mockFetchAuthStatus.mockResolvedValue({
-      status: "ok",
-      issuer: "https://masihawam.com/oidc",
-      loginUrl: "/api/v1/auth/login",
-    });
-    const check = vi.fn().mockResolvedValue(undefined);
-    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check });
-    mockStartDesktopLogin.mockResolvedValue({
-      transactionId: "tx-desktop-1",
-      browserUrl: "http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-1",
-    });
-    mockPollDesktopLogin.mockResolvedValue({ status: "pending" });
-
-    render(
-      <MemoryRouter initialEntries={["/login?return_to=%2Fprojects%2Fp1"]}>
-        <LoginPage />
-      </MemoryRouter>,
-    );
-
-    await screen.findByText(/Finish signing in with Nexus in your browser/i);
-    expect(mockStartDesktopLogin).toHaveBeenCalledWith("/projects/p1");
-    expect(mockStartNexusLogin).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /Open browser again/i })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Open browser again/i }));
-    expect(mockOpenExternalUrl).toHaveBeenCalledWith("http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-1");
-
-    fireEvent.click(screen.getByRole("button", { name: /Cancel/i }));
-    await waitFor(() => expect(mockCancelDesktopLogin).toHaveBeenCalledWith("tx-desktop-1"));
-    expect(screen.queryByText(/Finish signing in with Nexus in your browser/i)).toBeNull();
-    expect(screen.getByRole("button", { name: /Continue with Nexus/i })).toBeTruthy();
-  });
-
-  it("desktop mode reports provider denial and allows retry", async () => {
-    mockIsDesktopMode.mockReturnValue(true);
-    mockFetchAuthStatus.mockResolvedValue({
-      status: "ok",
-      issuer: "https://masihawam.com/oidc",
-      loginUrl: "/api/v1/auth/login",
-    });
-    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check: vi.fn() });
-    mockStartDesktopLogin.mockResolvedValue({
-      transactionId: "tx-desktop-2",
-      browserUrl: "http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-2",
-    });
-    mockPollDesktopLogin.mockResolvedValue({ status: "error", error: "access_denied" });
-
-    render(
-      <MemoryRouter initialEntries={["/login"]}>
-        <LoginPage />
-      </MemoryRouter>,
-    );
-
-    await screen.findByRole("alert");
-    expect(screen.getByRole("alert").textContent).toContain("canceled or denied");
-    expect(screen.getByRole("button", { name: /Try again/i })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
-    await waitFor(() => expect(mockStartDesktopLogin).toHaveBeenCalledTimes(2));
-  });
-
-  it("desktop mode completes sign-in and transitions to the app", async () => {
-    mockIsDesktopMode.mockReturnValue(true);
-    mockFetchAuthStatus.mockResolvedValue({
-      status: "ok",
-      issuer: "https://masihawam.com/oidc",
-      loginUrl: "/api/v1/auth/login",
-    });
-    const check = vi.fn().mockResolvedValue(undefined);
-    setAuthState({ user: null, checked: true, sessionStatus: "anonymous", check });
-    mockStartDesktopLogin.mockResolvedValue({
-      transactionId: "tx-desktop-3",
-      browserUrl: "http://localhost:8787/api/v1/auth/desktop/authorize?tx=tx-desktop-3",
-    });
-    mockPollDesktopLogin.mockResolvedValue({ status: "complete" });
-
-    render(
-      <MemoryRouter initialEntries={["/login"]}>
-        <LoginPage />
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
   });
 });

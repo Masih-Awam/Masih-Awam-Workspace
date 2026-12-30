@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { fetchMe, signOut } from "@/adapters/auth-api";
-import { isDesktopMode } from "@/adapters/desktop-api";
 import type { User } from "@/domain/auth";
 import { useGitHubStore } from "./github-store";
 import { useMigrationsStore } from "./migrations-store";
@@ -17,7 +16,7 @@ interface AuthState {
   sessionStatus: SessionStatus;
   /** Asks the backend whether the cookie is a live session. */
   check: () => Promise<void>;
-  /** Ends the server session and redirects to Nexus RP-Initiated Logout when configured. */
+  /** Ends the local server session; no upstream end-session redirect is required. */
   logout: () => Promise<void>;
 }
 
@@ -74,9 +73,6 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           window.sessionStorage.setItem(SSO_LOGGED_OUT_KEY, "1");
         } catch {
           // Ignore storage restrictions.
-        }
-        if (result.endSessionUrl && !isDesktopMode()) {
-          window.location.assign(result.endSessionUrl);
         }
       }
     }

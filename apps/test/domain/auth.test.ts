@@ -20,12 +20,14 @@ describe("parseUser", () => {
 });
 
 describe("authErrorMessage", () => {
-  it("maps known OIDC error codes and falls back for unknown codes", () => {
+  it("maps known device pairing codes and falls back for unknown codes", () => {
     expect(authErrorMessage(null)).toBeNull();
     expect(authErrorMessage("")).toBeNull();
     expect(authErrorMessage("oidc_unavailable")).toContain("temporarily unavailable");
-    expect(authErrorMessage("issuer_mismatch")).toContain("verify");
-    expect(authErrorMessage("missing_code")).toContain("could not be completed");
+    expect(authErrorMessage("https_required")).toContain("HTTPS");
+    expect(authErrorMessage("access_denied")).toContain("canceled or denied");
+    expect(authErrorMessage("pairing_binding_invalid")).toContain("this browser");
+    expect(authErrorMessage("retired_flow")).toContain("retired");
     expect(authErrorMessage("unknown_code")).toBe("Sign-in failed. Please try again.");
   });
 });
@@ -33,9 +35,11 @@ describe("authErrorMessage", () => {
 describe("safeReturnTo", () => {
   it("allows valid app routes and blocks external or auth-loop targets", () => {
     expect(safeReturnTo("/projects/p1?tab=data")).toBe("/projects/p1?tab=data");
+    expect(safeReturnTo("/oidc/authorize?client_id=x")).toBe("/oidc/authorize?client_id=x");
     expect(safeReturnTo("https://evil.example")).toBe("/projects");
     expect(safeReturnTo("//evil.example")).toBe("/projects");
     expect(safeReturnTo("/login")).toBe("/projects");
     expect(safeReturnTo("/api/v1/auth/callback")).toBe("/projects");
+    expect(safeReturnTo("/api/v1/auth/device/start")).toBe("/projects");
   });
 });

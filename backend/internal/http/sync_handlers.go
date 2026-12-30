@@ -76,7 +76,7 @@ func (s *server) openStreamSSOSession(raw string) (oidcclient.AuthSession, bool)
 	if err := json.Unmarshal(plain, &sess); err != nil {
 		return oidcclient.AuthSession{}, false
 	}
-	if time.Now().UTC().After(sess.ExpiresAt) || sess.User.Sub == "" {
+	if !s.validSSOSession(&sess) {
 		return oidcclient.AuthSession{}, false
 	}
 	return sess, true

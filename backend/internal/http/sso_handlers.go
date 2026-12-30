@@ -1,9 +1,7 @@
 package httpapi
 
 import (
-	"crypto/subtle"
 	"encoding/json"
-	"net/url"
 	"strings"
 	"time"
 
@@ -14,102 +12,65 @@ import (
 )
 
 const (
-	oidcTxCookieName = "mawam_oidc_tx"
 	ssoSessionCookie = "mawam_sso_session"
-	oidcTxTTLSeconds = 600
 	ssoSessionMaxAge = 8 * 3600
 )
+
+type devicePairingAvailability struct {
+	Available     bool
+	HTTPSRequired bool
+	Message       string
+}
+
+func (s *server) pairingAvailability() devicePairingAvailability {
+	if s.oidcRP == nil || s.deviceAuth == nil {
+		return devicePairingAvailability{Message: "Sign-in is temporarily unavailable."}
+	}
+	origin := strings.TrimSpace(s.svc.Issuer())
+	if origin == "" {
+		return devicePairingAvailability{Message: "Workspace public origin is not configured."}
+	}
+	scheme := ""
+	if strings.HasPrefix(strings.ToLower(origin), "https://") {
+		scheme = "https"
+	} else if strings.HasPrefix(strings.ToLower(origin), "http://") {
+		scheme = "http"
+	} else {
+		return devicePairingAvailability{Message: "Workspace public origin must be an http(s) URL."}
+	}
+	if scheme == "http" && !isLoopbackPublicOrigin(origin) {
+		return devicePairingAvailability{
+			HTTPSRequired: true,
+			Message:       "Sign-in requires HTTPS. Configure the Workspace public issuer with an https:// origin (for example https://workspace.example.com) and restart; plain HTTP is allowed only for localhost.",
+		}
+	}
+	return devicePairingAvailability{Available: true}
+}
 
 func (s *server) apiAuthStatus(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
 	cfg := s.oidcRP.Config()
-	return c.JSON(fiber.Map{
-		"sso":        true,
-		"provider":   "nexus",
-		"issuer":     cfg.Issuer,
-		"configured": true,
-		"loginUrl":   "/api/v1/auth/login",
-	})
-}
-
-func (s *server) ssoLogin(c *fiber.Ctx) error {
-	c.Set("Cache-Control", "no-store")
-	c.Set("Pragma", "no-cache")
-	returnTo := oidcclient.SafeReturnTo(c.Query("return_to"))
-	tx, authURL, err := s.oidcRP.StartTransaction(c.UserContext(), returnTo)
-	if err != nil {
-		return c.Redirect("/login?auth_error=oidc_unavailable", fiber.StatusSeeOther)
+	avail := s.pairingAvailability()
+	body := fiber.Map{
+		"sso":           true,
+		"provider":      "nexus",
+		"issuer":        cfg.Issuer,
+		"configured":    s.oidcRP != nil,
+		"authMethod":    "device_authorization",
+		"available":     avail.Available,
+		"httpsRequired": avail.HTTPSRequired,
+		"device": fiber.Map{
+			"startUrl":  "/api/v1/auth/device/start",
+			"statusUrl": "/api/v1/auth/device/status",
+			"cancelUrl": "/api/v1/auth/device/cancel",
+			"available": avail.Available,
+		},
 	}
-	rawTx, err := json.Marshal(tx)
-	if err != nil {
-		return c.Redirect("/login?auth_error=oidc_unavailable", fiber.StatusSeeOther)
+	if avail.Message != "" {
+		body["message"] = avail.Message
 	}
-	sealed, err := s.oidcRP.Seal(rawTx)
-	if err != nil {
-		return c.Redirect("/login?auth_error=oidc_unavailable", fiber.StatusSeeOther)
-	}
-	c.Cookie(&fiber.Cookie{
-		Name:     oidcTxCookieName,
-		Value:    sealed,
-		Path:     "/api/v1/auth",
-		MaxAge:   oidcTxTTLSeconds,
-		HTTPOnly: true,
-		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
-		SameSite: "Lax",
-	})
-	return c.Redirect(authURL, fiber.StatusSeeOther)
-}
-
-func (s *server) ssoCallback(c *fiber.Ctx) error {
-	c.Set("Cache-Control", "no-store")
-	c.Set("Pragma", "no-cache")
-	s.clearCookie(c, oidcTxCookieName, "/api/v1/auth")
-
-	tx, ok := s.readOIDCTransaction(c)
-	state := strings.TrimSpace(c.Query("state"))
-	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(tx.State)) != 1 || time.Now().UTC().After(tx.ExpiresAt) {
-		return s.ssoAuthFailure(c, tx.DesktopTxID, "invalid_state")
-	}
-
-	// RFC 9700 Mix-Up Defense: verify iss query param if the provider included it.
-	if iss := strings.TrimSpace(c.Query("iss")); iss != "" && strings.TrimRight(iss, "/") != s.oidcRP.Config().Issuer {
-		return s.ssoAuthFailure(c, tx.DesktopTxID, "issuer_mismatch")
-	}
-
-	if errCode := strings.TrimSpace(c.Query("error")); errCode != "" {
-		return s.ssoAuthFailure(c, tx.DesktopTxID, sanitizeAuthCode(errCode))
-	}
-
-	code := strings.TrimSpace(c.Query("code"))
-	if code == "" {
-		return s.ssoAuthFailure(c, tx.DesktopTxID, "missing_code")
-	}
-
-	sess, err := s.oidcRP.ExchangeAndVerify(c.UserContext(), code, tx.Verifier, tx.Nonce)
-	if err != nil {
-		return s.ssoAuthFailure(c, tx.DesktopTxID, "callback_failed")
-	}
-
-	if tx.DesktopTxID != "" {
-		if !s.desktopAuth.complete(tx.DesktopTxID, sess) {
-			return s.message(c, fiber.StatusBadRequest, "Sign-in could not be completed", "This sign-in request is no longer valid. Return to the Masih Awam Workspace desktop window and try again.")
-		}
-		return s.message(c, fiber.StatusOK, "Signed in", "You can close this browser tab and return to the Masih Awam Workspace desktop window.")
-	}
-
-	if _, err := s.setSSOSessionCookie(c, sess); err != nil {
-		return s.ssoAuthFailure(c, "", "callback_failed")
-	}
-	return c.Redirect(oidcclient.SafeReturnTo(tx.ReturnTo), fiber.StatusSeeOther)
-}
-
-func (s *server) ssoAuthFailure(c *fiber.Ctx, desktopTxID, code string) error {
-	if desktopTxID != "" {
-		s.desktopAuth.fail(desktopTxID, code)
-		return s.message(c, fiber.StatusOK, "Sign-in not completed", "Return to the Masih Awam Workspace desktop window and try again.")
-	}
-	return c.Redirect("/login?auth_error="+url.QueryEscape(code), fiber.StatusSeeOther)
+	return c.JSON(body)
 }
 
 func (s *server) sealSSOSessionCookie(sess *oidcclient.AuthSession) (sealed, sessionHash string, err error) {
@@ -158,6 +119,9 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	if s.github != nil && sessHash != "" {
 		s.github.CancelDeviceFlowsForSession(sessHash)
 	}
+	if binding, ok := s.readDeviceBinding(c); ok {
+		s.deviceAuth.CancelBinding(binding.TransactionID, binding.Secret)
+	}
 	instanceID := ""
 	if hasDesktopInstance {
 		instanceID = desktopCreds.InstanceID
@@ -165,47 +129,25 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 		instanceID = sess.Desktop.InstanceID
 	}
 	if instanceID != "" {
-		s.desktopAuth.cancelInstance(instanceID, "")
+		s.deviceAuth.CancelInstance(instanceID)
 		s.desktopGitHub.cancelInstance(instanceID)
 		s.desktopSessions.revoke(instanceID)
-	}
-	var idTokenHint string
-	if hasSSOSession {
-		idTokenHint = sess.IDToken
 	}
 	if desktopRequest {
 		s.clearDesktopInstanceCookie(c)
 	}
+	s.clearDeviceBindingCookie(c)
 	s.clearCookie(c, ssoSessionCookie, "/")
 	if raw := c.Cookies(sessionCookie); raw != "" {
 		_ = s.svc.EndSession(c.UserContext(), raw)
 		s.clearCookie(c, sessionCookie, "/")
 	}
 	if desktopRequest {
-		// The desktop WebView ends its local session without redirecting to the
-		// provider and never receives an id_token_hint-bearing logout URL.
-		return c.JSON(fiber.Map{"desktop": true})
+		// Local desktop logout never redirects to or depends on provider
+		// end-session configuration.
+		return c.JSON(fiber.Map{"ok": true, "desktop": true})
 	}
-	endSessionURL := s.oidcRP.BuildEndSessionURL(c.UserContext(), idTokenHint)
-	return c.JSON(fiber.Map{
-		"end_session_url": endSessionURL,
-	})
-}
-
-func (s *server) readOIDCTransaction(c *fiber.Ctx) (oidcclient.Transaction, bool) {
-	raw := c.Cookies(oidcTxCookieName)
-	if raw == "" {
-		return oidcclient.Transaction{}, false
-	}
-	plain, err := s.oidcRP.Open(raw)
-	if err != nil {
-		return oidcclient.Transaction{}, false
-	}
-	var tx oidcclient.Transaction
-	if err := json.Unmarshal(plain, &tx); err != nil {
-		return oidcclient.Transaction{}, false
-	}
-	return tx, true
+	return c.JSON(fiber.Map{"ok": true})
 }
 
 func (s *server) ssoSessionHash(c *fiber.Ctx) string {
@@ -214,6 +156,22 @@ func (s *server) ssoSessionHash(c *fiber.Ctx) string {
 		return ""
 	}
 	return githubsvc.HashSessionToken(raw)
+}
+
+// validSSOSession rejects legacy/ambiguous sealed sessions that lack explicit
+// official-device provenance or were issued for a different issuer. Local
+// users/projects are untouched; those users simply re-pair once.
+func (s *server) validSSOSession(sess *oidcclient.AuthSession) bool {
+	if sess == nil || s.oidcRP == nil || sess.User.Sub == "" {
+		return false
+	}
+	if sess.Provenance != oidcclient.SessionProvenanceDevice {
+		return false
+	}
+	if sess.Issuer != s.oidcRP.Config().Issuer {
+		return false
+	}
+	return time.Now().UTC().Before(sess.ExpiresAt)
 }
 
 func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {
@@ -232,7 +190,7 @@ func (s *server) readSSOSession(c *fiber.Ctx) (oidcclient.AuthSession, bool) {
 	if err := json.Unmarshal(plain, &sess); err != nil {
 		return oidcclient.AuthSession{}, false
 	}
-	if time.Now().UTC().After(sess.ExpiresAt) || sess.User.Sub == "" {
+	if !s.validSSOSession(&sess) {
 		return oidcclient.AuthSession{}, false
 	}
 	return sess, true

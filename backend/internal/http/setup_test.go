@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
@@ -43,18 +44,24 @@ func newUnseededEnv(t *testing.T, opt httpapi.Options) *env {
 func TestNexusSSOAuthStatusAndRemovedLocalRoutes(t *testing.T) {
 	e := newUnseededEnv(t, httpapi.Options{})
 
-	// 1. GET /api/v1/auth/status reports Nexus SSO configuration.
+	// 1. GET /api/v1/auth/status reports device pairing availability; the test issuer is non-loopback HTTP so it must fail closed.
 	if statusResp := e.apiCall("GET", "/api/v1/auth/status", "", nil); statusResp.StatusCode != http.StatusOK {
 		t.Fatalf("auth status: got %d, want 200", statusResp.StatusCode)
 	} else {
+		rawStatus := readBody(statusResp)
 		var statusBody struct {
-			SSO        bool   `json:"sso"`
-			Provider   string `json:"provider"`
-			Configured bool   `json:"configured"`
-			LoginURL   string `json:"loginUrl"`
+			SSO           bool   `json:"sso"`
+			Provider      string `json:"provider"`
+			Configured    bool   `json:"configured"`
+			AuthMethod    string `json:"authMethod"`
+			Available     bool   `json:"available"`
+			HTTPSRequired bool   `json:"httpsRequired"`
 		}
-		if err := json.Unmarshal([]byte(readBody(statusResp)), &statusBody); err != nil || !statusBody.SSO || statusBody.Provider != "nexus" || !statusBody.Configured {
+		if err := json.Unmarshal([]byte(rawStatus), &statusBody); err != nil || !statusBody.SSO || statusBody.Provider != "nexus" || !statusBody.Configured || statusBody.AuthMethod != "device_authorization" || statusBody.Available || !statusBody.HTTPSRequired || !strings.Contains(strings.ToLower(rawStatus), "https") {
 			t.Fatalf("unexpected auth status body: %+v (err=%v)", statusBody, err)
+		}
+		if strings.Contains(rawStatus, `"loginUrl"`) {
+			t.Fatalf("legacy loginUrl must not be exposed: %s", rawStatus)
 		}
 	}
 

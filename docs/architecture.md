@@ -24,7 +24,7 @@ Full ownership matrix, migration map, build invalidation matrix and before/after
 | --- | --- | --- |
 | **Low-Code projects** | `model.yaml`, `layout.json`, `.revision.json` | Optimistic concurrency (`ETag` / `409`) |
 | **High-Code source** | `source/.revision.json` + committed `treeDigest` | Immutable snapshots |
-| **Auth & sessions** | App DB + `HttpOnly` sealed cookie | Nexus OIDC PKCE S256; zero tokens in JS |
+| **Auth & sessions** | App DB + `HttpOnly` sealed cookie | Built-in Nexus device pairing (RFC 8628), browser/desktop bound, zero tokens in JS; downstream Workspace OIDC provider retained |
 | **API mutations** | Same-origin JSON + CSRF guard | RFC 9457 `application/problem+json` errors |
 | **Project DBs** | Isolated `_connector` multicall binaries | Browser never opens project DBs directly |
 | **Live UI sync** | Metadata-only SSE + authoritative reads | Hidden panels stay lazy |

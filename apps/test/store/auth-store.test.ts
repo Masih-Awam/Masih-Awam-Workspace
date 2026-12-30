@@ -54,7 +54,7 @@ describe("auth-store", () => {
     expect(useAuthStore.getState().sessionStatus).toBe("unreachable");
   });
 
-  it("resets stores, marks loggedOut flag, and redirects to Nexus endSessionUrl on logout()", async () => {
+  it("resets stores, marks loggedOut flag, and never redirects to an upstream end-session URL on logout()", async () => {
     const assign = vi.fn();
     Object.defineProperty(window, "location", { value: { assign }, configurable: true });
     window.sessionStorage.removeItem(SSO_LOGGED_OUT_KEY);
@@ -68,7 +68,7 @@ describe("auth-store", () => {
     });
     useSettingsStore.setState({ open: true, tab: "toolchains", itemId: "nodejs" });
 
-    mockSignOut.mockResolvedValueOnce({ ok: true, endSessionUrl: "http://localhost:8790/oidc/session/end" });
+    mockSignOut.mockResolvedValueOnce({ ok: true });
     await useAuthStore.getState().logout();
 
     expect(mockResetProjects).toHaveBeenCalledTimes(1);
@@ -80,7 +80,7 @@ describe("auth-store", () => {
     expect(useAuthStore.getState().user).toBeNull();
     expect(useAuthStore.getState().sessionStatus).toBe("anonymous");
     expect(window.sessionStorage.getItem(SSO_LOGGED_OUT_KEY)).toBe("1");
-    expect(assign).toHaveBeenCalledWith("http://localhost:8790/oidc/session/end");
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("resets dependency operations, cursors, and Settings on account switch", async () => {
