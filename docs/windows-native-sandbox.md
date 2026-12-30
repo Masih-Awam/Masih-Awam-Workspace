@@ -58,7 +58,7 @@ Windows Firewall does not filter loopback, so setup also installs persistent Win
 ### Windows-specific handling
 
 - **Path aliases:** `canonicalWindowsSandboxPath` rejects UNC/device paths, alternate data streams, and non-local drives; normalizes case, 8.3 short names, junctions, and symlinks with `GetFinalPathNameByHandle`/`GetLongPathName`.
-- **ACL inheritance:** inheritable ACEs on writable roots propagate to pre-existing files and newly created descendants; ancestor traversal rights are verified or granted minimally (traverse/read-attributes only).
+- **ACL inheritance:** inheritable ACEs on writable roots propagate to pre-existing files and newly created descendants; ancestor lookup rights are verified or granted minimally (traverse, list-directory metadata, and read-attributes only, never file contents).
 - **Command arguments:** child commands are built with Windows-compatible quoting and a deterministic Unicode environment block; stdin/stdout/stderr are inherited through an explicit handle list for LSP pipes and build output.
 - **LSP/file URIs:** Windows drive paths are encoded as RFC 8089 `file:///C:/...` URIs for TypeScript, Go, and Rust language servers.
 - **Node tool execution:** Windows uses `node.exe` with package JS entrypoints (no `.cmd` shell shims) for `npm`, `tsc`, `biome`, `vitest`, and `typescript-language-server`; Node zip archives and Rust Analyzer/Chromium zip archives use a bounded `archive/zip` extractor that rejects traversal, symlinks, absolute/drive paths, and oversized payloads.

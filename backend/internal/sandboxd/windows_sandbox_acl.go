@@ -319,8 +319,10 @@ type aceHeader struct {
 	AceSize  uint16
 }
 
-// windowsEnsureAncestorTraverse grants minimal traverse/read-attributes rights (never list/read)
-// on ancestor directories owned by the real user, and verifies existing OS ACLs cover the rest.
+// windowsEnsureAncestorTraverse grants minimal lookup rights (traverse, list-directory metadata,
+// and read-attributes — never file data read) on ancestor directories, and verifies existing OS
+// ACLs cover the rest. Directory listing on ancestors is required by Windows path resolution (for
+// example GetShortPathName/GetLongPathName) and matches the profile lookup rights used by Codex.
 func windowsEnsureAncestorTraverse(target string, accountSID, readCapSID *windows.SID) error {
 	target = filepath.Clean(target)
 	vol := filepath.VolumeName(target)
@@ -348,7 +350,7 @@ func windowsEnsureAncestorTraverse(target string, accountSID, readCapSID *window
 	everyoneSID, _ := windows.CreateWellKnownSid(windows.WinWorldSid)
 	normalSIDs := []*windows.SID{accountSID, usersSID, authSID, everyoneSID}
 	restrictedSIDs := []*windows.SID{readCapSID, usersSID, authSID, everyoneSID}
-	const traverseMask = windows.ACCESS_MASK(windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
+	const traverseMask = windows.ACCESS_MASK(windows.FILE_TRAVERSE | windows.FILE_LIST_DIRECTORY | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
 	// Ancestor traversal is granted on each ancestor directory itself without
 	// inheritance so the ACE never propagates across the rest of the user profile.
 	const inherit uint32 = 0
