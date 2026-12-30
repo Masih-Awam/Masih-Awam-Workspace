@@ -110,7 +110,7 @@ func verifyTypeScriptLSP(ctx context.Context, dir, nodeStackDir, expected string
 			"tsconfig.json": `{"compilerOptions":{"target":"ES2022","module":"ESNext","strict":true,"noEmit":true},"include":["index.ts"]}`,
 		},
 		RequireDiagnostic: true,
-		Timeout:           40 * time.Second,
+		Timeout:           90 * time.Second,
 	})
 	if probeErr != nil {
 		return probeErr

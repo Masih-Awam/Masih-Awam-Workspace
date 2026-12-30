@@ -401,9 +401,10 @@ func createProcessWithLogon(user, domain, password, exe, cmdLine string, envBloc
 		envPtr = &envBlock[0]
 	}
 	pi := new(windows.ProcessInformation)
+	const createProcessWithLogonLogonWithProfile = 0x00000001
 	r1, _, e1 := windowsProcCreateProcessWL.Call(
 		uintptr(unsafe.Pointer(user16)), uintptr(unsafe.Pointer(domain16)), uintptr(unsafe.Pointer(pass16)),
-		0,
+		createProcessWithLogonLogonWithProfile,
 		uintptr(unsafe.Pointer(exe16)), uintptr(unsafe.Pointer(cmd16)),
 		uintptr(flags), uintptr(unsafe.Pointer(envPtr)), 0,
 		uintptr(unsafe.Pointer(si)), uintptr(unsafe.Pointer(pi)))

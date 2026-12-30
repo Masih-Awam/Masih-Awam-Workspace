@@ -29,8 +29,12 @@ const (
 	fwpmProviderFlagPersistent = 1
 	fwpmSubLayerFlagPersistent = 1
 	fwpmFilterFlagPersistent   = 1
-	fwpConditionFlagLoopback   = 1
-	rpcCAuthNDefault           = 0xffffffff
+	// WFP filter objects default to administrator-only access. Grant read access
+	// to authenticated users so non-elevated readiness checks can verify the
+	// persistent filters through FwpmFilterGetByKey0 without trusting a marker.
+	wfpFilterReadSDDL        = "D:(A;;0x000F07FF;;;BA)(A;;0x00000080;;;AU)"
+	fwpConditionFlagLoopback = 1
+	rpcCAuthNDefault         = 0xffffffff
 
 	fwpEAlreadyExists  = 0x80320009
 	fwpEFilterNotFound = 0x80320003
@@ -295,13 +299,18 @@ func wfpAddLoopbackFilter(engine windows.Handle, key windows.GUID, layer windows
 		Action:              fwpmAction0{Type: fwpActionBlock},
 		EffectiveWeight:     fwpValue0{Type: fwpEmpty},
 	}
+	filterSD, err := windows.SecurityDescriptorFromString(wfpFilterReadSDDL)
+	if err != nil {
+		return fmt.Errorf("build WFP filter security descriptor: %w", err)
+	}
 	var filterID uint64
 	r1, _, _ := procFwpmFilterAdd0.Call(
 		uintptr(engine),
 		uintptr(unsafe.Pointer(&filter)),
-		0,
+		uintptr(unsafe.Pointer(filterSD)),
 		uintptr(unsafe.Pointer(&filterID)),
 	)
+	runtime.KeepAlive(filterSD)
 	runtime.KeepAlive(name)
 	runtime.KeepAlive(desc)
 	runtime.KeepAlive(&providerKey)
