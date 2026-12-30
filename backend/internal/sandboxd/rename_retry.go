@@ -1,6 +1,7 @@
 package sandboxd
 
 import (
+	"fmt"
 	"os"
 	"time"
 )
@@ -21,8 +22,11 @@ func renameWithRetry(oldpath, newpath string, renameFn func(string, string) erro
 		if err == nil {
 			return nil
 		}
-		if !retryable(err) || i == attempts-1 {
+		if !retryable(err) {
 			return err
+		}
+		if i == attempts-1 {
+			return fmt.Errorf("rename remained blocked after %d attempts: %w", attempts, err)
 		}
 		time.Sleep(delay * time.Duration(i+1))
 	}

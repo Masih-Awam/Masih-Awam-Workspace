@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +46,9 @@ func TestRenameWithRetryHandlesTransientFailures(t *testing.T) {
 		}, retryable, 3, 0)
 		if !errors.Is(err, transient) || calls != 3 {
 			t.Fatalf("err=%v calls=%d", err, calls)
+		}
+		if !strings.Contains(err.Error(), "after 3 attempts") {
+			t.Fatalf("expected attempt count in error, got %v", err)
 		}
 	})
 

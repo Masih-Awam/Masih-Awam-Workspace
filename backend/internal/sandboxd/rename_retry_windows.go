@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	windowsRenameAttempts = 6
-	windowsRenameDelay    = 50 * time.Millisecond
+	windowsRenameAttempts = 16
+	windowsRenameDelay    = 150 * time.Millisecond
 )
 
 func isTransientWindowsRenameError(err error) bool {
