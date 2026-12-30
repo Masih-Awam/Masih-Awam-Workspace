@@ -4,11 +4,7 @@ package launch
 
 import (
 	"errors"
-	"fmt"
-	"os"
 	"os/exec"
-	"runtime"
-	"strings"
 	"syscall"
 )
 
@@ -36,13 +32,8 @@ func ProcessAlive(pid int) bool {
 	if err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
 	}
-	if runtime.GOOS == "linux" {
-		if raw, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); readErr == nil {
-			text := string(raw)
-			if idx := strings.LastIndex(text, ") "); idx >= 0 && idx+2 < len(text) && text[idx+2] == 'Z' {
-				return false
-			}
-		}
+	if processIsZombie(pid) {
+		return false
 	}
 	return true
 }

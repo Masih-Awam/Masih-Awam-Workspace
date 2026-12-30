@@ -8,6 +8,16 @@ import (
 	"strings"
 )
 
+func processIsZombie(pid int) bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	text := string(stat)
+	idx := strings.LastIndex(text, ") ")
+	return idx >= 0 && idx+2 < len(text) && text[idx+2] == 'Z'
+}
+
 func processIdentity(pid int) (string, error) {
 	if pid <= 0 {
 		return "", fmt.Errorf("invalid pid")

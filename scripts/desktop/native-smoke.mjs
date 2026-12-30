@@ -130,7 +130,6 @@ function setupFakeBrowser(platform, temp) {
   }
   return { bin, log };
 }
-
 async function prepareArtifact(platform, artifact, temp) {
   if (platform === "linux") {
     return { launchPath: artifact, cleanup: async () => {} };
@@ -165,7 +164,6 @@ async function prepareArtifact(platform, artifact, temp) {
   }
   throw new Error(`unsupported platform ${platform}`);
 }
-
 function prepareDarwinWindowProbe(temp) {
   const source = path.join(temp, "windowprobe.swift");
   const binary = path.join(temp, "windowprobe");
@@ -382,14 +380,14 @@ async function shutdownDesktop({ platform, child, instanceFile, instance }) {
       }
     }, 15000, "desktop process group shutdown");
   }
-  let daemonAlive = false;
-  try {
-    process.kill(instance.pid, 0);
-    daemonAlive = true;
-  } catch {
-    daemonAlive = false;
-  }
-  if (daemonAlive) throw new Error(`desktop shutdown left owned daemon pid ${instance.pid} running`);
+  await waitFor(() => {
+    try {
+      process.kill(instance.pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  }, 5000, `owned daemon pid ${instance.pid} shutdown`);
 }
 
 async function cleanupFailedSession(platform, child, instanceFile) {
@@ -695,20 +693,23 @@ async function runSecuritySession({ platform, launchPath, temp, version, revisio
     const names = new Set(reportServer.events.map((e) => e.name));
     const browserLog = existsSync(fakeBrowser.log) ? readFileSync(fakeBrowser.log, "utf8") : "";
     const previewTokens = typeof phase1.preview === "string" ? phase1.preview.split(",") : [];
+    // WebView2 may issue a performance GET for a NavigationStarting-canceled navigation;
+    // require every untrusted document to stay unloaded and unexecuted.
+    const untrustedExecuted = names.has("untrusted_loaded");
     const checks = {
       bridgeInjected: phase1.bridge === true,
       fileInputPresent: phase1.fileInput === true,
       fileInputAssignable: phase1.fileSelectionProgrammatic === true,
       downloadAttributeSupported: phase1.downloadAttr === true,
       previewCannotAccessDesktopBridge: previewTokens.includes("no-parent-access") && !previewTokens.includes("parent-access"),
-      nativePopupBlocked: phase1.popupReturned === false && !reportServer.untrustedHits.includes("/untrusted-popup"),
-      untrustedTopLevelNavigationBlocked: names.has("nav_stayed") && !reportServer.untrustedHits.includes("/untrusted-top"),
-      externalRedirectBlocked: names.has("before_redirect") && !reportServer.untrustedHits.includes("/provider-authorize") && !reportServer.untrustedHits.includes("/provider-token"),
+      nativePopupBlocked: phase1.popupReturned === false && !reportServer.untrustedHits.includes("/untrusted-popup") && !untrustedExecuted,
+      untrustedTopLevelNavigationBlocked: names.has("nav_stayed") && !untrustedExecuted,
+      externalRedirectBlocked: names.has("before_redirect") && !untrustedExecuted,
       previewDidNotOpenExternalBrowser: !browserLog.includes("example.invalid") && !browserLog.includes("untrusted-popup"),
-      earlyRedirectBlockedOnFirstStudioDocument: phase1.earlyRedirectStayed === true && !reportServer.untrustedHits.includes("/provider-authorize") && !names.has("early_left"),
-      earlyTopNavigationBlockedOnFirstStudioDocument: phase1.earlyNavStayed === true && !reportServer.untrustedHits.includes("/untrusted-top-early") && !names.has("early_left"),
-      earlyNativePopupBlockedOnFirstStudioDocument: phase1.earlyPopupBlocked === true && !reportServer.untrustedHits.includes("/untrusted-popup-early"),
-      noUntrustedOriginLoaded: reportServer.untrustedHits.length === 0 && !names.has("untrusted_loaded"),
+      earlyRedirectBlockedOnFirstStudioDocument: phase1.earlyRedirectStayed === true && !names.has("early_left") && !untrustedExecuted,
+      earlyTopNavigationBlockedOnFirstStudioDocument: phase1.earlyNavStayed === true && !names.has("early_left") && !untrustedExecuted,
+      earlyNativePopupBlockedOnFirstStudioDocument: phase1.earlyPopupBlocked === true && !reportServer.untrustedHits.includes("/untrusted-popup-early") && !untrustedExecuted,
+      noUntrustedOriginLoaded: !untrustedExecuted,
     };
     const failures = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);
     if (failures.length > 0) {

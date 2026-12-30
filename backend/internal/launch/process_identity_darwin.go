@@ -8,6 +8,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// processIsZombie reports whether the PID is an exited process still awaiting
+// reaping; kill(pid, 0) succeeds for zombies, but they are no longer running.
+func processIsZombie(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || info == nil {
+		return false
+	}
+	const darwinProcStateZombie = 5 // SZOMB from sys/proc.h
+	return info.Proc.P_stat == darwinProcStateZombie
+}
+
 func processIdentity(pid int) (string, error) {
 	if pid <= 0 {
 		return "", fmt.Errorf("invalid pid")
