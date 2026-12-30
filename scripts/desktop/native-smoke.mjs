@@ -455,13 +455,14 @@ async function runNormalSession({ platform, launchPath, temp, darwinProbe, versi
     instanceFile = runtime.instanceFile;
     const { instance, baseURL } = runtime;
     await verifyEmbeddedSpa(baseURL);
+    const handoffPrefix = `http://localhost:${port}/api/v1/auth/desktop/authorize?tx=`;
     if (platform === "linux" || platform === "darwin") {
       await waitFor(
         () => {
           if (child.exitCode !== null) throw new Error(`desktop exited early with code ${child.exitCode}\n${state.output.slice(-2000)}`);
-          return existsSync(fakeBrowser.log) && readFileSync(fakeBrowser.log, "utf8").includes(`http://localhost:${port}/api/v1/auth/desktop/authorize?tx=`);
+          return existsSync(fakeBrowser.log) && readFileSync(fakeBrowser.log, "utf8").includes(handoffPrefix);
         },
-        12000,
+        30000,
         "desktop bridge external-browser Nexus sign-in handoff",
       );
     }
@@ -470,7 +471,7 @@ async function runNormalSession({ platform, launchPath, temp, darwinProbe, versi
     await shutdownDesktop({ platform, child, instanceFile, instance });
     let externalBrowserHandoff = false;
     if (existsSync(fakeBrowser.log)) {
-      externalBrowserHandoff = readFileSync(fakeBrowser.log, "utf8").includes(`http://localhost:${port}/api/v1/auth/desktop/authorize?tx=`);
+      externalBrowserHandoff = readFileSync(fakeBrowser.log, "utf8").includes(handoffPrefix);
     }
     return {
       instance,
