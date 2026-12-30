@@ -10,49 +10,22 @@ permissions:
   contents: read
 
 jobs:
-  debug:
-    name: Windows diagnostic
+  screenshot:
+    name: Windows screenshot probe
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      - name: Run Windows diagnostic
-        shell: bash
-        working-directory: backend
-        env:
-          MAWAM_DEBUG_WINDOWS: "1"
-          MAWAM_DEBUG_HOST_NODE: "1"
-          SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
-          MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
-        run: go test -count=1 -v -timeout 15m ./internal/sandboxd -run '^TestDebugWindowsDiagnose$'
-      - name: Real provisioning go-lsp and video
-        shell: bash
-        working-directory: backend
-        env:
-          MAWAM_REAL_SMOKE: "1"
-          MAWAM_SMOKE_EXPECT_OS: windows
-          SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
-          MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
+      - name: Capture Windows screen
+        shell: pwsh
         run: |
-          set -euo pipefail
-          goroot="$(go env GOROOT)"
-          go_bin="${goroot}/bin/go.exe"
-          export MAWAM_GO_BIN="$go_bin"
-          export MAWAM_GO_BIN_SHA256="$(sha256sum "$(cygpath -u "$go_bin")" | awk '{print $1}')"
-          for stack in go-lsp video; do
-            MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 15m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
-          done
-      - name: Native managed workload smoke
-        shell: bash
-        working-directory: backend
-        env:
-          MAWAM_WINDOWS_E2E: "1"
-          SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
-          MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
-        run: go test -count=1 -v -timeout 20m ./internal/sandboxd -run '^TestWindowsNativeWorkloadSmoke$'
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+          $out = Join-Path $env:RUNNER_TEMP 'windows-screen-probe.png'
+          $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose()
+          $bmp.Dispose()
+          $info = Get-Item $out
+          Write-Output "SCREENSHOT_OK $($info.Length)"
