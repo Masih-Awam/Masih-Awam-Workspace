@@ -76,7 +76,7 @@ func scanWorkDirTree(workDir string) (discoveredTree, error) {
 		case "Cargo.lock":
 			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
 			dt.CargoLocks[dir] = true
-		case "mawam.workspace.json":
+		case "mawam.workspace.json", "go.work", "go.work.sum":
 			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
 		}
 		ext := strings.ToLower(filepath.Ext(base))

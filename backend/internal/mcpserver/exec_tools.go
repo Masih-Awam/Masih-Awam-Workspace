@@ -30,6 +30,12 @@ type sourceJobCancelInput struct {
 	JobID     string `json:"jobId" jsonschema:"Sandbox job identifier"`
 }
 
+type sourceMakefileTargetsInput struct {
+	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
+	Revision  int64  `json:"revision,omitempty" jsonschema:"Optional committed revision number"`
+	Component string `json:"component,omitempty" jsonschema:"Optional component ID for nested Makefiles; omit for root orchestration or single eligible Makefile"`
+}
+
 type sourceLSPDiagnosticsInput struct {
 	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
 	Language  string `json:"language" jsonschema:"Language identifier: go, rust, or typescript"`
@@ -142,6 +148,26 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 			return nil, execbroker.JobRecord{}, err
 		}
 		return nil, rec, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "source_makefile_targets",
+		Title:       "Discover Revision- and Component-Aware Makefile Targets",
+		Description: "List parsed Makefile targets for the project root orchestration or a selected component Makefile at an immutable revision. Multiple nested-only component Makefiles require explicit component selection.",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceMakefileTargetsInput) (*mcp.CallToolResult, execbroker.ProjectMakefileTargets, error) {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
+			return nil, execbroker.ProjectMakefileTargets{}, err
+		}
+		if deps.SourceFiles == nil {
+			return nil, execbroker.ProjectMakefileTargets{}, errors.New("canonical source is not configured")
+		}
+		res, err := execbroker.DiscoverProjectMakefileForComponent(ctx, deps.SourceFiles, p.ID, in.Component, in.Revision)
+		if err != nil {
+			return nil, execbroker.ProjectMakefileTargets{}, err
+		}
+		return nil, res, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{

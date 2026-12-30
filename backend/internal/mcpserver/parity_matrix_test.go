@@ -88,6 +88,7 @@ var expectedMCPTools = []string{
 	"source_job_start",
 	"source_job_get",
 	"source_job_cancel",
+	"source_makefile_targets",
 	"source_lsp_diagnostics",
 	// 8. High-Code Workloads, Preview, Annotations, Media, Verify & Publish (9)
 	"source_workload_describe",

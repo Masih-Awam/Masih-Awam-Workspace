@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -100,17 +100,23 @@ var toolchainCatalog = map[string]ToolchainSpec{
 }
 
 type toolchainState struct {
-	Installed       string   `json:"installed,omitempty"`
-	SDKStack        string   `json:"sdkStack,omitempty"`
-	SDKVersion      string   `json:"sdkVersion,omitempty"`
-	Profiles        []string `json:"profiles,omitempty"`
-	Revision        string   `json:"revision,omitempty"`
-	Verified        bool     `json:"verified,omitempty"`
-	ProbeVersion    string   `json:"probeVersion,omitempty"`
-	HealthCheckedAt string   `json:"healthCheckedAt,omitempty"`
-	ReleaseTag      string   `json:"releaseTag,omitempty"`
-	PlatformOS      string   `json:"platformOs,omitempty"`
-	PlatformArch    string   `json:"platformArch,omitempty"`
+	Installed       string            `json:"installed,omitempty"`
+	Components      map[string]string `json:"components,omitempty"`
+	SDKStack        string            `json:"sdkStack,omitempty"`
+	SDKVersion      string            `json:"sdkVersion,omitempty"`
+	SDKRevision     string            `json:"sdkRevision,omitempty"`
+	SDKIdentity     string            `json:"sdkIdentity,omitempty"`
+	SDKHostPath     string            `json:"sdkHostPath,omitempty"`
+	SDKHostRoot     string            `json:"sdkHostRoot,omitempty"`
+	SDKHostCargo    string            `json:"sdkHostCargo,omitempty"`
+	Profiles        []string          `json:"profiles,omitempty"`
+	Revision        string            `json:"revision,omitempty"`
+	Verified        bool              `json:"verified,omitempty"`
+	ProbeVersion    string            `json:"probeVersion,omitempty"`
+	HealthCheckedAt string            `json:"healthCheckedAt,omitempty"`
+	ReleaseTag      string            `json:"releaseTag,omitempty"`
+	PlatformOS      string            `json:"platformOs,omitempty"`
+	PlatformArch    string            `json:"platformArch,omitempty"`
 }
 
 type nodeRevisionMeta struct {
@@ -139,6 +145,9 @@ type ToolchainStore struct {
 	httpClient             *http.Client
 	verifyStagingFunc      func(ctx context.Context, stack, stagingDir string) error
 	rustLinkerFunc         func(goos, goarch string) (string, error)
+	rustLinkerInfoFunc     func(goos, goarch string) (RustLinkerInfo, error)
+	sdkProbeIsolationFunc  func(ctx context.Context, key, workDir string, cmd *exec.Cmd, opts SandboxOptions) (func(), error)
+	stageLSPFunc           func(ctx context.Context, stack, targetVer string) (stagingDir, revID string, err error)
 	sdkRevalidateFunc      func(ctx context.Context, sdkStack, sdkDir, depStack, depVersion string) error
 	approvedInstallScripts map[string]bool
 	lockfileLookupFunc     func(profiles []string) ([]byte, error)
@@ -541,6 +550,14 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 	if err := isLSPPrerequisiteSatisfied(s, m, stack); err != nil {
 		return toolchain.Item{}, err
 	}
+	var lspBinding lspSDKBinding
+	if stack == "go-lsp" || stack == "rust-lsp" {
+		binding, bErr := s.resolveLSPBinding(ctx, stack)
+		if bErr != nil {
+			return toolchain.Item{}, bErr
+		}
+		lspBinding = binding
+	}
 	existingState := m[stack]
 	existingHealthy := s.onDiskHealthy(stack, existingState)
 	if stack == "nodejs" && len(existingState.Profiles) > 0 {
@@ -612,6 +629,15 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 			actualVer = v
 		}
 	}
+	var stackComponents map[string]string
+	if stagingForDir != "" && isManagedTrustStack(stack) {
+		components, compErr := computeComponentDigests(stack, stagingForDir, goos, goarch)
+		if compErr != nil {
+			_ = removeAllForce(stagingForDir)
+			return toolchain.Item{}, compErr
+		}
+		stackComponents = components
+	}
 	if stagingForDir != "" {
 		var actErr error
 		activation, actErr = s.activateStackDir(stack, stagingForDir, activeRevID)
@@ -674,8 +700,7 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 				return toolchain.Item{}, fail(fmt.Errorf("%w: dependent %s failed validation with %s %s; previous compatible pair restored: %v", ErrToolchainVerify, dep, stack, actualVer, vErr))
 			}
 			updated := depState
-			updated.SDKStack = stack
-			updated.SDKVersion = actualVer
+			managedLSPBinding(stack, actualVer, activeRevID).applyTo(&updated)
 			updated.HealthCheckedAt = time.Now().UTC().Format(time.RFC3339)
 			dependentUpdate = &updated
 			dependentStack = dep
@@ -696,8 +721,9 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 		s.mu.Unlock()
 		return toolchain.Item{}, fail(err)
 	}
-	m[stack] = toolchainState{
+	newState := toolchainState{
 		Installed:       actualVer,
+		Components:      stackComponents,
 		Profiles:        normProfiles,
 		Revision:        activeRevID,
 		Verified:        true,
@@ -707,6 +733,10 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 		PlatformOS:      goos,
 		PlatformArch:    goarch,
 	}
+	if stack == "go-lsp" || stack == "rust-lsp" {
+		lspBinding.applyTo(&newState)
+	}
+	m[stack] = newState
 	if dependentUpdate != nil {
 		m[dependentStack] = *dependentUpdate
 	}
@@ -733,53 +763,4 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseComplete)
 	return item, nil
-}
-
-// RuntimeDir returns the installed toolchain root directory, or ErrToolchainNotInstalled.
-func (s *ToolchainStore) RuntimeDir(stack string) (string, error) {
-	if stack == "react" || stack == "nextjs" || stack == "html" {
-		stack = "nodejs"
-	}
-	s.mu.Lock()
-	_, ok := s.catalog[stack]
-	if !ok {
-		s.mu.Unlock()
-		return "", ErrUnknownToolchain
-	}
-	m, err := s.load()
-	s.mu.Unlock()
-	if err != nil {
-		return "", err
-	}
-	if !s.isInstalledOnDisk(stack, m[stack]) {
-		return "", ErrToolchainNotInstalled
-	}
-	return s.stackDir(stack), nil
-}
-
-func (d *Daemon) auditToolchain(w http.ResponseWriter, r *http.Request) {
-	if d.toolchains == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toolchains not configured"})
-		return
-	}
-	var req toolchain.DependencyAuditRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
-		return
-	}
-	stack := r.PathValue("stack")
-	if stack == "" {
-		stack = req.Stack
-	}
-	dir, err := d.toolchains.RuntimeDir(stack)
-	if err != nil {
-		code := http.StatusBadRequest
-		if errors.Is(err, ErrToolchainNotInstalled) {
-			code = http.StatusPreconditionFailed
-		}
-		writeJSON(w, code, map[string]string{"error": err.Error()})
-		return
-	}
-	rep := AuditNodeJS(r.Context(), dir, req.PackageJSON)
-	writeJSON(w, http.StatusOK, rep)
 }

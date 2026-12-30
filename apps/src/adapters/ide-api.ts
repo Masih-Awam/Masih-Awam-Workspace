@@ -456,6 +456,7 @@ export async function issueIdeGrantApi(
     credentialId: string;
     capability: string;
     tasks: string[];
+    component?: string;
     ttlSeconds?: number;
   },
 ): Promise<ApiResult<IdeExecutionGrant>> {
@@ -487,9 +488,14 @@ export async function revokeIdeGrantApi(
 export async function getIdeMakefileApi(
   projectId: string,
   signal?: AbortSignal,
+  options?: { component?: string; revision?: number },
 ): Promise<ApiResult<IdeMakefileResponse>> {
+  const params = new URLSearchParams();
+  if (options?.component && options.component.trim()) params.set("component", options.component.trim());
+  if (options?.revision && options.revision > 0) params.set("revision", String(options.revision));
+  const query = params.toString();
   return fetchJSON<IdeMakefileResponse>(
-    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/makefile`,
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/makefile${query ? `?${query}` : ""}`,
     { signal },
   );
 }

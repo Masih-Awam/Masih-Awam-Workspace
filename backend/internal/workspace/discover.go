@@ -9,9 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -47,10 +45,13 @@ type Component struct {
 
 // GoWorkspaceInfo records statically validated go.work policy state.
 type GoWorkspaceInfo struct {
-	Path   string   `json:"path,omitempty"`
-	Use    []string `json:"use,omitempty"`
-	Valid  bool     `json:"valid"`
-	Reason string   `json:"reason,omitempty"`
+	Path          string                   `json:"path,omitempty"`
+	SHA256        string                   `json:"sha256,omitempty"`
+	WorkSumSHA256 string                   `json:"workSumSha256,omitempty"`
+	Use           []string                 `json:"use,omitempty"`
+	Replacements  []GoWorkspaceReplacement `json:"replacements,omitempty"`
+	Valid         bool                     `json:"valid"`
+	Reason        string                   `json:"reason,omitempty"`
 }
 
 // Project is the revision-bound discovery result for one committed source tree.
@@ -415,23 +416,37 @@ func Discover(files FileSource, revision int64, treeDigest string) (Project, err
 		addWarning("no recognized Go, Rust, or Node.js/TypeScript manifest found")
 	}
 	components = sortComponents(components, addWarning)
-	// Assign stable IDs after sorting.
+	// Assign stable IDs after sorting. When several language components share one
+	// directory, every ID is language-qualified so the directory/root alias stays
+	// ambiguous while each exact ID resolves unambiguously.
+	rootCounts := map[string]int{}
+	for i := range components {
+		base := components[i].Root
+		if base == "" {
+			base = "root"
+		}
+		rootCounts[base]++
+	}
 	usedIDs := map[string]bool{}
 	for i := range components {
 		base := components[i].Root
 		if base == "" {
 			base = "root"
 		}
+		lang := components[i].Language
+		if lang == "" {
+			lang = "multi"
+		}
 		id := base
-		if usedIDs[id] {
-			lang := components[i].Language
-			if lang == "" {
-				lang = "multi"
-			}
+		if rootCounts[base] > 1 {
 			id = base + "[" + lang + "]"
 		}
 		for n := 2; usedIDs[id]; n++ {
-			id = fmt.Sprintf("%s#%d", base, n)
+			if rootCounts[base] > 1 {
+				id = fmt.Sprintf("%s[%s]#%d", base, lang, n)
+			} else {
+				id = fmt.Sprintf("%s#%d", base, n)
+			}
 		}
 		components[i].ID = id
 		usedIDs[id] = true
@@ -733,67 +748,4 @@ func MatchWorkspacePattern(pattern, rel string) (matched bool, supported bool) {
 		}
 	}
 	return true, true
-}
-
-// DiscoverFromDir walks a checked-out repository directory with bounded traversal,
-// ignoring caches/vendor/generated trees and rejecting symlink escapes.
-func DiscoverFromDir(root string, revision int64, treeDigest string) (Project, error) {
-	rootAbs, err := filepath.Abs(root)
-	if err != nil {
-		return Project{}, err
-	}
-	realRoot, err := filepath.EvalSymlinks(rootAbs)
-	if err != nil {
-		return Project{}, err
-	}
-	var paths []string
-	const maxVisited = 50000
-	visited := 0
-	err = filepath.WalkDir(realRoot, func(p string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		visited++
-		if visited > maxVisited {
-			return errors.New("repository traversal bound exceeded")
-		}
-		rel, rErr := filepath.Rel(realRoot, p)
-		if rErr != nil {
-			return rErr
-		}
-		if rel == "." {
-			return nil
-		}
-		slash := filepath.ToSlash(rel)
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if d.IsDir() {
-			if excludedDirSegments[d.Name()] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.Type().IsRegular() {
-			paths = append(paths, slash)
-		}
-		return nil
-	})
-	if err != nil {
-		return Project{}, err
-	}
-	return Discover(FileSource{
-		Paths: paths,
-		Read: func(rel string) ([]byte, bool) {
-			clean, err := NormalizeRelPath(rel)
-			if err != nil {
-				return nil, false
-			}
-			b, err := os.ReadFile(filepath.Join(realRoot, filepath.FromSlash(clean)))
-			if err != nil {
-				return nil, false
-			}
-			return b, true
-		},
-	}, revision, treeDigest)
 }

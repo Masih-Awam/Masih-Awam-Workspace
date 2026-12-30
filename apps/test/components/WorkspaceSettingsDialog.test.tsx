@@ -147,7 +147,8 @@ describe("WorkspaceSettingsDialog", () => {
     });
     expect(mountedInsideDialog).toBe(true);
     expect(copiedText).toContain("Authorization: Bearer mawam_mcp_active_24h_token_1234");
-    expect(copiedText).toContain("/api/v1/skills/bundle.tar.gz");
+    expect(copiedText).toContain("mawam-skills-installer.mjs");
+    expect(copiedText).toContain("http://localhost:3000/api/v1/skills");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

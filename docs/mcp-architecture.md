@@ -19,4 +19,4 @@ AI coding agents connect to Masih Awam Workspace through its native Go **Model C
 - **Destructive hints:** High-impact operations mark `destructiveHint: true`; SQL migrations stay Studio-gated.
 - **Bundled Agent Skills:** 24 `agentskills.io` playbooks live in `skills/` and load progressively on demand.
 
-Complete inventory of **15 resources**, **117 tools** (83 core + 34 GitHub), **transport-separated parity matrix**, **LC-B01–LC-B12 findings**, and **24 Agent Skills** lives in [`docs/agent-references/mcp-contracts-and-inventory.md`](agent-references/mcp-contracts-and-inventory.md).
+Complete inventory of **15 resources**, **118 tools** (84 core + 34 GitHub), **transport-separated parity matrix**, **LC-B01–LC-B12 findings**, and **24 Agent Skills** lives in [`docs/agent-references/mcp-contracts-and-inventory.md`](agent-references/mcp-contracts-and-inventory.md).

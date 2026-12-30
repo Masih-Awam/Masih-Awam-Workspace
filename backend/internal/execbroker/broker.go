@@ -58,33 +58,34 @@ type StartJobRequest struct {
 
 // JobRecord captures the immutable metadata and live/final status of a sandbox job.
 type JobRecord struct {
-	ID                string     `json:"id"`
-	ProjectID         string     `json:"projectId"`
-	Revision          int64      `json:"revision"`
-	TreeDigest        string     `json:"treeDigest"`
-	TaskID            string     `json:"taskId"`
-	Component         string     `json:"component,omitempty"`
-	TaskWorkDir       string     `json:"taskWorkDir,omitempty"`
-	Language          string     `json:"language"`
-	Tool              string     `json:"tool"`
-	Args              []string   `json:"args"`
-	ExecutionMode     string     `json:"executionMode"`
-	ExecutionLocation string     `json:"executionLocation"`
-	GrantID           string     `json:"grantId,omitempty"`
-	CredentialID      string     `json:"credentialId,omitempty"`
-	Provenance        string     `json:"provenance"`
-	TrustedForPublish bool       `json:"trustedForPublish"`
-	SandboxDriver     string     `json:"sandboxDriver"`
-	Actor             string     `json:"actor"`
-	Status            string     `json:"status"` // "running" | "succeeded" | "failed" | "canceled" | "timed_out"
-	ExitCode          int        `json:"exitCode"`
-	Error             string     `json:"error,omitempty"`
-	StartedAt         time.Time  `json:"startedAt"`
-	FinishedAt        *time.Time `json:"finishedAt,omitempty"`
-	DurationMs        int64      `json:"durationMs"`
-	OutputBytes       int        `json:"outputBytes"`
-	OutputTruncated   bool       `json:"outputTruncated"`
-	ArtifactIDs       []string   `json:"artifactIds,omitempty"`
+	ID                string                     `json:"id"`
+	ProjectID         string                     `json:"projectId"`
+	Revision          int64                      `json:"revision"`
+	TreeDigest        string                     `json:"treeDigest"`
+	TaskID            string                     `json:"taskId"`
+	Component         string                     `json:"component,omitempty"`
+	TaskWorkDir       string                     `json:"taskWorkDir,omitempty"`
+	GoWorkspace       *workspace.GoWorkspaceInfo `json:"goWorkspace,omitempty"`
+	Language          string                     `json:"language"`
+	Tool              string                     `json:"tool"`
+	Args              []string                   `json:"args"`
+	ExecutionMode     string                     `json:"executionMode"`
+	ExecutionLocation string                     `json:"executionLocation"`
+	GrantID           string                     `json:"grantId,omitempty"`
+	CredentialID      string                     `json:"credentialId,omitempty"`
+	Provenance        string                     `json:"provenance"`
+	TrustedForPublish bool                       `json:"trustedForPublish"`
+	SandboxDriver     string                     `json:"sandboxDriver"`
+	Actor             string                     `json:"actor"`
+	Status            string                     `json:"status"` // "running" | "succeeded" | "failed" | "canceled" | "timed_out"
+	ExitCode          int                        `json:"exitCode"`
+	Error             string                     `json:"error,omitempty"`
+	StartedAt         time.Time                  `json:"startedAt"`
+	FinishedAt        *time.Time                 `json:"finishedAt,omitempty"`
+	DurationMs        int64                      `json:"durationMs"`
+	OutputBytes       int                        `json:"outputBytes"`
+	OutputTruncated   bool                       `json:"outputTruncated"`
+	ArtifactIDs       []string                   `json:"artifactIds,omitempty"`
 }
 
 // JobDetail returns a job record along with a bounded output slice from Offset.
@@ -364,6 +365,10 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		failCleanup()
 		return JobRecord{}, discErr
 	}
+	if gwErr := validateGoWorkspacePolicy(proj); gwErr != nil {
+		failCleanup()
+		return JobRecord{}, gwErr
+	}
 	var selected workspace.Component
 	var taskDir string
 	var makeDir string
@@ -414,10 +419,6 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 				return JobRecord{}, dirErr
 			}
 			taskDir = td
-		}
-		if profile.Language == "go" && proj.GoWorkspace != nil && !proj.GoWorkspace.Valid {
-			failCleanup()
-			return JobRecord{}, fmt.Errorf("%w: go.work is not permitted: %s", ErrPolicyDenied, proj.GoWorkspace.Reason)
 		}
 		for _, reqFile := range profile.RequiredFiles {
 			if !requiredFileExists(workDir, proj, comp, reqFile) {
@@ -560,6 +561,11 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		Actor:             actor,
 		Status:            "running",
 		StartedAt:         now,
+	}
+	if proj.GoWorkspace != nil && proj.GoWorkspace.Valid {
+		gw := *proj.GoWorkspace
+		gw.Replacements = append([]workspace.GoWorkspaceReplacement(nil), proj.GoWorkspace.Replacements...)
+		rec.GoWorkspace = &gw
 	}
 	entry := &jobEntry{
 		record:          rec,

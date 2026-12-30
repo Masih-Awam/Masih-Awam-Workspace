@@ -68,3 +68,75 @@ func TestDiscoverWorkspaceIsRevisionBoundAndCacheInvalidatesOnCommit(t *testing.
 	}
 	_ = workspace.AuthorityBoundary
 }
+
+func TestDiscoverWorkspaceCacheDoesNotLeakComponentSelection(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(t.TempDir(), nil)
+	if _, err := svc.InitWithTemplate(ctx, "ws-leak", "Workspace Leak", "fullstack_react_api", "u"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string, req WorkspaceDiscoverRequest, wantSelected string) {
+		t.Helper()
+		snap, err := svc.DiscoverWorkspace(ctx, "ws-leak", req)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		got := ""
+		if snap.Selected != nil {
+			got = snap.Selected.ID
+		}
+		if got != wantSelected {
+			t.Fatalf("%s: Selected=%q want %q", label, got, wantSelected)
+		}
+	}
+	check("first api", WorkspaceDiscoverRequest{Component: "apps/api"}, "apps/api")
+	check("no selection after api", WorkspaceDiscoverRequest{}, "")
+	check("then web", WorkspaceDiscoverRequest{Component: "apps/web"}, "apps/web")
+	check("no selection after web", WorkspaceDiscoverRequest{}, "")
+	// Concurrent mixed selections must not leak into each other.
+	errCh := make(chan error, 40)
+	for i := 0; i < 20; i++ {
+		go func(i int) {
+			want := ""
+			req := WorkspaceDiscoverRequest{}
+			switch i % 3 {
+			case 0:
+				req.Component = "apps/api"
+				want = "apps/api"
+			case 1:
+				req.Component = "apps/web"
+				want = "apps/web"
+			}
+			snap, err := svc.DiscoverWorkspace(ctx, "ws-leak", req)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			got := ""
+			if snap.Selected != nil {
+				got = snap.Selected.ID
+			}
+			if got != want {
+				errCh <- &selectionMismatch{got: got, want: want}
+				return
+			}
+			errCh <- nil
+		}(i)
+	}
+	for i := 0; i < 20; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent selection leak: %v", err)
+		}
+	}
+	// Invalid component selections never mutate cached snapshot state.
+	if _, err := svc.DiscoverWorkspace(ctx, "ws-leak", WorkspaceDiscoverRequest{Component: "missing"}); err == nil {
+		t.Fatal("expected error for unknown component")
+	}
+	check("no selection after invalid", WorkspaceDiscoverRequest{}, "")
+}
+
+type selectionMismatch struct{ got, want string }
+
+func (e *selectionMismatch) Error() string {
+	return "selected " + e.got + " want " + e.want
+}

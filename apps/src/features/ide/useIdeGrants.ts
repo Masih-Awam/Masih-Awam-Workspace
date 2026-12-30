@@ -41,7 +41,7 @@ export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
   }, [projectId, enabled, refreshGrants]);
 
   const startDevSession = useCallback(
-    (tasks: string[], credentialId?: string) => {
+    (tasks: string[], credentialId?: string, component?: string) => {
       const targetCred = credentialId || selectedCredentialId;
       if (!projectId || !targetCred) return;
       setGrantBusy(true);
@@ -50,6 +50,7 @@ export function useIdeGrants(projectId: string | undefined, enabled: boolean) {
         credentialId: targetCred,
         capability: "sandbox.dev",
         tasks: tasks.length > 0 ? tasks : ["go_test", "go_vet", "node_test", "lsp"],
+        ...(component && component.trim() ? { component: component.trim() } : {}),
         ttlSeconds: 900,
       }).then((res) => {
         setGrantBusy(false);

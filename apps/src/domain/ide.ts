@@ -333,6 +333,7 @@ export interface IdeExecutionGrant {
   executionLocation: string;
   revision?: number;
   treeDigest?: string;
+  component?: string;
   issuedAt: string;
   expiresAt: string;
   consumedAt?: string;
@@ -351,6 +352,7 @@ export interface IdeGrantAuditEvent {
   capability?: string;
   taskId?: string;
   revision?: number;
+  component?: string;
   reason?: string;
 }
 
@@ -602,8 +604,22 @@ export interface IdeMakefileTarget {
   phony: boolean;
 }
 
+export interface IdeMakefileEntry {
+  component?: string;
+  file: string;
+  dir?: string;
+  targets: IdeMakefileTarget[];
+}
+
 export interface IdeMakefileResponse {
   projectId: string;
-  file: string;
+  revision?: number;
+  treeDigest?: string;
+  component?: string;
+  file?: string;
+  dir?: string;
   targets: IdeMakefileTarget[];
+  available?: IdeMakefileEntry[];
+  selectionRequired?: boolean;
+  reason?: string;
 }

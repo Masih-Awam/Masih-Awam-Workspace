@@ -118,6 +118,7 @@ type Item struct {
 	Prerequisites     []Prerequisite `json:"prerequisites,omitempty"`
 	SDKStack          string         `json:"sdkStack,omitempty"`
 	SDKVersion        string         `json:"sdkVersion,omitempty"`
+	SDKRevision       string         `json:"sdkRevision,omitempty"`
 	SDKCompatible     *bool          `json:"sdkCompatible,omitempty"`
 
 	// Explicit backend capability/version fields consumed by Workspace Settings.

@@ -690,15 +690,20 @@ func DiscoverCapabilities() CapabilityReport {
 	}
 
 	managed := loadManagedSnapshot()
+	useManaged := !pinsActive && pinErr == nil
 	probeSimple := func(name, lang, role, rustSysroot string, args ...string) ToolProbe {
-		if p, ok := managed.managedProbe(name, lang, role); ok {
-			return p
+		if useManaged {
+			if p, ok := managed.managedProbe(name, lang, role); ok {
+				return p
+			}
 		}
 		return probeWithPins(name, lang, role, nil, rustSysroot, pins, pinsActive, pinErr, args...)
 	}
 	probeCandidates := func(name, lang, role string, extra []probeCandidate, rustSysroot string, args ...string) ToolProbe {
-		if p, ok := managed.managedProbe(name, lang, role); ok {
-			return p
+		if useManaged {
+			if p, ok := managed.managedProbe(name, lang, role); ok {
+				return p
+			}
 		}
 		return probeWithPinsCandidates(name, lang, role, extra, rustSysroot, pins, pinsActive, pinErr, args...)
 	}

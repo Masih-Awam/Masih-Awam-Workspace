@@ -129,18 +129,22 @@ func (s *server) getIDEMakefile(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	file, targets, err := execbroker.DiscoverProjectMakefile(c.UserContext(), s.sourceFiles, p.ID)
+	revision := int64(0)
+	if raw := strings.TrimSpace(c.Query("revision")); raw != "" {
+		parsed, pErr := strconv.ParseInt(raw, 10, 64)
+		if pErr != nil || parsed < 0 {
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_revision", "Revision must be a positive integer.")
+		}
+		revision = parsed
+	}
+	result, err := execbroker.DiscoverProjectMakefileForComponent(c.UserContext(), s.sourceFiles, p.ID, c.Query("component"), revision)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
-	if targets == nil {
-		targets = []execbroker.MakefileTarget{}
+	if result.Targets == nil {
+		result.Targets = []execbroker.MakefileTarget{}
 	}
-	return c.JSON(fiber.Map{
-		"projectId": p.ID,
-		"file":      file,
-		"targets":   targets,
-	})
+	return c.JSON(result)
 }
 
 func (s *server) listIDEJobs(c *fiber.Ctx) error {
@@ -462,6 +466,19 @@ func (s *server) issueIDEGrant(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusForbidden, "policy_denied", "Execution grant credentialId must reference an active project MCP credential or owner session.")
 	}
 	req.CredentialID = credID
+	if comp := strings.TrimSpace(req.Component); comp != "" {
+		if s.sourceFiles == nil {
+			return writeProblem(c, fiber.StatusServiceUnavailable, "source_unavailable", "Canonical source is not configured.")
+		}
+		snap, dErr := s.sourceFiles.DiscoverWorkspace(c.UserContext(), p.ID, sourcefiles.WorkspaceDiscoverRequest{Component: comp})
+		if dErr != nil {
+			return execBrokerError(c, dErr)
+		}
+		if snap.Selected == nil {
+			return writeProblem(c, fiber.StatusBadRequest, "unknown_component", "The requested component is not part of the committed project revision.")
+		}
+		req.Component = snap.Selected.ID
+	}
 	grant, err := s.grants.Issue(c.UserContext(), user.ID, req)
 	if err != nil {
 		return execBrokerError(c, err)

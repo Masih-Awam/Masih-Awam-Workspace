@@ -329,8 +329,10 @@ func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, p
 		return nil, err
 	}
 	proj := snap.Project
-	if spec.language == "go" && proj.GoWorkspace != nil && !proj.GoWorkspace.Valid {
-		return nil, fmt.Errorf("%w: go.work is not permitted: %s", ErrPolicyDenied, proj.GoWorkspace.Reason)
+	if spec.language == "go" {
+		if gwErr := validateGoWorkspacePolicy(proj); gwErr != nil {
+			return nil, gwErr
+		}
 	}
 	component, err := resolveLSPComponent(proj, spec.language, relPath, requestedComponent)
 	if err != nil {
@@ -378,6 +380,7 @@ func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, p
 				ExecutionLocation: ExecutionModeWorkspaceSandbox,
 				Revision:          tree.Revision,
 				TreeDigest:        tree.TreeDigest,
+				Component:         component.ID,
 			}); aErr != nil {
 				m.mu.Lock()
 				if m.sessions[key] == existing {

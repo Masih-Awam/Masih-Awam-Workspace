@@ -67,6 +67,16 @@ func (s *VerifyService) evaluateServerOwnedGates(
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "workload_support", Name: "Supported Language Verification Plan", Status: "blocked", Required: true, Detail: "no verifiable Go or Node.js source files discovered"})
 	}
 	proj, _ := workspace.DiscoverFromDir(workDir, rec.Revision, rec.TreeDigest)
+	if proj.GoWorkspace != nil {
+		gw := *proj.GoWorkspace
+		gw.Replacements = append([]workspace.GoWorkspaceReplacement(nil), proj.GoWorkspace.Replacements...)
+		rec.GoWorkspace = &gw
+		if proj.GoWorkspace.Valid {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "go_workspace_policy", Name: "Go Workspace Policy", Status: "passed", Required: true, Detail: "validated go.work sha256=" + proj.GoWorkspace.SHA256 + " go.work.sum sha256=" + proj.GoWorkspace.WorkSumSHA256})
+		} else {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "go_workspace_policy", Name: "Go Workspace Policy", Status: "failed", Required: true, Detail: "go.work rejected: " + proj.GoWorkspace.Reason})
+		}
+	}
 	if dt.Languages["typescript"] {
 		evaluateTypeScriptGate(ctx, rec, caps, dt, workDir, strictOK, proj)
 	}

@@ -153,16 +153,16 @@ func (s *ToolchainStore) onDiskHealthyInDir(stack string, st toolchainState, dir
 		}
 		return readPackageVersion(filepath.Join(dir, "node_modules", "typescript-language-server", "package.json")) == pinnedTSLSPVersion &&
 			readPackageVersion(filepath.Join(dir, "node_modules", "typescript", "package.json")) == pinnedTSVersion
-	case "rust-lsp":
-		info, err := os.Stat(filepath.Join(dir, "bin", rustAnalyzerBinaryName()))
-		return err == nil && !info.IsDir()
 	case "go-lsp":
 		info, err := os.Stat(filepath.Join(dir, "bin", goplsBinaryFileName()))
-		return err == nil && !info.IsDir()
+		return err == nil && !info.IsDir() && verifyStackComponentsForPlatform(stack, dir, st.Components, goos, goarch) == nil
+	case "rust-lsp":
+		info, err := os.Stat(filepath.Join(dir, "bin", rustAnalyzerBinaryName()))
+		return err == nil && !info.IsDir() && verifyStackComponentsForPlatform(stack, dir, st.Components, goos, goarch) == nil
 	case "go-sdk":
-		return hasGoSDKLayout(dir, goos, goarch)
+		return hasGoSDKLayout(dir, goos, goarch) && verifyStackComponentsForPlatform(stack, dir, st.Components, goos, goarch) == nil
 	case "rust-sdk":
-		return hasRustSDKLayout(dir, goos, goarch)
+		return hasRustSDKLayout(dir, goos, goarch) && verifyStackComponentsForPlatform(stack, dir, st.Components, goos, goarch) == nil
 	}
 	return false
 }
@@ -312,6 +312,7 @@ func (s *ToolchainStore) itemFor(stack string, spec ToolchainSpec, st toolchainS
 	item.HealthCheckedAt = st.HealthCheckedAt
 	item.SDKStack = st.SDKStack
 	item.SDKVersion = st.SDKVersion
+	item.SDKRevision = st.SDKRevision
 	if !s.sdkCompatible(stack, st, &item) {
 		item.Healthy = false
 		item.State = "unhealthy"
@@ -413,7 +414,7 @@ func (s *ToolchainStore) Recheck(ctx context.Context) ([]toolchain.Item, error) 
 		if st.Installed != "" {
 			verified := s.onDiskHealthy(stack, st)
 			if verified {
-				if err := s.verifyInstalledStack(ctx, stack, st.Installed); err != nil {
+				if err := s.verifyInstalledStack(ctx, stack, st.Installed, st); err != nil {
 					verified = false
 				}
 			}
@@ -431,7 +432,18 @@ func (s *ToolchainStore) Recheck(ctx context.Context) ([]toolchain.Item, error) 
 	return s.List()
 }
 
-func (s *ToolchainStore) verifyInstalledStack(ctx context.Context, stack, expected string) error {
+func (s *ToolchainStore) verifyInstalledStack(ctx context.Context, stack, expected string, st toolchainState) error {
+	goos, goarch := s.currentPlatform()
+	if isManagedTrustStack(stack) {
+		if err := verifyStackComponentsForPlatform(stack, s.stackDir(stack), st.Components, goos, goarch); err != nil {
+			return err
+		}
+	}
+	if stack == "go-lsp" || stack == "rust-lsp" {
+		if _, err := s.verifyLSPBinding(ctx, stack, st); err != nil {
+			return err
+		}
+	}
 	switch stack {
 	case "nodejs":
 		if !hasAllNodeCoreBinaries(s.stackDir("nodejs")) {
@@ -446,14 +458,14 @@ func (s *ToolchainStore) verifyInstalledStack(ctx context.Context, stack, expect
 		return s.verifyGopls(ctx, s.stackDir("go-lsp"), expected)
 	case "go-sdk":
 		goos, goarch := s.currentPlatform()
-		return verifyGoSDK(ctx, s.stackDir("go-sdk"), expected, goos, goarch)
+		return s.verifyGoSDK(ctx, s.stackDir("go-sdk"), expected, goos, goarch)
 	case "rust-sdk":
 		goos, goarch := s.currentPlatform()
 		target, ok := rustSDKTargets[goos+"/"+goarch]
 		if !ok {
 			return fmt.Errorf("%w: unsupported Rust SDK platform %s/%s", ErrToolchainVerify, goos, goarch)
 		}
-		return verifyRustSDK(ctx, s.stackDir("rust-sdk"), expected, target, goos, goarch)
+		return s.verifyRustSDK(ctx, s.stackDir("rust-sdk"), expected, target, goos, goarch)
 	case "video":
 		return verifyVideoHealth(ctx, s.stackDir("video"), s.stackDir("nodejs"), expected)
 	default:

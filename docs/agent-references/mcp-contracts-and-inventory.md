@@ -2,7 +2,7 @@
 
 Complete MCP resource/tool inventory, transport-separated parity matrix, LC-B01–LC-B12 engineering findings, and Agent Skills table relocated from `docs/mcp-architecture.md`.
 
-Counts verified by `backend/internal/mcpserver/parity_matrix_test.go` and `server_test.go`: **15 resources** (8 static + 7 templates) and **117 tools** (**83 core** + **34 GitHub**, registered conditionally when the GitHub service is configured).
+Counts verified by `backend/internal/mcpserver/parity_matrix_test.go` and `server_test.go`: **15 resources** (8 static + 7 templates) and **118 tools** (**84 core** + **34 GitHub**, registered conditionally when the GitHub service is configured).
 
 ## 1. MCP Resources (8 Static + 7 Templates)
 
@@ -24,7 +24,7 @@ Counts verified by `backend/internal/mcpserver/parity_matrix_test.go` and `serve
 | Template | `workspace://projects/{id}/contracts` | Exposed/external API contracts and schema summaries |
 | Template | `workspace://skills/{name}` | One skill document or referenced guide via progressive disclosure |
 
-## 2. Semantic MCP Tools (83 Core + 34 GitHub)
+## 2. Semantic MCP Tools (84 Core + 34 GitHub)
 
 | Domain | Count | Tools | Key safety / contract notes |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ Counts verified by `backend/internal/mcpserver/parity_matrix_test.go` and `serve
 | **Interface & Visual QA** | 8 | `ui_update_design_tokens`, `ui_upsert_screen`, `ui_upsert_block`, `ui_upsert_component`, `ui_mutate_widget_tree`, `ui_preview_screenshot`, `web_reference_screenshot`, `web_reference_inspect` | Pure-Go CDP engine (`mcp_screenshot_cdp.go`) for `fullPage`, `scrollY`, preloader bypass |
 | **Assets & Testing** | 5 | `asset_list`, `asset_upsert_image`, `asset_upsert_model`, `asset_upsert_file`, `tests_upsert_suite` | Organized asset folders and AAA `testSuite` definitions |
 | **High-Code Source & Handoff** | 13 | `source_list`, `source_read`, `source_search`, `source_apply_changeset`, `source_history`, `source_revert`, `source_checkout`, `source_checkpoint`, `source_handoff_update`, `source_resume`, `source_workspace_discover`, `source_report_submit`, `source_reports_list` | Immutable revision commits; OCC `expectedRevision`; revision-bound workspace/instruction discovery |
-| **Toolchain, Jobs & LSP** | 5 | `source_capabilities`, `source_job_start`, `source_job_get`, `source_job_cancel`, `source_lsp_diagnostics` | Sandbox-isolated execution |
+| **Toolchain, Jobs & LSP** | 6 | `source_capabilities`, `source_job_start`, `source_job_get`, `source_job_cancel`, `source_makefile_targets`, `source_lsp_diagnostics` | Sandbox-isolated execution |
 | **Preview, Media, Artifacts & Timeline** | 12 | `source_workload_describe`, `source_preview_start`, `source_preview_stop`, `source_preview_status`, `source_annotation_update`, `source_annotations_list`, `source_media_render`, `source_artifacts_list`, `source_artifact_get`, `source_artifact_delete`, `source_timeline_get`, `source_timeline_update` | Artifact/timeline ops require HTTP wiring (`.execbroker/artifacts`) |
 | **Explicit Verification** | 2 | `source_verify`, `source_publish_status` | Manual-only; High-Code fails closed on `trusted_evidence_boundary` |
 | **GitHub Read-only** | 13 | `github_status`, `github_list_repositories`, `github_list_branches`, `github_list_issues`, `github_get_issue`, `github_list_pull_requests`, `github_get_pull_request`, `github_check_status`, `github_history`, `github_commit_detail`, `github_file_diff`, `github_commit_file_diff`, `github_refresh` | Registered when GitHub service configured; issue/PR payloads tagged `untrustedData: true` |

@@ -22,6 +22,9 @@ func isLSPStack(stack string) bool {
 }
 
 func (s *ToolchainStore) stageLSPToolchain(ctx context.Context, stack, targetVer string) (string, string, error) {
+	if s.stageLSPFunc != nil {
+		return s.stageLSPFunc(ctx, stack, targetVer)
+	}
 	switch stack {
 	case "ts-lsp":
 		return s.stageTypeScriptLSP(ctx, targetVer)
@@ -359,10 +362,9 @@ func (s *ToolchainStore) verifyRustAnalyzerWithConfig(ctx context.Context, dir, 
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: rust-analyzer binary missing", ErrToolchainVerify)
 	}
-	linker, lErr := findRustLinker(s.currentPlatformOS(), s.currentPlatformArch())
-	linkerDir := ""
-	if lErr == nil {
-		linkerDir = filepath.Dir(linker)
+	linkerInfo, lErr := s.rustLinker(s.currentPlatformOS(), s.currentPlatformArch())
+	if lErr != nil {
+		return lErr
 	}
 	_, tmp, cleanup, err := prepareProbeDirs()
 	if err != nil {
@@ -378,24 +380,8 @@ func (s *ToolchainStore) verifyRustAnalyzerWithConfig(ctx context.Context, dir, 
 	if err := os.MkdirAll(cargoHome, 0o700); err != nil {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
-	pathDirs := []string{filepath.Join(sysroot, "bin")}
-	if linkerDir != "" {
-		pathDirs = append(pathDirs, linkerDir)
-	}
-	if runtime.GOOS != "windows" {
-		pathDirs = append(pathDirs, "/usr/bin", "/bin")
-	}
-	env := []string{"PATH=" + sandboxPathEnv(pathDirs...)}
-	env = append(env, platformRuntimeEnv(probeHome, tmp)...)
-	env = append(env,
-		"LANG=C.UTF-8", "NO_COLOR=1",
-		"RUST_SRC_PATH="+filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library"),
-		"CARGO_HOME="+cargoHome,
-		"RUSTUP_HOME="+filepath.Join(probeHome, ".rustup-disabled"),
-		"CARGO_NET_OFFLINE=true",
-		"RUSTC="+rustc,
-		"CARGO="+cargo,
-	)
+	env := rustSDKEnvWithLinker(sysroot, probeHome, tmp, cargoHome, linkerInfo)
+	env = append(env, "RUSTC="+rustc, "CARGO="+cargo)
 	env = uniqueEnv(env)
 	out, err := boundedCommand(ctx, 10*time.Second, bin, []string{"--version"}, env, dir)
 	if err != nil {
@@ -412,7 +398,7 @@ func (s *ToolchainStore) verifyRustAnalyzerWithConfig(ctx context.Context, dir, 
 	modName := "example.com/mawam-probe"
 	probeErr := runLSPProbe(ctx, lspProbeSpec{
 		Command: bin, Args: nil, Env: env, TmpDir: tmp, WorkDir: probeDir,
-		ReadPaths: []string{dir, sysroot},
+		ReadPaths: append([]string{dir, sysroot}, linkerInfo.ReadOnlyDirs...),
 		Language:  "rust", File: "main.rs",
 		Content: "fn main() {\n    let value: i32 = \"not a number\";\n    let _ = value;\n}\n",
 		Extra: map[string]string{

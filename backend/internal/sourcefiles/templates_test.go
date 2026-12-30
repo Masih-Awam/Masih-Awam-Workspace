@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"go/format"
+	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -231,6 +234,69 @@ func TestGeneratedProfileLayoutMatrix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFullstackReactAPITemplateWebTestIsRunnableOffline(t *testing.T) {
+	tf := initTemplateForTest(t, "fullstack_react_api")
+	for _, want := range []string{"apps/web/test/items-model.test.mjs", "apps/web/src/features/items/items-model.js"} {
+		if !tf.has(want) {
+			t.Fatalf("fullstack_react_api missing %s", want)
+		}
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if err := json.Unmarshal([]byte(tf.files["apps/web/package.json"]), &pkg); err != nil {
+		t.Fatalf("invalid apps/web/package.json: %v", err)
+	}
+	if pkg.Scripts["test"] != "node --test" {
+		t.Fatalf("apps/web test script must be node --test, got %+v", pkg.Scripts)
+	}
+	var tsconfig struct {
+		CompilerOptions map[string]any `json:"compilerOptions"`
+	}
+	if err := json.Unmarshal([]byte(tf.files["apps/web/tsconfig.json"]), &tsconfig); err != nil {
+		t.Fatalf("invalid apps/web/tsconfig.json: %v", err)
+	}
+	if allow, _ := tsconfig.CompilerOptions["allowJs"].(bool); !allow {
+		t.Fatalf("apps/web tsconfig must allowJs for tested JS modules, got %+v", tsconfig)
+	}
+	makefile := tf.files["Makefile"]
+	if !strings.Contains(makefile, "test-web:") || !strings.Contains(makefile, "npm --prefix apps/web test") {
+		t.Fatalf("root Makefile test-web must invoke actual web tests, got:\n%s", makefile)
+	}
+}
+
+func TestFullstackGeneratedWebTestRunsOffline(t *testing.T) {
+	tf := initTemplateForTest(t, "fullstack_react_api")
+	root := t.TempDir()
+	for rel, content := range tf.files {
+		target := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodeBin, nodeErr := exec.LookPath("node")
+	if nodeErr != nil {
+		t.Skip("node unavailable for generated frontend test smoke")
+	}
+	cmd := exec.Command(nodeBin, "--test", "test/items-model.test.mjs")
+	cmd.Dir = filepath.Join(root, "apps", "web")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated web node test failed: %v\n%s", err, out)
+	}
+	makeBin, makeErr := exec.LookPath("make")
+	_, npmErr := exec.LookPath("npm")
+	if makeErr != nil || npmErr != nil {
+		t.Skip("make/npm unavailable for generated Makefile test-web smoke")
+	}
+	mk := exec.Command(makeBin, "-C", root, "test-web")
+	if out, err := mk.CombinedOutput(); err != nil {
+		t.Fatalf("generated make test-web failed: %v\n%s", err, out)
 	}
 }
 

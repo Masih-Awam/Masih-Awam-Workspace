@@ -40,8 +40,8 @@ build-api:
 		{Op: "upsert", Path: "package.json", Content: rootPkg},
 		{Op: "upsert", Path: "openapi.json", Content: openapiSpecJSON(name)},
 		{Op: "upsert", Path: "mawam.workspace.json", Content: `{"schemaVersion":1,"profile":"fullstack_react_api","workloadKind":"fullstack","language":"multi","openapiPath":"openapi.json","dependenciesInstalled":false}` + "\n"},
-		{Op: "upsert", Path: "apps/web/package.json", Content: `{"name":"@mawam/fullstack-web","private":true,"type":"module","version":"0.1.0","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-react":"^4.3.0"}}` + "\n"},
-		{Op: "upsert", Path: "apps/web/tsconfig.json", Content: `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","strict":true,"noEmit":true}}` + "\n"},
+		{Op: "upsert", Path: "apps/web/package.json", Content: `{"name":"@mawam/fullstack-web","private":true,"type":"module","version":"0.1.0","scripts":{"dev":"vite","build":"vite build","test":"node --test"},"dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^6.0.0","@vitejs/plugin-react":"^4.3.0"}}` + "\n"},
+		{Op: "upsert", Path: "apps/web/tsconfig.json", Content: `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","strict":true,"noEmit":true,"allowJs":true}}` + "\n"},
 		{Op: "upsert", Path: "apps/web/vite.config.ts", Content: `import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 export default defineConfig({ plugins: [react()], server: { proxy: { '/api': 'http://127.0.0.1:3000', '/health': 'http://127.0.0.1:3000' } } });
@@ -57,7 +57,34 @@ export function App() {
   return <ItemsPage />;
 }
 `},
-		{Op: "upsert", Path: "apps/web/src/features/items/ItemsPage.tsx", Content: fmt.Sprintf("export function ItemsPage() {\n  return <main><h1>%s</h1><p>Full-Stack Frontend</p></main>;\n}\n", name)},
+		{Op: "upsert", Path: "apps/web/src/features/items/items-model.js", Content: `/**
+ * Summarize item statuses for the Items feature UI.
+ * @param {{ id: string, status: string }[]} items
+ * @returns {{ total: number, open: number }}
+ */
+export function summarizeItems(items) {
+  const total = items.length;
+  const open = items.filter((item) => item.status === "open").length;
+  return { total, open };
+}
+`},
+		{Op: "upsert", Path: "apps/web/src/features/items/ItemsPage.tsx", Content: fmt.Sprintf("import { summarizeItems } from './items-model.js';\n\nconst sampleItems = [{ id: '1', status: 'open' }];\n\nexport function ItemsPage() {\n  const summary = summarizeItems(sampleItems);\n  return <main><h1>%s</h1><p>Full-Stack Frontend</p><p>{summary.open} open of {summary.total} items</p></main>;\n}\n", name)},
+		{Op: "upsert", Path: "apps/web/test/items-model.test.mjs", Content: `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { summarizeItems } from '../src/features/items/items-model.js';
+
+test('summarizeItems counts total and open items', () => {
+  assert.deepEqual(summarizeItems([]), { total: 0, open: 0 });
+  assert.deepEqual(
+    summarizeItems([
+      { id: '1', status: 'open' },
+      { id: '2', status: 'closed' },
+      { id: '3', status: 'open' },
+    ]),
+    { total: 3, open: 2 },
+  );
+});
+`},
 		{Op: "upsert", Path: "apps/api/go.mod", Content: "module example.com/fullstack/api\n\ngo 1.22\n\nrequire github.com/gofiber/fiber/v2 v2.52.5\n"},
 		{Op: "upsert", Path: "apps/api/cmd/api/main.go", Content: `package main
 

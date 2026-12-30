@@ -17,37 +17,54 @@ func (p Project) ComponentIDs() []string {
 }
 
 // ResolveComponent resolves an explicit component selection or auto-selects the
-// single component. Multiple components always require an explicit selection.
+// single component. Exact IDs resolve unambiguously; ambiguous aliases (such as a
+// shared root directory with multiple language manifests) require an exact ID.
 func (p Project) ResolveComponent(requested string) (Component, error) {
 	req := strings.TrimSpace(requested)
-	if req != "" {
-		norm, err := NormalizeRelPath(req)
-		if err != nil {
-			return Component{}, fmt.Errorf("%w: %q", ErrInvalidTarget, requested)
+	if req == "" {
+		switch len(p.Components) {
+		case 0:
+			return Component{}, fmt.Errorf("%w: repository has no recognized component manifests", ErrNoComponent)
+		case 1:
+			return p.Components[0], nil
+		default:
+			return Component{}, fmt.Errorf("%w: select one of %s", ErrAmbiguousComponent, strings.Join(p.ComponentIDs(), ", "))
 		}
-		if norm == "" {
-			norm = "root"
-		}
-		for _, c := range p.Components {
-			if c.ID == req || c.ID == norm || (c.Root == "" && req == "root") {
-				return c, nil
-			}
-			if c.Root != "" && c.Root == strings.TrimPrefix(req, "./") {
-				return c, nil
-			}
-			if c.Manifest == norm {
-				return c, nil
-			}
-		}
-		return Component{}, fmt.Errorf("%w: %q (available: %s)", ErrUnknownComponent, requested, strings.Join(p.ComponentIDs(), ", "))
 	}
-	switch len(p.Components) {
+	for _, c := range p.Components {
+		if c.ID == req {
+			return c, nil
+		}
+	}
+	norm, err := NormalizeRelPath(req)
+	if err != nil {
+		return Component{}, fmt.Errorf("%w: %q", ErrInvalidTarget, requested)
+	}
+	rootAlias := req == "root" || req == "." || norm == ""
+	var matches []Component
+	for _, c := range p.Components {
+		if rootAlias {
+			if c.Root == "" {
+				matches = append(matches, c)
+			}
+			continue
+		}
+		if c.Root == norm || c.Manifest == norm {
+			matches = append(matches, c)
+		}
+	}
+	switch len(matches) {
 	case 0:
-		return Component{}, fmt.Errorf("%w: repository has no recognized component manifests", ErrNoComponent)
+		return Component{}, fmt.Errorf("%w: %q (available: %s)", ErrUnknownComponent, requested, strings.Join(p.ComponentIDs(), ", "))
 	case 1:
-		return p.Components[0], nil
+		return matches[0], nil
 	default:
-		return Component{}, fmt.Errorf("%w: select one of %s", ErrAmbiguousComponent, strings.Join(p.ComponentIDs(), ", "))
+		ids := make([]string, 0, len(matches))
+		for _, c := range matches {
+			ids = append(ids, c.ID)
+		}
+		sort.Strings(ids)
+		return Component{}, fmt.Errorf("%w: %q matches %s; use an exact component ID", ErrAmbiguousComponent, requested, strings.Join(ids, ", "))
 	}
 }
 
@@ -55,24 +72,63 @@ func (p Project) ResolveComponent(requested string) (Component, error) {
 // Language aliases: js/ts/node -> node|typescript, golang -> go, cargo -> rust.
 func (p Project) ResolveForLanguage(language, requested string) (Component, error) {
 	lang := normalizeLanguage(language)
-	var eligible []Component
-	for _, c := range p.Components {
-		if !componentMatchesLanguage(c, lang) {
-			continue
-		}
-		eligible = append(eligible, c)
-	}
-	if strings.TrimSpace(requested) != "" {
-		req := strings.TrimSpace(requested)
+	req := strings.TrimSpace(requested)
+	if req != "" {
+		// Exact IDs are authoritative; still verify the language matches.
 		for _, c := range p.Components {
-			if c.ID == req || (c.Root == "" && req == "root") || c.Manifest == req || c.Root == req {
+			if c.ID == req {
 				if !componentMatchesLanguage(c, lang) {
 					return Component{}, fmt.Errorf("%w: component %q (%s) does not match language %q", ErrInvalidTarget, c.ID, c.Language, language)
 				}
 				return c, nil
 			}
 		}
-		return Component{}, fmt.Errorf("%w: %q (available: %s)", ErrUnknownComponent, requested, strings.Join(p.ComponentIDs(), ", "))
+		norm, err := NormalizeRelPath(req)
+		if err != nil {
+			return Component{}, fmt.Errorf("%w: %q", ErrInvalidTarget, requested)
+		}
+		rootAlias := req == "root" || req == "." || norm == ""
+		var aliasMatches []Component
+		for _, c := range p.Components {
+			if rootAlias {
+				if c.Root == "" {
+					aliasMatches = append(aliasMatches, c)
+				}
+				continue
+			}
+			if c.Root == norm || c.Manifest == norm {
+				aliasMatches = append(aliasMatches, c)
+			}
+		}
+		if len(aliasMatches) == 0 {
+			return Component{}, fmt.Errorf("%w: %q (available: %s)", ErrUnknownComponent, requested, strings.Join(p.ComponentIDs(), ", "))
+		}
+		// Filter by language before deciding ambiguity.
+		var eligible []Component
+		for _, c := range aliasMatches {
+			if componentMatchesLanguage(c, lang) {
+				eligible = append(eligible, c)
+			}
+		}
+		switch len(eligible) {
+		case 0:
+			return Component{}, fmt.Errorf("%w: %q does not match language %q", ErrInvalidTarget, requested, language)
+		case 1:
+			return eligible[0], nil
+		default:
+			ids := make([]string, 0, len(eligible))
+			for _, c := range eligible {
+				ids = append(ids, c.ID)
+			}
+			sort.Strings(ids)
+			return Component{}, fmt.Errorf("%w: %q matches %s for language %q; select one explicitly", ErrAmbiguousComponent, requested, strings.Join(ids, ", "), language)
+		}
+	}
+	var eligible []Component
+	for _, c := range p.Components {
+		if componentMatchesLanguage(c, lang) {
+			eligible = append(eligible, c)
+		}
 	}
 	switch len(eligible) {
 	case 0:
@@ -87,6 +143,18 @@ func (p Project) ResolveForLanguage(language, requested string) (Component, erro
 		sort.Strings(ids)
 		return Component{}, fmt.Errorf("%w: language %q matches %s; select one explicitly", ErrAmbiguousComponent, language, strings.Join(ids, ", "))
 	}
+}
+
+// ContainsPath reports whether relPath is inside the component's root.
+func ContainsPath(c Component, relPath string) bool {
+	clean, err := NormalizeRelPath(relPath)
+	if err != nil || clean == "" {
+		return false
+	}
+	if c.Root == "" {
+		return true
+	}
+	return clean == c.Root || strings.HasPrefix(clean, c.Root+"/")
 }
 
 // ResolveForPath resolves the deepest component whose root contains relPath.

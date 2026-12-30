@@ -73,6 +73,9 @@ export function IdeJobsPanel({
   const [tab, setTab] = useState<"problems" | "tasks" | "logs" | "verify">("tasks");
   const [makeTargets, setMakeTargets] = useState<IdeMakefileTarget[]>([]);
   const [targetsLoading, setTargetsLoading] = useState(false);
+  const [targetsError, setTargetsError] = useState("");
+  const [targetsSelectionRequired, setTargetsSelectionRequired] = useState(false);
+  const [targetsReason, setTargetsReason] = useState("");
   const [targetFilter, setTargetFilter] = useState("");
   const [clearedJobId, setClearedJobId] = useState<string | null>(null);
   const [previewLogs, setPreviewLogs] = useState("");
@@ -80,27 +83,53 @@ export function IdeJobsPanel({
   const [logsCleared, setLogsCleared] = useState(false);
 
   useEffect(() => {
-    if (!projectId) return;
     const controller = new AbortController();
     let cancelled = false;
+    if (!projectId) {
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setMakeTargets([]);
+        setTargetsLoading(false);
+        setTargetsError("");
+        setTargetsSelectionRequired(false);
+        setTargetsReason("");
+      });
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
     void Promise.resolve().then(() => {
       if (cancelled) return;
+      setMakeTargets([]);
+      setTargetsError("");
+      setTargetsSelectionRequired(false);
+      setTargetsReason("");
       setTargetsLoading(true);
-      void getIdeMakefileApi(projectId, controller.signal)
+      return getIdeMakefileApi(projectId, controller.signal, {
+        component: selectedComponent || undefined,
+        revision: revision || undefined,
+      })
         .then((res) => {
-          if (!controller.signal.aborted && res.ok) {
-            setMakeTargets(res.data.targets ?? []);
+          if (cancelled || controller.signal.aborted) return;
+          if (!res.ok) {
+            setMakeTargets([]);
+            setTargetsError(res.message || "Failed to discover Makefile targets.");
+            return;
           }
+          setMakeTargets(res.data.targets ?? []);
+          setTargetsSelectionRequired(Boolean(res.data.selectionRequired));
+          setTargetsReason(res.data.reason ?? "");
         })
         .finally(() => {
-          if (!controller.signal.aborted) setTargetsLoading(false);
+          if (!cancelled && !controller.signal.aborted) setTargetsLoading(false);
         });
     });
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [projectId, revision]);
+  }, [projectId, revision, selectedComponent]);
 
   const loadLogs = useCallback(async (signal?: AbortSignal) => {
     if (!projectId) return;
@@ -308,9 +337,15 @@ export function IdeJobsPanel({
                 <div className="px-2 py-2">
                   <InlineStatusSkeleton label="Loading Makefile targets..." />
                 </div>
+              ) : targetsError ? (
+                <p role="alert" className="px-2 py-3 text-xs text-destructive">{targetsError}</p>
+              ) : targetsSelectionRequired ? (
+                <p role="status" className="px-2 py-3 text-xs text-muted-foreground">
+                  {targetsReason || "Multiple components have Makefiles. Select a component above to list its targets."}
+                </p>
               ) : makeTargets.length === 0 ? (
                 <p className="px-2 py-3 text-xs text-muted-foreground">
-                  Add a Makefile in project root to run tasks (e.g. build, lint, test).
+                  {targetsReason || "Add a Makefile in project root or the selected component directory to run tasks (e.g. build, lint, test)."}
                 </p>
               ) : filteredTargets.length === 0 ? (
                 <p className="px-2 py-3 text-xs text-muted-foreground">No matching targets.</p>

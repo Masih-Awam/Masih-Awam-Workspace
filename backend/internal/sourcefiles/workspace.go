@@ -26,7 +26,8 @@ type WorkspaceSnapshot struct {
 }
 
 // DiscoverWorkspace statically discovers components and repository instructions for
-// an exact committed revision. Results are cached only by project/revision/digest/target.
+// an exact committed revision. Snapshots are cached by project/revision/digest/target
+// without per-request component selection; Selected is resolved separately per call.
 func (s *Service) DiscoverWorkspace(ctx context.Context, projectID string, req WorkspaceDiscoverRequest) (WorkspaceSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return WorkspaceSnapshot{}, err
@@ -48,65 +49,58 @@ func (s *Service) DiscoverWorkspace(ctx context.Context, projectID string, req W
 	}
 	cacheKey := fmt.Sprintf("%s|%d|%s|%s", projectID, tree.Revision, tree.TreeDigest, req.Target)
 	s.wsCacheMu.Lock()
-	if cached, ok := s.wsCache[cacheKey]; ok {
-		s.wsCacheMu.Unlock()
-		if req.Component != "" {
-			comp, rErr := cached.Project.ResolveComponent(req.Component)
-			if rErr != nil {
-				return WorkspaceSnapshot{}, rErr
-			}
-			cached.Selected = &comp
-		}
-		return cached, nil
-	}
+	cached, ok := s.wsCache[cacheKey]
 	s.wsCacheMu.Unlock()
-
-	paths := make([]string, 0, len(tree.Files))
-	for _, f := range tree.Files {
-		paths = append(paths, f.Path)
-	}
-	read := func(rel string) ([]byte, bool) {
-		fc, rErr := s.ReadFile(ctx, projectID, rel, tree.Revision)
-		if rErr != nil || fc.Binary || fc.Truncated {
-			return nil, false
+	if !ok {
+		paths := make([]string, 0, len(tree.Files))
+		for _, f := range tree.Files {
+			paths = append(paths, f.Path)
 		}
-		return []byte(fc.Content), true
+		read := func(rel string) ([]byte, bool) {
+			fc, rErr := s.ReadFile(ctx, projectID, rel, tree.Revision)
+			if rErr != nil || fc.Binary || fc.Truncated {
+				return nil, false
+			}
+			return []byte(fc.Content), true
+		}
+		proj, err := workspace.Discover(workspace.FileSource{Paths: paths, Read: read}, tree.Revision, tree.TreeDigest)
+		if err != nil {
+			return WorkspaceSnapshot{}, err
+		}
+		inst, err := workspace.DiscoverInstructions(paths, read, req.Target, tree.Revision, tree.TreeDigest)
+		if err != nil {
+			return WorkspaceSnapshot{}, err
+		}
+		cached = WorkspaceSnapshot{
+			ProjectID:    projectID,
+			Revision:     tree.Revision,
+			TreeDigest:   tree.TreeDigest,
+			Project:      proj,
+			Instructions: inst,
+		}
+		s.wsCacheMu.Lock()
+		if s.wsCache == nil {
+			s.wsCache = map[string]WorkspaceSnapshot{}
+		}
+		if len(s.wsCache) >= 32 {
+			for k := range s.wsCache {
+				delete(s.wsCache, k)
+				if len(s.wsCache) < 24 {
+					break
+				}
+			}
+		}
+		s.wsCache[cacheKey] = cached
+		s.wsCacheMu.Unlock()
 	}
-	proj, err := workspace.Discover(workspace.FileSource{Paths: paths, Read: read}, tree.Revision, tree.TreeDigest)
-	if err != nil {
-		return WorkspaceSnapshot{}, err
-	}
-	inst, err := workspace.DiscoverInstructions(paths, read, req.Target, tree.Revision, tree.TreeDigest)
-	if err != nil {
-		return WorkspaceSnapshot{}, err
-	}
-	snap := WorkspaceSnapshot{
-		ProjectID:    projectID,
-		Revision:     tree.Revision,
-		TreeDigest:   tree.TreeDigest,
-		Project:      proj,
-		Instructions: inst,
-	}
+	snap := cached
+	snap.Selected = nil
 	if strings.TrimSpace(req.Component) != "" {
-		comp, rErr := proj.ResolveComponent(req.Component)
+		comp, rErr := cached.Project.ResolveComponent(req.Component)
 		if rErr != nil {
 			return WorkspaceSnapshot{}, rErr
 		}
 		snap.Selected = &comp
 	}
-	s.wsCacheMu.Lock()
-	if s.wsCache == nil {
-		s.wsCache = map[string]WorkspaceSnapshot{}
-	}
-	if len(s.wsCache) >= 32 {
-		for k := range s.wsCache {
-			delete(s.wsCache, k)
-			if len(s.wsCache) < 24 {
-				break
-			}
-		}
-	}
-	s.wsCache[cacheKey] = snap
-	s.wsCacheMu.Unlock()
 	return snap, nil
 }

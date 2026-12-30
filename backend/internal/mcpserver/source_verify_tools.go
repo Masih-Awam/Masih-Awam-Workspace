@@ -15,6 +15,7 @@ type sourceVerifyInput struct {
 	GrantID          string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 	ExpectedRevision int64  `json:"expectedRevision,omitempty" jsonschema:"Optional expected source revision"`
 	ExpectedDigest   string `json:"expectedDigest,omitempty" jsonschema:"Optional expected source tree digest"`
+	Component        string `json:"component,omitempty" jsonschema:"Optional component ID; project-wide verification requires a project-wide grant (component omitted)"`
 }
 
 type sourcePublishStatusOutput struct {
@@ -58,6 +59,7 @@ func registerSourceVerifyTools(s *mcp.Server, deps Dependencies) {
 			IsOwner:          isOwner,
 			ExpectedRevision: in.ExpectedRevision,
 			ExpectedDigest:   in.ExpectedDigest,
+			Component:        in.Component,
 		})
 		if err != nil {
 			return nil, execbroker.SourceVerificationReceipt{}, err

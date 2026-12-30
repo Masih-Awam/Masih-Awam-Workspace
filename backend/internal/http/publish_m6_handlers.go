@@ -39,6 +39,7 @@ func (s *server) verifyIDESource(c *fiber.Ctx) error {
 	var body struct {
 		ExpectedRevision int64  `json:"expectedRevision,omitempty"`
 		ExpectedDigest   string `json:"expectedDigest,omitempty"`
+		Component        string `json:"component,omitempty"`
 	}
 	if len(c.Body()) > 0 {
 		_ = json.Unmarshal(c.Body(), &body)
@@ -59,6 +60,7 @@ func (s *server) verifyIDESource(c *fiber.Ctx) error {
 		IsOwner:          true,
 		ExpectedRevision: body.ExpectedRevision,
 		ExpectedDigest:   body.ExpectedDigest,
+		Component:        strings.TrimSpace(body.Component),
 	})
 	if err != nil {
 		return verifyPublishError(c, err)

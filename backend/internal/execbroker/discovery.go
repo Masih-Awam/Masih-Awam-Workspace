@@ -44,6 +44,15 @@ func ClearWorkspaceDiscoveryCacheForTest() {
 	})
 }
 
+// validateGoWorkspacePolicy fails closed for invalid or unsupported go.work files
+// across jobs, LSP sessions, and other sandbox entry points.
+func validateGoWorkspacePolicy(proj workspace.Project) error {
+	if proj.GoWorkspace != nil && !proj.GoWorkspace.Valid {
+		return fmt.Errorf("%w: go.work is not permitted: %s", ErrPolicyDenied, proj.GoWorkspace.Reason)
+	}
+	return nil
+}
+
 // componentWorkDir returns the filesystem directory for a discovered component inside workDir.
 func componentWorkDir(workDir string, c workspace.Component) (string, error) {
 	if workDir == "" {
@@ -142,6 +151,17 @@ func resolveMakefileTarget(workDir string, proj workspace.Project, requested str
 	}
 	if strings.TrimSpace(requested) == "" {
 		if _, targets, err := readMakefileTargetsFromDir(workDir); err == nil {
+			rootID := ""
+			count := 0
+			for _, c := range proj.Components {
+				if c.TaskWorkDir == "" {
+					rootID = c.ID
+					count++
+				}
+			}
+			if count == 1 {
+				return workDir, targets, rootID, nil
+			}
 			return workDir, targets, "", nil
 		}
 	}
@@ -245,7 +265,14 @@ func resolveLSPComponent(proj workspace.Project, language, relPath, requested st
 		lang = "go"
 	}
 	if requested != "" {
-		return proj.ResolveForLanguage(language, requested)
+		comp, err := proj.ResolveForLanguage(language, requested)
+		if err != nil {
+			return workspace.Component{}, err
+		}
+		if strings.TrimSpace(relPath) != "" && !workspace.ContainsPath(comp, relPath) {
+			return workspace.Component{}, fmt.Errorf("%w: file %q is outside selected component %q; clear component selection or select the component containing the file", workspace.ErrInvalidTarget, relPath, comp.ID)
+		}
+		return comp, nil
 	}
 	if len(proj.Components) == 0 {
 		// Legacy flat/blank repositories without recognized manifests keep root behavior.

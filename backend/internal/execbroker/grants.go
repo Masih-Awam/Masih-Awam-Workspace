@@ -73,6 +73,7 @@ type ExecutionGrant struct {
 	ExecutionLocation string     `json:"executionLocation"`
 	Revision          int64      `json:"revision,omitempty"`
 	TreeDigest        string     `json:"treeDigest,omitempty"`
+	Component         string     `json:"component,omitempty"`
 	Registries        []string   `json:"registries,omitempty"`
 	IssuedAt          time.Time  `json:"issuedAt"`
 	ExpiresAt         time.Time  `json:"expiresAt"`
@@ -92,6 +93,7 @@ type IssueGrantRequest struct {
 	Tasks        []string `json:"tasks"`
 	Revision     int64    `json:"revision,omitempty"`
 	TreeDigest   string   `json:"treeDigest,omitempty"`
+	Component    string   `json:"component,omitempty"`
 	Registries   []string `json:"registries,omitempty"`
 	TTLSeconds   int      `json:"ttlSeconds,omitempty"`
 }
@@ -468,6 +470,12 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		return ExecutionGrant{}, fmt.Errorf("%w: ttlSeconds %d exceeds maximum %d", ErrPolicyDenied, ttl, maxTTL)
 	}
 
+	component := strings.TrimSpace(req.Component)
+	if component != "" {
+		if len(component) > 256 || strings.ContainsAny(component, "\\\x00") || strings.HasPrefix(component, "/") || strings.Contains(component, "..") || strings.Contains(component, ":") {
+			return ExecutionGrant{}, fmt.Errorf("%w: invalid component scope %q", ErrPolicyDenied, req.Component)
+		}
+	}
 	now := time.Now().UTC()
 	grant := ExecutionGrant{
 		ID:                "grant-" + uuid.NewString()[:12],
@@ -481,6 +489,7 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		ExecutionLocation: ExecutionModeWorkspaceSandbox,
 		Revision:          req.Revision,
 		TreeDigest:        strings.TrimSpace(req.TreeDigest),
+		Component:         component,
 		Registries:        cleanRegs,
 		IssuedAt:          now,
 		ExpiresAt:         now.Add(time.Duration(ttl) * time.Second),
@@ -504,6 +513,7 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		ProjectID:  grant.ProjectID,
 		Capability: grant.Capability,
 		Revision:   grant.Revision,
+		Component:  grant.Component,
 		Reason:     grant.Kind,
 	}); err != nil {
 		delete(gs.grants, grant.ID)
@@ -614,6 +624,11 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 	}
 	if !slices.Contains(candidate.Tasks, taskID) {
 		return deny(ErrPolicyDenied, candidate.ID, "denied", "task not in grant scope")
+	}
+	grantComponent := strings.TrimSpace(candidate.Component)
+	reqComponent := strings.TrimSpace(req.Component)
+	if grantComponent != "" && reqComponent != grantComponent {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", fmt.Sprintf("component %q not in grant scope %q", reqComponent, grantComponent))
 	}
 	var consumedNow bool
 	if candidate.Kind == GrantKindSingleShot || candidate.Capability == CapabilityDependencyRestore {

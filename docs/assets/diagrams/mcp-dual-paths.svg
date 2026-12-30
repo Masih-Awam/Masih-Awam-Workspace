@@ -146,7 +146,7 @@
         <rect class="card" x="0" y="0" width="32" height="24" rx="5" stroke-width="1.6"/>
         <path class="a-line" d="M 7 8 H 25 M 7 16 H 19" stroke-width="2" stroke-linecap="round"/>
       </g>
-      <text class="ink" x="76" y="242" font-size="19" font-weight="600">117 tools</text>
+      <text class="ink" x="76" y="242" font-size="19" font-weight="600">118 tools</text>
       <text class="muted" x="76" y="262" font-size="16">15 resources</text>
       <!-- Skills icon + label -->
       <g transform="translate(30,284)">
@@ -230,7 +230,7 @@
       <path class="a-line" d="M 36 10 V 2 M 52 16 L 58 10 M 62 36 H 72 M 52 56 L 58 62 M 36 62 V 70 M 20 56 L 14 62 M 10 36 H 0 M 20 16 L 14 10" stroke-width="2" stroke-linecap="round"/>
     </g>
     <text class="ink" x="132" y="434" font-size="32" font-weight="700">Shared core</text>
-    <text class="ink" x="132" y="466" font-size="23" font-weight="600">Same engine · 117 tools · 15 resources</text>
+    <text class="ink" x="132" y="466" font-size="23" font-weight="600">Same engine · 118 tools · 15 resources</text>
     <text class="ink" x="132" y="496" font-size="23" font-weight="600">24 Agent Skills · HTTP consent / stdio fails closed</text>
   </g>
 </svg>

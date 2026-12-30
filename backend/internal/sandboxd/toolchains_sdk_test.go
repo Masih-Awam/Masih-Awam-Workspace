@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -98,6 +99,7 @@ exit 0
 		"go/src/runtime/placeholder":      {data: []byte("x"), mode: 0o644},
 		"go/pkg/tool/linux_amd64/compile": {data: []byte("x"), mode: 0o755},
 		"go/pkg/tool/linux_amd64/link":    {data: []byte("x"), mode: 0o755},
+		"go/pkg/tool/linux_amd64/asm":     {data: []byte("x"), mode: 0o755},
 	}
 	return makeTarGz(t, entries)
 }
@@ -109,7 +111,7 @@ func createFakeGoSDKLayout(t *testing.T, dir string, marker bool) {
 			t.Fatal(err)
 		}
 	}
-	for _, f := range []string{"bin/go", "bin/gofmt", "pkg/tool/" + runtime.GOOS + "_" + runtime.GOARCH + "/compile", "pkg/tool/" + runtime.GOOS + "_" + runtime.GOARCH + "/link"} {
+	for _, f := range []string{"bin/go", "bin/gofmt", "pkg/tool/" + runtime.GOOS + "_" + runtime.GOARCH + "/compile", "pkg/tool/" + runtime.GOOS + "_" + runtime.GOARCH + "/link", "pkg/tool/" + runtime.GOOS + "_" + runtime.GOARCH + "/asm"} {
 		p := filepath.Join(dir, filepath.FromSlash(f))
 		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -119,6 +121,15 @@ func createFakeGoSDKLayout(t *testing.T, dir string, marker bool) {
 		if err := os.WriteFile(filepath.Join(dir, "old-marker"), []byte("old"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func allowTestSDKProbeIsolation(store *ToolchainStore) {
+	store.sdkProbeIsolationFunc = func(ctx context.Context, key, workDir string, cmd *exec.Cmd, opts SandboxOptions) (func(), error) {
+		if cmd.Dir == "" {
+			cmd.Dir = workDir
+		}
+		return func() {}, nil
 	}
 }
 
@@ -275,6 +286,7 @@ func TestSDKStagingVerifiedInstallAndCorruptRollback(t *testing.T) {
 	}
 	ctx := context.Background()
 	store := mustTestToolchains(t, t.TempDir())
+	allowTestSDKProbeIsolation(store)
 	store.currentPlatformFunc = func() (string, string) { return "linux", "amd64" }
 	archive := fakeGoSDKArchive(t, "go version go1.27.5 linux/amd64", false)
 	sum := sha256.Sum256(archive)
@@ -315,6 +327,7 @@ func TestSDKWrongVersionFailsHealthCheckWithoutActivation(t *testing.T) {
 	}
 	ctx := context.Background()
 	store := mustTestToolchains(t, t.TempDir())
+	allowTestSDKProbeIsolation(store)
 	store.currentPlatformFunc = func() (string, string) { return "linux", "amd64" }
 	archive := fakeGoSDKArchive(t, "go version go1.27.4 linux/amd64", false)
 	sum := sha256.Sum256(archive)
@@ -342,20 +355,138 @@ func TestSDKWrongVersionFailsHealthCheckWithoutActivation(t *testing.T) {
 	}
 }
 
+func TestLSPFreshInstallRepairRestartAndSDKRemoval(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fake shell LSP staging is Linux-specific")
+	}
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	store := mustTestToolchains(t, stateDir)
+	store.currentPlatformFunc = func() (string, string) { return "linux", "amd64" }
+	t.Setenv("MAWAM_GO_BIN", "")
+	t.Setenv("MAWAM_GO_HOST_OVERRIDE", "")
+	createFakeGoSDKLayout(t, store.stackDir("go-sdk"), false)
+	sdkComp, err := computeComponentDigests("go-sdk", store.stackDir("go-sdk"), "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeToolchainStateFile(t, store, map[string]toolchainState{
+		"go-sdk": {Installed: "1.27.5", Components: sdkComp, Revision: "rev-sdk", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64", HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)},
+	})
+	var stageCalls int
+	store.stageLSPFunc = func(_ context.Context, stack, targetVer string) (string, string, error) {
+		stageCalls++
+		if stack != "go-lsp" || targetVer != pinnedGoplsVersion {
+			t.Fatalf("unexpected LSP stage request: %s %s", stack, targetVer)
+		}
+		staging := filepath.Join(stateDir, "toolchains", ".staging-test-lsp-"+randHex(4))
+		if err := os.MkdirAll(filepath.Join(staging, "bin"), 0o755); err != nil {
+			return "", "", err
+		}
+		if err := os.WriteFile(filepath.Join(staging, "bin", "gopls"), []byte(fmt.Sprintf("#!/bin/sh\necho gopls-%d\n", stageCalls)), 0o755); err != nil {
+			return "", "", err
+		}
+		rev := fmt.Sprintf("rev-lsp-%d", stageCalls)
+		if err := store.writeRevisionMeta(staging, targetVer, nil, rev, true, targetVer, nowRFC3339()); err != nil {
+			return "", "", err
+		}
+		return staging, rev, nil
+	}
+	item, err := store.InstallAction(ctx, "go-lsp", nil, dependency.ActionInstall)
+	if err != nil {
+		t.Fatalf("fresh LSP install: %v", err)
+	}
+	if item.State != "ready" || !item.Healthy || item.Installed != pinnedGoplsVersion || item.SDKStack != "go-sdk" || item.SDKVersion != "1.27.5" || item.SDKRevision != "rev-sdk" {
+		t.Fatalf("fresh LSP install did not persist exact SDK binding: %+v", item)
+	}
+	state, err := store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := state["go-lsp"]
+	if st.SDKIdentity != managedBindingExpectedForTest("go-sdk", "1.27.5", "rev-sdk") || len(st.Components) == 0 {
+		t.Fatalf("fresh install state missing binding or component hashes: %+v", st)
+	}
+	binding, err := store.verifyLSPBinding(ctx, "go-lsp", st)
+	if err != nil || !binding.matches(managedLSPBinding("go-sdk", "1.27.5", "rev-sdk")) {
+		t.Fatalf("fresh install binding verification failed: %+v err=%v", binding, err)
+	}
+	// Repair records a new LSP revision while retaining exact SDK binding, and survives restart.
+	repaired, err := store.InstallAction(ctx, "go-lsp", nil, dependency.ActionRepair)
+	if err != nil {
+		t.Fatalf("LSP repair: %v", err)
+	}
+	repairedState, err := store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repaired.State != "ready" || !repaired.Healthy || repairedState["go-lsp"].Revision == "" || repairedState["go-lsp"].Revision == st.Revision || repaired.SDKRevision != "rev-sdk" {
+		t.Fatalf("LSP repair did not retain binding or advance revision: item=%+v state=%+v", repaired, repairedState["go-lsp"])
+	}
+	restarted, err := NewToolchainStore(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.currentPlatformFunc = func() (string, string) { return "linux", "amd64" }
+	items, err := restarted.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Stack == "go-lsp" {
+			if it.State != "ready" || !it.Healthy || it.SDKStack != "go-sdk" || it.SDKVersion != "1.27.5" || it.SDKRevision != "rev-sdk" || it.SDKCompatible == nil || !*it.SDKCompatible || it.Installed != pinnedGoplsVersion {
+				t.Fatalf("restarted LSP lost binding/health: %+v", it)
+			}
+		}
+	}
+	// Removing the managed SDK blocks the bound LSP without deleting its metadata or using host fallback.
+	restarted.mu.Lock()
+	m, err := restarted.load()
+	if err != nil {
+		restarted.mu.Unlock()
+		t.Fatal(err)
+	}
+	delete(m, "go-sdk")
+	restarted.mu.Unlock()
+	writeToolchainStateFile(t, restarted, m)
+	items, err = restarted.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Stack == "go-lsp" && (it.State != "blocked" || it.Healthy || it.Installed != pinnedGoplsVersion || it.ErrorCode != dependency.CodeMissingPrerequisite) {
+			t.Fatalf("SDK removal must block bound LSP non-destructively: %+v", it)
+		}
+	}
+}
+
+func managedBindingExpectedForTest(stack, version, revision string) string {
+	return "managed:" + stack + ":" + version + ":" + revision
+}
+
 func TestSDKRevalidationFailureRestoresCompatiblePair(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("fake shell SDK probe is Linux-specific")
 	}
 	ctx := context.Background()
 	store := mustTestToolchains(t, t.TempDir())
+	allowTestSDKProbeIsolation(store)
 	store.currentPlatformFunc = func() (string, string) { return "linux", "amd64" }
 	store.rustLinkerFunc = func(goos, goarch string) (string, error) { return "/usr/bin/cc", nil }
 	// Seed an existing healthy go-sdk and go-lsp pair (legacy host-verified LSP without recorded SDK).
 	createFakeGoSDKLayout(t, store.stackDir("go-sdk"), true)
 	createFakeGoplsLayout(t, store.stackDir("go-lsp"))
+	sdkComp, err := computeComponentDigests("go-sdk", store.stackDir("go-sdk"), "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lspComp, err := computeComponentDigests("go-lsp", store.stackDir("go-lsp"), "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeToolchainStateFile(t, store, map[string]toolchainState{
-		"go-sdk": {Installed: "1.27.5", Revision: "rev-old", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64", HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)},
-		"go-lsp": {Installed: "v0.25.0", Revision: "rev-lsp", Verified: true, ProbeVersion: "v0.25.0", PlatformOS: "linux", PlatformArch: "amd64", HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)},
+		"go-sdk": {Installed: "1.27.5", Components: sdkComp, Revision: "rev-old", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64", HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)},
+		"go-lsp": {Installed: "v0.25.0", Components: lspComp, Revision: "rev-lsp", Verified: true, ProbeVersion: "v0.25.0", PlatformOS: "linux", PlatformArch: "amd64", HealthCheckedAt: time.Now().UTC().Format(time.RFC3339)},
 	})
 	archive := fakeGoSDKArchive(t, "go version go1.27.5 linux/amd64", false)
 	sum := sha256.Sum256(archive)
@@ -406,45 +537,117 @@ func TestSDKCompatibilityMigrationAndDegradation(t *testing.T) {
 	store.rustLinkerFunc = func(goos, goarch string) (string, error) { return "/usr/bin/cc", nil }
 	t.Setenv("MAWAM_GO_BIN", "")
 	t.Setenv("MAWAM_GO_HOST_OVERRIDE", "")
+	t.Setenv("MAWAM_RUST_HOST_OVERRIDE", "")
 	createFakeGoSDKLayout(t, store.stackDir("go-sdk"), false)
 	createFakeGoplsLayout(t, store.stackDir("go-lsp"))
-	base := toolchainState{Installed: "v0.25.0", Revision: "rev-lsp", Verified: true, ProbeVersion: "v0.25.0", PlatformOS: "linux", PlatformArch: "amd64"}
+	sdkComp, err := computeComponentDigests("go-sdk", store.stackDir("go-sdk"), "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lspComp, err := computeComponentDigests("go-lsp", store.stackDir("go-lsp"), "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := toolchainState{Installed: "v0.25.0", Components: lspComp, Revision: "rev-lsp", Verified: true, ProbeVersion: "v0.25.0", PlatformOS: "linux", PlatformArch: "amd64"}
 	states := map[string]toolchainState{
-		"go-sdk": {Installed: "1.27.5", Revision: "rev-sdk", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64"},
+		"go-sdk": {Installed: "1.27.5", Components: sdkComp, Revision: "rev-sdk", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64"},
 		"go-lsp": base,
 	}
-	// Legacy installation without recorded SDK version migrates non-destructively as ready.
+	// Legacy installation without recorded exact SDK binding fails closed until Repair revalidates.
 	writeToolchainStateFile(t, store, states)
 	items, _ := store.List()
 	for _, it := range items {
-		if it.Stack == "go-lsp" && (it.State != "ready" || !it.Healthy) {
-			t.Fatalf("legacy LSP should stay ready for non-destructive migration: %+v", it)
+		if it.Stack == "go-lsp" {
+			if it.State != "unhealthy" || it.Healthy || it.SDKCompatible == nil || *it.SDKCompatible || !strings.Contains(it.BlockedReason, "Repair") {
+				t.Fatalf("legacy unknown LSP pairing must be rejected until revalidated: %+v", it)
+			}
+			if it.Installed != "v0.25.0" {
+				t.Fatalf("legacy installed metadata should be preserved: %+v", it)
+			}
+		}
+		if it.Stack == "go-sdk" && (it.State != "ready" || !it.Healthy) {
+			t.Fatalf("seeded managed Go SDK should be ready: %+v", it)
 		}
 	}
-	// Stale recorded SDK version surfaces truthful degraded state requiring Repair.
+	// Stale recorded SDK identity surfaces truthful degraded state requiring Repair.
 	stale := base
-	stale.SDKStack = "go-sdk"
-	stale.SDKVersion = "1.27.4"
+	managedLSPBinding("go-sdk", "1.27.5", "rev-old").applyTo(&stale)
 	states["go-lsp"] = stale
 	writeToolchainStateFile(t, store, states)
 	items, _ = store.List()
 	for _, it := range items {
-		if it.Stack == "go-lsp" {
-			if it.State != "unhealthy" || it.Healthy || it.SDKCompatible == nil || *it.SDKCompatible || !strings.Contains(it.BlockedReason, "changed") {
-				t.Fatalf("stale SDK pair must surface truthful degraded state: %+v", it)
-			}
+		if it.Stack == "go-lsp" && (it.State != "unhealthy" || it.Healthy || it.SDKCompatible == nil || *it.SDKCompatible || !strings.Contains(it.BlockedReason, "Repair")) {
+			t.Fatalf("stale SDK pair must surface truthful degraded state: %+v", it)
 		}
 	}
-	// Recording the matching SDK version restores ready state.
+	// Recording the matching exact managed SDK binding restores ready state.
 	match := base
-	match.SDKStack = "go-sdk"
-	match.SDKVersion = "1.27.5"
+	managedLSPBinding("go-sdk", "1.27.5", "rev-sdk").applyTo(&match)
 	states["go-lsp"] = match
 	writeToolchainStateFile(t, store, states)
 	items, _ = store.List()
 	for _, it := range items {
 		if it.Stack == "go-lsp" && (it.State != "ready" || !it.Healthy) {
-			t.Fatalf("matching SDK pair should be ready: %+v", it)
+			t.Fatalf("matching SDK binding should be ready: %+v", it)
+		}
+	}
+	// Same-version SDK replacement (new revision) invalidates the prior pairing.
+	replaced := states["go-sdk"]
+	replaced.Revision = "rev-replaced"
+	states["go-sdk"] = replaced
+	writeToolchainStateFile(t, store, states)
+	items, _ = store.List()
+	for _, it := range items {
+		if it.Stack == "go-lsp" && (it.State != "unhealthy" || it.Healthy) {
+			t.Fatalf("same-version SDK replacement must invalidate old pairing: %+v", it)
+		}
+	}
+	// SDK removal must fail closed and preserve the LSP installation metadata (no silent host fallback).
+	delete(states, "go-sdk")
+	writeToolchainStateFile(t, store, states)
+	items, _ = store.List()
+	for _, it := range items {
+		if it.Stack == "go-lsp" {
+			if it.State != "blocked" || it.Healthy || it.Installed != "v0.25.0" || it.ErrorCode != dependency.CodeMissingPrerequisite {
+				t.Fatalf("removed SDK must block LSP without destructive deletion: %+v", it)
+			}
+		}
+	}
+	// Host override removal must not silently fall back to host tools.
+	hostBound := base
+	hostBound.SDKStack = "host-go"
+	hostBound.SDKVersion = "go version go1.27.4 linux/amd64"
+	hostBound.SDKRevision = strings.Repeat("a", 64)
+	hostBound.SDKIdentity = "host-go:" + strings.Repeat("a", 64) + ":/opt/go:go version go1.27.4 linux/amd64"
+	hostBound.SDKHostPath = "/opt/go/bin/go"
+	hostBound.SDKHostRoot = "/opt/go"
+	states["go-lsp"] = hostBound
+	writeToolchainStateFile(t, store, states)
+	items, _ = store.List()
+	for _, it := range items {
+		if it.Stack == "go-lsp" && (it.State == "ready" || it.Healthy) {
+			t.Fatalf("host-bound LSP without explicit override must not be ready: %+v", it)
+		}
+	}
+	// SDK tamper (persisted executable hash mismatch) is detected by list health.
+	createFakeGoSDKLayout(t, store.stackDir("go-sdk"), false)
+	tamperedComp, err := computeComponentDigests("go-sdk", store.stackDir("go-sdk"), "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	states["go-sdk"] = toolchainState{Installed: "1.27.5", Components: tamperedComp, Revision: "rev-sdk", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64"}
+	states["go-lsp"] = match
+	writeToolchainStateFile(t, store, states)
+	if err := os.WriteFile(filepath.Join(store.stackDir("go-sdk"), "bin", "go"), []byte("#!/bin/sh\necho tampered\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = store.List()
+	for _, it := range items {
+		if it.Stack == "go-sdk" && (it.State != "unhealthy" || it.Healthy) {
+			t.Fatalf("tampered managed SDK must be unhealthy: %+v", it)
+		}
+		if it.Stack == "go-lsp" && it.State == "ready" {
+			t.Fatalf("LSP bound to tampered SDK must not be ready: %+v", it)
 		}
 	}
 }
@@ -501,12 +704,16 @@ func TestSDKReconcileRestoresVerifiedBackupAndCleansStaging(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(staging, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeToolchainStateFile(t, &ToolchainStore{dir: stateDir}, map[string]toolchainState{
-		"go-sdk": {Installed: pinnedGoSDKVersion, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-new"},
-	})
-	restarted, err := NewToolchainStore(stateDir)
+	comp, err := computeComponentDigests("go-sdk", backup, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatal(err)
+	}
+	writeToolchainStateFile(t, &ToolchainStore{dir: stateDir}, map[string]toolchainState{
+		"go-sdk": {Installed: pinnedGoSDKVersion, Components: comp, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-new"},
+	})
+	restarted, err2 := NewToolchainStore(stateDir)
+	if err2 != nil {
+		t.Fatal(err2)
 	}
 	if _, err := os.Stat(staging); !os.IsNotExist(err) {
 		t.Fatalf("interrupted staging directory was not cleaned: %v", err)

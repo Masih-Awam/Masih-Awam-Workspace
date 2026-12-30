@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, ShieldAlert } from "lucide-react";
-import { issueIdeGrantApi, listIdeGrantsApi, revokeIdeGrantApi } from "@/adapters/ide-api";
+import { getIdeWorkspaceApi, issueIdeGrantApi, listIdeGrantsApi, revokeIdeGrantApi } from "@/adapters/ide-api";
 import { PanelListSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,8 @@ export function ScopedGrantsCard() {
   const [selectedCredId, setSelectedCredId] = useState("");
   const [allowPreview, setAllowPreview] = useState(true);
   const [allowVerify, setAllowVerify] = useState(true);
+  const [components, setComponents] = useState<Array<{ id: string; language: string; manifest: string }>>([]);
+  const [selectedComponent, setSelectedComponent] = useState("");
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const genRef = useRef(0);
@@ -93,12 +95,32 @@ export function ScopedGrantsCard() {
     };
   }, [projectId, loadGrants, cancelGrantsLoad]);
 
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    const ac = new AbortController();
+    void Promise.resolve().then(() => {
+      if (cancelled || ac.signal.aborted) return;
+      setComponents([]);
+      setSelectedComponent("");
+      return getIdeWorkspaceApi(projectId, undefined, ac.signal).then((res) => {
+        if (cancelled || ac.signal.aborted) return;
+        setComponents(res.ok ? res.data.project.components.map((c) => ({ id: c.id, language: c.language, manifest: c.manifest })) : []);
+      });
+    });
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
+  }, [projectId]);
+
   if (highCodeProjects.length === 0) return null;
 
   const isCurrentProject = loadedProjectId === projectId;
   const visibleGrants = isCurrentProject ? grants : [];
   const visibleAudit = isCurrentProject ? audit : [];
   const visibleCredentials = isCurrentProject ? credentials : [];
+  const visibleComponents = isCurrentProject ? components : [];
   const visibleErrorMsg = isCurrentProject ? errorMsg : null;
 
   const activeCredId = visibleCredentials.some((c) => c.credentialId === selectedCredId)
@@ -122,6 +144,7 @@ export function ScopedGrantsCard() {
       credentialId: activeCredId,
       capability: "sandbox.dev",
       tasks,
+      ...(selectedComponent ? { component: selectedComponent } : {}),
       ttlSeconds: 900,
     });
     setBusy(false);
@@ -168,6 +191,22 @@ export function ScopedGrantsCard() {
               </option>
             ))}
           </select>
+          {visibleComponents.length > 0 && (
+            <select
+              aria-label="Grant component scope"
+              value={selectedComponent}
+              disabled={!isCurrentProject || busy}
+              onChange={(e) => setSelectedComponent(e.target.value)}
+              className="h-7 max-w-44 rounded border border-border bg-background px-2 font-mono text-[11px]"
+            >
+              <option value="">Project-wide (all components)</option>
+              {visibleComponents.map((component) => (
+                <option key={component.id} value={component.id}>
+                  {component.id} ({component.language})
+                </option>
+              ))}
+            </select>
+          )}
           <select
             aria-label="Target agent credential"
             value={activeCredId}
@@ -233,6 +272,9 @@ export function ScopedGrantsCard() {
                   <span className="truncate font-mono text-[11px]">{g.credentialId}</span>
                   <span className="text-[10px] text-muted-foreground">exp {new Date(g.expiresAt).toLocaleTimeString()}</span>
                   <span className="truncate text-[10px] text-muted-foreground">{g.tasks.join(", ")}</span>
+                  <span className="truncate font-mono text-[10px] text-muted-foreground" title="Grant component scope">
+                    Component scope: {g.component || "project-wide"}
+                  </span>
                 </div>
                 {st === "active" && (
                   <Button type="button" size="xs" variant="destructive" disabled={busy} onClick={() => void handleRevoke(g.id)}>
@@ -249,7 +291,7 @@ export function ScopedGrantsCard() {
         <div className="max-h-24 overflow-y-auto rounded border border-border/60 bg-background/40 p-2 font-mono text-[10px] text-muted-foreground">
           {visibleAudit.slice(0, 5).map((ev) => (
             <div key={`${ev.timestamp}:${ev.grantId}:${ev.action}`} className="truncate">
-              {ev.action} · {ev.capability} · {ev.grantId}
+              {ev.action} · {ev.capability} · {ev.grantId}{ev.component ? ` · ${ev.component}` : ""}
             </div>
           ))}
         </div>

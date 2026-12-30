@@ -100,86 +100,6 @@ func hasRustSDKLayout(dir, goos, goarch string) bool {
 	return true
 }
 
-// findRustLinker locates the native linker required for the supported Rust target.
-func findRustLinker(goos, goarch string) (string, error) {
-	if goos != "windows" && goarch != "amd64" {
-		return "", fmt.Errorf("%w: Rust SDK is only supported on AMD64", ErrMissingPrerequisite)
-	}
-	switch goos {
-	case "linux":
-		for _, name := range []string{"cc", "gcc", "clang"} {
-			if p, err := exec.LookPath(name); err == nil {
-				return p, nil
-			}
-		}
-		return "", fmt.Errorf("%w: native C linker not found (install gcc or clang; required to link Rust binaries)", ErrMissingPrerequisite)
-	case "darwin":
-		for _, p := range []string{"/usr/bin/cc", "/usr/bin/clang", "/usr/bin/ld"} {
-			if executableFile(p) {
-				return p, nil
-			}
-		}
-		return "", fmt.Errorf("%w: macOS Command Line Tools linker not found; run `xcode-select --install` (required to link Rust binaries)", ErrMissingPrerequisite)
-	case "windows":
-		var candidates []string
-		if vct := strings.TrimSpace(os.Getenv("VCToolsInstallDir")); vct != "" {
-			candidates = append(candidates, filepath.Join(vct, "bin", "Hostx64", "x64", "link.exe"))
-		}
-		roots := []string{}
-		if pf := os.Getenv("ProgramFiles"); pf != "" {
-			roots = append(roots, filepath.Join(pf, "Microsoft Visual Studio"))
-		} else {
-			roots = append(roots, `C:\Program Files\Microsoft Visual Studio`)
-		}
-		if pf86 := os.Getenv("ProgramFiles(x86)"); pf86 != "" {
-			roots = append(roots, filepath.Join(pf86, "Microsoft Visual Studio"))
-		} else {
-			roots = append(roots, `C:\Program Files (x86)\Microsoft Visual Studio`)
-		}
-		for _, root := range roots {
-			for _, edition := range []string{"2022", "2019"} {
-				for _, product := range []string{"BuildTools", "Community", "Professional", "Enterprise"} {
-					base := filepath.Join(root, edition, product, "VC", "Tools", "MSVC")
-					versions, err := os.ReadDir(base)
-					if err != nil {
-						continue
-					}
-					var names []string
-					for _, v := range versions {
-						if v.IsDir() {
-							names = append(names, v.Name())
-						}
-					}
-					sort.Sort(sort.Reverse(sort.StringSlice(names)))
-					for _, v := range names {
-						candidates = append(candidates, filepath.Join(base, v, "bin", "Hostx64", "x64", "link.exe"))
-					}
-				}
-			}
-		}
-		for _, cand := range candidates {
-			if executableFile(cand) {
-				return cand, nil
-			}
-		}
-		return "", fmt.Errorf("%w: Visual Studio Build Tools MSVC linker (link.exe) not found; install the official Visual Studio Build Tools with the Desktop development with C++ workload, then retry", ErrMissingPrerequisite)
-	default:
-		return "", fmt.Errorf("%w: Rust SDK linker detection unsupported on %s/%s", ErrToolchainUnsupportedPlatform, goos, goarch)
-	}
-}
-
-func (s *ToolchainStore) checkRustLinker(goos, goarch string) error {
-	fn := s.rustLinkerFunc
-	if fn == nil {
-		fn = findRustLinker
-	}
-	_, err := fn(goos, goarch)
-	return err
-}
-
-// RustLinker returns the verified native linker path for the current platform.
-func RustLinker(goos, goarch string) (string, error) { return findRustLinker(goos, goarch) }
-
 func goHostOverrideExplicit() bool {
 	if strings.TrimSpace(os.Getenv("MAWAM_GO_BIN")) != "" {
 		return true
@@ -209,28 +129,6 @@ func goSDKProbeEnv(dir, home, tmp, gocache, gopath, gomodcache string) []string 
 		"GOPATH="+gopath,
 		"GOMODCACHE="+gomodcache,
 		"GOCACHE="+gocache,
-	)
-	return env
-}
-
-func rustSDKEnv(dir, home, tmp, cargoHome, linkerDir string) []string {
-	ensurePlatformHomeDirs(home)
-	pathDirs := []string{filepath.Join(dir, "bin")}
-	if linkerDir != "" {
-		pathDirs = append(pathDirs, linkerDir)
-	}
-	if runtime.GOOS != "windows" {
-		pathDirs = append(pathDirs, "/usr/bin", "/bin")
-	}
-	env := []string{"PATH=" + sandboxPathEnv(pathDirs...)}
-	env = append(env, platformRuntimeEnv(home, tmp)...)
-	env = append(env,
-		"LANG=C.UTF-8",
-		"NO_COLOR=1",
-		"CARGO_HOME="+cargoHome,
-		"RUSTUP_HOME="+filepath.Join(home, ".rustup-disabled"),
-		"RUST_SRC_PATH="+filepath.Join(dir, "lib", "rustlib", "src", "rust", "library"),
-		"CARGO_NET_OFFLINE=true",
 	)
 	return env
 }
@@ -312,7 +210,7 @@ func (s *ToolchainStore) stageGoSDK(ctx context.Context, targetVer string) (stri
 		return "", "", fmt.Errorf("%w: extracted Go SDK is missing required bin/gofmt/src/pkg layout", ErrToolchainVerify)
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseHealth)
-	if err := verifyGoSDK(ctx, stagingDir, targetVer, goos, goarch); err != nil {
+	if err := s.verifyGoSDK(ctx, stagingDir, targetVer, goos, goarch); err != nil {
 		return "", "", err
 	}
 	revID := "rev-" + randHex(6)
@@ -333,14 +231,14 @@ func (s *ToolchainStore) stageRustSDK(ctx context.Context, targetVer string) (st
 	if err != nil {
 		return "", "", err
 	}
-	linker, err := s.rustLinkerPath(goos, goarch)
+	linker, err := s.rustLinker(goos, goarch)
 	if err != nil {
 		return "", "", err
 	}
 	if err := s.checkFreeDiskSpace(s.dir); err != nil {
 		return "", "", err
 	}
-	dependency.ReportEvent(ctx, "info", fmt.Sprintf("Using reviewed Rust SDK %s distribution (%s) with verified native linker %s", pinnedRustSDKVersion, target, linker))
+	dependency.ReportEvent(ctx, "info", fmt.Sprintf("Using reviewed Rust SDK %s distribution (%s) with verified native linker %s", pinnedRustSDKVersion, target, linker.LinkerPath))
 	toolchainsRoot := filepath.Join(s.dir, "toolchains")
 	stagingDir := filepath.Join(toolchainsRoot, ".staging-rust-sdk-"+randHex(6))
 	committed := false
@@ -396,7 +294,7 @@ func (s *ToolchainStore) stageRustSDK(ctx context.Context, targetVer string) (st
 		return "", "", fmt.Errorf("%w: extracted Rust SDK is missing required binaries, %s stdlib, or rust-src", ErrToolchainVerify, target)
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseHealth)
-	if err := verifyRustSDK(ctx, stagingDir, targetVer, target, goos, goarch); err != nil {
+	if err := s.verifyRustSDK(ctx, stagingDir, targetVer, target, goos, goarch); err != nil {
 		return "", "", err
 	}
 	revID := "rev-" + randHex(6)
@@ -405,14 +303,6 @@ func (s *ToolchainStore) stageRustSDK(ctx context.Context, targetVer string) (st
 	}
 	committed = true
 	return stagingDir, revID, nil
-}
-
-func (s *ToolchainStore) rustLinkerPath(goos, goarch string) (string, error) {
-	fn := s.rustLinkerFunc
-	if fn == nil {
-		fn = findRustLinker
-	}
-	return fn(goos, goarch)
 }
 
 // resolveGoSDKForLSP returns the verified managed Go SDK location for gopls install/probes,
@@ -553,79 +443,7 @@ func (s *ToolchainStore) attachPrerequisites(item *toolchain.Item, stack string)
 	}
 }
 
-// sdkCompatible reports whether an installed LSP still matches the managed SDK version
-// recorded when it was verified. Legacy installations without a recorded SDK version are
-// preserved for non-destructive migration; explicit "host" states require the host opt-in.
-func (s *ToolchainStore) sdkCompatible(stack string, st toolchainState, item *toolchain.Item) bool {
-	reqs := toolchainPrerequisiteStacks[stack]
-	if len(reqs) == 0 || st.Installed == "" {
-		return true
-	}
-	if st.SDKVersion == "" {
-		return true
-	}
-	if st.SDKVersion == "host" {
-		ok := goHostOverrideExplicit()
-		if stack == "rust-lsp" {
-			ok = rustHostOverrideExplicit()
-		}
-		item.SDKCompatible = &ok
-		if !ok {
-			item.BlockedReason = "This LSP was verified against a host SDK; enable the explicit host override or install the managed SDK and run Repair."
-		}
-		return ok
-	}
-	m, err := s.load()
-	if err != nil {
-		item.SDKCompatible = ptrBool(false)
-		item.BlockedReason = "Toolchain state could not be read to validate SDK compatibility."
-		return false
-	}
-	sdkSt := m[reqs[0]]
-	sdkSpec := s.catalog[reqs[0]]
-	ok := sdkSt.Installed != "" && s.onDiskHealthy(reqs[0], sdkSt) && sdkSt.Installed == st.SDKVersion
-	if !ok {
-		item.SDKCompatible = ptrBool(false)
-		if sdkSt.Installed == "" {
-			item.BlockedReason = "Managed " + sdkSpec.Name + " is missing; install it and run Repair so this LSP is revalidated."
-		} else if sdkSt.Installed != st.SDKVersion {
-			item.BlockedReason = "Managed " + sdkSpec.Name + " changed (" + sdkSt.Installed + " installed, LSP verified with " + st.SDKVersion + "); run Repair to revalidate the compatible pair."
-		} else {
-			item.BlockedReason = "Managed " + sdkSpec.Name + " is unhealthy; repair it and revalidate this LSP."
-		}
-		return false
-	}
-	item.SDKCompatible = ptrBool(true)
-	return true
-}
-
 func ptrBool(v bool) *bool { return &v }
-
-func isLSPPrerequisiteSatisfied(s *ToolchainStore, m map[string]toolchainState, stack string) error {
-	goos, goarch := s.currentPlatform()
-	switch stack {
-	case "go-lsp":
-		if st := m["go-sdk"]; st.Installed != "" && s.onDiskHealthy("go-sdk", st) {
-			return nil
-		}
-		if goHostOverrideExplicit() {
-			_, _, _, _, err := resolveTrustedGo(context.Background())
-			return err
-		}
-		return fmt.Errorf("%w: Go SDK prerequisite (go-sdk) is not installed. Install Go SDK first or use Install all. (Host Go requires an explicit MAWAM_GO_BIN or MAWAM_GO_HOST_OVERRIDE=true opt-in.)", ErrMissingPrerequisite)
-	case "rust-lsp":
-		if st := m["rust-sdk"]; st.Installed != "" && s.onDiskHealthy("rust-sdk", st) {
-			return nil
-		}
-		if rustHostOverrideExplicit() {
-			_, _, _, _, err := resolveHostRustSysroot(context.Background(), goos, goarch)
-			return err
-		}
-		return fmt.Errorf("%w: Rust SDK prerequisite (rust-sdk) is not installed. Install Rust SDK first or use Install all. (Host Rust requires an explicit MAWAM_RUST_HOST_OVERRIDE=true opt-in.)", ErrMissingPrerequisite)
-	default:
-		return nil
-	}
-}
 
 func (s *ToolchainStore) hostOverrideSatisfies(stack string) bool {
 	goos, goarch := s.currentPlatform()
