@@ -62,25 +62,27 @@ var lowRiskDevSessionTasks = map[string]bool{
 
 // ExecutionGrant represents a server-enforced, time- and scope-bound execution permission.
 type ExecutionGrant struct {
-	ID                string     `json:"id"`
-	Kind              string     `json:"kind"` // "single_shot" | "dev_session"
-	ActorID           string     `json:"actorId"`
-	CredentialID      string     `json:"credentialId,omitempty"`
-	IssuedBy          string     `json:"issuedBy"`
-	ProjectID         string     `json:"projectId"`
-	Capability        string     `json:"capability"` // "sandbox.dev" | "dependency.restore"
-	Tasks             []string   `json:"tasks"`
-	ExecutionLocation string     `json:"executionLocation"`
-	Revision          int64      `json:"revision,omitempty"`
-	TreeDigest        string     `json:"treeDigest,omitempty"`
-	Component         string     `json:"component,omitempty"`
-	Registries        []string   `json:"registries,omitempty"`
-	IssuedAt          time.Time  `json:"issuedAt"`
-	ExpiresAt         time.Time  `json:"expiresAt"`
-	ConsumedAt        *time.Time `json:"consumedAt,omitempty"`
-	RevokedAt         *time.Time `json:"revokedAt,omitempty"`
-	RevokedBy         string     `json:"revokedBy,omitempty"`
-	RevokeReason      string     `json:"revokeReason,omitempty"`
+	ID                string   `json:"id"`
+	Kind              string   `json:"kind"` // "single_shot" | "dev_session"
+	ActorID           string   `json:"actorId"`
+	CredentialID      string   `json:"credentialId,omitempty"`
+	IssuedBy          string   `json:"issuedBy"`
+	ProjectID         string   `json:"projectId"`
+	Capability        string   `json:"capability"` // "sandbox.dev" | "dependency.restore"
+	Tasks             []string `json:"tasks"`
+	ExecutionLocation string   `json:"executionLocation"`
+	Revision          int64    `json:"revision,omitempty"`
+	TreeDigest        string   `json:"treeDigest,omitempty"`
+	// Component scopes task/command target authorization to one workspace component.
+	// It is not separate filesystem or OS isolation between components in a monorepo.
+	Component    string     `json:"component,omitempty"`
+	Registries   []string   `json:"registries,omitempty"`
+	IssuedAt     time.Time  `json:"issuedAt"`
+	ExpiresAt    time.Time  `json:"expiresAt"`
+	ConsumedAt   *time.Time `json:"consumedAt,omitempty"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
+	RevokedBy    string     `json:"revokedBy,omitempty"`
+	RevokeReason string     `json:"revokeReason,omitempty"`
 }
 
 // IssueGrantRequest requests creation of a scoped grant or reusable development session.
@@ -580,22 +582,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 		}
 		candidate = g
 	} else {
-		// Look for an active reusable dev_session matching actor, exact credential, project, capability, and task.
-		for _, g := range gs.grants {
-			if g.Kind != GrantKindDevSession || g.ProjectID != req.ProjectID || g.ActorID != req.ActorID || g.Capability != req.Capability {
-				continue
-			}
-			if g.CredentialID == "" || g.CredentialID != callerCredID {
-				continue
-			}
-			if g.RevokedAt != nil || !now.Before(g.ExpiresAt) {
-				continue
-			}
-			if slices.Contains(g.Tasks, taskID) {
-				candidate = g
-				break
-			}
-		}
+		candidate = gs.selectDevSessionLocked(req, taskID, callerCredID, now)
 		if candidate == nil {
 			return deny(ErrPolicyDenied, "", "denied", "no active scoped grant or dev_session authorizes this operation")
 		}

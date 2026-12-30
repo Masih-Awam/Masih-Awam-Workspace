@@ -560,6 +560,10 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 	}
 	existingState := m[stack]
 	existingHealthy := s.onDiskHealthy(stack, existingState)
+	existingBindingCompatible := true
+	if stack == "go-lsp" || stack == "rust-lsp" {
+		existingBindingCompatible = lspBinding.matches(bindingFromState(existingState))
+	}
 	if stack == "nodejs" && len(existingState.Profiles) > 0 {
 		merged, mergeErr := toolchain.MergeProfiles(existingState.Profiles, normProfiles)
 		if mergeErr != nil {
@@ -568,9 +572,9 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 		normProfiles = merged
 	}
 	repair := action == dependency.ActionRepair
-	if !repair && existingHealthy && existingState.Installed == targetVer &&
+	if !repair && existingHealthy && existingBindingCompatible && existingState.Installed == targetVer &&
 		(stack != "nodejs" || stringSlicesEqual(existingState.Profiles, normProfiles)) {
-		return s.itemFor(stack, spec, existingState), nil
+		return s.itemFor(stack, spec, existingState, m), nil
 	}
 
 	// Keep enough information to roll back activation when metadata persistence fails.
@@ -743,7 +747,7 @@ func (s *ToolchainStore) InstallAction(ctx context.Context, stack string, profil
 	saveErr := s.save(m)
 	item := toolchain.Item{}
 	if saveErr == nil {
-		item = s.itemFor(stack, spec, m[stack])
+		item = s.itemFor(stack, spec, m[stack], m)
 	}
 	s.mu.Unlock()
 	if saveErr != nil {

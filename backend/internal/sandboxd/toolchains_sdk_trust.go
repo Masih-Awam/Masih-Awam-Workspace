@@ -196,6 +196,43 @@ func verifyStackComponentsForPlatform(stack, dir string, components map[string]s
 	return nil
 }
 
+// verifyStackComponentsPresenceForPlatform performs the cheap metadata-only
+// inventory check: persisted component manifest shape plus regular non-symlink
+// file presence. It never reads/hashes large SDK binaries or libraries.
+func verifyStackComponentsPresenceForPlatform(stack, dir string, components map[string]string, goos, goarch string) error {
+	required := requiredComponentPaths(stack, goos, goarch)
+	if len(required) == 0 {
+		return nil
+	}
+	if len(components) == 0 {
+		return fmt.Errorf("%w: %s has no persisted verified component identity; run Repair to revalidate", ErrToolchainVerify, stack)
+	}
+	if len(components) > 96 {
+		return fmt.Errorf("%w: %s component manifest exceeds bound", ErrToolchainVerify, stack)
+	}
+	for _, rel := range required {
+		digest, ok := components[rel]
+		if !ok || len(digest) != 64 || !validSHA256Hex(digest) {
+			return fmt.Errorf("%w: %s component identity is missing %s; run Repair", ErrToolchainVerify, stack, rel)
+		}
+	}
+	keys := make([]string, 0, len(components))
+	for rel := range components {
+		keys = append(keys, rel)
+	}
+	sort.Strings(keys)
+	for _, rel := range keys {
+		want := components[rel]
+		if len(want) != 64 || !validSHA256Hex(want) {
+			return fmt.Errorf("%w: %s component %s has malformed digest", ErrToolchainVerify, stack, rel)
+		}
+		if _, err := safeComponentPath(dir, rel); err != nil {
+			return fmt.Errorf("%w: %s component %s rejected: %v", ErrToolchainVerify, stack, rel, err)
+		}
+	}
+	return nil
+}
+
 // lspSDKBinding is the exact managed or explicit host SDK identity to which an
 // installed LSP is bound. It is persisted atomically with the LSP state.
 type lspSDKBinding struct {
@@ -338,33 +375,121 @@ func (s *ToolchainStore) verifyLSPBinding(ctx context.Context, lspStack string, 
 	return current, nil
 }
 
-// sdkCompatible enforces persisted exact SDK pairing for list/UI inventory.
-func (s *ToolchainStore) sdkCompatible(stack string, st toolchainState, item *toolchain.Item) bool {
+// lspPairingCompatibleMetadata validates persisted exact SDK pairing against
+// loaded toolchain state without hashing binaries or executing host probes.
+// It is the metadata-only contract used by fast inventory and runtime readiness.
+func (s *ToolchainStore) lspPairingCompatibleMetadata(stack string, st toolchainState, states map[string]toolchainState) (bool, string) {
+	if stack != "go-lsp" && stack != "rust-lsp" {
+		return true, ""
+	}
+	if st.Installed == "" {
+		return true, ""
+	}
+	if st.SDKIdentity == "" || st.SDKStack == "" || st.SDKRevision == "" {
+		return false, "This LSP has no verified SDK pairing metadata (legacy or incomplete install). Run Repair to validate and bind the exact managed SDK or explicit host identity."
+	}
+	switch st.SDKStack {
+	case "go-sdk", "rust-sdk":
+		expectedSDK := "go-sdk"
+		if stack == "rust-lsp" {
+			expectedSDK = "rust-sdk"
+		}
+		if st.SDKStack != expectedSDK {
+			return false, fmt.Sprintf("LSP is bound to incompatible SDK stack %s (expected %s); run Repair.", st.SDKStack, expectedSDK)
+		}
+		expectedIdentity := managedLSPBinding(st.SDKStack, st.SDKVersion, st.SDKRevision).SDKIdentity
+		if st.SDKIdentity != expectedIdentity || st.SDKVersion == "" || st.SDKRevision == "" {
+			return false, "LSP SDK pairing metadata is malformed; run Repair."
+		}
+		sdkSt, ok := states[st.SDKStack]
+		if !ok || sdkSt.Installed == "" || !sdkSt.Verified || sdkSt.ProbeVersion == "" || sdkSt.ProbeVersion != sdkSt.Installed {
+			return false, fmt.Sprintf("LSP requires a verified managed %s prerequisite; run its Repair/install.", st.SDKStack)
+		}
+		goos, goarch := s.currentPlatform()
+		if (sdkSt.PlatformOS != "" && sdkSt.PlatformOS != goos) || (sdkSt.PlatformArch != "" && sdkSt.PlatformArch != goarch) {
+			return false, fmt.Sprintf("LSP prerequisite %s was verified for a different platform; run Repair.", st.SDKStack)
+		}
+		if sdkSt.Installed != st.SDKVersion || sdkSt.Revision == "" || sdkSt.Revision != st.SDKRevision {
+			return false, fmt.Sprintf("LSP is bound to %s %s (%s) but current SDK is %s %s (%s); run Repair to revalidate the compatible pair.", st.SDKStack, st.SDKVersion, st.SDKRevision, st.SDKStack, sdkSt.Installed, sdkSt.Revision)
+		}
+		if !s.onDiskPresentInDir(st.SDKStack, sdkSt, s.stackDir(st.SDKStack)) {
+			return false, fmt.Sprintf("LSP prerequisite %s files are missing or incomplete; run Repair.", st.SDKStack)
+		}
+		return true, ""
+	case "host-go":
+		if stack != "go-lsp" {
+			return false, "LSP host SDK stack host-go is invalid for this language; run Repair."
+		}
+		if !goHostOverrideExplicit() {
+			return false, "LSP explicit host Go override is no longer enabled; run Repair or install the managed Go SDK."
+		}
+		if st.SDKVersion == "" || !validSHA256Hex(st.SDKRevision) || !strings.HasPrefix(st.SDKIdentity, "host-go:") || st.SDKHostPath == "" || st.SDKHostRoot == "" {
+			return false, "LSP host Go pairing metadata is incomplete; run Repair."
+		}
+		if info, err := os.Stat(filepath.Join(st.SDKHostRoot, "src", "runtime")); err != nil || !info.IsDir() {
+			return false, "LSP host Go GOROOT binding is incomplete; run Repair."
+		}
+		have, hErr := filepath.EvalSymlinks(st.SDKHostPath)
+		if hErr != nil || filepath.Base(have) != stackExe(runtime.GOOS, "go") || filepath.Base(filepath.Dir(have)) != "bin" {
+			return false, "LSP host Go binary binding is invalid; run Repair."
+		}
+		if !samePlatformPathForTrust(filepath.Dir(filepath.Dir(have)), st.SDKHostRoot) {
+			return false, "LSP host Go binary does not match its bound GOROOT; run Repair."
+		}
+		if expected := strings.TrimSpace(os.Getenv("MAWAM_GO_BIN_SHA256")); expected != "" && (!validSHA256Hex(expected) || !strings.EqualFold(expected, st.SDKRevision)) {
+			return false, "LSP explicit host Go checksum pin no longer matches the verified binding; run Repair."
+		}
+		if explicit := strings.TrimSpace(os.Getenv("MAWAM_GO_BIN")); explicit != "" {
+			want, wErr := filepath.EvalSymlinks(explicit)
+			if wErr != nil || !samePlatformPathForTrust(want, have) {
+				return false, "LSP explicit host Go binary no longer matches the verified binding; run Repair."
+			}
+		}
+		return true, ""
+	case "host-rust":
+		if stack != "rust-lsp" {
+			return false, "LSP host SDK stack host-rust is invalid for this language; run Repair."
+		}
+		if !rustHostOverrideExplicit() {
+			return false, "LSP explicit host Rust override is no longer enabled; run Repair or install the managed Rust SDK."
+		}
+		parts := strings.SplitN(st.SDKRevision, ":", 2)
+		if st.SDKVersion == "" || len(parts) != 2 || !validSHA256Hex(parts[0]) || !validSHA256Hex(parts[1]) || !strings.HasPrefix(st.SDKIdentity, "host-rust:") || st.SDKHostPath == "" || st.SDKHostRoot == "" || st.SDKHostCargo == "" {
+			return false, "LSP host Rust pairing metadata is incomplete; run Repair."
+		}
+		if info, err := os.Stat(filepath.Join(st.SDKHostRoot, "lib", "rustlib", "src", "rust", "library")); err != nil || !info.IsDir() {
+			return false, "LSP host Rust sysroot rust-src binding is incomplete; run Repair."
+		}
+		return true, ""
+	default:
+		return false, "LSP lacks a verified managed or explicit host SDK pairing; run Repair."
+	}
+}
+
+func samePlatformPathForTrust(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// sdkCompatible enforces persisted exact SDK pairing for list/UI inventory using
+// metadata-only checks (no executable probes or file hashing).
+func (s *ToolchainStore) sdkCompatible(stack string, st toolchainState, states map[string]toolchainState, item *toolchain.Item) bool {
+	ok, reason := s.lspPairingCompatibleMetadata(stack, st, states)
 	if stack != "go-lsp" && stack != "rust-lsp" {
 		return true
 	}
-	if st.Installed == "" {
-		return true
-	}
-	if st.SDKIdentity == "" || st.SDKStack == "" || st.SDKRevision == "" {
+	if !ok {
 		item.SDKCompatible = ptrBool(false)
 		if item.BlockedReason == "" {
-			item.BlockedReason = "This LSP has no verified SDK pairing metadata (legacy or incomplete install). Run Repair to validate and bind the exact managed SDK or explicit host identity."
+			item.BlockedReason = reason
 		}
 		return false
 	}
-	current, err := s.resolveLSPBinding(context.Background(), stack)
-	if err != nil {
-		item.SDKCompatible = ptrBool(false)
-		item.BlockedReason = "LSP SDK pairing is invalid: " + err.Error()
-		return false
+	if st.Installed != "" {
+		item.SDKCompatible = ptrBool(true)
 	}
-	if !bindingFromState(st).matches(current) {
-		item.SDKCompatible = ptrBool(false)
-		item.BlockedReason = fmt.Sprintf("LSP is bound to %s %s (%s) but current SDK is %s %s (%s); run Repair to revalidate the compatible pair.", st.SDKStack, st.SDKVersion, st.SDKRevision, current.SDKStack, current.SDKVersion, current.SDKRevision)
-		return false
-	}
-	item.SDKCompatible = ptrBool(true)
 	return true
 }
 

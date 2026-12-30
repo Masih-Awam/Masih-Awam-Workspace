@@ -241,13 +241,14 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 	var makeBin string
 	var makeROPaths []string
 	var makePathEnv string
+	var caps CapabilityReport
 
 	if isMakeTask {
 		makeTarget = strings.TrimPrefix(req.TaskID, "make:")
 		if !ValidMakeTarget(makeTarget) {
 			return JobRecord{}, fmt.Errorf("%w: invalid Makefile target %q", ErrPolicyDenied, makeTarget)
 		}
-		caps := DiscoverCapabilities()
+		caps = DiscoverCapabilities()
 		if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
 			return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
 		}
@@ -284,7 +285,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		if err := b.caches.CheckQuota(projectID); err != nil {
 			return JobRecord{}, err
 		}
-		caps := DiscoverCapabilities()
+		caps = DiscoverCapabilities()
 		if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
 			return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
 		}
@@ -296,7 +297,6 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 	if err := b.caches.CheckQuota(projectID); err != nil {
 		return JobRecord{}, err
 	}
-	caps := DiscoverCapabilities()
 
 	timeout := defaultJobTimeout
 	if req.TimeoutSeconds > 0 {

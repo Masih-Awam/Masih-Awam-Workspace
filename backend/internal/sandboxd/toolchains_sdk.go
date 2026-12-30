@@ -400,21 +400,20 @@ var toolchainPrerequisiteStacks = map[string][]string{
 	"rust-lsp": {"rust-sdk"},
 }
 
-func (s *ToolchainStore) attachPrerequisites(item *toolchain.Item, stack string) {
+func (s *ToolchainStore) attachPrerequisites(item *toolchain.Item, stack string, states map[string]toolchainState) {
 	reqs := toolchainPrerequisiteStacks[stack]
 	if len(reqs) == 0 || item == nil {
 		return
 	}
 	goos, goarch := s.currentPlatform()
-	m, _ := s.load()
 	for _, prereq := range reqs {
 		spec, ok := s.catalog[prereq]
 		if !ok {
 			continue
 		}
-		st := m[prereq]
+		st := states[prereq]
 		supported, note := s.capabilityFor(prereq, goos, goarch)
-		healthy := st.Installed != "" && s.onDiskHealthy(prereq, st)
+		healthy := st.Installed != "" && s.onDiskPresentInDir(prereq, st, s.stackDir(prereq))
 		state := "not_installed"
 		reason := ""
 		switch {
@@ -445,28 +444,47 @@ func (s *ToolchainStore) attachPrerequisites(item *toolchain.Item, stack string)
 
 func ptrBool(v bool) *bool { return &v }
 
-func (s *ToolchainStore) hostOverrideSatisfies(stack string) bool {
-	goos, goarch := s.currentPlatform()
+// hostOverrideSatisfies performs cheap metadata-only detection of an explicit
+// host override for list rendering; it never executes host binaries. Full
+// identity/version verification happens on install/repair/recheck/admission.
+func (s *ToolchainStore) hostOverrideSatisfies(stack string, states map[string]toolchainState) bool {
 	switch stack {
 	case "go-lsp":
+		if st, ok := states["go-lsp"]; ok && st.Installed != "" && st.SDKStack == "host-go" {
+			if compatible, _ := s.lspPairingCompatibleMetadata("go-lsp", st, states); compatible {
+				return true
+			}
+		}
+		if strings.TrimSpace(os.Getenv("MAWAM_GO_BIN_SHA256")) != "" {
+			// A pinned checksum requires persisted verified host binding or full Recheck; never hash in list.
+			return false
+		}
 		if !goHostOverrideExplicit() {
 			return false
 		}
-		_, _, _, _, err := resolveTrustedGo(context.Background())
-		return err == nil
-	case "rust-lsp":
-		if !rustHostOverrideExplicit() {
-			return false
+		candidates, _ := trustedGoCandidates()
+		for _, candidate := range candidates {
+			if _, _, err := validateTrustedGoLocationMetadata(candidate); err == nil {
+				return true
+			}
 		}
-		_, _, _, _, err := resolveHostRustSysroot(context.Background(), goos, goarch)
-		return err == nil
+		return false
+	case "rust-lsp":
+		if st, ok := states["rust-lsp"]; ok && st.Installed != "" && st.SDKStack == "host-rust" {
+			if compatible, _ := s.lspPairingCompatibleMetadata("rust-lsp", st, states); compatible {
+				return true
+			}
+		}
+		// Metadata-only inventory cannot execute rustc --print sysroot; unbound host Rust
+		// requires install/repair/recheck verification before the prerequisite is ready.
+		return false
 	default:
 		return false
 	}
 }
 
-func (s *ToolchainStore) markHostOverridePrerequisite(item *toolchain.Item, stack string) {
-	if len(item.Prerequisites) == 0 || !s.hostOverrideSatisfies(stack) {
+func (s *ToolchainStore) markHostOverridePrerequisite(item *toolchain.Item, stack string, states map[string]toolchainState) {
+	if len(item.Prerequisites) == 0 || !s.hostOverrideSatisfies(stack, states) {
 		return
 	}
 	for i := range item.Prerequisites {

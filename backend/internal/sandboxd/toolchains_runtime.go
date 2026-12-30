@@ -25,7 +25,7 @@ func (s *ToolchainStore) RuntimeDir(stack string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !s.isInstalledOnDisk(stack, m[stack]) {
+	if !s.runtimeReadyInState(stack, m[stack], m) {
 		return "", ErrToolchainNotInstalled
 	}
 	return s.stackDir(stack), nil

@@ -134,8 +134,12 @@ type Item struct {
 	BlockedReason    string `json:"blockedReason,omitempty"`
 	ErrorCode        string `json:"errorCode,omitempty"`
 	HealthCheckedAt  string `json:"healthCheckedAt,omitempty"`
-	PlatformOS       string `json:"platformOs,omitempty"`
-	PlatformArch     string `json:"platformArch,omitempty"`
+	// HealthEvidence labels metadata-only inventory status ("last_verified_metadata":
+	// presence/state checks over the last verified install; full hashes are verified on
+	// install/repair/recheck and execution admission). Empty when no install metadata exists.
+	HealthEvidence string `json:"healthEvidence,omitempty"`
+	PlatformOS     string `json:"platformOs,omitempty"`
+	PlatformArch   string `json:"platformArch,omitempty"`
 }
 
 // InstallToolchainRequest carries optional dependency profiles for POST /toolchains/:stack/install.

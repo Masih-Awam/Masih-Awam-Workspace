@@ -98,6 +98,7 @@ type lspSession struct {
 	grantExpiresAt time.Time
 	revision       int64
 	treeDigest     string
+	trustIdentity  string
 	workDir        string
 	cacheDir       string
 	cacheRelease   func()
@@ -343,6 +344,7 @@ func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, p
 	if component.TaskWorkDir != "" {
 		key += ":" + component.ID
 	}
+	currentTrustIdentity := lspTrustIdentity(spec)
 	m.mu.Lock()
 	if m.shuttingDown {
 		m.mu.Unlock()
@@ -351,7 +353,8 @@ func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, p
 	existing := m.sessions[key]
 	if existing != nil {
 		existing.mu.Lock()
-		isStale := existing.closed || existing.revision != tree.Revision || existing.treeDigest != tree.TreeDigest
+		isStale := existing.closed || existing.revision != tree.Revision || existing.treeDigest != tree.TreeDigest ||
+			existing.trustIdentity != currentTrustIdentity
 		if !isStale && !isOwner {
 			if existing.grantID == "" || (grantID != "" && existing.grantID != grantID) || (!existing.grantExpiresAt.IsZero() && !time.Now().UTC().Before(existing.grantExpiresAt)) {
 				isStale = true
@@ -592,6 +595,7 @@ func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, p
 		grantExpiresAt: grantExp,
 		revision:       rev,
 		treeDigest:     digest,
+		trustIdentity:  currentTrustIdentity,
 		workDir:        workDir,
 		cacheDir:       cacheDir,
 		cacheRelease:   cacheRelease,

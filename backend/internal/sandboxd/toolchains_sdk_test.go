@@ -629,13 +629,14 @@ func TestSDKCompatibilityMigrationAndDegradation(t *testing.T) {
 			t.Fatalf("host-bound LSP without explicit override must not be ready: %+v", it)
 		}
 	}
-	// SDK tamper (persisted executable hash mismatch) is detected by list health.
+	// Content tamper is detected by full runtime/recheck/admission verification, while
+	// metadata-only List accurately labels its last-verified status instead of rehashing.
 	createFakeGoSDKLayout(t, store.stackDir("go-sdk"), false)
 	tamperedComp, err := computeComponentDigests("go-sdk", store.stackDir("go-sdk"), "linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
-	states["go-sdk"] = toolchainState{Installed: "1.27.5", Components: tamperedComp, Revision: "rev-sdk", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64"}
+	states["go-sdk"] = toolchainState{Installed: "1.27.5", Components: tamperedComp, Revision: "rev-sdk", Verified: true, ProbeVersion: "1.27.5", PlatformOS: "linux", PlatformArch: "amd64", HealthCheckedAt: "2026-12-28T00:00:00Z"}
 	states["go-lsp"] = match
 	writeToolchainStateFile(t, store, states)
 	if err := os.WriteFile(filepath.Join(store.stackDir("go-sdk"), "bin", "go"), []byte("#!/bin/sh\necho tampered\n"), 0o755); err != nil {
@@ -643,11 +644,30 @@ func TestSDKCompatibilityMigrationAndDegradation(t *testing.T) {
 	}
 	items, _ = store.List()
 	for _, it := range items {
-		if it.Stack == "go-sdk" && (it.State != "unhealthy" || it.Healthy) {
-			t.Fatalf("tampered managed SDK must be unhealthy: %+v", it)
+		if it.Stack == "go-sdk" && (it.State != "ready" || !it.Healthy || it.HealthEvidence != "last_verified_metadata") {
+			t.Fatalf("metadata-only list should report last-verified status without rehashing: %+v", it)
+		}
+		if it.Stack == "go-lsp" && (it.State != "ready" || !it.Healthy) {
+			t.Fatalf("metadata-only pairing check should remain ready until recheck/admission: %+v", it)
+		}
+	}
+	if err := verifyStackComponentsForPlatform("go-sdk", store.stackDir("go-sdk"), tamperedComp, "linux", "amd64"); err == nil {
+		t.Fatal("full component verification must still reject tampered SDK content")
+	}
+	if store.IsInstalled("go-sdk") {
+		t.Fatal("runtime readiness must reject tampered SDK content")
+	}
+	// Cheap presence invalidation: removing a required file flips metadata inventory unhealthy.
+	if err := os.Remove(filepath.Join(store.stackDir("go-sdk"), "bin", "go")); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = store.List()
+	for _, it := range items {
+		if it.Stack == "go-sdk" && (it.State != "unhealthy" || it.Healthy || it.HealthEvidence != "metadata_presence_failed") {
+			t.Fatalf("missing managed SDK file must invalidate metadata list: %+v", it)
 		}
 		if it.Stack == "go-lsp" && it.State == "ready" {
-			t.Fatalf("LSP bound to tampered SDK must not be ready: %+v", it)
+			t.Fatalf("LSP bound to SDK with missing files must not be ready: %+v", it)
 		}
 	}
 }

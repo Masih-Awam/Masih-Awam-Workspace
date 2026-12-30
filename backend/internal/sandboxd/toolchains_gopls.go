@@ -45,47 +45,58 @@ func trustedGoCandidates() ([]string, bool) {
 	return uniqueStrings(candidates), false
 }
 
-func validateTrustedGoLocation(candidate string) (resolved, goroot, sum string, err error) {
+// validateTrustedGoLocationMetadata validates Go compiler path/GOROOT identity
+// without executing the compiler. The executable is hashed only when the operator
+// explicitly configured MAWAM_GO_BIN_SHA256 to enforce a pin.
+func validateTrustedGoLocationMetadata(candidate string) (resolved, goroot string, err error) {
 	if !filepath.IsAbs(candidate) {
-		return "", "", "", fmt.Errorf("%w: Go compiler prerequisite path must be absolute (MAWAM_GO_BIN)", ErrMissingPrerequisite)
+		return "", "", fmt.Errorf("%w: Go compiler prerequisite path must be absolute (MAWAM_GO_BIN)", ErrMissingPrerequisite)
 	}
 	resolved, err = filepath.EvalSymlinks(candidate)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: resolve Go compiler: %v", ErrMissingPrerequisite, err)
+		return "", "", fmt.Errorf("%w: resolve Go compiler: %v", ErrMissingPrerequisite, err)
 	}
 	resolved, err = filepath.Abs(resolved)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: resolve Go compiler path: %v", ErrMissingPrerequisite, err)
+		return "", "", fmt.Errorf("%w: resolve Go compiler path: %v", ErrMissingPrerequisite, err)
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() {
-		return "", "", "", fmt.Errorf("%w: Go compiler is not an executable regular file: %s", ErrMissingPrerequisite, resolved)
+		return "", "", fmt.Errorf("%w: Go compiler is not an executable regular file: %s", ErrMissingPrerequisite, resolved)
 	}
 	if err := trustedGoExecutablePermissions(resolved, info); err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	base := filepath.Base(resolved)
 	if !strings.EqualFold(base, goBinaryFileName()) {
-		return "", "", "", fmt.Errorf("%w: unexpected Go compiler executable name %q", ErrMissingPrerequisite, base)
+		return "", "", fmt.Errorf("%w: unexpected Go compiler executable name %q", ErrMissingPrerequisite, base)
 	}
 	if !strings.EqualFold(filepath.Base(filepath.Dir(resolved)), "bin") {
-		return "", "", "", fmt.Errorf("%w: Go compiler must reside in a GOROOT bin directory", ErrMissingPrerequisite)
+		return "", "", fmt.Errorf("%w: Go compiler must reside in a GOROOT bin directory", ErrMissingPrerequisite)
 	}
 	goroot = filepath.Dir(filepath.Dir(resolved))
 	if info, statErr := os.Stat(filepath.Join(goroot, "src", "runtime")); statErr != nil || !info.IsDir() {
-		return "", "", "", fmt.Errorf("%w: Go compiler GOROOT is incomplete: %s", ErrMissingPrerequisite, goroot)
+		return "", "", fmt.Errorf("%w: Go compiler GOROOT is incomplete: %s", ErrMissingPrerequisite, goroot)
 	}
 	gInfo, statErr := os.Stat(goroot)
 	if statErr != nil {
-		return "", "", "", fmt.Errorf("%w: cannot inspect verified Go compiler GOROOT: %v", ErrMissingPrerequisite, statErr)
+		return "", "", fmt.Errorf("%w: cannot inspect verified Go compiler GOROOT: %v", ErrMissingPrerequisite, statErr)
 	}
 	if err := trustedGoRootPermissions(goroot, gInfo); err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	canonicalBin := filepath.Join(goroot, "bin", base)
 	canonicalResolved, err := filepath.EvalSymlinks(canonicalBin)
 	if err != nil || !platformPathsEqual(canonicalResolved, resolved) {
-		return "", "", "", fmt.Errorf("%w: Go compiler path does not match its GOROOT/bin identity", ErrMissingPrerequisite)
+		return "", "", fmt.Errorf("%w: Go compiler path does not match its GOROOT/bin identity", ErrMissingPrerequisite)
+	}
+	return resolved, goroot, nil
+}
+
+func validateTrustedGoLocation(candidate string) (resolved, goroot, sum string, err error) {
+	resolved, goroot, err = validateTrustedGoLocationMetadata(candidate)
+	if err != nil {
+		return "", "", "", err
 	}
 	sum, err = fileSHA256(resolved)
 	if err != nil || len(sum) != 64 {
