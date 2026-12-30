@@ -73,12 +73,13 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
   assert.match(text, /--releases-file "\$RUNNER_TEMP\/release-list\.json"/);
 
   const uploadBlocks = text.split("uses: actions/upload-artifact@v7").slice(1);
-  assert.equal(uploadBlocks.length, 2, "expected SPA and native release artifact uploads");
+  assert.equal(uploadBlocks.length, 3, "expected SPA, Windows screenshot evidence, and native release artifact uploads");
   for (const block of uploadBlocks) {
     assert.match(block.slice(0, 400), /overwrite: true/, "every artifact upload must overwrite on retry");
   }
   assert.match(uploadBlocks[0].slice(0, 400), /name: frontend-app-dist/);
-  assert.equal((text.match(/^          overwrite: true$/gm) ?? []).length, 2);
+  assert.match(text, /name: windows-desktop-smoke-screenshot\n          path: windows-desktop-smoke\.png\n          if-no-files-found: error\n          overwrite: true/);
+  assert.equal((text.match(/^          overwrite: true$/gm) ?? []).length, 3);
   for (const name of ["release-linux", "release-windows", "release-darwin"]) {
     assert.match(text, new RegExp(`^          name: ${name}$`, "m"));
   }

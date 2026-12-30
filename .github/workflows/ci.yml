@@ -644,6 +644,7 @@ jobs:
           name: windows-desktop-smoke-screenshot
           path: windows-desktop-smoke.png
           if-no-files-found: error
+          overwrite: true
       - name: Native desktop smoke on macOS Aqua session
         if: matrix.goos == 'darwin'
         run: node scripts/desktop/native-smoke.mjs --platform darwin --artifact "dist-release/mawam-desktop-macos-amd64.dmg" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
