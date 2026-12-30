@@ -47,27 +47,39 @@ func TestDebugWindowsDiagnose(t *testing.T) {
 	childScript := `process.on("message", (m) => { process.send({ echo: m, pid: process.pid }); });
 setTimeout(() => process.exit(0), 4500);
 `
-	mainScript := `import { fork } from "node:child_process";
+	mainScript := `import { fork, spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 const log = (s) => fs.appendFileSync(process.env.DEBUG_OUT, s + "\n");
-log("parent started pid=" + process.pid + " exec=" + process.execPath);
-const child = fork(process.env.CHILD_PATH, [], { silent: true, stdio: ["pipe", "pipe", "pipe", "ipc"] });
-child.on("spawn", () => log("child spawn"));
-child.on("message", (m) => { log("child msg " + JSON.stringify(m)); process.exit(0); });
-child.on("error", (e) => log("child error " + (e && e.stack ? e.stack : String(e))));
-child.on("exit", (c, s) => log("child exit " + c + " " + s));
-if (child.stderr) child.stderr.on("data", (d) => log("child stderr " + d.toString()));
-if (child.stdout) child.stdout.on("data", (d) => log("child stdout " + d.toString()));
-setTimeout(() => {
-  log("send hello");
+log("parent started pid=" + process.pid + " exec=" + process.execPath + " cwd=" + process.cwd());
+function tryOp(name, fn) {
   try {
-    const ok = child.send({ hello: "world" });
-    log("send returned " + ok);
+    const r = fn();
+    log(name + " ok pid=" + (r && r.pid));
+    return r;
   } catch (e) {
-    log("send error " + (e && e.stack ? e.stack : String(e)));
+    log(name + " err=" + (e && e.code) + " " + (e && e.message));
+    return null;
   }
-}, 300);
-setTimeout(() => { log("timeout parent"); try { child.kill(); } catch {} process.exit(0); }, 5000);
+}
+tryOp("spawn-ignore", () => spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" }));
+tryOp("spawn-pipe", () => spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: ["pipe", "pipe", "pipe"] }));
+tryOp("spawn-inherit", () => spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "inherit" }));
+tryOp("spawn-fork", () => fork(process.env.CHILD_PATH, [], { silent: true, stdio: ["pipe", "pipe", "pipe", "ipc"] }));
+const pipeName = "\\\\.\\pipe\\mawam-debug-" + process.pid;
+const srv = net.createServer((sock) => { log("pipe server connected"); sock.end("ok"); });
+srv.on("error", (e) => log("pipe server err=" + (e && e.code) + " " + (e && e.message)));
+try {
+  srv.listen(pipeName, () => {
+    log("pipe listen ok " + pipeName);
+    const c = net.connect(pipeName, () => log("pipe connect ok"));
+    c.on("data", (d) => { log("pipe data " + d.toString()); c.end(); srv.close(); });
+    c.on("error", (e) => log("pipe client err=" + (e && e.code) + " " + (e && e.message)));
+  });
+} catch (e) {
+  log("pipe listen throw=" + (e && e.code) + " " + (e && e.message));
+}
+setTimeout(() => { log("timeout parent"); process.exit(0); }, 5000);
 `
 	if err := os.WriteFile(filepath.Join(work, "child.cjs"), []byte(childScript), 0o644); err != nil {
 		t.Fatal(err)
@@ -95,7 +107,4 @@ setTimeout(() => { log("timeout parent"); try { child.kill(); } catch {} process
 	cleanup()
 	debugBytes, _ := os.ReadFile(debugOut)
 	t.Logf("fork runErr=%v output=%q debug=%q", runErr, out.String(), string(debugBytes))
-
-	_, installErr := ts.InstallAction(ctx, "ts-lsp", nil, dependency.ActionInstall)
-	t.Logf("ts-lsp install err=%v", installErr)
 }
