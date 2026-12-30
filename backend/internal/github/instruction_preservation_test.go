@@ -98,13 +98,45 @@ func TestImportCheckpointPreservesRepositoryInstructionsByteForByte(t *testing.T
 	}
 	assertInstructionsPreserved("after-checkpoint", meta.CommittedRevision)
 
+	// Push the checkpoint to GitHub and pull a later remote commit: instruction files stay byte-identical.
+	pushRes, err := svc.CommitAndPush(ctx, "user-alice", imp.Project.ID, CommitPushRequest{
+		Message:            "publish unrelated checkpoint",
+		ExpectedLocalRev:   meta.CommittedRevision,
+		ExpectedRemoteHead: imp.CommitSHA,
+		ExpectedRepoID:     imp.Binding.RepoID,
+	})
+	if err != nil || pushRes.CommitSHA == "" {
+		t.Fatalf("CommitAndPush: %+v err=%v", pushRes, err)
+	}
+	f.mu.Lock()
+	repoState := f.repos["alice/instr-repo"]
+	baseFiles := repoState.commits[pushRes.CommitSHA]
+	remoteFiles := map[string][]byte{}
+	for p, b := range baseFiles {
+		remoteFiles[p] = append([]byte(nil), b...)
+	}
+	remoteFiles["README.md"] = []byte("# Remote change\n")
+	repoState.commits["c-remote-2"] = remoteFiles
+	repoState.branches["main"] = "c-remote-2"
+	f.mu.Unlock()
+	pullRes, err := svc.Pull(ctx, "user-alice", imp.Project.ID, PullRequestParams{
+		ExpectedLocalRev:   meta.CommittedRevision,
+		ExpectedRemoteHead: "c-remote-2",
+		ExpectedRepoID:     imp.Binding.RepoID,
+		ExpectedBranch:     "main",
+	})
+	if err != nil || pullRes.LocalRev <= meta.CommittedRevision {
+		t.Fatalf("Pull after remote change: %+v err=%v", pullRes, err)
+	}
+	assertInstructionsPreserved("after-pull", pullRes.LocalRev)
+
 	// Discovery resolves scoped repo instructions for a target and keeps repo skills read-only.
 	snap, err := svc.sourceFiles.DiscoverWorkspace(ctx, imp.Project.ID, sourcefiles.WorkspaceDiscoverRequest{Target: "apps/web/src/main.tsx"})
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace: %v", err)
 	}
-	if snap.Revision != meta.CommittedRevision || snap.TreeDigest == "" {
-		t.Fatalf("discovery not bound to current revision: %+v", snap)
+	if snap.Revision != pullRes.LocalRev || snap.TreeDigest == "" {
+		t.Fatalf("discovery not bound to current revision: %+v want rev %d", snap, pullRes.LocalRev)
 	}
 	if len(snap.Instructions.Agents) == 0 || snap.Instructions.Agents[0].Path != "AGENTS.md" {
 		t.Fatalf("expected root AGENTS.md first, got %+v", snap.Instructions.Agents)
