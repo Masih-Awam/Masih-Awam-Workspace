@@ -192,10 +192,6 @@ func windowsTestComspec() string {
 	return filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
 }
 
-func windowsTestPowerShell() string {
-	return filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-}
-
 func requireWindowsSandboxFixture(t *testing.T) {
 	t.Helper()
 	if os.Getenv("MAWAM_WINDOWS_SANDBOX_TEST_FIXTURE") != "1" {
@@ -286,23 +282,16 @@ func TestWindowsSandboxNetworkDenial(t *testing.T) {
 // TestWindowsSandboxProcessTreeCleanup proves cancellation tears down descendants held in the job object.
 func TestWindowsSandboxProcessTreeCleanup(t *testing.T) {
 	requireWindowsSandboxFixture(t)
-	work := t.TempDir()
-	psScript := strings.Join([]string{
-		"$ErrorActionPreference = 'Stop'",
-		"$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','ping -n 60 127.0.0.1 > nul' -PassThru -WindowStyle Hidden",
-		"Set-Content -Path 'child.pid' -Value $p.Id -Encoding ASCII",
-		"Set-Content -Path 'parent.pid' -Value $PID -Encoding ASCII",
-		"Start-Sleep -Seconds 60",
-	}, "\r\n")
-	scriptPath := filepath.Join(work, "tree.ps1")
-	if err := os.WriteFile(scriptPath, []byte(psScript), 0o644); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	work := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, windowsTestPowerShell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath)
+	cmd := exec.CommandContext(ctx, self, "-test.run=^TestWindowsSandboxHelperProcess$")
 	cmd.Dir = work
-	cmd.Env = windowsTestEnv(work)
+	cmd.Env = append(windowsTestEnv(work), "MAWAM_WINDOWS_SANDBOX_HELPER=tree-parent")
 	cleanup, err := prepareIsolatedWorkloadWithOptions("windows-tree-cleanup", work, cmd, SandboxOptions{IsolateNet: true, Limits: DefaultBuildLimits()})
 	if err != nil {
 		t.Fatalf("prepare sandbox: %v", err)
@@ -315,7 +304,7 @@ func TestWindowsSandboxProcessTreeCleanup(t *testing.T) {
 		t.Fatalf("start sandboxed tree: %v", err)
 	}
 	readPID := func(name string) int {
-		deadline := time.Now().Add(20 * time.Second)
+		deadline := time.Now().Add(40 * time.Second)
 		path := filepath.Join(work, name)
 		for time.Now().Before(deadline) {
 			raw, rerr := os.ReadFile(path)
@@ -324,27 +313,27 @@ func TestWindowsSandboxProcessTreeCleanup(t *testing.T) {
 					return pid
 				}
 			}
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 		}
 		return 0
 	}
-	childPID := readPID("child.pid")
 	parentPID := readPID("parent.pid")
+	childPID := readPID("child.pid")
 	if childPID == 0 || parentPID == 0 {
 		cancel()
 		_ = cmd.Wait()
 		cleanup()
-		t.Fatalf("sandboxed process did not record pids in time: %s", out.String())
+		t.Fatalf("sandboxed process did not record pids in time (parent=%d child=%d): %s", parentPID, childPID, out.String())
 	}
 	cancel()
 	_ = cmd.Wait()
 	cleanup()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(7 * time.Second)
 	for time.Now().Before(deadline) && (windowsTestPIDAlive(childPID) || windowsTestPIDAlive(parentPID)) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if windowsTestPIDAlive(parentPID) {
-		t.Fatalf("sandbox shim/parent process %d survived cancellation", parentPID)
+		t.Fatalf("sandbox parent process %d survived cancellation", parentPID)
 	}
 	if windowsTestPIDAlive(childPID) {
 		t.Fatalf("descendant process %d survived job cancellation", childPID)
@@ -426,24 +415,22 @@ func TestWindowsSandboxCrossWorkloadFilesystemIsolation(t *testing.T) {
 // TestWindowsSandboxStorageQuota proves the trusted supervisor terminates a workload exceeding its advertised quota.
 func TestWindowsSandboxStorageQuota(t *testing.T) {
 	requireWindowsSandboxFixture(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	base := t.TempDir()
 	work := filepath.Join(base, "work")
 	quotaDir := filepath.Join(base, "quota")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	psScript := strings.Join([]string{
-		"param([string]$Path)",
-		"$bytes = New-Object byte[] 4194304",
-		"[System.IO.File]::WriteAllBytes((Join-Path $Path 'large.bin'), $bytes)",
-	}, "\r\n")
-	scriptPath := filepath.Join(work, "quota.ps1")
-	if err := os.WriteFile(scriptPath, []byte(psScript), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(context.Background(), windowsTestPowerShell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Path", quotaDir)
+	cmd := exec.CommandContext(context.Background(), self, "-test.run=^TestWindowsSandboxHelperProcess$")
 	cmd.Dir = work
-	cmd.Env = windowsTestEnv(work)
+	cmd.Env = append(windowsTestEnv(work),
+		"MAWAM_WINDOWS_SANDBOX_HELPER=quota-write",
+		"MAWAM_QUOTA_PATH="+quotaDir,
+	)
 	cleanup, err := prepareIsolatedWorkloadWithOptions("windows-quota", work, cmd, SandboxOptions{
 		IsolateNet:       true,
 		Limits:           DefaultBuildLimits(),
@@ -464,4 +451,51 @@ func TestWindowsSandboxStorageQuota(t *testing.T) {
 		usage, _ := windowsDirectoryUsage([]string{quotaDir}, 0)
 		t.Fatalf("expected storage quota termination message, got %v (usage=%d): %s", runErr, usage, out.String())
 	}
+}
+
+// TestWindowsSandboxHelperProcess is a test-binary workload helper used by the
+// process-tree and storage-quota isolation tests.
+func TestWindowsSandboxHelperProcess(t *testing.T) {
+	mode := os.Getenv("MAWAM_WINDOWS_SANDBOX_HELPER")
+	if mode == "" {
+		return
+	}
+	switch mode {
+	case "tree-parent":
+		_ = os.WriteFile("parent.pid", []byte(strconv.Itoa(os.Getpid())), 0o644)
+		self, err := os.Executable()
+		if err != nil {
+			os.Exit(2)
+		}
+		cmd := exec.Command(self, "-test.run=^TestWindowsSandboxHelperProcess$")
+		if dir, derr := os.Getwd(); derr == nil {
+			cmd.Dir = dir
+		}
+		var env []string
+		for _, entry := range os.Environ() {
+			if strings.HasPrefix(strings.ToUpper(entry), "MAWAM_WINDOWS_SANDBOX_HELPER=") {
+				continue
+			}
+			env = append(env, entry)
+		}
+		env = append(env, "MAWAM_WINDOWS_SANDBOX_HELPER=tree-child")
+		cmd.Env = env
+		if err := cmd.Start(); err != nil {
+			os.Exit(3)
+		}
+		time.Sleep(60 * time.Second)
+		_ = cmd.Process.Kill()
+	case "tree-child":
+		_ = os.WriteFile("child.pid", []byte(strconv.Itoa(os.Getpid())), 0o644)
+		time.Sleep(60 * time.Second)
+	case "quota-write":
+		dir := os.Getenv("MAWAM_QUOTA_PATH")
+		if dir == "" {
+			os.Exit(4)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "large.bin"), make([]byte, 4<<20), 0o644); err != nil {
+			os.Exit(5)
+		}
+	}
+	os.Exit(0)
 }

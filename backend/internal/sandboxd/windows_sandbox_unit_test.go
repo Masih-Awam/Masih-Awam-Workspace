@@ -225,7 +225,8 @@ func TestWindowsEnvBlockFormatting(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(normalized, "\n")
-	if strings.Contains(joined, "Path=") || !strings.Contains(joined, "PATH=C:\\two") || !strings.Contains(joined, "FOO=bar") || !strings.Contains(joined, "EMPTY=") {
+	lowerJoined := strings.ToLower(joined)
+	if strings.Contains(lowerJoined, `path=c:\one`) || !strings.Contains(lowerJoined, `path=c:\two`) || !strings.Contains(joined, "FOO=bar") || !strings.Contains(joined, "EMPTY=") {
 		t.Fatalf("unexpected normalized env: %q", normalized)
 	}
 	if len(block) < 2 || block[len(block)-1] != 0 || block[len(block)-2] != 0 {

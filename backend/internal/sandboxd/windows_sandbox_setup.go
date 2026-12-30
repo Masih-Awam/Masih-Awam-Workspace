@@ -191,6 +191,9 @@ func RunWindowsSandboxSetup(ctx context.Context, opts WindowsSetupOptions) error
 	if err := windowsCreateFirewallRules(ctx, rules); err != nil {
 		return err
 	}
+	if err := windowsInstallSandboxWFP(accounts, readCap); err != nil {
+		return fmt.Errorf("configure Windows sandbox loopback containment: %w", err)
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	marker := windowsSandboxMarker{
 		Version: 1, SetupVersion: windowsSandboxSetupVersion,

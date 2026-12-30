@@ -653,6 +653,9 @@ func verifyWindowsSandboxState(ctx context.Context) (windowsSandboxMarker, error
 			return m, err
 		}
 	}
+	if err := verifyWindowsSandboxWFP(m); err != nil {
+		return m, err
+	}
 	return m, nil
 }
 
