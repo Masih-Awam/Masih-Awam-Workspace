@@ -259,6 +259,10 @@ func createWindowsRestrictedToken(spec windowsRunnerSpec) (windows.Token, error)
 		newToken.Close()
 		return 0, err
 	}
+	if err := setWindowsTokenOwner(newToken, logonSID); err != nil {
+		newToken.Close()
+		return 0, err
+	}
 	if err := enableWindowsTokenPrivilege(newToken, "SeChangeNotifyPrivilege"); err != nil {
 		newToken.Close()
 		return 0, err
@@ -304,6 +308,16 @@ func setWindowsTokenDefaultDACL(token windows.Token, logonSID *windows.SID) erro
 	}
 	runtime.KeepAlive(acl)
 	runtime.KeepAlive(entries)
+	runtime.KeepAlive(logonSID)
+	return nil
+}
+
+func setWindowsTokenOwner(token windows.Token, logonSID *windows.SID) error {
+	type tokenOwner struct{ Owner *windows.SID }
+	info := tokenOwner{Owner: logonSID}
+	if err := windows.SetTokenInformation(token, windows.TokenOwner, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		return fmt.Errorf("SetTokenInformation(TokenOwner): %w", err)
+	}
 	runtime.KeepAlive(logonSID)
 	return nil
 }
