@@ -102,11 +102,18 @@ func parseRetryAfter(value string) time.Duration {
 		return 0
 	}
 	var delay time.Duration
-	if seconds, err := strconv.Atoi(trimmed); err == nil {
+	if seconds, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
 		if seconds <= 0 {
 			return 0
 		}
+		if seconds > int64(maxSafeDelay/time.Second) {
+			return maxSafeDelay
+		}
 		delay = time.Duration(seconds) * time.Second
+	} else if errors.Is(err, strconv.ErrRange) && allASCIIDigits(trimmed) {
+		// Huge non-negative Retry-After is clamped to the safety ceiling,
+		// never shortened below the provider minimum for realistic values.
+		return maxSafeDelay
 	} else if at, err := http.ParseTime(trimmed); err == nil {
 		delay = time.Until(at)
 		if delay < time.Second {
@@ -115,10 +122,22 @@ func parseRetryAfter(value string) time.Duration {
 	} else {
 		return 0
 	}
-	if delay > maxPollInterval {
-		delay = maxPollInterval
+	if delay > maxSafeDelay {
+		delay = maxSafeDelay
 	}
 	return delay
+}
+
+func allASCIIDigits(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func sanitizeErrorCode(raw string) string {
@@ -204,7 +223,7 @@ func (c *Client) StartDeviceAuthorization(ctx context.Context) (DeviceAuthorizat
 	if auth.ExpiresIn <= 0 || time.Duration(auth.ExpiresIn)*time.Second > maxDeviceExpiresIn {
 		return DeviceAuthorization{}, fmt.Errorf("%w: invalid expires_in", ErrOIDCUnavailable)
 	}
-	if auth.Interval < 0 || time.Duration(auth.Interval)*time.Second > maxPollInterval {
+	if auth.Interval < 0 || time.Duration(auth.Interval)*time.Second > maxProviderInterval {
 		return DeviceAuthorization{}, fmt.Errorf("%w: invalid interval", ErrOIDCUnavailable)
 	}
 	if auth.Interval == 0 {

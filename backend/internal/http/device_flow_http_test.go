@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/oidcclient"
 	"net/http"
 	"strings"
 	"testing"
@@ -97,6 +98,13 @@ func TestDevicePairingWebFlowBindingReplayAndProviderContract(t *testing.T) {
 	}
 	if strings.Contains(jar["mawam_sso_session"], "test-access-token") || strings.Contains(jar["mawam_sso_session"], "test-refresh-token") {
 		t.Fatal("raw upstream token leaked into session cookie")
+	}
+	sealedSession := openTestSSOSession(t, jar["mawam_sso_session"])
+	if sealedSession.IDToken != "" {
+		t.Fatal("default non-broker device session must not retain an upstream ID token")
+	}
+	if sealedSession.Provenance != oidcclient.SessionProvenanceDevice || sealedSession.User.Sub != provider.userSub {
+		t.Fatalf("unexpected sealed session provenance/subject: %+v", sealedSession)
 	}
 	meResp := requestApp(t, app, jar, http.MethodGet, "/api/v1/me", "", nil)
 	meBody := decodeJSON(t, readAll(t, meResp))

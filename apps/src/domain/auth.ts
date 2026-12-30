@@ -49,6 +49,8 @@ export const AUTH_ERROR_MESSAGES: Record<string, string> = {
   pairing_binding_invalid: "This sign-in request no longer belongs to this browser. Start sign-in again.",
   retired_flow: "The previous sign-in link is retired. Start sign-in again from this page.",
   device_limit: "Too many pending sign-in requests. Wait a moment and try again.",
+  device_start_in_progress: "A sign-in request is already starting in this browser. Wait a moment and try again.",
+  pairing_canceled: "Sign-in was canceled or replaced. Start sign-in again.",
   identity_verification_failed: "Could not verify your Masih Awam account. Please try again.",
   provider_unavailable: "Masih Awam Nexus is temporarily unavailable. Please try again.",
   provider_response_invalid: "Masih Awam Nexus returned an unexpected response. Please try again.",

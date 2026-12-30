@@ -383,7 +383,7 @@ export function LoginPage() {
                   <div role="status" aria-live="polite" className="space-y-3 rounded-lg border border-border bg-muted/40 p-3 text-center text-xs text-muted-foreground">
                     <p className="text-sm font-medium text-foreground">Finish signing in at Masih Awam</p>
                     <p>
-                      Open the official Masih Awam page, sign in, and confirm this code. Only continue if you started this sign-in.
+                      Open the official Masih Awam page, match this code, and confirm it only for a Workspace instance you trust. Pair only a Workspace you trust; starting the request alone does not verify the host.
                     </p>
                     <div className="flex items-center justify-center gap-2">
                       <code

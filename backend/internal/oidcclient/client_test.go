@@ -169,6 +169,8 @@ type testProvider struct {
 	lastTokenForm     url.Values
 	blockToken        chan struct{}
 	tokenEntered      chan struct{}
+	blockDeviceAuth   chan struct{}
+	deviceAuthEntered chan struct{}
 }
 
 func newTestProvider(t *testing.T) *testProvider {
@@ -251,6 +253,8 @@ func (p *testProvider) handle(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.deviceCalls++
 		p.lastStartForm = r.PostForm.Clone()
+		startBlock := p.blockDeviceAuth
+		startEntered := p.deviceAuthEntered
 		status := p.deviceAuthStatus
 		fields := map[string]any{
 			"device_code": "device-secret-1", "user_code": "WXYZ-1234",
@@ -260,6 +264,17 @@ func (p *testProvider) handle(w http.ResponseWriter, r *http.Request) {
 			fields[k] = v
 		}
 		p.mu.Unlock()
+		if startBlock != nil && startEntered != nil {
+			select {
+			case startEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-startBlock:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if status == 0 {
 			status = http.StatusOK
 		}
@@ -292,7 +307,11 @@ func (p *testProvider) handle(w http.ResponseWriter, r *http.Request) {
 			case entered <- struct{}{}:
 			default:
 			}
-			<-block
+			select {
+			case <-block:
+			case <-r.Context().Done():
+				return
+			}
 		}
 		if statusOverride != 0 {
 			if retryAfter != "" {
@@ -424,7 +443,7 @@ func TestStartDeviceAuthorizationValidationAndContract(t *testing.T) {
 		{"zero expiry", map[string]any{"expires_in": 0}, 0},
 		{"oversized expiry", map[string]any{"expires_in": 999999}, 0},
 		{"negative interval", map[string]any{"interval": -1}, 0},
-		{"huge interval", map[string]any{"interval": 100000}, 0},
+		{"huge interval", map[string]any{"interval": int(maxProviderInterval/time.Second) + 1}, 0},
 		{"bad complete uri", map[string]any{"verification_uri_complete": "https://evil.example/device?user_code=x"}, 0},
 		{"provider 500", nil, 500},
 	}
@@ -651,8 +670,20 @@ func TestDeviceManagerPacingSlowDownBackoffAndSingleUse(t *testing.T) {
 	}
 	now = now.Add(3 * time.Second)
 	done := m3.Status(context.Background(), started3.TransactionID, started3.BindingSecret, DeviceBinding{})
-	if done.Status != "complete" || done.Session == nil || done.ReturnTo != "/projects" || done.Desktop {
-		t.Fatalf("complete = %+v", done)
+	if done.Status != "complete" || done.Session != nil || done.ReturnTo != "/projects" || done.Desktop {
+		t.Fatalf("complete result = %+v", done)
+	}
+	// Completion is two-phase: Status marks complete, TakeCompleted consumes once.
+	again := m3.Status(context.Background(), started3.TransactionID, started3.BindingSecret, DeviceBinding{})
+	if again.Status != "complete" || again.Session != nil || p3.tokenCalls != 1 {
+		t.Fatalf("completed status re-polled or returned session early: %+v calls=%d", again, p3.tokenCalls)
+	}
+	sess, ok := m3.TakeCompleted(started3.TransactionID, started3.BindingSecret, DeviceBinding{})
+	if !ok || sess == nil || sess.User.Sub == "" {
+		t.Fatalf("TakeCompleted = %+v ok=%v", sess, ok)
+	}
+	if second, ok := m3.TakeCompleted(started3.TransactionID, started3.BindingSecret, DeviceBinding{}); ok || second != nil {
+		t.Fatal("TakeCompleted replay succeeded")
 	}
 	replay := m3.Status(context.Background(), started3.TransactionID, started3.BindingSecret, DeviceBinding{})
 	if replay.Status != "expired" || replay.Session != nil {

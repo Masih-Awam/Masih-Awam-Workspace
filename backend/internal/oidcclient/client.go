@@ -42,7 +42,8 @@ const (
 
 	deviceGrantType      = "urn:ietf:params:oauth:grant-type:device_code"
 	defaultPollInterval  = 5 * time.Second
-	maxPollInterval      = 5 * time.Minute
+	maxProviderInterval  = 7 * 24 * time.Hour
+	maxSafeDelay         = 7 * 24 * time.Hour
 	maxDeviceExpiresIn   = 3600 * time.Second
 	maxDiscoveryBytes    = 1 << 20
 	maxTokenResponseSize = 128 << 10
@@ -75,16 +76,18 @@ type DesktopSessionBinding struct {
 }
 
 // AuthSession holds the server-side sealed BFF session state. It never stores
-// an upstream access, refresh or ID token.
+// upstream access or refresh tokens. IDToken is retained only when GitHub
+// broker mode is configured and the provider returned a verified ID token; it
+// is used solely as the existing broker Authorization bearer, never exposed to
+// browser JavaScript and never used as a Nexus API credential.
 type AuthSession struct {
 	User       AuthUser               `json:"user"`
 	Issuer     string                 `json:"issuer"`
 	Provenance string                 `json:"provenance"`
 	ExpiresAt  time.Time              `json:"expiresAt"`
 	Desktop    *DesktopSessionBinding `json:"desktop,omitempty"`
-	// IDToken is retained only when the provider issued and we verified one;
-	// it is used by the existing GitHub broker bearer integration and is never
-	// exposed to browser JavaScript or used as a Nexus API credential.
+	// IDToken is populated only for the optional GitHub broker bearer path;
+	// device status drops it before sealing unless broker mode is configured.
 	IDToken string `json:"idToken,omitempty"`
 }
 

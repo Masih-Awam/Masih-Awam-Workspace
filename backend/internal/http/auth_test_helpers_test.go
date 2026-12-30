@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -28,6 +29,25 @@ import (
 )
 
 const desktopIssuer = "http://localhost:8787"
+
+var testDeviceSessionSecret = bytes.Repeat([]byte{0x42}, 32)
+
+func openTestSSOSession(t *testing.T, sealed string) oidcclient.AuthSession {
+	t.Helper()
+	client, err := oidcclient.NewClient(oidcclient.Config{SessionSecret: testDeviceSessionSecret}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := client.Open(sealed)
+	if err != nil {
+		t.Fatalf("open sealed test session: %v", err)
+	}
+	var sess oidcclient.AuthSession
+	if err := json.Unmarshal(plain, &sess); err != nil {
+		t.Fatalf("decode test session: %v", err)
+	}
+	return sess
+}
 
 type cookieJar map[string]string
 
@@ -125,6 +145,12 @@ type fakeNexus struct {
 	tokenStatus        int
 	tokenRetryAfter    string
 	userinfoStatus     int
+	lastIDToken        string
+	blockDeviceAuth    chan struct{}
+	deviceAuthEntered  chan struct{}
+	blockToken         chan struct{}
+	tokenEntered       chan struct{}
+	blockTokenFirst    bool
 }
 
 func signTestJWT(t *testing.T, priv *rsa.PrivateKey, kid string, claims map[string]any) string {
@@ -196,7 +222,20 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		}
 		interval := f.interval
 		expiresIn := f.expiresIn
+		blockStart := f.blockDeviceAuth
+		startEntered := f.deviceAuthEntered
 		f.mu.Unlock()
+		if blockStart != nil && startEntered != nil {
+			select {
+			case startEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-blockStart:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"device_code":      "device-code-secret-1",
@@ -238,7 +277,22 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 		iatOffset := f.idTokenIatOffset
 		private := f.priv
 		kid := f.kid
+		blockPoll := f.blockToken
+		pollEntered := f.tokenEntered
+		blockFirst := f.blockTokenFirst
+		callNumber := f.tokenCalls
 		f.mu.Unlock()
+		if blockPoll != nil && pollEntered != nil && (!blockFirst || callNumber == 1) {
+			select {
+			case pollEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-blockPoll:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if statusOverride != 0 {
 			if retryAfter != "" {
 				w.Header().Set("Retry-After", retryAfter)
@@ -301,6 +355,9 @@ func newFakeNexus(t *testing.T) *fakeNexus {
 				"email": email, "email_verified": verified, "name": name,
 			})
 			resp["id_token"] = idTok
+			f.mu.Lock()
+			f.lastIDToken = idTok
+			f.mu.Unlock()
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
@@ -376,8 +433,14 @@ func nexusHTTPClient() *http.Client { return &http.Client{Timeout: 5 * time.Seco
 
 func newDeviceHTTPEnv(t *testing.T, nexus *fakeNexus, publicOrigin string, extra httpapi.Options) *fiber.App {
 	t.Helper()
+	return newDeviceHTTPEnvWithSetup(t, nexus, publicOrigin, extra, nil)
+}
+
+func newDeviceHTTPEnvWithSetup(t *testing.T, nexus *fakeNexus, publicOrigin string, extra httpapi.Options, setup func(repo *store.Repo, dir string, extra httpapi.Options) httpapi.Options) *fiber.App {
+	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open("sqlite", filepath.Join(t.TempDir(), "device.db"))
+	dir := t.TempDir()
+	db, err := store.Open("sqlite", filepath.Join(dir, "device.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,13 +453,17 @@ func newDeviceHTTPEnv(t *testing.T, nexus *fakeNexus, publicOrigin string, extra
 		t.Fatal(err)
 	}
 	repo := store.NewRepo(db)
+	if setup != nil {
+		extra = setup(repo, dir, extra)
+	}
 	keys, err := oidc.LoadKeys(ctx, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rp, err := oidcclient.NewClient(oidcclient.Config{
-		Issuer:       nexus.url + "/oidc",
-		PublicOrigin: publicOrigin,
+		Issuer:        nexus.url + "/oidc",
+		PublicOrigin:  publicOrigin,
+		SessionSecret: testDeviceSessionSecret,
 	}, nexusHTTPClient())
 	if err != nil {
 		t.Fatal(err)

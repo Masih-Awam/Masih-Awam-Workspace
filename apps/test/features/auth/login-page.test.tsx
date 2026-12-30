@@ -138,7 +138,8 @@ describe("LoginPage Nexus device pairing", () => {
     expect(link.getAttribute("href")).toBe("https://masihawam.com/oidc/device");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(screen.getByText(/Only continue if you started this sign-in/i)).toBeTruthy();
+    expect(screen.getByText(/Workspace instance you trust/i)).toBeTruthy();
+    expect(screen.getByText(/match this code/i)).toBeTruthy();
     expect(screen.getByText(/Code expires in/i)).toBeTruthy();
   });
 

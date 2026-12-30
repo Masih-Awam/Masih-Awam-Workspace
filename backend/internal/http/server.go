@@ -124,8 +124,11 @@ type server struct {
 	deviceAuth      *oidcclient.DeviceManager
 	desktopGitHub   *desktopGitHubManager
 	desktopSessions *desktopSessionRegistry
-	// desktopAuthTxMu serializes desktop login completion/logout and the final
-	// GitHub handoff generation/cancellation check + credential persistence.
+	// deviceSessionMu is a short finalization/cancellation lock only; it is
+	// never held across provider network I/O.
+	deviceSessionMu sync.Mutex
+	// desktopAuthTxMu serializes the final desktop GitHub handoff generation /
+	// cancellation check + credential persistence and desktop session revocation.
 	desktopAuthTxMu          sync.Mutex
 	testDesktopAfterConsumed func()
 }

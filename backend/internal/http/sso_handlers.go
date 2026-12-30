@@ -52,6 +52,9 @@ func (s *server) apiAuthStatus(c *fiber.Ctx) error {
 	c.Set("Pragma", "no-cache")
 	cfg := s.oidcRP.Config()
 	avail := s.pairingAvailability()
+	if s.deviceAuth != nil {
+		_, _, _ = s.ensureDeviceBrowserID(c)
+	}
 	body := fiber.Map{
 		"sso":           true,
 		"provider":      "nexus",
@@ -109,8 +112,12 @@ func (s *server) setSSOSessionCookie(c *fiber.Ctx, sess *oidcclient.AuthSession)
 func (s *server) apiLogout(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	c.Set("Pragma", "no-cache")
-	s.desktopAuthTxMu.Lock()
-	defer s.desktopAuthTxMu.Unlock()
+	// Hold only the short finalization/cancellation lock, never provider I/O.
+	s.deviceSessionMu.Lock()
+	defer s.deviceSessionMu.Unlock()
+
+	browserID, _ := s.readDeviceBrowserID(c)
+	binding, hasBinding := s.readDeviceBinding(c)
 	desktopCreds, hasDesktopInstance := s.desktopInstance(c)
 	sess, hasSSOSession := s.readSSOSession(c)
 	desktopSession := hasSSOSession && sess.Desktop != nil
@@ -119,7 +126,12 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	if s.github != nil && sessHash != "" {
 		s.github.CancelDeviceFlowsForSession(sessHash)
 	}
-	if binding, ok := s.readDeviceBinding(c); ok {
+	// Cancel by stable browser session so even an overwritten/stale binding
+	// cookie and an in-flight start for this browser cannot outlive logout.
+	if browserID != "" {
+		s.deviceAuth.CancelBrowser(browserID)
+	}
+	if hasBinding {
 		s.deviceAuth.CancelBinding(binding.TransactionID, binding.Secret)
 	}
 	instanceID := ""
@@ -130,13 +142,18 @@ func (s *server) apiLogout(c *fiber.Ctx) error {
 	}
 	if instanceID != "" {
 		s.deviceAuth.CancelInstance(instanceID)
+	}
+	s.desktopAuthTxMu.Lock()
+	if instanceID != "" {
 		s.desktopGitHub.cancelInstance(instanceID)
 		s.desktopSessions.revoke(instanceID)
 	}
+	s.desktopAuthTxMu.Unlock()
 	if desktopRequest {
 		s.clearDesktopInstanceCookie(c)
 	}
 	s.clearDeviceBindingCookie(c)
+	s.clearDeviceBrowserCookie(c)
 	s.clearCookie(c, ssoSessionCookie, "/")
 	if raw := c.Cookies(sessionCookie); raw != "" {
 		_ = s.svc.EndSession(c.UserContext(), raw)
