@@ -31,7 +31,14 @@ jobs:
           SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
           MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
         run: go test -count=1 -v -timeout 15m ./internal/sandboxd -run '^TestDebugWindowsDiagnose$'
-      - name: Node and TypeScript LSP provisioning diagnostic
+      - name: Real isolation tests
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_WINDOWS_SANDBOX_TEST_FIXTURE: "1"
+          SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
+        run: go test -count=1 -v -timeout 10m ./internal/sandboxd -run '^TestWindowsSandbox(RealIsolation|NetworkDenial|ProcessTreeCleanup|CrossWorkloadFilesystemIsolation|StorageQuota)$'
+      - name: Real provisioning all five managed stacks
         shell: bash
         working-directory: backend
         env:
@@ -41,6 +48,25 @@ jobs:
           MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
         run: |
           set -euo pipefail
-          for stack in nodejs ts-lsp; do
-            MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 8m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl -sSfL https://win.rustup.rs/x86_64 -o "$RUNNER_TEMP/rustup-init.exe"
+            "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain stable
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup component add rust-src
+          goroot="$(go env GOROOT)"
+          go_bin="${goroot}/bin/go.exe"
+          export MAWAM_GO_BIN="$go_bin"
+          export MAWAM_GO_BIN_SHA256="$(sha256sum "$(cygpath -u "$go_bin")" | awk '{print $1}')"
+          for stack in nodejs ts-lsp rust-lsp go-lsp video; do
+            MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 15m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
           done
+      - name: Native managed workload smoke
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_WINDOWS_E2E: "1"
+          SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
+          MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
+        run: go test -count=1 -v -timeout 20m ./internal/sandboxd -run '^TestWindowsNativeWorkloadSmoke$'

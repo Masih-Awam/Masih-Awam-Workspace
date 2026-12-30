@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" role="img" aria-labelledby="wns-title wns-desc">
+  <title id="wns-title">Native Windows sandbox architecture</title>
+  <desc id="wns-desc">Mawam CLI or desktop launches a sandbox shim that validates the protected marker and creates a Job Object, starts a dedicated sandbox account with CreateProcessWithLogonW, and creates the workload with a restricted token. ACLs, firewall rules and WFP loopback filters, and a trusted quota supervisor constrain the workload tree.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .card { fill: #ffffff; stroke: #c5d4cd; }
+    .accent { fill: #e2f3ec; stroke: #0c6b4d; }
+    .warn { fill: #fef3c7; stroke: #b45309; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .a-ink { fill: #0c6b4d; }
+    .w-ink { fill: #92400e; }
+    .line { stroke: #5f726a; fill: none; }
+    .a-line { stroke: #0c6b4d; fill: none; }
+    .arr { fill: #5f726a; }
+    .a-arr { fill: #0c6b4d; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .card { fill: #121916; stroke: #2b3d35; }
+      .accent { fill: #152b22; stroke: #81c9a8; }
+      .warn { fill: #2c2210; stroke: #fbbf24; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #a6b7af; }
+      .a-ink { fill: #81c9a8; }
+      .w-ink { fill: #fbbf24; }
+      .line { stroke: #7f9a8e; }
+      .a-line { stroke: #81c9a8; }
+      .arr { fill: #7f9a8e; }
+      .a-arr { fill: #81c9a8; }
+    }
+  </style>
+  <defs>
+    <marker id="wns-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="a-arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+    <marker id="wns-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="arr" d="M 0 1 L 9 5 L 0 9 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="958" height="388" rx="18" stroke-width="1.5"/>
+
+  <!-- Main chain -->
+  <g transform="translate(28,44)">
+    <rect class="accent" width="168" height="86" rx="13" stroke-width="1.8"/>
+    <text class="a-ink" x="84" y="34" text-anchor="middle" font-size="14.5" font-weight="700">mawam CLI / Desktop</text>
+    <text class="muted" x="84" y="57" text-anchor="middle" font-size="12">normal user session</text>
+    <text class="muted mono" x="84" y="75" text-anchor="middle" font-size="10.5">one-time UAC setup</text>
+  </g>
+
+  <path class="a-line" d="M 196 87 H 242" stroke-width="1.8" marker-end="url(#wns-a)"/>
+
+  <g transform="translate(250,34)">
+    <rect class="card" width="184" height="106" rx="13" stroke-width="1.5"/>
+    <text class="ink" x="92" y="30" text-anchor="middle" font-size="14" font-weight="700">Sandbox shim</text>
+    <text class="muted" x="92" y="52" text-anchor="middle" font-size="11.5">verifies marker, accounts,</text>
+    <text class="muted" x="92" y="69" text-anchor="middle" font-size="11.5">credentials, firewall + WFP</text>
+    <text class="a-ink mono" x="92" y="91" text-anchor="middle" font-size="10.5">Job Object · suspended start</text>
+  </g>
+
+  <path class="a-line" d="M 434 87 H 476" stroke-width="1.8" marker-end="url(#wns-a)"/>
+
+  <g transform="translate(484,34)">
+    <rect class="card" width="196" height="106" rx="13" stroke-width="1.5"/>
+    <text class="ink" x="98" y="30" text-anchor="middle" font-size="14" font-weight="700">Dedicated account</text>
+    <text class="muted" x="98" y="52" text-anchor="middle" font-size="11.5">offline · local · online</text>
+    <text class="muted mono" x="98" y="71" text-anchor="middle" font-size="10.5">CreateProcessWithLogonW</text>
+    <text class="muted" x="98" y="91" text-anchor="middle" font-size="11">DPAPI password, hidden</text>
+  </g>
+
+  <path class="a-line" d="M 680 87 H 724" stroke-width="1.8" marker-end="url(#wns-a)"/>
+
+  <g transform="translate(732,34)">
+    <rect class="accent" width="200" height="106" rx="13" stroke-width="1.8"/>
+    <text class="a-ink" x="100" y="30" text-anchor="middle" font-size="14" font-weight="700">Workload tree</text>
+    <text class="muted" x="100" y="52" text-anchor="middle" font-size="11.5">Node · npm · LSP · Go · Rust</text>
+    <text class="muted" x="100" y="69" text-anchor="middle" font-size="11.5">Chromium · FFmpeg</text>
+    <text class="a-ink mono" x="100" y="91" text-anchor="middle" font-size="10.5">restricted token</text>
+  </g>
+
+  <!-- Constraint tiles -->
+  <path class="line" d="M 342 140 V 166 H 166 V 212" stroke-width="1.5" marker-end="url(#wns-m)"/>
+  <path class="line" d="M 582 140 V 166 H 488 V 212" stroke-width="1.5" marker-end="url(#wns-m)"/>
+  <path class="line" d="M 832 140 V 166 H 620 V 212" stroke-width="1.5" marker-end="url(#wns-m)"/>
+
+  <g transform="translate(28,220)">
+    <rect class="card" width="288" height="140" rx="13" stroke-width="1.5"/>
+    <text class="ink" x="18" y="30" font-size="13.5" font-weight="700">Filesystem ACLs</text>
+    <text class="muted" x="18" y="55" font-size="11.5">Per-workload write capability SID +</text>
+    <text class="muted" x="18" y="72" font-size="11.5">shared read capability SID</text>
+    <text class="muted" x="18" y="97" font-size="11.5">Canonical paths reject UNC, ADS,</text>
+    <text class="muted" x="18" y="114" font-size="11.5">reparse points; min ancestor traverse</text>
+  </g>
+
+  <g transform="translate(336,220)">
+    <rect class="card" width="288" height="140" rx="13" stroke-width="1.5"/>
+    <text class="ink" x="18" y="30" font-size="13.5" font-weight="700">Network roles</text>
+    <text class="muted" x="18" y="55" font-size="11.5">SID-scoped Windows Firewall rules</text>
+    <text class="muted" x="18" y="72" font-size="11.5">+ persistent WFP loopback filters</text>
+    <text class="muted" x="18" y="97" font-size="11.5">offline / local: deny outbound loopback</text>
+    <text class="muted" x="18" y="114" font-size="11.5">online: reviewed provisioning egress</text>
+  </g>
+
+  <g transform="translate(644,220)">
+    <rect class="card" width="288" height="140" rx="13" stroke-width="1.5"/>
+    <text class="ink" x="18" y="30" font-size="13.5" font-weight="700">Process &amp; storage bounds</text>
+    <text class="muted" x="18" y="55" font-size="11.5">KILL_ON_JOB_CLOSE, CPU time,</text>
+    <text class="muted" x="18" y="72" font-size="11.5">job memory, active process limit</text>
+    <text class="muted" x="18" y="97" font-size="11.5">Trusted supervisor polls scratch</text>
+    <text class="muted" x="18" y="114" font-size="11.5">quota every 100 ms and kills job</text>
+  </g>
+</svg>

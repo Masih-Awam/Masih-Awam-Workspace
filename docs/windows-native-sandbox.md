@@ -2,16 +2,7 @@
 
 Masih Awam Workspace runs the same managed development workloads on **Windows AMD64** without requiring WSL2, Docker, or a remote sandbox. The native driver is `windows-restricted` and uses only documented Windows security primitives available to a normal user after a one-time elevated setup.
 
-```mermaid
-flowchart LR
-  A["mawam CLI / Desktop<br/>(normal user)"] --> B["Sandbox shim<br/>validates marker + creates Job Object"]
-  B -->|"CreateProcessWithLogonW"| C["Dedicated sandbox account<br/>offline / local / online"]
-  C -->|"CreateRestrictedToken<br/>DISABLE_MAX_PRIVILEGE | LUA_TOKEN"| D["Workload process tree<br/>restricted capability token"]
-  B --> E["Job Object<br/>KILL_ON_JOB_CLOSE · CPU · memory · process limit"]
-  D --> F["Filesystem ACLs<br/>per-workload capability SID + shared read capability"]
-  D --> G["Per-account Windows Firewall rules<br/>offline / local deny · online provisioning egress"]
-  D --> H["Trusted supervisor quota poll<br/>scratch/output byte limit"]
-```
+![Native Windows sandbox architecture](assets/diagrams/windows-native-sandbox.svg)
 
 ## Why this mechanism
 
@@ -20,7 +11,7 @@ flowchart LR
 | Job Objects alone | Not a security boundary; a job does not restrict filesystem, token, or network access |
 | AppContainer / LPAC alone | Strong network containment, but arbitrary Node, Go, Rust, Chromium, and FFmpeg builds need broad filesystem and child-process access that AppContainer does not provide as a drop-in |
 | WSL2 / Docker / remote server | Works, but is optional rather than the native supported path required for parity |
-| **Native restricted token + ACLs + Job Object + per-account firewall rules** | Runs real Node/npm, LSP servers, Go/Rust builds, Chromium, and FFmpeg natively; isolates filesystem roots per workload with capability SIDs; contains descendants in a Job Object; separates network roles by dedicated accounts |
+| **Native restricted token + ACLs + Job Object + per-account firewall/WFP rules** | Runs real Node/npm, LSP servers, Go/Rust builds, Chromium, and FFmpeg natively; isolates filesystem roots per workload with capability SIDs; contains descendants in a Job Object; separates network roles by dedicated accounts and blocks loopback with WFP |
 
 Outer Workload isolation is enforced by the OS (token/ACL/firewall/job), not by environment variables or path filters in the application. The workload never runs elevated: only the one-time `mawam sandbox-setup` operation requests administrator approval.
 
@@ -29,7 +20,7 @@ Outer Workload isolation is enforced by the OS (token/ACL/firewall/job), not by 
 | Item | Requirement |
 | --- | --- |
 | OS / architecture | Windows 10 (build 17763 / 1809 or newer) or Windows 11, **AMD64**. ARM64 is intentionally unsupported |
-| Sandbox setup | Run `mawam sandbox-setup` once from an elevated prompt (or approve the UAC prompt); provisions accounts, ACLs, firewall policy, and a verified marker |
+| Sandbox setup | Run `mawam sandbox-setup` once from an elevated prompt (or approve the UAC prompt); provisions accounts, ACLs, firewall policy, WFP loopback filters, and a verified marker |
 | Windows Firewall | Service running with active profiles enabled; setup verifies the rules fail-closed |
 | PowerShell | Windows PowerShell 5.1 (`powershell.exe`) used only by setup/verification helpers |
 | Node.js / TypeScript LSP / video stacks | No host prerequisite; managed from reviewed Windows AMD64 pins into the sandbox state directory |
@@ -46,7 +37,7 @@ WSL2, Docker, and remote `SANDBOX_URL` remain optional alternatives only; they a
 | **Filesystem read/write roots** | Dedicated local sandbox accounts plus a restricted token. Every workload receives a random per-workload capability SID (`writeCap`) and a shared read capability SID (`readCap`). The shim grants DACL ACEs only to the workload root, temp, scratch/quota, output/socket, toolchain reads, and explicit extra reads. Existing children inherit ACEs via `SetNamedSecurityInfo` propagation; symlinks/reparse points are resolved or rejected during path canonicalization; UNC and alternate-data-stream paths are rejected |
 | **Cross-project isolation** | Per-workload capability SIDs mean another workload's restricted token cannot open or modify its project tree even when it uses a different account role. Cross-workload reads/writes are verified by negative tests |
 | **Process isolation & cleanup** | Each workload runs under a dedicated logon session and restricted token (`CreateRestrictedToken`) with `DISABLE_MAX_PRIVILEGE` and `LUA_TOKEN`. The process tree is assigned to a Job Object (`KILL_ON_JOB_CLOSE`, job CPU time, job memory, active process limit). Cancellation closes the job handle, terminating descendants; no launch-before-containment race (processes are created suspended, assigned, then resumed) |
-| **Network isolation** | Three dedicated accounts separate policies: `offline` (network-denied: no outbound internet or loopback, no inbound non-loopback), `local` (no outbound internet/loopback; loopback listeners allowed for local previews), and `online` (reviewed provisioning egress only, under the strict provisioner path). Rules are scoped to the account SID via Windows Firewall and verified during readiness |
+| **Network isolation** | Three dedicated accounts separate policies: `offline` (network-denied: no outbound internet or loopback, no inbound non-loopback), `local` (no outbound internet/loopback; loopback listeners allowed for local previews), and `online` (reviewed provisioning egress only, under the strict provisioner path). Windows Firewall rules are scoped to the account SID; persistent WFP `ALE_AUTH_CONNECT_V4/V6` filters block loopback for offline/local accounts (matching account SID + shared read capability SID). Both rule sets are verified during readiness |
 | **Credentials** | Sandbox account passwords are random per host, stored with user-scope DPAPI under a restricted-DACL state directory (`credentials.json`), and never exposed to workloads. Workloads use `CreateProcessWithLogonW` to obtain the account token without receiving the password |
 | **Resource bounds** | Job Object CPU time, memory, and process limits; storage quota is enforced by the trusted shim supervisor polling the quota directories every 100 ms and terminating the job on exceedance (`storageQuotaEnforcement: "trusted-supervisor"`). Unsupported per-process controls (file-size/open-file limits) are not advertised on Windows |
 | **Fail-closed admission** | If setup is missing, the marker/accounts/credentials/firewall policy cannot be verified, or the host is unsupported, `DetectCapabilities` reports `degradedMode=true` (or non-Windows driver), `strictReady=false`, `setupCommand="mawam sandbox-setup"`, and all workload launches fail closed. There is no automatic `basic` fallback; `WORKLOAD_REQUIRE_OS_SANDBOX=false` never weakens Windows-specific denial paths used by product code |
@@ -61,6 +52,8 @@ WSL2, Docker, and remote `SANDBOX_URL` remain optional alternatives only; they a
 | `online` | Allowed (reviewed provisioning path) | Allowed | Default OS policy | Reviewed dependency downloads only (`npm ci`, `go mod download`) |
 
 Firewall rules are created by `mawam sandbox-setup` with `New-NetFirewallRule` scoped to each role's local user SDDL; `mawam doctor` and readiness verification read back enabled/action/direction/address/user filters and fail closed if anything differs.
+
+Windows Firewall does not filter loopback, so setup also installs persistent Windows Filtering Platform (WFP) filters at `FWPM_LAYER_ALE_AUTH_CONNECT_V4` and `FWPM_LAYER_ALE_AUTH_CONNECT_V6` for the offline and local account roles. Each filter matches the role account SID plus the shared read capability SID and the `FWPM_CONDITION_FLAGS` loopback flag, and blocks with `FWP_ACTION_BLOCK`. The filter security descriptor grants administrators full control and authenticated users read access only, so non-elevated readiness checks verify the filters with `FwpmFilterGetByKey0` instead of trusting the state marker. Setup deletes and replaces the deterministic filter keys under a WFP transaction, and readiness fails closed if any filter is missing, has the wrong layer, sublayer, action, or condition count.
 
 ### Windows-specific handling
 
@@ -112,5 +105,6 @@ The release workflow runs these checks on the native Windows AMD64 job and requi
 - ARM64 Windows is not supported.
 - Windows has no Linux Landlock/syscall-level filesystem mediation; isolation depends on the token/ACL/firewall/job boundary and setup integrity. Removing administrator-controlled firewall rules or tampering with the protected sandbox state requires the logged-in user's account (trusted owner), not the sandbox account.
 - Storage quota is enforced by a 100 ms trusted-supervisor poll, so a short overshoot is possible before termination; `storageQuotaEnforcement` is reported truthfully as `trusted-supervisor`.
-- Windows 10 build 17763 is the minimum (required for modern Job Objects and AF_UNIX-era primitives); older builds fail closed with build guidance.
+- Windows 10 build 17763 is the minimum (required for modern Job Objects and WFP ALE layers); older builds fail closed with build guidance.
+- WFP loopback filters are persistent until removed by a later `mawam sandbox-setup` run or an administrator; they are scoped to the sandbox account and shared read capability SIDs and do not alter loopback behavior for normal user accounts.
 - The sandbox accounts are hidden from the sign-in screen and hold random DPAPI-protected passwords; they are not intended for interactive use.

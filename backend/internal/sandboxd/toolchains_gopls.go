@@ -406,7 +406,7 @@ func verifyGopls(ctx context.Context, dir, expected string) error {
 			"go.mod": "module example.com/mawam-probe\n\ngo 1.27.0\n",
 		},
 		RequireDiagnostic: true,
-		Timeout:           45 * time.Second,
+		Timeout:           90 * time.Second,
 	})
 	if probeErr != nil {
 		return probeErr

@@ -213,6 +213,26 @@ async function probeWindowsWindow(pid) {
   return { handle, title: titleParts.join("|") || "Masih Awam Workspace" };
 }
 
+function captureWindowsScreen(screenshot) {
+  const target = path.resolve(screenshot);
+  mkdirSync(path.dirname(target), { recursive: true });
+  const escaped = target.replace(/'/g, "''");
+  const script = `Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+$bmp.Save('${escaped}', [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose()
+$bmp.Dispose()`;
+  const res = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 15000 });
+  if (res.status !== 0 || !existsSync(target) || statSync(target).size === 0) {
+    throw new Error(`Windows screen capture failed: ${(res.stdout ?? "") + (res.stderr ?? "")}`);
+  }
+  return target;
+}
+
 function startDesktop({ platform, launchPath, temp, home, port, extraArgs = [], envExtra = {}, fakeBrowser }) {
   mkdirSync(path.join(home, "data"), { recursive: true });
   mkdirSync(path.join(home, "state"), { recursive: true });
@@ -315,7 +335,17 @@ async function verifyNativeWindow({ platform, child, temp, screenshot, screensho
       const info = await probeWindowsWindow(child.pid);
       return info && info.title.includes("Masih Awam Workspace") ? info : null;
     }, 20000, "visible Windows native window");
-    return { nativeWindow: `win32-hwnd:${found.handle}`, windowEvidence: `win32-window:${found.title}`, screenshotCaptured: false };
+    let screenshotCaptured = false;
+    if (screenshotAllowed && screenshot) {
+      await sleep(1500);
+      captureWindowsScreen(screenshot);
+      screenshotCaptured = true;
+    }
+    return {
+      nativeWindow: `win32-hwnd:${found.handle}`,
+      windowEvidence: `win32-window:${found.title}`,
+      screenshotCaptured,
+    };
   }
   if (platform === "darwin") {
     const found = await waitFor(async () => probeDarwinWindow(darwinProbe), 20000, "visible macOS native window");

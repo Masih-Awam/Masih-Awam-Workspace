@@ -636,7 +636,14 @@ jobs:
       - name: Native desktop smoke on Windows interactive session
         if: matrix.goos == 'windows'
         shell: bash
-        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
+        run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot windows-desktop-smoke.png
+      - name: Upload Windows desktop smoke screenshot
+        if: matrix.goos == 'windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-desktop-smoke-screenshot
+          path: windows-desktop-smoke.png
+          if-no-files-found: error
       - name: Native desktop smoke on macOS Aqua session
         if: matrix.goos == 'darwin'
         run: node scripts/desktop/native-smoke.mjs --platform darwin --artifact "dist-release/mawam-desktop-macos-amd64.dmg" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"

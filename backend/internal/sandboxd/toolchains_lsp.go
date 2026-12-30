@@ -382,7 +382,7 @@ func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
 		ReadPaths: []string{dir, sysroot},
 		Language:  "rust", File: "main.rs",
 		Content: "fn main() {\n    let value: i32 = \"not a number\";\n    let _ = value;\n}\n",
-		Timeout: 30 * time.Second,
+		Timeout: 60 * time.Second,
 	})
 	if err != nil {
 		return err

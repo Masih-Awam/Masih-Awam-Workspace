@@ -119,6 +119,8 @@ const browser = await chromium.launch({
   executablePath: chromePath,
   headless: true,
   args: [
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
     "--disable-dev-shm-usage",
     "--use-gl=angle",
     "--use-angle=swiftshader",

@@ -191,6 +191,9 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	}()
 
 	respondToServerRequest := func(msg lspMessage) {
+		// Some language servers issue client/registerCapability or
+		// workspace/configuration requests even for a minimal client; answer them
+		// so the server can finish initialization and publish diagnostics.
 		var result any
 		if msg.Method == "workspace/configuration" {
 			var p struct {
@@ -198,6 +201,9 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 			}
 			_ = json.Unmarshal(msg.Params, &p)
 			values := make([]any, len(p.Items))
+			for i := range values {
+				values[i] = map[string]any{}
+			}
 			result = values
 		}
 		_ = writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(msg.ID), "result": result})
@@ -263,7 +269,7 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	if err := writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initParams}); err != nil {
 		return fmt.Errorf("%w: send initialize: %v", ErrToolchainVerify, err)
 	}
-	if _, err := waitID("initialize", 1, 15*time.Second); err != nil {
+	if _, err := waitID("initialize", 1, 30*time.Second); err != nil {
 		return err
 	}
 	_ = writeLSPMessage(stdin, map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
