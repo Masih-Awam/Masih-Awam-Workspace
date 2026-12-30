@@ -5,8 +5,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { NewProjectWizard } from "../../src/features/projects/NewProjectWizard";
 import { ProjectIdePage } from "../../src/features/ide/ProjectIdePage";
-import { useProjectsStore } from "../../src/store/projects-store";
-import { useIdeStore } from "../../src/store/ide-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useIdeStore } from "@/features/ide/state/ide-store";
 
 describe("ProjectIdePage and High-Code NewProjectWizard", () => {
   beforeEach(() => {

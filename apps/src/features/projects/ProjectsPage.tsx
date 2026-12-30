@@ -15,7 +15,7 @@ import type { Project, ProjectKind } from "@/domain/project";
 import { subscribeCatalogSync } from "@/lib/project-sync";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { useMigrationsStore } from "@/store/migrations-store";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { NoticeDialog } from "@/components/notice-dialog";
 import { importersOfProject } from "@/domain/sharing";
 import { CatalogSyncStatus } from "./CatalogSyncStatus";
@@ -28,7 +28,7 @@ const NewProjectWizard = lazy(() =>
   import("./NewProjectWizard").then((module) => ({ default: module.NewProjectWizard })),
 );
 const DatabaseDialog = lazy(() =>
-  import("@/features/studio/shell/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
+  import("@/shared/components/database/DatabaseDialog").then((module) => ({ default: module.DatabaseDialog })),
 );
 const GitHubImportDialog = lazy(() =>
   import("./GitHubImportDialog").then((module) => ({ default: module.GitHubImportDialog })),

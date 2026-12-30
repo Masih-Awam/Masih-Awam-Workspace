@@ -29,7 +29,7 @@ import type { Project } from "@/domain/project";
 import { LAYOUT_PATTERNS } from "@/domain/shadcn-patterns";
 import { blockReaches, blockUses } from "@/domain/widgets";
 import { filterOptions } from "@/lib/search";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import {
   BLOCK_DRAG_TYPE,
   COMPONENT_DRAG_TYPE,

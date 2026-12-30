@@ -19,7 +19,7 @@ import {
   lineNumbers,
   rectangularSelection,
 } from "@codemirror/view";
-import type { IdeLanguageId, IdeLSPCompletionItem, IdeLSPDiagnostic } from "@/domain/ide";
+import type { IdeLanguageId, IdeLSPCompletionItem, IdeLSPDiagnostic } from "@/features/ide/domain/ide";
 
 interface IdeCodeEditorProps {
   filePath: string;

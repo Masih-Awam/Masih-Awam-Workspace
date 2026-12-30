@@ -81,7 +81,7 @@ func TestConservativeCargoTomlAndTSConfigPolicy(t *testing.T) {
 		name string
 		body string
 	}{
-		{"unknown_workspace", "[workspace]\nmembers = [\"a\"]\n[package]\nname = \"x\"\nversion = \"0.1.0\"\n"},
+		{"workspace_escape", "[workspace]\nmembers = [\"../escape\"]\n"},
 		{"unknown_target_section", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[target.'cfg(unix)'.dependencies]\n"},
 		{"inline_table", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[dependencies]\nfoo = { path = \"../evil\" }\n"},
 		{"multiline_string", "[package]\nname = \"\"\"x\n\"\"\"\nversion = \"0.1.0\"\n"},

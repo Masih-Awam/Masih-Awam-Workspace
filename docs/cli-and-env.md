@@ -126,20 +126,32 @@ The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binarie
 | --- | --- | --- |
 | `MAWAM_HOME` | XDG dirs | Single root for all state/data/config |
 | `BIND_HOST` / `PORT` | `127.0.0.1` / `8787` | Listen host and port |
-| `ISSUER` | `http://localhost:8787` | Local public origin (`https://` enables `Secure` cookies) |
-| `OIDC_ISSUER` / `NEXUS_OIDC_ISSUER` | `https://masihawam.com/oidc` | Upstream Nexus OIDC issuer (PKCE S256) |
-| `OIDC_CLIENT_ID` / `NEXUS_OIDC_CLIENT_ID` | `workspace` | Upstream OIDC client ID |
-| `OIDC_REDIRECT_URI` / `NEXUS_OIDC_REDIRECT_URI` | `<ISSUER>/api/v1/auth/callback` | Upstream OIDC callback URI |
+| `ISSUER` | `http://localhost:8787` | Workspace public origin (`https://` required outside loopback; enables `Secure` cookies) |
+| `SESSION_SECRET` | ephemeral | Optional 32-byte hex/base64 key for sealing local session cookies |
+| `OIDC_CLIENTS_FILE` | unset | Optional JSON file of downstream clients for Workspace's own OIDC provider (not upstream Nexus login) |
 | `WEB_DIR` | unset (embedded SPA) | Override built SPA directory on disk |
 | `MAWAM_DESKTOP_BIN` | unset (sibling/PATH) | Explicit path to installed `mawam-desktop` |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD_FILE` | `admin@masihawam.com` / unset | Optional initial local admin seed (browser sign-in remains Nexus SSO) |
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
 | `SANDBOX_DRIVER` | `auto` | `auto`, `bwrap`, `landlock`, `seatbelt`, `basic` |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `true` | Fail closed without OS isolation |
-| `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Verified Go compiler path/pin for `gopls` provisioning |
+| `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Explicit host Go compiler opt-in for `gopls` when the managed Go SDK (`go-sdk`) is not installed; verified against SHA-256 when provided |
+| `MAWAM_GO_HOST_OVERRIDE` | unset | Set `true` to permit host Go discovery (`PATH`/standard GOROOT roots) for `gopls` when managed `go-sdk` is absent; never used as a silent fallback |
+| `MAWAM_RUST_HOST_OVERRIDE` | unset | Set `true` to permit verified host Rust (`rustc`/`cargo` + `rust-src`) for `rust-lsp` when managed `rust-sdk` is absent; never used as a silent fallback |
 | `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG project-dbs | Allowed project DB hosts and SQLite root |
 | `MAWAM_TASK_ID` | unset | Governance task ID for `mawam mcp` `stdio` mutations |
 
 Full pre-redesign environment tables, XDG paths, and sandbox-driver reference details are preserved at the pinned commit linked from [Historical Evidence Archive](agent-references/historical-evidence-archive.md).
 
-Behind a reverse proxy, keep SSE buffering disabled for `/api/v1/projects/*/events` and `/api/v1/catalog/events` (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`; set `ISSUER` to the public origin so OIDC metadata and `Secure` cookies match).
+Behind a reverse proxy, keep SSE buffering disabled for `/api/v1/projects/*/events` and `/api/v1/catalog/events` (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`; set `ISSUER` to the public HTTPS origin so OIDC metadata and `Secure` cookies match).
+
+## Sign-In Pairing (Nexus Device Authorization)
+
+Workspace uses one built-in Nexus device pairing flow for desktop, localhost, and custom HTTPS domains. The upstream issuer `https://masihawam.com/oidc` and public client ID `workspace` are fixed; there is no client secret, no callback route, and no per-customer redirect registration.
+
+1. Open Workspace over `http://localhost` / `http://127.0.0.1` or HTTPS (`ISSUER=https://workspace.example.com` behind your TLS reverse proxy). Non-loopback plain HTTP fails closed with an HTTPS guidance error.
+2. Ensure the server can make outbound HTTPS requests to `https://masihawam.com` (discovery, device authorization, token, userinfo, JWKS, revocation). No inbound Nexus callback is needed.
+3. Click **Sign in with Nexus**, confirm the displayed code on the official Masih Awam page opened in your browser/system browser, then return to Workspace. Pairing state and the bounded positive live-session registry are ephemeral in memory: restarting Workspace invalidates sealed sessions and pending pairings and requires re-pairing, while users, projects, and GitHub credentials remain stored. Pending transactions are cancelled on logout or shutdown. The stable browser credential cookie is refreshed to cover the full 8-hour session lifetime; logout revokes that browser's positive live-session records server-side.
+4. Pair only a Workspace instance you trust (not merely because a page requested it), and match the displayed code at the official Masih Awam page. Local logout clears the Workspace session and pending pairings without calling a Nexus end-session redirect.
+
+**Migration:** `OIDC_ISSUER`, `NEXUS_OIDC_ISSUER`, `OIDC_CLIENT_ID`, `NEXUS_OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `NEXUS_OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `NEXUS_OIDC_REDIRECT_URI`, `OIDC_AUTH_MODE`, and `NEXUS_OIDC_AUTH_MODE` are retired and ignored with a startup warning (names only, never values). Custom upstream IdPs/clients and callback overrides are no longer supported for Workspace login. Existing legacy/ambiguous sealed sessions require one-time re-pairing; users, projects, and local credentials are preserved.

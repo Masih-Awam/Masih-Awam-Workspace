@@ -3,20 +3,41 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
-const { mockUseAuthStore, mockFetchAuthStatus, mockStartNexusLogin } = vi.hoisted(() => ({
+const { mockUseAuthStore, mockGetState, mockFetchAuthStatus, mockStartDevicePairing, mockPollDevicePairing, mockCancelDevicePairing } = vi.hoisted(() => ({
   mockUseAuthStore: vi.fn(),
+  mockGetState: vi.fn(),
   mockFetchAuthStatus: vi.fn(),
-  mockStartNexusLogin: vi.fn(),
+  mockStartDevicePairing: vi.fn(),
+  mockPollDevicePairing: vi.fn(),
+  mockCancelDevicePairing: vi.fn(),
 }));
 
 vi.mock("@/store/auth-store", () => ({
-  useAuthStore: (selector: (s: unknown) => unknown) => mockUseAuthStore(selector),
+  SSO_LOGGED_OUT_KEY: "mawam.sso.loggedOut",
+  useAuthStore: Object.assign(
+    (selector: (s: unknown) => unknown) => mockUseAuthStore(selector),
+    { getState: () => mockGetState() },
+  ),
 }));
 
-vi.mock("@/adapters/auth-api", () => ({
-  fetchAuthStatus: () => mockFetchAuthStatus(),
-  startNexusLogin: (returnTo?: string) => mockStartNexusLogin(returnTo),
-}));
+vi.mock("@/adapters/auth-api", () => {
+  class DeviceAuthError extends Error {
+    code: string;
+    status: number;
+    constructor(code: string, message: string, status = 0) {
+      super(message);
+      this.code = code;
+      this.status = status;
+    }
+  }
+  return {
+    DeviceAuthError,
+    fetchAuthStatus: () => mockFetchAuthStatus(),
+    startDevicePairing: (...args: unknown[]) => mockStartDevicePairing(...args),
+    pollDevicePairing: (...args: unknown[]) => mockPollDevicePairing(...args),
+    cancelDevicePairing: (...args: unknown[]) => mockCancelDevicePairing(...args),
+  };
+});
 
 vi.mock("@/components/theme-toggle", () => ({
   ThemeToggle: () => <button type="button">Theme</button>,
@@ -34,6 +55,7 @@ interface AuthState {
 
 function setAuthState(state: AuthState) {
   mockUseAuthStore.mockImplementation((selector: (s: AuthState) => unknown) => selector(state));
+  mockGetState.mockImplementation(() => state);
 }
 
 describe("LoginPage & RequireAuth", () => {

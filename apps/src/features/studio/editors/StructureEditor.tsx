@@ -7,7 +7,7 @@ import type { Project } from "@/domain/project";
 import { entitiesFor, entityChoices } from "@/domain/sharing";
 import { structureJson } from "@/domain/structure-json";
 import { addField, blockedSources, blockedStructures, isStructureAllowedIn, patchField, removeField, retypeField, structuresIn } from "@/domain/types";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { EditableTitle } from "./EditableTitle";
 import { StructureJsonDialog } from "./StructureJsonDialog";
 import { TypeSelect } from "./TypeSelect";

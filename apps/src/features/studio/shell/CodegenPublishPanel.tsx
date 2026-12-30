@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { PanelResizeHandle } from "../frontend/PanelResizeHandle";
-import { clampPanelWidth } from "../frontend/use-resizable-panels";
+import { PanelResizeHandle } from "@/shared/components/panel/PanelResizeHandle";
+import { clampPanelWidth } from "@/shared/components/panel/use-resizable-panels";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -36,7 +36,7 @@ import {
 import { Button } from "@/components/ui/button";
 import type { Project } from "@/domain/project";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { openWorkspaceSettings } from "@/store/settings-store";
 
 interface FileTreeNode {

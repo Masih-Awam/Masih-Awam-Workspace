@@ -54,7 +54,10 @@ type ToolProbe struct {
 	BinaryPath      string   `json:"-"`
 	BinaryArgs      []string `json:"-"`
 	ReadOnlyPaths   []string `json:"-"`
+	BinDirs         []string `json:"-"`
+	Env             []string `json:"-"`
 	Reason          string   `json:"reason,omitempty"`
+	Evidence        string   `json:"evidence,omitempty"`
 }
 
 // TaskProfile defines one allowlisted, non-shell executable+argv job profile.
@@ -687,16 +690,34 @@ func DiscoverCapabilities() CapabilityReport {
 		rustSysroot = resolveRustSysroot()
 	}
 
-	goProbe := probeWithPins("go", "go", "toolchain", nil, "", pins, pinsActive, pinErr, "version")
+	managed := loadManagedSnapshot()
+	useManaged := !pinsActive && pinErr == nil
+	probeSimple := func(name, lang, role, rustSysroot string, args ...string) ToolProbe {
+		if useManaged {
+			if p, ok := managed.managedProbe(name, lang, role); ok {
+				return p
+			}
+		}
+		return probeWithPins(name, lang, role, nil, rustSysroot, pins, pinsActive, pinErr, args...)
+	}
+	probeCandidates := func(name, lang, role string, extra []probeCandidate, rustSysroot string, args ...string) ToolProbe {
+		if useManaged {
+			if p, ok := managed.managedProbe(name, lang, role); ok {
+				return p
+			}
+		}
+		return probeWithPinsCandidates(name, lang, role, extra, rustSysroot, pins, pinsActive, pinErr, args...)
+	}
+	goProbe := probeSimple("go", "go", "toolchain", "", "version")
 	goplsCandidatesAll := append(stringCandidates(goplsCandidates(goProbe)), managedToolchainCandidates("gopls")...)
-	goplsProbe := probeWithPinsCandidates("gopls", "go", "lsp", goplsCandidatesAll, "", pins, pinsActive, pinErr, "version")
-	rustcProbe := probeWithPins("rustc", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
-	cargoProbe := probeWithPins("cargo", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
-	raProbe := probeWithPinsCandidates("rust-analyzer", "rust", "lsp", managedToolchainCandidates("rust-analyzer"), rustSysroot, pins, pinsActive, pinErr, "--version")
-	nodeProbe := probeWithPins("node", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
-	npmProbe := probeWithPins("npm", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
-	tscProbe := probeWithPinsCandidates("tsc", "typescript", "toolchain", managedToolchainCandidates("tsc"), "", pins, pinsActive, pinErr, "--version")
-	tsLSPProbe := probeWithPinsCandidates("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", pins, pinsActive, pinErr, "--version")
+	goplsProbe := probeCandidates("gopls", "go", "lsp", goplsCandidatesAll, "", "version")
+	rustcProbe := probeSimple("rustc", "rust", "toolchain", rustSysroot, "--version")
+	cargoProbe := probeSimple("cargo", "rust", "toolchain", rustSysroot, "--version")
+	raProbe := probeCandidates("rust-analyzer", "rust", "lsp", managedToolchainCandidates("rust-analyzer"), rustSysroot, "--version")
+	nodeProbe := probeSimple("node", "node", "toolchain", "", "--version")
+	npmProbe := probeSimple("npm", "node", "toolchain", "", "--version")
+	tscProbe := probeCandidates("tsc", "typescript", "toolchain", managedToolchainCandidates("tsc"), "", "--version")
+	tsLSPProbe := probeCandidates("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", "--version")
 	ffmpegProbe := probeWithPins("ffmpeg", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	ffprobeProbe := probeWithPins("ffprobe", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	makeProbe := probeWithPins("make", "make", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
@@ -722,56 +743,5 @@ func DiscoverCapabilities() CapabilityReport {
 		"typescript-language-server": tsLSPProbe,
 	}
 
-	tasks := make([]TaskProfile, 0, len(baseTaskProfiles))
-	for _, tp := range baseTaskProfiles {
-		item := tp
-		tool := toolchains[item.Tool]
-		switch {
-		case !strict:
-			item.Status = StatusBlocked
-			item.Reason = "strict OS sandbox unavailable: " + strictReason
-		case item.Category == "restore" && item.RequiresLockfile:
-			item.Status = StatusBlocked
-			item.Reason = "cold registry dependency restore requires owner-approved registry egress grant (offline cache-only mode cannot fetch uncached dependencies)"
-		case tool.Status != StatusSupported:
-			item.Status = StatusUnavailable
-			item.Reason = tool.Reason
-		default:
-			item.Status = StatusSupported
-		}
-		tasks = append(tasks, item)
-	}
-
-	return CapabilityReport{
-		OS:           runtime.GOOS,
-		Arch:         runtime.GOARCH,
-		DiscoveredAt: time.Now().UTC(),
-		Sandbox:      sb,
-		StrictReady:  strict,
-		Toolchains:   toolchains,
-		LSPs:         lsps,
-		Tasks:        tasks,
-		Policy: ExecutionPolicy{
-			DefaultExecutionMode: ExecutionModeAgentFirst,
-			WorkspaceJobsOptIn:   true,
-			NetworkDefault:       "deny",
-			ReservedOwnerPolicies: map[string]string{
-				"dependencyMutation": "DENIED (requires owner-approved dependency-change grant & lockfile diff review)",
-				"lifecycleScripts":   "DENIED (npm --ignore-scripts enforced; Rust build.rs/proc-macros/build-dependencies blocked)",
-				"rawShellOrPTY":      "DENIED (disabled by default; allowlisted non-shell task profiles only)",
-				"registryEgress":     "DENIED (offline/cache-only by default; cold restore requires separate dependency.restore grant + egress proxy)",
-				"agentExecution":     "ENFORCED (requires owner-issued scoped grant or active dev_session; default-deny)",
-				"trustedPublish":     "DEFERRED (dev execution produces WORKSPACE_SANDBOX_DEV only; trustedForPublish=false)",
-			},
-			ProposedGrantContract: ProposedGrantContract{
-				Status:              "active_enforced",
-				ScopeFields:         []string{"actorId", "credentialId", "projectId", "capability", "tasks", "revision", "treeDigest", "expiresAt"},
-				MaxTTLSeconds:       900,
-				RequiresUserConfirm: true,
-				Auditable:           true,
-				Revocable:           true,
-				Note:                "OWASP/RFC-9700-aligned scoped grant & reusable dev_session enforcement active across HTTP, MCP, and broker.",
-			},
-		},
-	}
+	return assembleCapabilityReport(sb, strict, strictReason, toolchains, lsps)
 }

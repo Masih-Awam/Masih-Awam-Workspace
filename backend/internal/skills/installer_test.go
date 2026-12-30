@@ -4,8 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,13 +44,22 @@ func TestAtomicInstallerUpdateAndRollback(t *testing.T) {
 		t.Fatalf("expected engineering-constitution/SKILL.md: %v", err)
 	}
 
-	// 3. Simulate an update where an obsolete managed file was previously tracked: scoped removal removes it,
-	//    while preserving user-custom-note.md.
+	// 3. Simulate an update where an obsolete managed file was previously tracked with a matching digest:
+	//    scoped removal removes it, while preserving user-custom-note.md.
 	obsoletePath := filepath.Join(target, "obsolete-skill", "SKILL.md")
 	_ = os.MkdirAll(filepath.Dir(obsoletePath), 0o750)
-	_ = os.WriteFile(obsoletePath, []byte("old"), 0o644)
-	manBytes, _ := os.ReadFile(filepath.Join(target, installManifestFile))
-	_ = os.WriteFile(filepath.Join(target, installManifestFile), bytes.Replace(manBytes, []byte(`"files": {`), []byte(`"files": {"obsolete-skill/SKILL.md": "abc",`), 1), 0o644)
+	obsoleteData := []byte("old")
+	_ = os.WriteFile(obsoletePath, obsoleteData, 0o644)
+	oldSum := sha256.Sum256(obsoleteData)
+	manPath := filepath.Join(target, installManifestFile)
+	manBytes, _ := os.ReadFile(manPath)
+	var injected InstallManifest
+	if err := json.Unmarshal(manBytes, &injected); err != nil {
+		t.Fatal(err)
+	}
+	injected.Files["obsolete-skill/SKILL.md"] = hex.EncodeToString(oldSum[:])
+	manBytes, _ = json.Marshal(injected)
+	_ = os.WriteFile(manPath, manBytes, 0o644)
 
 	res2, err := InstallBundle(bundle, res.BundleDigest, target)
 	if err != nil {
@@ -102,5 +116,191 @@ func TestAtomicInstallerUpdateAndRollback(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(badFS, "broken", "SKILL.md"), []byte("no frontmatter"), 0o600)
 	if _, _, err := BuildCatalogFromFS(os.DirFS(badFS)); err == nil {
 		t.Fatal("expected BuildCatalogFromFS error for invalid SKILL.md")
+	}
+}
+
+func testBundle(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for rel, content := range files {
+		hdr := &tar.Header{Name: rel, Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestInstallerOwnershipConflictsAndSafety(t *testing.T) {
+	base := map[string]string{
+		"engineering-constitution/SKILL.md": "---\nname: engineering-constitution\ndescription: x\n---\nbody\n",
+		"alpha/SKILL.md":                    "alpha-v1",
+	}
+	bundle := testBundle(t, base)
+	target := t.TempDir()
+
+	// User-owned collision must fail before modifying anything and preserve user bytes.
+	userPath := filepath.Join(target, "alpha", "SKILL.md")
+	_ = os.MkdirAll(filepath.Dir(userPath), 0o750)
+	_ = os.WriteFile(userPath, []byte("mine"), 0o600)
+	res, err := InstallBundle(bundle, "", target)
+	if !errors.Is(err, ErrInstallConflict) {
+		t.Fatalf("expected ErrInstallConflict, got %v", err)
+	}
+	if res.RolledBack || len(res.Conflicts) != 1 || res.Conflicts[0].Kind != "user_owned_collision" {
+		t.Fatalf("unexpected conflict result: %+v", res)
+	}
+	if data, _ := os.ReadFile(userPath); string(data) != "mine" {
+		t.Fatalf("user file modified: %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(target, "engineering-constitution", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("partial install occurred on conflict: %v", err)
+	}
+
+	// Install into clean dir, then modify a managed file -> conflict preserves it.
+	clean := t.TempDir()
+	if _, err := InstallBundle(bundle, "", clean); err != nil {
+		t.Fatalf("clean install: %v", err)
+	}
+	alpha := filepath.Join(clean, "alpha", "SKILL.md")
+	_ = os.WriteFile(alpha, []byte("user-edited"), 0o600)
+	v2 := testBundle(t, map[string]string{
+		"engineering-constitution/SKILL.md": base["engineering-constitution/SKILL.md"],
+		"alpha/SKILL.md":                    "alpha-v2",
+		"beta/SKILL.md":                     "beta-v1",
+	})
+	res2, err := InstallBundle(v2, "", clean)
+	if !errors.Is(err, ErrInstallConflict) || len(res2.Conflicts) != 1 || res2.Conflicts[0].Kind != "user_owned_collision" && res2.Conflicts[0].Kind != "modified_managed_file" {
+		t.Fatalf("expected modified managed conflict, got %+v err=%v", res2, err)
+	}
+	if data, _ := os.ReadFile(alpha); string(data) != "user-edited" {
+		t.Fatalf("modified managed file overwritten: %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(clean, "beta", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected partial install of beta: %v", err)
+	}
+}
+
+func TestInstallerPreservesModifiedObsoleteAndIdempotentReinstall(t *testing.T) {
+	v1 := testBundle(t, map[string]string{
+		"engineering-constitution/SKILL.md": "const",
+		"old/SKILL.md":                      "old-managed",
+	})
+	target := t.TempDir()
+	r1, err := InstallBundle(v1, "", target)
+	if err != nil || r1.RolledBack {
+		t.Fatalf("v1 install: %+v %v", r1, err)
+	}
+	// Idempotent reinstall does not conflict with its own managed files.
+	if r2, err := InstallBundle(v1, "", target); err != nil || r2.RolledBack {
+		t.Fatalf("idempotent reinstall: %+v %v", r2, err)
+	}
+	// Modify obsolete managed file; next bundle omits it -> preserved and reported, not deleted.
+	oldPath := filepath.Join(target, "old", "SKILL.md")
+	_ = os.WriteFile(oldPath, []byte("user-tweak"), 0o600)
+	v2 := testBundle(t, map[string]string{"engineering-constitution/SKILL.md": "const"})
+	r3, err := InstallBundle(v2, "", target)
+	if err != nil {
+		t.Fatalf("v2 install: %v", err)
+	}
+	if len(r3.Removed) != 0 || len(r3.Preserved) != 1 || r3.Preserved[0] != "old/SKILL.md" {
+		t.Fatalf("expected modified obsolete preserved, got %+v", r3)
+	}
+	if data, _ := os.ReadFile(oldPath); string(data) != "user-tweak" {
+		t.Fatalf("modified obsolete deleted or changed: %q", data)
+	}
+}
+
+func TestInstallerRejectsCorruptManifestAndUnsafeArchives(t *testing.T) {
+	bundle := testBundle(t, map[string]string{"engineering-constitution/SKILL.md": "const"})
+	target := t.TempDir()
+	_ = os.WriteFile(filepath.Join(target, installManifestFile), []byte("{not json"), 0o644)
+	if _, err := InstallBundle(bundle, "", target); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("expected ErrInvalidManifest, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "engineering-constitution")); !os.IsNotExist(err) {
+		t.Fatalf("install modified target despite corrupt manifest: %v", err)
+	}
+
+	badManifest := `{"bundleDigest":"x","files":{"../escape":"` + strings.Repeat("a", 64) + `"}}`
+	_ = os.WriteFile(filepath.Join(target, installManifestFile), []byte(badManifest), 0o644)
+	if _, err := InstallBundle(bundle, "", target); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("expected unsafe manifest path rejection, got %v", err)
+	}
+
+	// Duplicate entries and case-fold collisions are rejected.
+	dup := testBundle(t, map[string]string{"engineering-constitution/SKILL.md": "a"})
+	// Build a raw archive with duplicate entries manually.
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, name := range []string{"engineering-constitution/SKILL.md", "engineering-constitution/SKILL.md"} {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: 1, Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte("a"))
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	if _, err := InstallBundle(buf.Bytes(), "", t.TempDir()); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("expected duplicate tar entry rejection, got %v", err)
+	}
+	caseFold := testBundle(t, map[string]string{
+		"engineering-constitution/SKILL.md": "a",
+		"Alpha/SKILL.md":                    "a",
+		"alpha/SKILL.md":                    "b",
+	})
+	if _, err := InstallBundle(caseFold, "", t.TempDir()); err == nil || !strings.Contains(err.Error(), "case-fold") {
+		t.Fatalf("expected case-fold collision rejection, got %v", err)
+	}
+	_ = dup
+}
+
+func TestInstallerInterruptedInstallRollsBackAndRecovers(t *testing.T) {
+	v1 := testBundle(t, map[string]string{"engineering-constitution/SKILL.md": "v1"})
+	target := t.TempDir()
+	if _, err := InstallBundle(v1, "", target); err != nil {
+		t.Fatal(err)
+	}
+	v2 := testBundle(t, map[string]string{
+		"engineering-constitution/SKILL.md": "v2",
+		"new/SKILL.md":                      "new",
+	})
+	installerTestHook = func(stage string) error {
+		if stage == "before-write:new/SKILL.md" {
+			return errors.New("simulated crash")
+		}
+		return nil
+	}
+	defer func() { installerTestHook = nil }()
+	res, err := InstallBundle(v2, "", target)
+	if err == nil || !res.RolledBack {
+		t.Fatalf("expected interrupted install rollback, got %+v err=%v", res, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(target, "engineering-constitution", "SKILL.md")); string(data) != "v1" {
+		t.Fatalf("rollback did not restore v1: %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(target, "new", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("rollback left new file: %v", err)
+	}
+	// Stale stage directory from a crash is recoverable without touching managed files.
+	_ = os.MkdirAll(filepath.Join(target, ".mawam-skills-stage-stale", "x"), 0o700)
+	if err := RecoverInterruptedInstall(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(target, ".mawam-skills-stage-stale")); !os.IsNotExist(err) {
+		t.Fatalf("stale stage not cleaned: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(target, "engineering-constitution", "SKILL.md")); string(data) != "v1" {
+		t.Fatalf("recovery touched managed file: %q", data)
 	}
 }

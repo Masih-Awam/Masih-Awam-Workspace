@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useIdeStore } from "../../src/store/ide-store";
-import type { IdeRevisionMeta, IdeTabState } from "../../src/domain/ide";
+import { useIdeStore } from "@/features/ide/state/ide-store";
+import type { IdeRevisionMeta, IdeTabState } from "@/features/ide/domain/ide";
 
 interface ServerFile {
   content: string;

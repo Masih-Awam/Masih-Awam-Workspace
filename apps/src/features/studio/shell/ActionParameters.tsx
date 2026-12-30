@@ -9,8 +9,8 @@ import { entityChoices } from "@/domain/sharing";
 import { structuresFor } from "@/domain/service-imports";
 import { isStructureAllowedIn, layerOf, typeLabel } from "@/domain/types";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { AddOwnedActionDropdownItem, AddOwnedActionMenuItem } from "./OwnedActionMenuItems";
 import { parameterKindsFor } from "./parameter-kinds";
 

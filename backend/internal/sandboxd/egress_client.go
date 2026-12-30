@@ -30,6 +30,9 @@ var allowedToolchainHosts = map[string]bool{
 	"release-assets.githubusercontent.com": true,
 	"objects.githubusercontent.com":        true,
 	"storage.googleapis.com":               true,
+	"go.dev":                               true,
+	"dl.google.com":                        true,
+	"static.rust-lang.org":                 true,
 }
 
 // isSafePublicIP rejects loopback, private (RFC 1918 / ULA), link-local, metadata, CGNAT,

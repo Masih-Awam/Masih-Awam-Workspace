@@ -8,7 +8,7 @@ import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/componen
 import type { Project } from "@/domain/project";
 import { importedServices, type SharedService } from "@/domain/service-imports";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { ImportServicesDialog } from "./ImportServicesDialog";
 
 /** The operations of an imported service. It belongs to another project, so it is read only here. */

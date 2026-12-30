@@ -35,8 +35,8 @@ import { foldersFor, tabsFor, TAB_LABELS, type FolderDef, type StudioTab } from 
 import type { Issue } from "@/domain/validate";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/lib/use-layout";
-import { useProjectsStore } from "@/store/projects-store";
-import { dataTabId, useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { dataTabId, useStudioStore } from "@/features/studio/state/studio-store";
 import { ElementIcon } from "./ElementIcon";
 import { ActionParameters, AddParameterButton, AddParameterMenuItems } from "./ActionParameters";
 import { ImportedServicesFolder } from "./ImportedServicesFolder";

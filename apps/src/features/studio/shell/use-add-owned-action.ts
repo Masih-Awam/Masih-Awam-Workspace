@@ -1,7 +1,7 @@
 import type { ClientActionElement, UiElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 /** Adds a Screen Action or Block Action: a Client Action that belongs to the screen or block and can see what it keeps. */
 export function useAddOwnedAction(project: Project, owner: UiElement) {

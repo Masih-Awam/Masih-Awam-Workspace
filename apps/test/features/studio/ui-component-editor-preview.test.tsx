@@ -9,7 +9,7 @@ const { mockUpdateElement, mockOpenElement } = vi.hoisted(() => ({
   mockOpenElement: vi.fn(),
 }));
 
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: (selector: (s: unknown) => unknown) =>
     selector({
       projects: [],
@@ -17,7 +17,7 @@ vi.mock("@/store/projects-store", () => ({
     }),
 }));
 
-vi.mock("@/store/studio-store", () => ({
+vi.mock("@/features/studio/state/studio-store", () => ({
   useStudioStore: (selector: (s: unknown) => unknown) =>
     selector({
       viewport: "desktop",

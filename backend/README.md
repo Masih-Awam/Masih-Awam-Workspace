@@ -34,7 +34,7 @@ cd backend && go test ./internal/mcpserver -run 'TestMCPToolsAndResourcesEndToEn
 ## Sign-In & Config
 
 - Default listen address: `127.0.0.1:8787` (`BIND_HOST`, `PORT`).
-- Browser sign-in uses Nexus OIDC SSO (`OIDC_ISSUER`, PKCE S256, `HttpOnly` cookie).
+- Browser and desktop sign-in use built-in Nexus Device Authorization pairing (official issuer, public client `workspace`, browser-bound `HttpOnly` cookies; no upstream OAuth env overrides or callback).
 - Default app database: SQLite WAL under XDG data dir (`MAWAM_HOME` overrides all paths).
 
 See [CLI & Environment](../docs/cli-and-env.md) for all environment variables and [Architecture](../docs/architecture.md) for trust boundaries.

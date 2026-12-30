@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Download, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { IdeArtifactRecord } from "@/domain/artifacts";
+import type { IdeArtifactRecord } from "@/features/ide/domain/artifacts";
 
 export function ImageSvgViewer({ artifact }: { artifact: IdeArtifactRecord }) {
   const [zoom, setZoom] = useState(1);

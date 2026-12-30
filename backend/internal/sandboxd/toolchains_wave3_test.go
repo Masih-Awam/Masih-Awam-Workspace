@@ -149,6 +149,9 @@ func TestToolchainStorePlatformSupport_MA22(t *testing.T) {
 				}
 				return "4.0.0", nil
 			}
+			store.rustLinkerFunc = func(goos, goarch string) (string, error) {
+				return "/usr/bin/cc", nil
+			}
 			items, err := store.List()
 			if err != nil {
 				t.Fatalf("List(): %v", err)
@@ -157,6 +160,18 @@ func TestToolchainStorePlatformSupport_MA22(t *testing.T) {
 				wantSupported := tc.supported
 				if tc.supported && it.Stack == "video" && tc.goarch != "amd64" {
 					wantSupported = false
+				}
+				if tc.supported && it.Stack == "go-sdk" && tc.goarch != "amd64" {
+					wantSupported = false
+				}
+				if tc.supported && it.Stack == "rust-sdk" && tc.goarch != "amd64" {
+					wantSupported = false
+				}
+				if !tc.supported && (it.Stack == "go-sdk" || it.Stack == "rust-sdk") {
+					if it.Supported {
+						t.Errorf("stack %s must be unsupported on %s/%s", it.Stack, tc.goos, tc.goarch)
+					}
+					continue
 				}
 				if tc.supported && (it.Stack == "rust-lsp" || it.Stack == "go-lsp" || it.Stack == "ts-lsp") && strings.HasPrefix(it.CompatibilityNote, "BLOCKED:") {
 					if it.Supported {

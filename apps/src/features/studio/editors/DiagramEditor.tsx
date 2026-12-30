@@ -47,8 +47,8 @@ import {
   type RelationshipSide,
 } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { CanvasControls } from "./CanvasControls";
 import { CanvasGridControl } from "./CanvasGridControl";
 import { useAltBypassSnap, useCtrlModifier } from "./use-alt-bypass-snap";

@@ -112,6 +112,168 @@ func DiscoverProjectMakefile(ctx context.Context, src *sourcefiles.Service, proj
 	return "", nil, nil
 }
 
+// MakefileEntry describes one discovered Makefile and its parsed targets.
+type MakefileEntry struct {
+	Component string           `json:"component,omitempty"`
+	File      string           `json:"file"`
+	Dir       string           `json:"dir,omitempty"`
+	Targets   []MakefileTarget `json:"targets"`
+}
+
+// ProjectMakefileTargets is the revision- and component-aware Makefile discovery result.
+type ProjectMakefileTargets struct {
+	ProjectID         string           `json:"projectId"`
+	Revision          int64            `json:"revision"`
+	TreeDigest        string           `json:"treeDigest"`
+	Component         string           `json:"component,omitempty"`
+	File              string           `json:"file,omitempty"`
+	Dir               string           `json:"dir,omitempty"`
+	Targets           []MakefileTarget `json:"targets"`
+	Available         []MakefileEntry  `json:"available,omitempty"`
+	SelectionRequired bool             `json:"selectionRequired,omitempty"`
+	Reason            string           `json:"reason,omitempty"`
+}
+
+// DiscoverProjectMakefileForComponent resolves root orchestration or a selected component Makefile
+// against an immutable revision. Multiple nested-only Makefiles require explicit component selection.
+func DiscoverProjectMakefileForComponent(ctx context.Context, src *sourcefiles.Service, projectID, component string, revision int64) (ProjectMakefileTargets, error) {
+	if src == nil {
+		return ProjectMakefileTargets{ProjectID: projectID, Targets: []MakefileTarget{}}, nil
+	}
+	snap, err := src.DiscoverWorkspace(ctx, projectID, sourcefiles.WorkspaceDiscoverRequest{Revision: revision})
+	if err != nil {
+		return ProjectMakefileTargets{}, err
+	}
+	tree, err := src.TreeAtRevision(ctx, projectID, snap.Revision)
+	if err != nil {
+		return ProjectMakefileTargets{}, err
+	}
+	out := ProjectMakefileTargets{
+		ProjectID:  projectID,
+		Revision:   snap.Revision,
+		TreeDigest: snap.TreeDigest,
+		Targets:    []MakefileTarget{},
+	}
+	fileSet := map[string]bool{}
+	for _, f := range tree.Files {
+		fileSet[f.Path] = true
+	}
+	var entries []MakefileEntry
+	seenFiles := map[string]bool{}
+	// Root Makefile first.
+	for _, name := range makefileNames {
+		if fileSet[name] && !seenFiles[name] {
+			seenFiles[name] = true
+			fc, rErr := src.ReadFile(ctx, projectID, name, snap.Revision)
+			if rErr == nil {
+				entries = append(entries, MakefileEntry{File: name, Targets: ParseMakefileTargets(fc.Content)})
+			}
+			break
+		}
+	}
+	// Component-directory Makefiles.
+	for _, comp := range snap.Project.Components {
+		if comp.TaskWorkDir == "" {
+			continue
+		}
+		for _, name := range makefileNames {
+			rel := comp.TaskWorkDir + "/" + name
+			if !fileSet[rel] || seenFiles[rel] {
+				continue
+			}
+			seenFiles[rel] = true
+			fc, rErr := src.ReadFile(ctx, projectID, rel, snap.Revision)
+			if rErr == nil {
+				entries = append(entries, MakefileEntry{Component: comp.ID, File: rel, Dir: comp.TaskWorkDir, Targets: ParseMakefileTargets(fc.Content)})
+			}
+			break
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].File < entries[j].File })
+	out.Available = entries
+	findEntry := func(componentID, dir string) *MakefileEntry {
+		for i := range entries {
+			e := &entries[i]
+			if componentID != "" {
+				if e.Component != componentID {
+					continue
+				}
+			}
+			if dir != "" && e.Dir != dir {
+				continue
+			}
+			if componentID == "" && e.Dir != "" {
+				continue
+			}
+			return e
+		}
+		return nil
+	}
+	selected := func(e *MakefileEntry) ProjectMakefileTargets {
+		if e == nil {
+			return out
+		}
+		out.Component = e.Component
+		out.File = e.File
+		out.Dir = e.Dir
+		out.Targets = e.Targets
+		return out
+	}
+	if strings.TrimSpace(component) != "" {
+		comp, rErr := snap.Project.ResolveComponent(component)
+		if rErr != nil {
+			return ProjectMakefileTargets{}, rErr
+		}
+		out.Component = comp.ID
+		if e := findEntry(comp.ID, comp.TaskWorkDir); e != nil {
+			return selected(e), nil
+		}
+		out.Reason = fmt.Sprintf("No Makefile found for component %s (%s).", comp.ID, comp.TaskWorkDir)
+		return out, nil
+	}
+	// Root Makefile is root orchestration first.
+	for i := range entries {
+		if entries[i].Dir == "" {
+			// For a single root-language component, bind the root Makefile to that component ID.
+			rootID := ""
+			count := 0
+			for _, comp := range snap.Project.Components {
+				if comp.TaskWorkDir == "" {
+					rootID = comp.ID
+					count++
+				}
+			}
+			if count == 1 {
+				entries[i].Component = rootID
+				out.Component = rootID
+			}
+			e := &entries[i]
+			out.Available = entries
+			out.File = e.File
+			out.Dir = ""
+			out.Targets = e.Targets
+			return out, nil
+		}
+	}
+	var componentEntries []*MakefileEntry
+	for i := range entries {
+		if entries[i].Component != "" {
+			componentEntries = append(componentEntries, &entries[i])
+		}
+	}
+	switch len(componentEntries) {
+	case 0:
+		out.Reason = "No Makefile found in project root or project components."
+		return out, nil
+	case 1:
+		return selected(componentEntries[0]), nil
+	default:
+		out.SelectionRequired = true
+		out.Reason = "Multiple component Makefiles found; select a component to list its targets."
+		return out, nil
+	}
+}
+
 func readMakefileTargetsFromDir(workDir string) (string, []MakefileTarget, error) {
 	for _, name := range makefileNames {
 		b, err := os.ReadFile(filepath.Join(workDir, name))

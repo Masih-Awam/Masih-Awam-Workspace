@@ -15,8 +15,8 @@ import {
   protocolsFor,
   removeOperation,
 } from "@/domain/services";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { startRun } from "../debug";
 import { EditableTitle } from "./EditableTitle";
 import { ExternalOperations } from "./ExternalOperations";

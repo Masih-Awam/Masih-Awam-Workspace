@@ -19,7 +19,7 @@ import type { PublishOutcome } from "@/domain/migrations";
 import type { Project } from "@/domain/project";
 import { databaseSchemaSignature } from "@/domain/publish-state";
 import { useMigrationsStore } from "@/store/migrations-store";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 const ACTION_LABELS: Record<ApplyStatementAction, string> = {
   "create schema": "Create Schema",

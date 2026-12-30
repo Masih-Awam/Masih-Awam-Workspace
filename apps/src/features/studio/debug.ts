@@ -8,8 +8,8 @@ import type { Project } from "@/domain/project";
 import { runFlow, runLifecycle } from "@/domain/run";
 import { needsInputPrompt } from "@/domain/run-inputs";
 import { authLabel, protocolOf } from "@/domain/services";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 let running: AbortController | null = null;
 let telemetry: Promise<FlowTelemetry> | undefined;

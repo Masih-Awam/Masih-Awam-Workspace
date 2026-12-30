@@ -5,7 +5,7 @@ import { executeQuery } from "@/adapters/query-executor";
 import { isFlowElement, type TestCase, type TestLayer, type TestSuiteElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { runTestCase, runTestSuite, type TestCaseResult, type TestSuiteResult } from "@/domain/test-runner";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 export const LAYER_ORDER: readonly TestLayer[] = ["interface", "handlers", "logic", "repository"];
 

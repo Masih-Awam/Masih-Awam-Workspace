@@ -1,7 +1,7 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownToLine } from "lucide-react";
 import { getProjectGitHubFileDiffApi, pullGitHubApi, type GitHubFileDiff } from "@/adapters/github-api";
-import { applySourceChangesetApi } from "@/adapters/ide-api";
+import { applySourceChangesetApi, IdeDiffView } from "@/features/ide";
 import { CodeEditorSkeleton } from "@/components/PageSkeletons";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,9 +13,6 @@ import {
 } from "@/components/ui/dialog";
 import { useGitHubStore } from "@/store/github-store";
 
-const IdeDiffView = lazy(() =>
-  import("@/features/ide/IdeDiffView").then((m) => ({ default: m.IdeDiffView })),
-);
 
 interface Props {
   open: boolean;

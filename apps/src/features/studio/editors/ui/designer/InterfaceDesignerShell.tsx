@@ -10,8 +10,8 @@ import type { Issue } from "@/domain/validate";
 import { findWidget, patchWidget, widgetPath } from "@/domain/widgets";
 import { tabsFor } from "@/domain/tree";
 import { useLayout } from "@/lib/use-layout";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { EditorFor } from "../../EditorFor";
 import { BottomPanel } from "../../../shell/BottomPanel";
 import type { ExternalPublishState } from "../../../shell/CodegenPublishPanel";
@@ -37,14 +37,14 @@ import { DESIGNER_BREAKPOINTS, type BreakpointPreset, type ZoomMode } from "./br
 import { DesignerTopBar } from "./DesignerTopBar";
 import { DesignerStyleInspector } from "./DesignerStyleInspector";
 import { NavigatorDrawer } from "./NavigatorDrawer";
-import { PanelResizeHandle } from "../../../frontend/PanelResizeHandle";
+import { PanelResizeHandle } from "@/shared/components/panel/PanelResizeHandle";
 import {
   MAX_LEFT_WIDTH,
   MAX_RIGHT_WIDTH,
   MIN_LEFT_WIDTH,
   MIN_RIGHT_WIDTH,
   useResizablePanels,
-} from "../../../frontend/use-resizable-panels";
+} from "@/shared/components/panel/use-resizable-panels";
 
 const isInterfaceElement = (el: ModelElement | null | undefined): el is ModelElement => {
   if (!el) return false;

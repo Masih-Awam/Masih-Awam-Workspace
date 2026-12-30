@@ -34,8 +34,8 @@ import { designOf, responsiveValue, setResponsiveValue } from "@/domain/ui-style
 import { classesOf, componentOf, patchWidget, widgetPath, WIDGET_DEFS } from "@/domain/widgets";
 import { tailwindTheme } from "@/lib/tailwind-theme";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { ClassCodeEditor } from "../../../shell/ClassStyleEditor";
 import { UiProperties } from "../../../shell/UiProperties";
 import { WidgetProperties } from "../../../shell/WidgetProperties";

@@ -1,4 +1,4 @@
-import { fetchJSON, type ApiResult } from "./ide-api";
+import { fetchJSON, JSON_HEADERS, type ApiResult } from "./http";
 import type {
   DependencyAuditConsentRecord,
   DependencyAuditPreview,
@@ -6,8 +6,6 @@ import type {
   DependencyExplain,
   DependencySummaryResponse,
 } from "@/domain/dependency-graph";
-
-const JSON_HEADERS = { "Content-Type": "application/json" };
 
 function depsBase(projectId: string): string {
   return `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies`;

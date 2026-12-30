@@ -4,8 +4,8 @@ import { scaffoldTemplateActions } from "@/domain/template-actions";
 import { scaffoldWidgetLogic } from "@/domain/widget-actions-scaffold";
 import type { UiComponentElement, UiElement, Widget, WidgetType } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 
 /** Drag-and-drop data types: a Block, UI Component, Layout Pattern, preset widget, and a widget being moved. */
 export const WIDGET_MOVE_TYPE = "application/x-mawam-widget-move";

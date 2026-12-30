@@ -8,8 +8,8 @@ import { createAttribute } from "@/domain/attributes";
 import { createProject } from "@/domain/factories";
 import type { EntityElement, ServerActionElement, StructureElement } from "@/domain/model";
 import { tabsFor } from "@/domain/tree";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { WorkspaceInspector } from "@/features/studio/workspace/WorkspaceInspector";
 import { WorkspaceStudioShell } from "@/features/studio/workspace/WorkspaceStudioShell";
 

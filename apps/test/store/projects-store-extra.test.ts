@@ -30,7 +30,7 @@ vi.mock("@/domain/backend-model", async (importOriginal) => {
   return { ...actual, compileBackendModel: mocks.compileBackendModel };
 });
 
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 const dbProj: Project = {
   id: "db-1",

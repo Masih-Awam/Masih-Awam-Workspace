@@ -24,8 +24,8 @@ Outer Workload isolation is enforced by the OS (token/ACL/firewall/job), not by 
 | Windows Firewall | Service running with active profiles enabled; setup verifies the rules fail-closed |
 | PowerShell | Windows PowerShell 5.1 (`powershell.exe`) used only by setup/verification helpers |
 | Node.js / TypeScript LSP / video stacks | No host prerequisite; managed from reviewed Windows AMD64 pins into the sandbox state directory |
-| Rust Analyzer | Native `rustc`/`cargo` with `rust-src` installed on the host |
-| Go LSP (`gopls`) | Verified native Go compiler (`>= 1.27.0`), located at `GOROOT/bin/go.exe` or `MAWAM_GO_BIN`; never accepted from arbitrary `PATH` |
+| Rust SDK + Rust Analyzer | Managed Rust SDK (`rust-sdk`: rustc, cargo, stdlib for `x86_64-pc-windows-msvc`, rust-src, rustfmt, clippy) from reviewed official pins; requires the Visual Studio Build Tools MSVC linker (`link.exe`), detected with actionable setup guidance. Host Rust is only used with explicit `MAWAM_RUST_HOST_OVERRIDE=true` |
+| Go SDK + `gopls` | Managed Go SDK (`go-sdk`: go, gofmt, full GOROOT/stdlib) from the reviewed official archive pin; `gopls` builds offline against that managed SDK. Host Go is only used with explicit `MAWAM_GO_BIN` / `MAWAM_GO_HOST_OVERRIDE=true` |
 | Desktop package | Microsoft Edge WebView2 Evergreen Runtime (existing requirement) |
 
 WSL2, Docker, and remote `SANDBOX_URL` remain optional alternatives only; they are not required for any managed stack on Windows AMD64.
@@ -109,10 +109,10 @@ $env:MAWAM_WINDOWS_SANDBOX_TEST_FIXTURE = "1"
 $env:SANDBOX_STATE_DIR = "$env:LOCALAPPDATA\mawam\state\sandbox"
 go test -count=1 -v -timeout 10m .\internal\sandboxd -run '^TestWindowsSandbox(RealIsolation|NetworkDenial|ProcessTreeCleanup|CrossWorkloadFilesystemIsolation|StorageQuota)$'
 
-# Real provisioning and health probes for all five managed stacks
+# Real provisioning and health probes for all managed stacks (SDKs before dependent LSPs)
 $env:MAWAM_REAL_SMOKE = "1"
 $env:MAWAM_SMOKE_EXPECT_OS = "windows"
-foreach ($stack in "nodejs","ts-lsp","rust-lsp","go-lsp","video") {
+foreach ($stack in "nodejs","ts-lsp","go-sdk","go-lsp","rust-sdk","rust-lsp","video") {
   $env:MAWAM_SMOKE_STATE = "$env:RUNNER_TEMP\mawam-provision-smoke"
   $env:MAWAM_SMOKE_STACK = $stack
   go test -count=1 -v -timeout 25m .\internal\sandboxd -run '^TestRealProvisionSmoke$'

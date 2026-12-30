@@ -19,10 +19,10 @@ import type { NewProjectInput } from "@/domain/factories";
 import { isProjectKindAvailable, PROJECT_COLORS, PROJECT_KINDS, type AuthoringMode, type ProjectKind } from "@/domain/project";
 import { defaultFrameworkId, frameworksFor, isStackAvailable, stacksFor } from "@/domain/stacks";
 import { cn } from "@/lib/utils";
-import { DatabaseForm } from "./DatabaseForm";
+import { DatabaseForm } from "@/shared/components/database/DatabaseForm";
 import { ProjectIcon } from "./ProjectIcon";
-import { BrandLogo } from "./BrandLogo";
-import { OptionCard } from "./OptionCard";
+import { BrandLogo } from "@/shared/components/database/BrandLogo";
+import { OptionCard } from "@/shared/components/database/OptionCard";
 import { useDependenciesStore } from "@/store/dependencies-store";
 import { openWorkspaceSettings } from "@/store/settings-store";
 

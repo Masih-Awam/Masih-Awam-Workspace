@@ -1,6 +1,6 @@
 import { ControlButton, Controls } from "@xyflow/react";
 import { Hand, SquareDashedMousePointer } from "lucide-react";
-import { useStudioStore, type CanvasMode } from "@/store/studio-store";
+import { useStudioStore, type CanvasMode } from "@/features/studio/state/studio-store";
 
 interface Props {
   effectiveMode: CanvasMode;

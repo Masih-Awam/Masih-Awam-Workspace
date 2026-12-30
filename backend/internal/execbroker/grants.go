@@ -62,24 +62,27 @@ var lowRiskDevSessionTasks = map[string]bool{
 
 // ExecutionGrant represents a server-enforced, time- and scope-bound execution permission.
 type ExecutionGrant struct {
-	ID                string     `json:"id"`
-	Kind              string     `json:"kind"` // "single_shot" | "dev_session"
-	ActorID           string     `json:"actorId"`
-	CredentialID      string     `json:"credentialId,omitempty"`
-	IssuedBy          string     `json:"issuedBy"`
-	ProjectID         string     `json:"projectId"`
-	Capability        string     `json:"capability"` // "sandbox.dev" | "dependency.restore"
-	Tasks             []string   `json:"tasks"`
-	ExecutionLocation string     `json:"executionLocation"`
-	Revision          int64      `json:"revision,omitempty"`
-	TreeDigest        string     `json:"treeDigest,omitempty"`
-	Registries        []string   `json:"registries,omitempty"`
-	IssuedAt          time.Time  `json:"issuedAt"`
-	ExpiresAt         time.Time  `json:"expiresAt"`
-	ConsumedAt        *time.Time `json:"consumedAt,omitempty"`
-	RevokedAt         *time.Time `json:"revokedAt,omitempty"`
-	RevokedBy         string     `json:"revokedBy,omitempty"`
-	RevokeReason      string     `json:"revokeReason,omitempty"`
+	ID                string   `json:"id"`
+	Kind              string   `json:"kind"` // "single_shot" | "dev_session"
+	ActorID           string   `json:"actorId"`
+	CredentialID      string   `json:"credentialId,omitempty"`
+	IssuedBy          string   `json:"issuedBy"`
+	ProjectID         string   `json:"projectId"`
+	Capability        string   `json:"capability"` // "sandbox.dev" | "dependency.restore"
+	Tasks             []string `json:"tasks"`
+	ExecutionLocation string   `json:"executionLocation"`
+	Revision          int64    `json:"revision,omitempty"`
+	TreeDigest        string   `json:"treeDigest,omitempty"`
+	// Component scopes task/command target authorization to one workspace component.
+	// It is not separate filesystem or OS isolation between components in a monorepo.
+	Component    string     `json:"component,omitempty"`
+	Registries   []string   `json:"registries,omitempty"`
+	IssuedAt     time.Time  `json:"issuedAt"`
+	ExpiresAt    time.Time  `json:"expiresAt"`
+	ConsumedAt   *time.Time `json:"consumedAt,omitempty"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
+	RevokedBy    string     `json:"revokedBy,omitempty"`
+	RevokeReason string     `json:"revokeReason,omitempty"`
 }
 
 // IssueGrantRequest requests creation of a scoped grant or reusable development session.
@@ -92,6 +95,7 @@ type IssueGrantRequest struct {
 	Tasks        []string `json:"tasks"`
 	Revision     int64    `json:"revision,omitempty"`
 	TreeDigest   string   `json:"treeDigest,omitempty"`
+	Component    string   `json:"component,omitempty"`
 	Registries   []string `json:"registries,omitempty"`
 	TTLSeconds   int      `json:"ttlSeconds,omitempty"`
 }
@@ -107,6 +111,7 @@ type AuthorizeGrantRequest struct {
 	ExecutionLocation string
 	Revision          int64
 	TreeDigest        string
+	Component         string
 }
 
 // GrantAuditEvent records grant issuance, use, denial, expiry, and revocation without secrets.
@@ -119,6 +124,7 @@ type GrantAuditEvent struct {
 	Capability string    `json:"capability,omitempty"`
 	TaskID     string    `json:"taskId,omitempty"`
 	Revision   int64     `json:"revision,omitempty"`
+	Component  string    `json:"component,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 }
 
@@ -466,6 +472,12 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		return ExecutionGrant{}, fmt.Errorf("%w: ttlSeconds %d exceeds maximum %d", ErrPolicyDenied, ttl, maxTTL)
 	}
 
+	component := strings.TrimSpace(req.Component)
+	if component != "" {
+		if len(component) > 256 || strings.ContainsAny(component, "\\\x00") || strings.HasPrefix(component, "/") || strings.Contains(component, "..") || strings.Contains(component, ":") {
+			return ExecutionGrant{}, fmt.Errorf("%w: invalid component scope %q", ErrPolicyDenied, req.Component)
+		}
+	}
 	now := time.Now().UTC()
 	grant := ExecutionGrant{
 		ID:                "grant-" + uuid.NewString()[:12],
@@ -479,6 +491,7 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		ExecutionLocation: ExecutionModeWorkspaceSandbox,
 		Revision:          req.Revision,
 		TreeDigest:        strings.TrimSpace(req.TreeDigest),
+		Component:         component,
 		Registries:        cleanRegs,
 		IssuedAt:          now,
 		ExpiresAt:         now.Add(time.Duration(ttl) * time.Second),
@@ -502,6 +515,7 @@ func (gs *GrantStore) Issue(ctx context.Context, issuerID string, req IssueGrant
 		ProjectID:  grant.ProjectID,
 		Capability: grant.Capability,
 		Revision:   grant.Revision,
+		Component:  grant.Component,
 		Reason:     grant.Kind,
 	}); err != nil {
 		delete(gs.grants, grant.ID)
@@ -549,6 +563,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 			Capability: req.Capability,
 			TaskID:     taskID,
 			Revision:   req.Revision,
+			Component:  req.Component,
 			Reason:     reason,
 		})
 		return nil, fmt.Errorf("%w: %s", err, reason)
@@ -567,22 +582,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 		}
 		candidate = g
 	} else {
-		// Look for an active reusable dev_session matching actor, exact credential, project, capability, and task.
-		for _, g := range gs.grants {
-			if g.Kind != GrantKindDevSession || g.ProjectID != req.ProjectID || g.ActorID != req.ActorID || g.Capability != req.Capability {
-				continue
-			}
-			if g.CredentialID == "" || g.CredentialID != callerCredID {
-				continue
-			}
-			if g.RevokedAt != nil || !now.Before(g.ExpiresAt) {
-				continue
-			}
-			if slices.Contains(g.Tasks, taskID) {
-				candidate = g
-				break
-			}
-		}
+		candidate = gs.selectDevSessionLocked(req, taskID, callerCredID, now)
 		if candidate == nil {
 			return deny(ErrPolicyDenied, "", "denied", "no active scoped grant or dev_session authorizes this operation")
 		}
@@ -612,6 +612,11 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 	if !slices.Contains(candidate.Tasks, taskID) {
 		return deny(ErrPolicyDenied, candidate.ID, "denied", "task not in grant scope")
 	}
+	grantComponent := strings.TrimSpace(candidate.Component)
+	reqComponent := strings.TrimSpace(req.Component)
+	if grantComponent != "" && reqComponent != grantComponent {
+		return deny(ErrPolicyDenied, candidate.ID, "denied", fmt.Sprintf("component %q not in grant scope %q", reqComponent, grantComponent))
+	}
 	var consumedNow bool
 	if candidate.Kind == GrantKindSingleShot || candidate.Capability == CapabilityDependencyRestore {
 		if candidate.Revision != req.Revision || candidate.TreeDigest != req.TreeDigest {
@@ -640,6 +645,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 		Capability: req.Capability,
 		TaskID:     taskID,
 		Revision:   req.Revision,
+		Component:  req.Component,
 		Reason:     candidate.Kind,
 	}); err != nil {
 		if consumedNow {

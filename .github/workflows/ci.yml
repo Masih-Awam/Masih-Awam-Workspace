@@ -67,6 +67,9 @@ jobs:
       - name: Build apps
         working-directory: apps
         run: npm run build
+      - name: Typecheck tests
+        working-directory: apps
+        run: npm run typecheck:test
       - name: Install web dependencies
         working-directory: web
         run: npm ci --workspaces=false
@@ -81,6 +84,9 @@ jobs:
         run: npm test
       - run: node scripts/sync-webui.mjs
       - run: node scripts/check-max-lines.mjs
+      - run: node scripts/check-boundaries.mjs --self-test
+      - run: node scripts/check-boundaries.mjs
+      - run: node --test scripts/*.test.mjs
       - run: diff -rq skills/ backend/internal/webui/skills/
       - run: node --test cli/test/*.test.mjs
       - name: Upload built SPA artifact
@@ -539,7 +545,7 @@ jobs:
             export MAWAM_GO_BIN="$go_bin"
             export MAWAM_GO_BIN_SHA256="$(sha256sum "$(cygpath -u "$go_bin")" | awk '{print $1}')"
             win_state="$(cygpath -w "$state")"
-            for stack in nodejs ts-lsp rust-lsp go-lsp video; do
+            for stack in nodejs ts-lsp go-sdk go-lsp rust-sdk rust-lsp video; do
               MAWAM_SMOKE_STATE="$win_state" MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 25m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
             done
             exit 0
@@ -576,7 +582,7 @@ jobs:
           else
             export MAWAM_GO_BIN_SHA256="$(shasum -a 256 "$go_bin" | awk '{print $1}')"
           fi
-          for stack in nodejs ts-lsp rust-lsp go-lsp video; do
+          for stack in nodejs ts-lsp go-sdk go-lsp rust-sdk rust-lsp video; do
             if ! MAWAM_SMOKE_STATE="$state" MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 25m ./internal/sandboxd -run '^TestRealProvisionSmoke$'; then
               if [ "${{ matrix.platform }}" = "darwin" ]; then
                 log show --style syslog --predicate 'eventMessage CONTAINS "deny"' --last 2m | tail -n 80 || true

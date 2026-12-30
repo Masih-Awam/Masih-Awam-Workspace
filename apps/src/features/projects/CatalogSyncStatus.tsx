@@ -1,6 +1,6 @@
 import { SyncStatusPill } from "@/components/SyncStatusPill";
 import { requestCatalogSyncReconcile } from "@/lib/project-sync";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { useCatalogSyncStatus, useSyncStore } from "@/store/sync-store";
 
 /** Compact catalog sync state for the Projects toolbar, with a manual retry fallback. */

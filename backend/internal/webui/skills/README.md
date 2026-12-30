@@ -45,6 +45,8 @@ This directory is the **single canonical source** of **24 open-standard (`agents
 
 ## High-Code Skills
 
+High-Code skills encode repository-first instruction precedence, non-destructive instruction preservation, modular monorepo + feature-based generation, workspace component discovery (`source_workspace_discover`), and managed Go/Rust SDK + LSP dependency order.
+
 | Skill | Purpose |
 | --- | --- |
 | [`highcode-core`](./highcode-core/SKILL.md) | Canonical source-first High-Code workflow, OCC checkpoints, and handoff discipline. |

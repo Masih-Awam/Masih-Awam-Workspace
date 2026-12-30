@@ -5,10 +5,10 @@ import type {
   IdeRevisionMeta,
   IdeSearchMatch,
   IdeSnapshotSummary,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
-import { PanelResizeHandle } from "@/features/studio/frontend/PanelResizeHandle";
-import type { IdeSidebarTab } from "@/store/ide-store";
+import { PanelResizeHandle } from "@/shared/components/panel/PanelResizeHandle";
+import type { IdeSidebarTab } from "@/features/ide/state/ide-store";
 import { IdeActivityBar } from "./IdeActivityBar";
 import { GitHubSourceControlPanel, HighCodeDependenciesSidebar } from "./ide-lazy";
 import { IdeFileExplorer } from "./IdeFileExplorer";

@@ -35,8 +35,8 @@ import type { Project } from "@/domain/project";
 import { importersOfTable } from "@/domain/sharing";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/lib/use-layout";
-import { useProjectsStore } from "@/store/projects-store";
-import { dataTabId, useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { dataTabId, useStudioStore } from "@/features/studio/state/studio-store";
 import { ElementIcon } from "./ElementIcon";
 
 interface Props {

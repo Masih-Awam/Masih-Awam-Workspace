@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/table";
 import { moveRecord, patchRecordName, patchRecordValue, removeRecord } from "@/domain/attributes";
 import type { EntityElement } from "@/domain/model";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { DefaultValueInput } from "./DefaultValueInput";
 import { useRowReorder } from "./use-row-reorder";
 

@@ -1,6 +1,6 @@
 import { Download, FileArchive, ShieldAlert } from "lucide-react";
-import { formatBytes } from "@/domain/ide";
-import type { IdeArtifactRecord } from "@/domain/artifacts";
+import { formatBytes } from "@/features/ide/domain/ide";
+import type { IdeArtifactRecord } from "@/features/ide/domain/artifacts";
 
 export function BinaryFallbackViewer({ artifact }: { artifact: IdeArtifactRecord }) {
   return (

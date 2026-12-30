@@ -38,7 +38,7 @@ func openapiPathsCore() map[string]any {
 		"get": oaMap{
 			"tags":        []string{"OIDC"},
 			"summary":     "OIDC authorization endpoint",
-			"description": "Starts an OIDC authorization code + PKCE flow; redirects to `/api/v1/auth/login` or back to the client.",
+			"description": "Workspace downstream OIDC authorization endpoint; unauthenticated requests redirect to `/login?return_to=...` for Workspace device pairing.",
 			"parameters": []oaMap{
 				oaQueryParam("client_id", "Registered OIDC client id.", true, oaMap{"type": "string"}),
 				oaQueryParam("redirect_uri", "Registered callback URI.", true, oaMap{"type": "string"}),
@@ -88,60 +88,110 @@ func openapiPathsCore() map[string]any {
 	p["/api/v1/auth/status"] = oaMap{
 		"get": oaMap{
 			"tags":    []string{"Session"},
-			"summary": "Nexus OIDC SSO configuration status",
+			"summary": "Single built-in Nexus device pairing availability",
 			"responses": oaMap{
 				"200": oaMap{
-					"description": "SSO status.",
+					"description": "Pairing status without secrets. available=false with httpsRequired=true is fail-closed guidance for non-loopback HTTP origins.",
 					"content": oaJSON(oaMap{
 						"type":     "object",
-						"required": []string{"sso", "provider", "issuer", "configured", "loginUrl"},
+						"required": []string{"sso", "provider", "issuer", "configured", "authMethod", "available", "httpsRequired", "device"},
 						"properties": oaMap{
-							"sso":        oaMap{"type": "boolean"},
-							"provider":   oaMap{"type": "string"},
-							"issuer":     oaMap{"type": "string"},
-							"configured": oaMap{"type": "boolean"},
-							"loginUrl":   oaMap{"type": "string"},
+							"sso":           oaMap{"type": "boolean"},
+							"provider":      oaMap{"type": "string"},
+							"issuer":        oaMap{"type": "string"},
+							"configured":    oaMap{"type": "boolean"},
+							"authMethod":    oaMap{"type": "string", "enum": []string{"device_authorization"}},
+							"available":     oaMap{"type": "boolean"},
+							"httpsRequired": oaMap{"type": "boolean"},
+							"message":       oaMap{"type": "string"},
+							"device": oaMap{"type": "object", "properties": oaMap{
+								"startUrl":  oaMap{"type": "string"},
+								"statusUrl": oaMap{"type": "string"},
+								"cancelUrl": oaMap{"type": "string"},
+								"available": oaMap{"type": "boolean"},
+							}},
 						},
 					}),
 				},
 			},
 		},
 	}
-	p["/api/v1/auth/login"] = oaMap{
-		"get": oaMap{
-			"tags":       []string{"Session"},
-			"summary":    "Start Masih Awam Nexus OIDC SSO login (Authorization Code + PKCE S256)",
-			"parameters": []oaMap{oaQueryParam("return_to", "Safe relative return path.", false, oaMap{"type": "string"})},
-			"responses":  oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorization endpoint.")},
+	deviceStartBody := oaMap{"required": false, "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"returnTo": oaMap{"type": "string"}, "desktop": oaMap{"type": "boolean"}}})}
+	deviceTxBody := oaMap{"required": true, "content": oaJSON(oaMap{"type": "object", "required": []string{"transactionId"}, "properties": oaMap{"transactionId": oaMap{"type": "string"}}})}
+	deviceStartSchema := oaMap{
+		"type":     "object",
+		"required": []string{"transactionId", "userCode", "verificationUri", "expiresAt", "expiresIn", "interval", "returnTo", "desktop"},
+		"properties": oaMap{
+			"transactionId":           oaMap{"type": "string"},
+			"userCode":                oaMap{"type": "string"},
+			"verificationUri":         oaMap{"type": "string"},
+			"verificationUriComplete": oaMap{"type": "string"},
+			"expiresAt":               oaMap{"type": "string", "format": "date-time"},
+			"expiresIn":               oaMap{"type": "integer"},
+			"interval":                oaMap{"type": "integer"},
+			"returnTo":                oaMap{"type": "string"},
+			"desktop":                 oaMap{"type": "boolean"},
 		},
 	}
-	p["/api/v1/auth/callback"] = oaMap{
-		"get": oaMap{
-			"tags":    []string{"Session"},
-			"summary": "OIDC SSO callback (exchanges code, verifies ID token, sets sealed HttpOnly session cookie)",
-			"parameters": []oaMap{
-				oaQueryParam("code", "Authorization code.", false, oaMap{"type": "string"}),
-				oaQueryParam("state", "Opaque CSRF state.", false, oaMap{"type": "string"}),
-				oaQueryParam("iss", "Issuer parameter (RFC 9700).", false, oaMap{"type": "string"}),
-			},
-			"responses": oaMap{"303": oaRedirect("Redirect to return_to or /login?auth_error=...")},
+	deviceStartResponse := oaMap{
+		"200": oaMap{"description": "Public pairing material only (transaction id, user code, official verification link, expiry/interval). Secret device_code/tokens never appear.", "content": oaJSON(deviceStartSchema)},
+		"400": oaProblem("Invalid return_to/request."),
+		"403": oaProblem("Cross-origin or CSRF request refused."),
+		"413": oaProblem("Request body too large."),
+		"415": oaProblem("JSON content type required."),
+		"428": oaProblem("Stable browser pairing credential initialized; retry sign-in with the returned HttpOnly cookie."),
+		"429": oaProblemRetry("Pairing rate/concurrency limit reached."),
+		"500": oaProblem("Internal error."),
+		"503": oaProblemRetry("Provider unavailable or HTTPS required."),
+	}
+	p["/api/v1/auth/device/start"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Start explicit browser-bound Nexus device pairing", "requestBody": deviceStartBody, "responses": deviceStartResponse}}
+	deviceStatusSchema := oaMap{
+		"type": "object",
+		"properties": oaMap{
+			"status":     oaMap{"type": "string", "enum": []string{"pending", "complete", "denied", "expired", "error"}},
+			"retryAfter": oaMap{"type": "integer"},
+			"returnTo":   oaMap{"type": "string"},
+			"error":      oaMap{"type": "string"},
+			"desktop":    oaMap{"type": "boolean"},
 		},
 	}
+	deviceStatusResponse := oaMap{
+		"200": oaMap{"description": "Browser-bound state: pending (with retryAfter), complete (session cookie set once), denied, expired, or error. Status POST is same-origin JSON; no caching.", "content": oaJSON(deviceStatusSchema)},
+		"400": oaProblem("Invalid transaction request."),
+		"403": oaProblem("Transaction binding/desktop instance mismatch."),
+		"413": oaProblem("Request body too large."),
+		"415": oaProblem("JSON content type required."),
+		"500": oaProblem("Internal error."),
+		"503": oaProblemRetry("Provider unavailable or HTTPS required."),
+	}
+	p["/api/v1/auth/device/status"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Demand-driven, interval-enforced pairing status and one-time completion", "requestBody": deviceTxBody, "responses": deviceStatusResponse}}
+	p["/api/v1/auth/device/complete"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Atomic completion alias for an approved browser/desktop-bound pairing", "requestBody": deviceTxBody, "responses": deviceStatusResponse}}
+	p["/api/v1/auth/device/cancel"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Cancel a browser/desktop-bound pairing transaction", "requestBody": deviceTxBody, "responses": oaMap{"200": oaMap{"description": "Pairing canceled.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"status": oaMap{"type": "string"}}})}, "400": oaProblem("Invalid transaction request."), "403": oaProblem("Transaction binding/desktop instance mismatch."), "413": oaProblem("Request body too large."), "415": oaProblem("JSON content type required."), "500": oaProblem("Internal error.")}}}
 	logoutOp := oaMap{
 		"tags":        []string{"Session"},
-		"summary":     "Sign out and build Nexus RP-Initiated Logout URL (desktop returns no provider logout URL)",
+		"summary":     "Sign out locally, cancel outstanding pairings, and clear session/desktop cookies",
 		"security":    sec,
 		"requestBody": oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})},
-		"responses":   oaMap{"200": oaMap{"description": "Browser logout returns end_session_url; desktop logout returns {desktop:true} after clearing local session and pending handoffs without exposing id_token_hint.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"end_session_url": oaMap{"type": "string"}, "desktop": oaMap{"type": "boolean"}}})}},
+		"responses":   oaMap{"200": oaMap{"description": "Local logout completed without any upstream end-session redirect.", "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"ok": oaMap{"type": "boolean"}, "desktop": oaMap{"type": "boolean"}}})}},
 	}
 	p["/api/v1/auth/logout"] = oaMap{"post": logoutOp}
 	p["/api/v1/logout"] = oaMap{"post": logoutOp}
-	desktopBody := oaMap{"required": false, "content": oaJSON(oaMap{"type": "object", "properties": oaMap{"returnTo": oaMap{"type": "string"}, "transactionId": oaMap{"type": "string"}}})}
-	desktopJSON := oaMap{"200": oaMap{"description": "Desktop handoff state or completion (session cookie is HttpOnly).", "content": oaJSON(oaMap{"type": "object"})}}
-	p["/api/v1/auth/desktop/start"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Start RFC 8252 desktop external-browser handoff bound to the desktop instance", "requestBody": desktopBody, "responses": desktopJSON}}
-	p["/api/v1/auth/desktop/authorize"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "System-browser OIDC authorization entry for a desktop transaction", "parameters": []oaMap{oaQueryParam("tx", "Desktop transaction id.", true, oaMap{"type": "string"})}, "responses": oaMap{"303": oaRedirect("Redirect to Nexus OIDC authorization."), "400": oaHTML("Expired or unknown transaction.")}}}
-	p["/api/v1/auth/desktop/status"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Poll/consume desktop sign-in proof for the initiating desktop instance", "requestBody": desktopBody, "responses": desktopJSON}}
-	p["/api/v1/auth/desktop/cancel"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Cancel a desktop sign-in transaction", "requestBody": desktopBody, "responses": desktopJSON}}
+	retiredRedirect := oaMap{"303": oaRedirect("/login?auth_error=retired_flow")}
+	retiredPostBody := oaMap{"required": false, "content": oaJSON(oaMap{"type": "object"})}
+	retiredPostResponses := oaMap{
+		"303": oaRedirect("/login?auth_error=retired_flow"),
+		"400": oaProblem("Invalid request."),
+		"403": oaProblem("Cross-origin or CSRF request refused."),
+		"413": oaProblem("Request body too large."),
+		"415": oaProblem("JSON content type required."),
+		"500": oaProblem("Internal error."),
+	}
+	p["/api/v1/auth/login"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "Retired legacy login entry; navigates to the single device pairing UI", "responses": retiredRedirect}}
+	p["/api/v1/auth/callback"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "Retired legacy OAuth callback; never accepts codes and navigates to the pairing UI", "responses": retiredRedirect}}
+	p["/api/v1/auth/desktop/start"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Retired legacy desktop handoff start; navigates to the pairing UI", "requestBody": retiredPostBody, "responses": retiredPostResponses}}
+	p["/api/v1/auth/desktop/authorize"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "Retired legacy desktop browser handoff; navigates to the pairing UI", "responses": retiredRedirect}}
+	p["/api/v1/auth/desktop/status"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Retired legacy desktop status route", "requestBody": retiredPostBody, "responses": retiredPostResponses}}
+	p["/api/v1/auth/desktop/cancel"] = oaMap{"post": oaMap{"tags": []string{"Session"}, "summary": "Retired legacy desktop cancel route", "requestBody": retiredPostBody, "responses": retiredPostResponses}}
 	p["/api/v1/desktop/bootstrap"] = oaMap{"get": oaMap{"tags": []string{"Session"}, "summary": "Inert same-origin desktop bootstrap page loaded before native WebView policy installation", "responses": oaMap{"200": oaHTML("Static inert HTML bootstrap page with no scripts, remote code, or privileged bridge.")}}}
 	meOp := oaMap{
 		"tags":      []string{"Session"},
@@ -181,6 +231,13 @@ func openapiPathsCore() map[string]any {
 			"tags":      []string{"Session"},
 			"summary":   "List built-in Agent Skills and their HTTP URLs",
 			"responses": oaMap{"200": oaMap{"description": "Agent Skills manifest.", "content": oaJSON(oaMap{"type": "object"})}},
+		},
+	}
+	p["/api/v1/skills/installer.mjs"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "Download the cross-platform safe Agent Skills installer script",
+			"responses": oaMap{"200": oaMap{"description": "Node.js installer script.", "content": oaMap{"text/javascript": oaMap{"schema": oaMap{"type": "string"}}}}},
 		},
 	}
 	p["/api/v1/skills/bundle.tar.gz"] = oaMap{

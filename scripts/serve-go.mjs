@@ -1,8 +1,16 @@
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import {
+  goBuildInvocation,
+  npmInvocation,
+  platformBinaryPath,
+  runSpawnSync,
+} from "./lib/commands.mjs";
+import { isSpaBuildFresh, recordSpaBuild } from "./lib/spa-freshness.mjs";
+import { syncWebui } from "./sync-webui.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = process.env.PORT || "3000";
@@ -10,8 +18,7 @@ const bindHost = process.env.BIND_HOST || "0.0.0.0";
 const issuer = process.env.ISSUER || process.env.APP_URL || `http://localhost:${port}`;
 const mawamHome = process.env.MAWAM_HOME || path.join(rootDir, ".mawam-data");
 const webDir = path.join(rootDir, "apps", "dist");
-const binName = process.platform === "win32" ? "mawam.exe" : "mawam";
-const binPath = path.join(rootDir, "bin", binName);
+const binPath = platformBinaryPath(rootDir);
 
 function normalizeFrameAncestors(raw) {
   if (!raw) return "";
@@ -24,18 +31,40 @@ function normalizeFrameAncestors(raw) {
 
 const frameAncestors = process.env.FRAME_ANCESTORS || normalizeFrameAncestors(process.env.CSP_HEADER_VALUE);
 
-function runOrExit(cmd, args, cwd = rootDir) {
-  const res = spawnSync(cmd, args, { cwd, stdio: "inherit" });
+function runOrExit(command, args, cwd = rootDir) {
+  let res;
+  try {
+    res = runSpawnSync(command, args, { cwd, stdio: "inherit", env: process.env });
+  } catch (error) {
+    console.error(`[start] ${error.message}`);
+    process.exit(1);
+  }
   if ((res.status ?? 1) !== 0) {
     process.exit(res.status ?? 1);
   }
 }
 
-if (!existsSync(path.join(webDir, "index.html"))) {
-  runOrExit("npm", ["run", "build", "--workspace=masih-awam-workspace-app"]);
+// Freshness contract:
+// - SPA output is rebuilt when its complete source-content fingerprint or actual
+//   output-content digest differs from the last recorded production build
+//   (missing file, edit, deletion, preserved mtime, or corrupted output).
+// - Embedded assets are content-synced (no-op when identical).
+// - Go build is always invoked so the normal Go cache handles deletions/mtime
+//   safely (~100 ms warm); stale binaries are never trusted by timestamp alone.
+if (!isSpaBuildFresh(rootDir)) {
+  const npm = npmInvocation(["run", "build:web"]);
+  runOrExit(npm.command, npm.args);
+  recordSpaBuild(rootDir);
 }
-runOrExit(process.execPath, [path.join(rootDir, "scripts", "sync-webui.mjs")]);
-runOrExit("go", ["-C", path.join(rootDir, "backend"), "build", "-o", binPath, "./cmd/mawam"]);
+try {
+  syncWebui({ rootDir });
+} catch (error) {
+  console.error(`[start] embedded asset sync failed: ${error?.message ?? error}`);
+  process.exit(1);
+}
+mkdirSync(path.dirname(binPath), { recursive: true });
+const go = goBuildInvocation({ backendDir: path.join(rootDir, "backend"), output: binPath });
+runOrExit(go.command, go.args);
 
 const child = spawn(
   binPath,

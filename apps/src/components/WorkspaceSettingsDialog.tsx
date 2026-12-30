@@ -377,7 +377,7 @@ export function WorkspaceSettingsDialog({
                   <h3 className="text-sm font-semibold text-foreground">Single Sign-On (OIDC)</h3>
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  Authentication, passwords, and session management are handled by Masih Awam Nexus via OIDC Authorization Code + PKCE.
+                  Authentication and session management use built-in Masih Awam Nexus device pairing. Confirm the displayed code on the official Masih Awam page; no password is entered in Workspace.
                 </p>
               </div>
             </div>

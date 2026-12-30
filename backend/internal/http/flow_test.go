@@ -182,8 +182,8 @@ func (e *env) getCode(challenge string) string {
 	e.t.Helper()
 	target := authorizeQuery(challenge, nil)
 	r := e.do("GET", target, nil, nil)
-	if r.StatusCode != 302 || !strings.HasPrefix(r.Header.Get("Location"), "/api/v1/auth/login?return_to=") {
-		e.t.Fatalf("anonymous authorize should redirect to Nexus SSO login, got %d %s", r.StatusCode, r.Header.Get("Location"))
+	if r.StatusCode != 302 || !strings.HasPrefix(r.Header.Get("Location"), "/login?return_to=") {
+		e.t.Fatalf("anonymous authorize should redirect to the Workspace pairing login, got %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	e.signedIn()
 	r = e.do("GET", target, nil, nil)
@@ -455,7 +455,7 @@ func TestLogoutEndsSessionAndHonoursRegisteredRedirects(t *testing.T) {
 		t.Fatal("logout must clear the session cookie")
 	}
 	// The session is gone server-side: authorize asks for a login again.
-	if r := e.do("GET", authorizeQuery(challenge, nil), nil, nil); !strings.HasPrefix(r.Header.Get("Location"), "/api/v1/auth/login?return_to=") {
+	if r := e.do("GET", authorizeQuery(challenge, nil), nil, nil); !strings.HasPrefix(r.Header.Get("Location"), "/login?return_to=") {
 		t.Fatalf("after logout authorize must ask for login, got %q", r.Header.Get("Location"))
 	}
 	// An unregistered post-logout target is ignored.

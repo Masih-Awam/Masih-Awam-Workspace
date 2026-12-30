@@ -3,7 +3,7 @@ import { ArrowUpDown, Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight
 import { Checkbox, Popover } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { buttonVariants, parseStringList, parseTableRows } from "./shadcn-utils";
-import { TABLE_VARIANT_CSS } from "./table-variant";
+import { TABLE_VARIANT_CSS } from "@/domain/table-variant";
 
 const DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 

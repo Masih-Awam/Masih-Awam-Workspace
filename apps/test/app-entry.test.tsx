@@ -45,7 +45,7 @@ vi.mock("@/features/studio/editors/ui/StandalonePreviewPage", () => ({
   StandalonePreviewPage: () => <div>MockPreviewPage</div>,
 }));
 
-import { App } from "@/App";
+import { App } from "@/app/App";
 
 describe("App routes", () => {
   afterEach(cleanup);

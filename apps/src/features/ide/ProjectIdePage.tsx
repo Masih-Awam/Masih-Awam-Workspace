@@ -8,7 +8,7 @@ import {
   evictIdeCacheApi,
   getIdeLspCompletionApi,
   getIdeLspDefinitionApi, getIdeLspDiagnosticsApi, getIdeLspHoverApi,
-} from "@/adapters/ide-api";
+} from "@/features/ide/api/ide-api";
 import { subscribeProjectSync } from "@/lib/project-sync";
 import type { SyncResourceResult } from "@/lib/project-sync-types";
 import { combineProjectSyncOutcomes, reconcileIdeProjectModel, syncErrorResult } from "./ide-model-reconcile";
@@ -31,12 +31,12 @@ import {
   isPreviewableDocPath,
   isTabDirty,
   type IdeLSPDiagnostic,
-} from "@/domain/ide";
+} from "@/features/ide/domain/ide";
 import { authoringModeOf, kindLabel, techLabel } from "@/domain/project";
 import { useGitHubStore } from "@/store/github-store";
-import { useIdeStore } from "@/store/ide-store";
+import { useIdeStore } from "@/features/ide/state/ide-store";
 import { useDependencyStore } from "@/store/dependency-store";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { IdeFooter } from "./IdeFooter";
 import {
   GitHubConflictResolver,
@@ -140,6 +140,10 @@ export function ProjectIdePage() {
     capabilities,
     lspServers,
     workload,
+    workspace,
+    workspaceError,
+    selectedComponent,
+    setSelectedComponent,
     jobs,
     activeJob,
     startingJob,
@@ -750,6 +754,10 @@ export function ProjectIdePage() {
             jobs={jobs}
             activeJob={activeJob}
             diagnostics={visibleDiagnostics}
+            workspace={workspace}
+            workspaceError={workspaceError}
+            selectedComponent={selectedComponent}
+            onSelectComponent={setSelectedComponent}
             startingJob={startingJob}
             taskError={taskError}
             onClearTaskError={clearTaskError}

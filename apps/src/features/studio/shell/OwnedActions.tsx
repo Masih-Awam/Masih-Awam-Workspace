@@ -6,8 +6,8 @@ import type { UiElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { actionsOf, lifecycleFor } from "@/domain/ui";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { ActionParameters, AddParameterButton, AddParameterMenuItems } from "./ActionParameters";
 import { useAddOwnedAction } from "./use-add-owned-action";
 

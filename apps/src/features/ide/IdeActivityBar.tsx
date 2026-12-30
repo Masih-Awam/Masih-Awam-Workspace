@@ -1,7 +1,7 @@
 import { Files, GitBranch, History, Network, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AuthoringMode } from "@/domain/project";
-import type { IdeSidebarTab } from "@/store/ide-store";
+import type { IdeSidebarTab } from "@/features/ide/state/ide-store";
 
 interface Props {
   sidebarTab: IdeSidebarTab;

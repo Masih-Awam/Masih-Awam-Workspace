@@ -6,8 +6,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { autoLayoutFlow } from "@/domain/flow-layout";
 import type { FlowElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { startRun, stopRun } from "../../debug";
 import { EditableTitle } from "../EditableTitle";
 import { CanvasGridControl } from "../CanvasGridControl";

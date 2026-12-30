@@ -3,8 +3,8 @@ import {
   AlertTriangle, Box, Download, Film, FileText, Image as ImageIcon,
   Music, Play, RefreshCw, Square, Trash2,
 } from "lucide-react";
-import { cancelIdeJobApi, getIdeJobApi, startIdeJobApi } from "@/adapters/ide-api";
-import { deleteIdeArtifactApi, listIdeArtifactsApi } from "@/adapters/ide-artifacts-api";
+import { cancelIdeJobApi, getIdeJobApi, startIdeJobApi } from "@/features/ide/api/ide-api";
+import { deleteIdeArtifactApi, listIdeArtifactsApi } from "@/features/ide/api/ide-artifacts-api";
 import type { SyncApplyResult } from "@/domain/sync";
 import { subscribeProjectSync } from "@/lib/project-sync";
 import { CodeEditorSkeleton, PanelListSkeleton } from "@/components/PageSkeletons";
@@ -18,8 +18,8 @@ import {
   type IdeArtifactRecord,
   type IdeArtifactsResponse,
   type IdeArtifactViewerKind,
-} from "@/domain/artifacts";
-import { formatBytes, type IdeJobRecord } from "@/domain/ide";
+} from "@/features/ide/domain/artifacts";
+import { formatBytes, type IdeJobRecord } from "@/features/ide/domain/ide";
 
 type ArtifactsLoadOutcome =
   | { state: "applied" }

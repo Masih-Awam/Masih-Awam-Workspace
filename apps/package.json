@@ -5,8 +5,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite build --watch",
-    "build": "tsc -b && vite build",
+    "dev": "vite",
+    "build": "npm run typecheck:app && vite build",
+    "typecheck": "npm run typecheck:app && npm run typecheck:test",
+    "typecheck:app": "tsc -b tsconfig.app.json",
+    "typecheck:test": "tsc -b tsconfig.test.json",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run"
   },

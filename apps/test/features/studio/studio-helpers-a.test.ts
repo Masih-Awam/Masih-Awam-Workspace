@@ -12,8 +12,8 @@ const { mockStudioStore, mockProjectsStore, mockCodegenApi, mockRunFlow, mockRun
     mockRunTestCase: vi.fn(),
   }));
 
-vi.mock("@/store/studio-store", () => ({ useStudioStore: mockStudioStore }));
-vi.mock("@/store/projects-store", () => ({ useProjectsStore: mockProjectsStore }));
+vi.mock("@/features/studio/state/studio-store", () => ({ useStudioStore: mockStudioStore }));
+vi.mock("@/shared/state/projects-store", () => ({ useProjectsStore: mockProjectsStore }));
 vi.mock("@/adapters/codegen-api", () => mockCodegenApi);
 vi.mock("@/domain/run", () => ({ runFlow: mockRunFlow, runLifecycle: mockRunLifecycle }));
 vi.mock("@/domain/test-runner", () => ({ runTestSuite: mockRunTestSuite, runTestCase: mockRunTestCase }));

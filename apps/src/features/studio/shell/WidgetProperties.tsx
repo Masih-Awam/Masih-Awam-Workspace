@@ -13,7 +13,7 @@ import { WIDGET_DEFS, blockReaches, blockUses, classesOf, componentOf, instanceH
 import { shadcnFieldsFor } from "@/domain/shadcn-props";
 import { ContainerLayoutControls } from "./ContainerLayoutControls";
 import { ContainerContentsEditor } from "./ContainerContentsEditor";
-import { TABLE_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/table-variant";
+import { TABLE_STYLE_OPTIONS } from "@/domain/table-variant";
 import { ACTIVITY_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/activity-feed-variant";
 import { NAVBAR_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/navbar-styles";
 import { LOGO_CLOUD_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/logo-cloud-styles";
@@ -23,7 +23,7 @@ import { FOOTER_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/footer
 import { PhotoUploadField } from "./PhotoUploadField";
 import { withDesignSystem } from "@/domain/design-system";
 import { tailwindTheme } from "@/lib/tailwind-theme";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { DataSelect } from "../expression/DataSelect";
 import { ExpressionField } from "../expression/ExpressionField";
 import { Row } from "./PropertyRow";

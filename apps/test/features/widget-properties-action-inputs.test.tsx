@@ -12,7 +12,7 @@ const mockStore = vi.hoisted(() => ({
   updateElement: vi.fn(),
 }));
 
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: (selector: (state: typeof mockStore) => unknown) => selector(mockStore),
 }));
 

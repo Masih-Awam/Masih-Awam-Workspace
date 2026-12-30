@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 var ErrInvalidPinConfig = errors.New("invalid trusted toolchain pin configuration")
@@ -211,71 +213,319 @@ func containsUnquoted(line string, ch1, ch2 byte) bool {
 	return false
 }
 
-var allowedCargoSections = map[string]bool{
-	"package":          true,
-	"lib":              true,
-	"bin":              true,
-	"dependencies":     true,
-	"dev-dependencies": true,
-	"profile.dev":      true,
-	"profile.test":     true,
-	"profile.release":  true,
-}
-
-// validateCargoTomlSemantic implements a strict conservative supported-subset TOML validator.
-// Any unknown section, multi-line string, inline table, dotted key, malformed line, or native/build directive fails closed.
+// validateCargoTomlSemantic accepts a conservative, safe subset of Cargo manifests:
+// single-package crates and local Cargo workspaces with validated member paths and
+// dependency specs. Native build scripts, proc-macros, remote git/registry overrides,
+// path traversal, and unknown tables remain denied.
 func validateCargoTomlSemantic(src string) string {
-	if strings.Contains(src, `"""`) || strings.Contains(src, `'''`) {
+	if strings.Contains(src, "\"\"\"") || strings.Contains(src, "'''") {
 		return "multi-line TOML strings are rejected by conservative Cargo.toml policy"
 	}
-	section := ""
-	for _, rawLine := range strings.Split(src, "\n") {
-		line := strings.TrimSpace(stripTOMLComment(rawLine))
-		if line == "" {
-			continue
+	var root map[string]any
+	if _, err := toml.Decode(src, &root); err != nil {
+		return "malformed Cargo.toml rejected by conservative policy: " + err.Error()
+	}
+	allowedTop := map[string]bool{
+		"package": true, "lib": true, "bin": true, "dependencies": true,
+		"dev-dependencies": true, "profile": true, "workspace": true,
+	}
+	for key, val := range root {
+		if !allowedTop[key] {
+			return fmt.Sprintf("unsupported Cargo.toml section [%s] rejected by conservative policy", key)
 		}
-		if strings.HasPrefix(line, "[") {
-			if !strings.HasSuffix(line, "]") {
-				return "malformed TOML section header rejected by conservative Cargo.toml policy"
+		switch key {
+		case "package":
+			if reason := validateCargoPackageTable(val); reason != "" {
+				return reason
 			}
-			isArray := strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]")
-			sec := strings.ToLower(strings.TrimSpace(strings.Trim(line, "[]")))
-			if sec == "build-dependencies" || strings.HasSuffix(sec, ".build-dependencies") {
-				return "Cargo [build-dependencies] is denied without owner-approved native-build grant"
+		case "lib":
+			if reason := validateCargoLibTable(val); reason != "" {
+				return reason
 			}
-			if strings.HasPrefix(sec, "patch.") || sec == "patch" || sec == "replace" || strings.HasPrefix(sec, "replace.") {
-				return "Cargo [patch]/[replace] overrides are denied without owner-approved dependency grant"
+		case "bin":
+			if reason := validateCargoBinTable(val); reason != "" {
+				return reason
 			}
-			if !allowedCargoSections[sec] || (isArray && sec != "bin") {
-				return fmt.Sprintf("unsupported Cargo.toml section [%s] rejected by conservative policy", sec)
+		case "dependencies", "dev-dependencies":
+			if reason := validateCargoDependencyTable(val); reason != "" {
+				return reason
 			}
-			section = sec
-			continue
+		case "workspace":
+			if reason := validateCargoWorkspaceTable(val); reason != "" {
+				return reason
+			}
+		case "profile":
+			if reason := validateCargoProfileTable(val); reason != "" {
+				return reason
+			}
 		}
-		if section == "" {
-			return "top-level Cargo.toml key outside allowed section rejected by conservative policy"
+	}
+	return ""
+}
+
+func cargoTable(v any) (map[string]any, bool) {
+	m, ok := v.(map[string]any)
+	return m, ok
+}
+
+func validateCargoPackageTable(v any) string {
+	tbl, ok := cargoTable(v)
+	if !ok {
+		return "Cargo [package] must be a table"
+	}
+	allowed := map[string]bool{
+		"name": true, "version": true, "edition": true, "description": true, "license": true,
+		"authors": true, "repository": true, "rust-version": true, "publish": true,
+		"default-run": true, "readme": true, "keywords": true, "categories": true,
+		"homepage": true, "documentation": true, "build": true, "links": true,
+		"include": true, "exclude": true, "autobins": true, "autoexamples": true,
+		"autotests": true, "autobenches": true, "resolver": true, "workspace": true,
+	}
+	for k, val := range tbl {
+		if !allowed[k] {
+			return fmt.Sprintf("unsupported Cargo [package] key %q rejected by conservative policy", k)
 		}
-		if containsUnquoted(line, '{', '}') {
-			return "inline TOML tables are rejected by conservative Cargo.toml policy"
+		if k == "build" {
+			if b, isBool := val.(bool); !isBool || b {
+				return "Cargo package.build script is denied without owner-approved native-build grant"
+			}
 		}
-		eq := strings.IndexByte(line, '=')
-		if eq <= 0 {
-			return "unrecognized/multi-line Cargo.toml statement rejected by conservative policy"
+		if k == "links" {
+			return "Cargo package.links native build directive is denied without owner-approved native-build grant"
 		}
-		rawKey := strings.TrimSpace(line[:eq])
-		if strings.Contains(rawKey, `\`) {
-			return "escaped TOML keys are rejected by conservative Cargo.toml policy"
+	}
+	return ""
+}
+
+func validateCargoPathValue(v any) string {
+	p, ok := v.(string)
+	if !ok {
+		return "Cargo path must be a string"
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	if norm == "" || strings.HasPrefix(norm, "/") || strings.Contains(norm, ":") || strings.HasPrefix(norm, "../") || norm == ".." || strings.Contains(norm, "/../") {
+		return "Cargo path escapes the repository: " + p
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return "Cargo path escapes the repository: " + p
 		}
-		if strings.Contains(rawKey, ".") {
-			return "dotted TOML keys are rejected by conservative Cargo.toml policy"
+	}
+	return ""
+}
+
+func validateCargoPathList(v any, label string) string {
+	list, ok := v.([]any)
+	if !ok {
+		if strList, isStr := v.([]string); isStr {
+			list = make([]any, 0, len(strList))
+			for _, s := range strList {
+				list = append(list, s)
+			}
+		} else {
+			return "Cargo " + label + " must be an array"
 		}
-		key := strings.ToLower(strings.Trim(rawKey, `"'`))
-		val := strings.ToLower(strings.TrimSpace(line[eq+1:]))
-		if section == "package" && key == "build" && val != "false" {
-			return "Cargo package.build script is denied without owner-approved native-build grant"
+	}
+	for _, item := range list {
+		s, ok := item.(string)
+		if !ok {
+			return "Cargo " + label + " entries must be strings"
 		}
-		if key == "proc-macro" && val != "false" {
-			return "Cargo proc-macro=true is denied without owner-approved native-build grant"
+		s = strings.TrimSpace(s)
+		if s == "" || strings.HasPrefix(s, "/") || strings.Contains(s, ":") || strings.Contains(s, "\\") {
+			return "Cargo " + label + " entry escapes the repository: " + s
+		}
+		for _, seg := range strings.Split(s, "/") {
+			if seg == ".." {
+				return "Cargo " + label + " entry escapes the repository: " + s
+			}
+		}
+	}
+	return ""
+}
+
+func validateCargoLibTable(v any) string {
+	tbl, ok := cargoTable(v)
+	if !ok {
+		return "Cargo [lib] must be a table"
+	}
+	allowed := map[string]bool{"name": true, "path": true, "crate-type": true, "proc-macro": true, "required-features": true, "bench": true, "test": true, "doc": true, "doctest": true, "harness": true}
+	for k, val := range tbl {
+		if !allowed[k] {
+			return fmt.Sprintf("unsupported Cargo [lib] key %q rejected", k)
+		}
+		if k == "path" {
+			if reason := validateCargoPathValue(val); reason != "" {
+				return reason
+			}
+		}
+		if k == "proc-macro" {
+			if b, isBool := val.(bool); !isBool || b {
+				return "Cargo proc-macro=true is denied without owner-approved native-build grant"
+			}
+		}
+	}
+	return ""
+}
+
+func validateCargoBinTable(v any) string {
+	validateEntry := func(tbl map[string]any) string {
+		allowed := map[string]bool{"name": true, "path": true, "required-features": true, "test": true, "bench": true, "doc": true, "doctest": true, "harness": true, "edition": true}
+		for k, val := range tbl {
+			if !allowed[k] {
+				return fmt.Sprintf("unsupported Cargo [[bin]] key %q rejected", k)
+			}
+			if k == "path" {
+				if reason := validateCargoPathValue(val); reason != "" {
+					return reason
+				}
+			}
+		}
+		return ""
+	}
+	switch typed := v.(type) {
+	case []any:
+		for _, item := range typed {
+			tbl, ok := cargoTable(item)
+			if !ok {
+				return "Cargo [[bin]] entries must be tables"
+			}
+			if reason := validateEntry(tbl); reason != "" {
+				return reason
+			}
+		}
+	case []map[string]any:
+		for _, tbl := range typed {
+			if reason := validateEntry(tbl); reason != "" {
+				return reason
+			}
+		}
+	case map[string]any:
+		for _, item := range typed {
+			if s, ok := item.(string); ok {
+				if reason := validateCargoPathValue(s); reason != "" {
+					return reason
+				}
+				continue
+			}
+			tbl, ok := cargoTable(item)
+			if !ok {
+				return "Cargo [bin] values must be paths or tables"
+			}
+			if reason := validateEntry(tbl); reason != "" {
+				return reason
+			}
+		}
+	default:
+		return "Cargo bin section must be an array or table"
+	}
+	return ""
+}
+
+func validateCargoDependencySpec(spec any) string {
+	switch typed := spec.(type) {
+	case string:
+		return ""
+	case map[string]any:
+		allowed := map[string]bool{"version": true, "features": true, "default-features": true, "optional": true, "package": true, "workspace": true, "path": true}
+		for k, val := range typed {
+			if !allowed[k] {
+				return fmt.Sprintf("unsupported Cargo dependency key %q rejected by conservative policy", k)
+			}
+			if k == "path" {
+				if reason := validateCargoPathValue(val); reason != "" {
+					return reason
+				}
+			}
+			if k == "workspace" {
+				if b, isBool := val.(bool); !isBool || !b {
+					return "Cargo dependency workspace key must be true"
+				}
+			}
+		}
+		return ""
+	default:
+		return "Cargo dependency spec must be a string or inline table"
+	}
+}
+
+func validateCargoDependencyTable(v any) string {
+	tbl, ok := cargoTable(v)
+	if !ok {
+		return "Cargo dependency section must be a table"
+	}
+	for name, spec := range tbl {
+		if strings.TrimSpace(name) == "" {
+			return "Cargo dependency name must not be empty"
+		}
+		if reason := validateCargoDependencySpec(spec); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+func validateCargoWorkspaceTable(v any) string {
+	tbl, ok := cargoTable(v)
+	if !ok {
+		return "Cargo [workspace] must be a table"
+	}
+	allowed := map[string]bool{"resolver": true, "members": true, "exclude": true, "default-members": true, "dependencies": true, "package": true}
+	for k, val := range tbl {
+		if !allowed[k] {
+			return fmt.Sprintf("unsupported Cargo [workspace] key %q rejected by conservative policy", k)
+		}
+		switch k {
+		case "resolver":
+			if _, ok := val.(string); !ok {
+				return "Cargo workspace.resolver must be a string"
+			}
+		case "members", "exclude", "default-members":
+			if reason := validateCargoPathList(val, "workspace."+k); reason != "" {
+				return reason
+			}
+		case "dependencies":
+			if reason := validateCargoDependencyTable(val); reason != "" {
+				return reason
+			}
+		case "package":
+			pkg, ok := cargoTable(val)
+			if !ok {
+				return "Cargo workspace.package must be a table"
+			}
+			for pk := range pkg {
+				if pk == "build" || pk == "links" {
+					return "Cargo workspace.package native build directives are denied"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func validateCargoProfileTable(v any) string {
+	tbl, ok := cargoTable(v)
+	if !ok {
+		return "Cargo [profile] must be a table"
+	}
+	allowed := map[string]bool{
+		"opt-level": true, "debug": true, "strip": true, "lto": true, "codegen-units": true,
+		"panic": true, "incremental": true, "overflow-checks": true, "rpath": true, "inherits": true,
+	}
+	for _, prof := range tbl {
+		pt, ok := cargoTable(prof)
+		if !ok {
+			return "Cargo profile entry must be a table"
+		}
+		for k, val := range pt {
+			if !allowed[k] {
+				return fmt.Sprintf("unsupported Cargo profile key %q rejected by conservative policy", k)
+			}
+			switch val.(type) {
+			case string, bool, int64, float64:
+			default:
+				return "Cargo profile values must be scalars"
+			}
 		}
 	}
 	return ""

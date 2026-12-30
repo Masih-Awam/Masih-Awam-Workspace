@@ -28,6 +28,7 @@ const (
 type streamCredentials struct {
 	session string
 	sso     string
+	browser string
 	desktop string
 }
 
@@ -60,11 +61,12 @@ func captureStreamCredentials(c *fiber.Ctx) streamCredentials {
 	return streamCredentials{
 		session: strings.Clone(c.Cookies(sessionCookie)),
 		sso:     strings.Clone(c.Cookies(ssoSessionCookie)),
+		browser: strings.Clone(c.Cookies(deviceBrowserCookie)),
 		desktop: strings.Clone(c.Cookies(desktopInstanceCookie)),
 	}
 }
 
-func (s *server) openStreamSSOSession(raw string) (oidcclient.AuthSession, bool) {
+func (s *server) openStreamSSOSession(raw, browserRaw string) (oidcclient.AuthSession, bool) {
 	if raw == "" || s.oidcRP == nil {
 		return oidcclient.AuthSession{}, false
 	}
@@ -76,7 +78,11 @@ func (s *server) openStreamSSOSession(raw string) (oidcclient.AuthSession, bool)
 	if err := json.Unmarshal(plain, &sess); err != nil {
 		return oidcclient.AuthSession{}, false
 	}
-	if time.Now().UTC().After(sess.ExpiresAt) || sess.User.Sub == "" {
+	if !s.validSSOSession(&sess) {
+		return oidcclient.AuthSession{}, false
+	}
+	browserID, ok := s.decodeDeviceBrowserCredential(browserRaw)
+	if !ok || browserID != sess.BrowserID {
 		return oidcclient.AuthSession{}, false
 	}
 	return sess, true
@@ -101,7 +107,7 @@ func (s *server) openStreamDesktopCreds(raw string) (desktopInstanceCreds, bool)
 }
 
 func (s *server) resolveStreamUser(ctx context.Context, creds streamCredentials) (*domain.User, error) {
-	if sess, ok := s.openStreamSSOSession(creds.sso); ok {
+	if sess, ok := s.openStreamSSOSession(creds.sso, creds.browser); ok {
 		user := &domain.User{ID: sess.User.Sub, Email: sess.User.Email, Name: sess.User.Name}
 		if binding := sess.Desktop; binding != nil {
 			if binding.InstanceID == "" || binding.Generation == "" {

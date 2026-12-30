@@ -424,11 +424,16 @@ func (s *lspSession) removeDiagWaiter(cleanRel string, ch chan error) {
 
 // Hover returns hover documentation for (line, col) in relPath.
 func (m *LSPManager) Hover(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, isOwner bool) (LSPHoverResult, error) {
+	return m.HoverForComponent(ctx, actorID, credID, projectID, language, relPath, content, line, col, "", isOwner)
+}
+
+// HoverForComponent is Hover with an explicit workspace component selection.
+func (m *LSPManager) HoverForComponent(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, component string, isOwner bool) (LSPHoverResult, error) {
 	clean, err := sourcefiles.CleanRelativePath(relPath)
 	if err != nil {
 		return LSPHoverResult{}, err
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, credID, projectID, language, "", isOwner)
+	sess, err := m.getOrStartSessionAt(ctx, actorID, credID, projectID, language, "", isOwner, clean, component)
 	if err != nil {
 		return LSPHoverResult{}, err
 	}
@@ -454,11 +459,16 @@ func (m *LSPManager) Hover(ctx context.Context, actorID, credID, projectID, lang
 
 // Completion returns bounded autocomplete items for (line, col) in relPath.
 func (m *LSPManager) Completion(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, isOwner bool) ([]LSPCompletionItem, error) {
+	return m.CompletionForComponent(ctx, actorID, credID, projectID, language, relPath, content, line, col, "", isOwner)
+}
+
+// CompletionForComponent is Completion with an explicit workspace component selection.
+func (m *LSPManager) CompletionForComponent(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, component string, isOwner bool) ([]LSPCompletionItem, error) {
 	clean, err := sourcefiles.CleanRelativePath(relPath)
 	if err != nil {
 		return nil, err
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, credID, projectID, language, "", isOwner)
+	sess, err := m.getOrStartSessionAt(ctx, actorID, credID, projectID, language, "", isOwner, clean, component)
 	if err != nil {
 		return nil, err
 	}
@@ -505,11 +515,16 @@ func (m *LSPManager) Completion(ctx context.Context, actorID, credID, projectID,
 
 // Definition returns sanitized project-relative go-to-definition locations for (line, col).
 func (m *LSPManager) Definition(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, isOwner bool) ([]LSPLocation, error) {
+	return m.DefinitionForComponent(ctx, actorID, credID, projectID, language, relPath, content, line, col, "", isOwner)
+}
+
+// DefinitionForComponent is Definition with an explicit workspace component selection.
+func (m *LSPManager) DefinitionForComponent(ctx context.Context, actorID, credID, projectID, language, relPath, content string, line, col int, component string, isOwner bool) ([]LSPLocation, error) {
 	clean, err := sourcefiles.CleanRelativePath(relPath)
 	if err != nil {
 		return nil, err
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, credID, projectID, language, "", isOwner)
+	sess, err := m.getOrStartSessionAt(ctx, actorID, credID, projectID, language, "", isOwner, clean, component)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/workspace"
 )
 
 func TestLSPManagerStatusAndPathTraversalRejected(t *testing.T) {
@@ -127,5 +128,37 @@ func TestLSPManagerGoplsDiagnosticsHoverCompletion(t *testing.T) {
 	}
 	if err := caches.Evict("proj-gopls"); err != nil {
 		t.Fatalf("expected cache eviction to succeed after LSP Shutdown: %v", err)
+	}
+}
+
+func TestLSPComponentPathMismatchRejected(t *testing.T) {
+	ctx := context.Background()
+	src := sourcefiles.NewService(t.TempDir(), nil)
+	if _, err := src.InitBlank(ctx, "proj-lsp-comp", "LSP Components", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.ApplyChangeset(ctx, "proj-lsp-comp", sourcefiles.ChangesetRequest{
+		ExpectedRevision: 1,
+		Author:           "u",
+		Message:          "multi-component workspace",
+		Ops: []sourcefiles.ChangeOp{
+			{Op: "upsert", Path: "apps/api/go.mod", Content: "module example.com/api\n\ngo 1.27\n"},
+			{Op: "upsert", Path: "apps/api/main.go", Content: "package main\n\nfunc main() {}\n"},
+			{Op: "upsert", Path: "apps/web/package.json", Content: `{"name":"web","private":true,"type":"module"}`},
+			{Op: "upsert", Path: "apps/web/src/index.ts", Content: "export const hello = 'world';\n"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := NewLSPManager(src, t.TempDir(), nil)
+	defer m.Shutdown()
+	// Explicit component outside the file path must be rejected before any LSP process starts.
+	_, err := m.DiagnosticsForComponent(ctx, "actor", "session:actor", "proj-lsp-comp", "go", "apps/web/src/index.ts", "export const hello = 1;\n", "apps/api", true)
+	if !errors.Is(err, workspace.ErrInvalidTarget) {
+		t.Fatalf("expected ErrInvalidTarget for component/path mismatch, got %v", err)
+	}
+	_, err = m.DiagnosticsForComponent(ctx, "actor", "session:actor", "proj-lsp-comp", "rust", "apps/api/main.go", "fn main() {}\n", "apps/api", true)
+	if !errors.Is(err, workspace.ErrInvalidTarget) {
+		t.Fatalf("expected ErrInvalidTarget for language mismatch on explicit component, got %v", err)
 	}
 }

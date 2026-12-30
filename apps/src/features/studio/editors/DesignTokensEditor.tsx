@@ -40,7 +40,7 @@ import {
   type ThemePresetConfig,
 } from "@/domain/theme-presets";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { DesignTokensPreview } from "./DesignTokensPreview";
 import { EditableTitle } from "./EditableTitle";
 

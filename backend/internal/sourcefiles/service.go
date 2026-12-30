@@ -24,6 +24,8 @@ type Service struct {
 	events      *studio.EventBus
 	mu          sync.Mutex
 	locks       map[string]*sync.RWMutex
+	wsCacheMu   sync.Mutex
+	wsCache     map[string]WorkspaceSnapshot
 }
 
 var commitFailHook func(stage string) error

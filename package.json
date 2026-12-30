@@ -9,11 +9,24 @@
     "web"
   ],
   "scripts": {
-    "dev": "node scripts/serve-go.mjs",
-    "build": "npm run build --workspace=masih-awam-workspace-app && node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam",
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "node scripts/dev.mjs --web-only",
+    "dev:backend": "node scripts/dev.mjs --backend-only",
+    "build": "node scripts/build.mjs",
+    "build:web": "npm run build --workspace=masih-awam-workspace-app",
+    "build:backend": "node scripts/build.mjs --backend-only",
+    "sync:webui": "node scripts/sync-webui.mjs",
+    "sync:spa": "node scripts/sync-webui.mjs --spa-only",
+    "sync:skills": "node scripts/sync-webui.mjs --skills-only",
+    "typecheck": "npm run typecheck --workspace=masih-awam-workspace-app",
+    "test:web": "npm test --workspace=masih-awam-workspace-app",
+    "test:backend": "go -C backend test ./...",
+    "test:scripts": "node --test scripts/*.test.mjs",
     "lint": "npm run lint --workspace=masih-awam-workspace-app",
-    "test": "npm test --workspace=masih-awam-workspace-app && node --test cli/test/*.test.mjs",
-    "start": "node scripts/serve-go.mjs"
+    "test": "npm test --workspace=masih-awam-workspace-app && node --test scripts/*.test.mjs cli/test/*.test.mjs",
+    "start": "node scripts/serve-go.mjs",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:max-lines": "node scripts/check-max-lines.mjs"
   },
   "devDependencies": {
     "vite": "^8.4.4"

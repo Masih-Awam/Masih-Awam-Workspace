@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { IdeArtifactsResponse, IdeArtifactRecord } from "../../../src/domain/artifacts";
+import type { IdeArtifactsResponse, IdeArtifactRecord } from "@/features/ide/domain/artifacts";
 import type { ProjectSyncHandlers } from "../../../src/lib/project-sync-types";
 import { useDependencyStore } from "../../../src/store/dependency-store";
 import {
@@ -29,7 +29,7 @@ vi.mock("@/lib/project-sync", () => ({
   subscribeCatalogSync: vi.fn(() => () => {}),
   requestProjectSyncReconcile: vi.fn(),
 }));
-vi.mock("@/adapters/ide-artifacts-api", () => artifactsApi);
+vi.mock("@/features/ide/api/ide-artifacts-api", () => artifactsApi);
 
 import { IdeArtifactsTab } from "../../../src/features/ide/artifacts/IdeArtifactsTab";
 import { HighCodeDependenciesSidebar } from "../../../src/features/ide/dependencies/HighCodeDependenciesSidebar";

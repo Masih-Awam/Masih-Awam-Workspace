@@ -5,7 +5,7 @@ import type { BlockStyle, WidgetType } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { applyStyleToClasses, styleFromClasses } from "@/domain/tailwind-style";
 import { tailwindTheme } from "@/lib/tailwind-theme";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { StyleInspector } from "./StyleInspector";
 
 /** The Tailwind classes of a widget, displayed read-only so styling stays governed by Design Systems. */

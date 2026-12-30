@@ -92,16 +92,34 @@ func FormatPackageOverrides(overrides map[string]string) string {
 	return ",\n  \"overrides\": {\n" + strings.Join(lines, ",\n") + "\n  }"
 }
 
+// Prerequisite describes another managed toolchain component required by an Item.
+type Prerequisite struct {
+	Stack            string `json:"stack"`
+	Name             string `json:"name"`
+	TargetVersion    string `json:"targetVersion,omitempty"`
+	InstalledVersion string `json:"installedVersion,omitempty"`
+	State            string `json:"state,omitempty"`
+	Healthy          bool   `json:"healthy"`
+	Ready            bool   `json:"ready"`
+	BlockedReason    string `json:"blockedReason,omitempty"`
+}
+
 // Item describes one bundled language toolchain and whether it has been installed in the sandbox.
 type Item struct {
-	Stack             string   `json:"stack"`
-	Name              string   `json:"name"`
-	Bundled           string   `json:"bundled"`
-	Installed         string   `json:"installed,omitempty"`
-	Profiles          []string `json:"profiles,omitempty"`
-	Tools             []string `json:"tools"`
-	Supported         bool     `json:"supported"`
-	CompatibilityNote string   `json:"compatibilityNote,omitempty"`
+	Stack             string         `json:"stack"`
+	Name              string         `json:"name"`
+	Group             string         `json:"group,omitempty"`
+	Bundled           string         `json:"bundled"`
+	Installed         string         `json:"installed,omitempty"`
+	Profiles          []string       `json:"profiles,omitempty"`
+	Tools             []string       `json:"tools"`
+	Supported         bool           `json:"supported"`
+	CompatibilityNote string         `json:"compatibilityNote,omitempty"`
+	Prerequisites     []Prerequisite `json:"prerequisites,omitempty"`
+	SDKStack          string         `json:"sdkStack,omitempty"`
+	SDKVersion        string         `json:"sdkVersion,omitempty"`
+	SDKRevision       string         `json:"sdkRevision,omitempty"`
+	SDKCompatible     *bool          `json:"sdkCompatible,omitempty"`
 
 	// Explicit backend capability/version fields consumed by Workspace Settings.
 	InstalledVersion string `json:"installedVersion,omitempty"`
@@ -116,8 +134,12 @@ type Item struct {
 	BlockedReason    string `json:"blockedReason,omitempty"`
 	ErrorCode        string `json:"errorCode,omitempty"`
 	HealthCheckedAt  string `json:"healthCheckedAt,omitempty"`
-	PlatformOS       string `json:"platformOs,omitempty"`
-	PlatformArch     string `json:"platformArch,omitempty"`
+	// HealthEvidence labels metadata-only inventory status ("last_verified_metadata":
+	// presence/state checks over the last verified install; full hashes are verified on
+	// install/repair/recheck and execution admission). Empty when no install metadata exists.
+	HealthEvidence string `json:"healthEvidence,omitempty"`
+	PlatformOS     string `json:"platformOs,omitempty"`
+	PlatformArch   string `json:"platformArch,omitempty"`
 }
 
 // InstallToolchainRequest carries optional dependency profiles for POST /toolchains/:stack/install.

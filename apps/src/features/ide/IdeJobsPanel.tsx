@@ -12,8 +12,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { getIdeMakefileApi } from "@/adapters/ide-api";
-import { getIdePreviewLogsApi } from "@/adapters/ide-workloads-api";
+import { getIdeMakefileApi } from "@/features/ide/api/ide-api";
+import { getIdePreviewLogsApi } from "@/features/ide/api/ide-workloads-api";
 import { InlineStatusSkeleton } from "@/components/PageSkeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,8 @@ import type {
   IdeJobRecord,
   IdeLSPDiagnostic,
   IdeMakefileTarget,
-} from "@/domain/ide";
+  IdeWorkspaceSnapshot,
+} from "@/features/ide/domain/ide";
 
 interface IdeJobsPanelProps {
   projectId?: string;
@@ -32,6 +33,10 @@ interface IdeJobsPanelProps {
   jobs: IdeJobRecord[];
   activeJob: IdeJobDetail | null;
   diagnostics: IdeLSPDiagnostic[];
+  workspace?: IdeWorkspaceSnapshot | null;
+  workspaceError?: string;
+  selectedComponent?: string;
+  onSelectComponent?: (componentId: string) => void;
   startingJob?: boolean;
   taskError?: string;
   onClearTaskError?: () => void;
@@ -50,6 +55,10 @@ export function IdeJobsPanel({
   jobs,
   activeJob,
   diagnostics,
+  workspace = null,
+  workspaceError = "",
+  selectedComponent = "",
+  onSelectComponent,
   startingJob = false,
   taskError = "",
   onClearTaskError,
@@ -64,6 +73,9 @@ export function IdeJobsPanel({
   const [tab, setTab] = useState<"problems" | "tasks" | "logs" | "verify">("tasks");
   const [makeTargets, setMakeTargets] = useState<IdeMakefileTarget[]>([]);
   const [targetsLoading, setTargetsLoading] = useState(false);
+  const [targetsError, setTargetsError] = useState("");
+  const [targetsSelectionRequired, setTargetsSelectionRequired] = useState(false);
+  const [targetsReason, setTargetsReason] = useState("");
   const [targetFilter, setTargetFilter] = useState("");
   const [clearedJobId, setClearedJobId] = useState<string | null>(null);
   const [previewLogs, setPreviewLogs] = useState("");
@@ -71,27 +83,53 @@ export function IdeJobsPanel({
   const [logsCleared, setLogsCleared] = useState(false);
 
   useEffect(() => {
-    if (!projectId) return;
     const controller = new AbortController();
     let cancelled = false;
+    if (!projectId) {
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setMakeTargets([]);
+        setTargetsLoading(false);
+        setTargetsError("");
+        setTargetsSelectionRequired(false);
+        setTargetsReason("");
+      });
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
     void Promise.resolve().then(() => {
       if (cancelled) return;
+      setMakeTargets([]);
+      setTargetsError("");
+      setTargetsSelectionRequired(false);
+      setTargetsReason("");
       setTargetsLoading(true);
-      void getIdeMakefileApi(projectId, controller.signal)
+      return getIdeMakefileApi(projectId, controller.signal, {
+        component: selectedComponent || undefined,
+        revision: revision || undefined,
+      })
         .then((res) => {
-          if (!controller.signal.aborted && res.ok) {
-            setMakeTargets(res.data.targets ?? []);
+          if (cancelled || controller.signal.aborted) return;
+          if (!res.ok) {
+            setMakeTargets([]);
+            setTargetsError(res.message || "Failed to discover Makefile targets.");
+            return;
           }
+          setMakeTargets(res.data.targets ?? []);
+          setTargetsSelectionRequired(Boolean(res.data.selectionRequired));
+          setTargetsReason(res.data.reason ?? "");
         })
         .finally(() => {
-          if (!controller.signal.aborted) setTargetsLoading(false);
+          if (!cancelled && !controller.signal.aborted) setTargetsLoading(false);
         });
     });
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [projectId, revision]);
+  }, [projectId, revision, selectedComponent]);
 
   const loadLogs = useCallback(async (signal?: AbortSignal) => {
     if (!projectId) return;
@@ -132,6 +170,11 @@ export function IdeJobsPanel({
         t.category?.toLowerCase().includes(q),
     );
   }, [scopedTargets, targetFilter]);
+
+  const workspaceComponents = useMemo(() => workspace?.project.components ?? [], [workspace]);
+  const selectedComponentEntry = workspaceComponents.find((c) => c.id === selectedComponent) ?? null;
+  const instructionFiles = workspace?.instructions.agents ?? [];
+  const repoSkills = workspace?.instructions.repoSkills ?? [];
 
   const runTarget = (name: string) => {
     setClearedJobId(null);
@@ -234,6 +277,49 @@ export function IdeJobsPanel({
       {tab === "tasks" && (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="flex w-64 shrink-0 flex-col border-r border-border">
+            {(workspaceComponents.length > 0 || workspaceError) && (
+              <div className="space-y-1 border-b border-border p-1.5 text-[11px]">
+                {workspaceError ? (
+                  <p role="alert" className="text-destructive">{workspaceError}</p>
+                ) : (
+                  <>
+                    <label className="block text-[10px] font-medium tracking-wider text-muted-foreground uppercase" htmlFor="ide-component-select">
+                      Component
+                    </label>
+                    <select
+                      id="ide-component-select"
+                      aria-label="Select project component"
+                      value={selectedComponent}
+                      onChange={(e) => onSelectComponent?.(e.target.value)}
+                      className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground outline-none focus:border-ring"
+                    >
+                      <option value="">Auto{workspaceComponents.length > 1 ? " (select required)" : ""}</option>
+                      {workspaceComponents.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.id} · {c.language}{c.kind !== "unknown" ? ` · ${c.kind}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedComponentEntry && (
+                      <p className="truncate font-mono text-[10px] text-muted-foreground" title={selectedComponentEntry.manifest}>
+                        {selectedComponentEntry.manifest}{selectedComponentEntry.lockfile ? ` · lock ${selectedComponentEntry.lockfile}` : ""}
+                      </p>
+                    )}
+                    {workspaceComponents.length > 1 && !selectedComponent && (
+                      <p className="text-[10px] text-amber-700 dark:text-amber-300">Multiple components: select one before running tasks or LSP.</p>
+                    )}
+                    {(instructionFiles.length > 0 || repoSkills.length > 0) && (
+                      <p className="truncate text-[10px] text-muted-foreground" title={[...instructionFiles.map((f) => f.path), ...repoSkills.map((s) => s.path)].join("\n")}>
+                        Rules: {[...instructionFiles.map((f) => f.path), ...repoSkills.map((s) => s.path)].join(", ")}
+                      </p>
+                    )}
+                    {(workspace?.instructions.conflicts?.length ?? 0) > 0 && (
+                      <p className="text-[10px] text-amber-700 dark:text-amber-300">{workspace?.instructions.conflicts?.join("; ")}</p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
             {makeTargets.length > 0 && (
               <div className="border-b border-border p-1.5">
                 <input
@@ -251,9 +337,15 @@ export function IdeJobsPanel({
                 <div className="px-2 py-2">
                   <InlineStatusSkeleton label="Loading Makefile targets..." />
                 </div>
+              ) : targetsError ? (
+                <p role="alert" className="px-2 py-3 text-xs text-destructive">{targetsError}</p>
+              ) : targetsSelectionRequired ? (
+                <p role="status" className="px-2 py-3 text-xs text-muted-foreground">
+                  {targetsReason || "Multiple components have Makefiles. Select a component above to list its targets."}
+                </p>
               ) : makeTargets.length === 0 ? (
                 <p className="px-2 py-3 text-xs text-muted-foreground">
-                  Add a Makefile in project root to run tasks (e.g. build, lint, test).
+                  {targetsReason || "Add a Makefile in project root or the selected component directory to run tasks (e.g. build, lint, test)."}
                 </p>
               ) : filteredTargets.length === 0 ? (
                 <p className="px-2 py-3 text-xs text-muted-foreground">No matching targets.</p>

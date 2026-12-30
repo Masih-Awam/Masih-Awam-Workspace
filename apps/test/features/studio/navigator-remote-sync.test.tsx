@@ -6,7 +6,7 @@ import type { Project } from "@/domain/project";
 import { parseProject } from "@/domain/projects-api";
 import { addWidget } from "@/domain/widgets";
 import { NavigatorDrawer } from "@/features/studio/editors/ui/designer/NavigatorDrawer";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 describe("parseProject and remote SSE widget normalization (LC-B11)", () => {
   beforeEach(() => {

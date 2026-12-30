@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { getProjectGitHubFileDiffApi } from "@/adapters/github-api";
-import { applySourceChangesetApi } from "@/adapters/ide-api";
+import { applySourceChangesetApi } from "@/features/ide/api/ide-api";
 import type { AuthoringMode } from "@/domain/project";
 import { useGitHubStore } from "@/store/github-store";
-import { useIdeStore } from "@/store/ide-store";
+import { useIdeStore } from "@/features/ide/state/ide-store";
 
 export function useIdeGitHubActions(
   projectId: string | undefined,

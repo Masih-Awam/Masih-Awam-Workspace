@@ -44,7 +44,7 @@ import { isFlowElement, type ClientActionElement, type FlowNode, type FlowElemen
 import {  entityChoices } from "@/domain/sharing";
 import type { Project } from "@/domain/project";
 import { SearchableSelect } from "@/components/searchable-select";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { DataSelect } from "../expression/DataSelect";
 import { ExpressionField } from "../expression/ExpressionField";
 

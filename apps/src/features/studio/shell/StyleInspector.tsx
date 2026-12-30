@@ -8,7 +8,7 @@ import type { Project } from "@/domain/project";
 import { designOf, mergeStyles, responsiveSides, responsiveValue, setResponsiveSides, setResponsiveValue, spacingPresets, styleForViewport, VIEWPORTS } from "@/domain/ui-styles";
 import { designSystemOf, tokensOf } from "@/domain/design-system";
 import { WIDGET_DEFS } from "@/domain/widgets";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 const UNITS = ["px", "%", "em", "rem", "vw", "vh"] as const;
 const SIDES = ["top", "right", "bottom", "left"] as const;

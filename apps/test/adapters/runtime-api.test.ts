@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CodegenArtifact } from "../../src/adapters/codegen-api";
+import type { CodegenArtifact } from "@/adapters/codegen-api";
 import {
   appAddress,
   getRuntimeStatusApi,

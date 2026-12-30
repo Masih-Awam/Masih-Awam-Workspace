@@ -7,10 +7,10 @@ const { mockStudioStore, mockProjectsStore } = vi.hoisted(() => ({
   mockProjectsStore: vi.fn(),
 }));
 
-vi.mock("@/store/studio-store", () => ({
+vi.mock("@/features/studio/state/studio-store", () => ({
   useStudioStore: (sel: (s: unknown) => unknown) => mockStudioStore(sel),
 }));
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: (sel: (s: unknown) => unknown) => mockProjectsStore(sel),
 }));
 

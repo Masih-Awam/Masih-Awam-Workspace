@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Box, Download, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { IdeArtifactRecord } from "@/domain/artifacts";
+import type { IdeArtifactRecord } from "@/features/ide/domain/artifacts";
 
 const MAX_VERTICES = 100_000;
 const MAX_TRIANGLES = 100_000;

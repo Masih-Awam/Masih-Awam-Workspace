@@ -23,7 +23,7 @@ vi.mock("@/lib/project-sync", () => ({
   subscribeCatalogSync: vi.fn(() => () => {}),
   requestProjectSyncReconcile: vi.fn(),
 }));
-vi.mock("@/adapters/ide-workloads-api", () => workloads);
+vi.mock("@/features/ide/api/ide-workloads-api", () => workloads);
 
 import { IdePreviewPanel } from "@/features/ide/IdePreviewPanel";
 

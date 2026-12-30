@@ -18,7 +18,7 @@ import type { ApplyStatement } from "@/domain/database-apply";
 import type { MigrationEntry, MigrationStatus } from "@/domain/migrations";
 import type { Project } from "@/domain/project";
 import { useMigrationsStore } from "@/store/migrations-store";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 const STATUS_LABEL: Record<MigrationStatus, string> = {
   applied: "Applied",

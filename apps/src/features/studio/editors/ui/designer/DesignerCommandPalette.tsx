@@ -27,7 +27,7 @@ import { LAYOUT_PATTERNS } from "@/domain/shadcn-patterns";
 import type { StudioTab } from "@/domain/tree";
 import { blockReaches, blockUses } from "@/domain/widgets";
 import { cn } from "@/lib/utils";
-import { useStudioStore } from "@/store/studio-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { useWidgetActions } from "../use-widget-actions";
 import { shadcnIcon } from "../shadcn/shadcn-icons";
 import { WIDGET_ICONS } from "../widget-style";

@@ -30,7 +30,7 @@ import {
 import type { Project } from "@/domain/project";
 import { entitiesFor, importedTables, importKey, type SharedTable } from "@/domain/sharing";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { ImportTablesDialog } from "./ImportTablesDialog";
 import { ELEMENT_DRAG_TYPE, scopeDragType } from "./tree-dnd";
 

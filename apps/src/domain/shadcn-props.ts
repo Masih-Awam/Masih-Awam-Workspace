@@ -1,5 +1,5 @@
 import type { WidgetField } from "./widgets";
-import { TABLE_STYLE_OPTIONS } from "@/features/studio/editors/ui/shadcn/table-variant";
+import { TABLE_STYLE_OPTIONS } from "@/domain/table-variant";
 
 const BUTTON_VARIANTS = [
   { id: "default", label: "Default" },

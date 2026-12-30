@@ -3,12 +3,32 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
+const devHost = process.env.MAWAM_DEV_HOST || "localhost";
+const devPort = Number(process.env.MAWAM_DEV_PORT || "5173");
+const backendPort = process.env.MAWAM_BACKEND_PORT || "3000";
+const backendTarget = process.env.MAWAM_BACKEND_URL || `http://127.0.0.1:${backendPort}`;
+const allowedHosts = (process.env.MAWAM_DEV_ALLOWED_HOSTS || "")
+  .split(",")
+  .map((host) => host.trim())
+  .filter(Boolean);
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    host: "0.0.0.0",
-    port: 3000,
-    allowedHosts: true,
+    host: devHost,
+    port: devPort,
+    strictPort: true,
+    ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
+    proxy: {
+      "/api": { target: backendTarget, changeOrigin: false, ws: true },
+      "/mcp": { target: backendTarget, changeOrigin: false, ws: true },
+      "/oidc": { target: backendTarget, changeOrigin: false },
+      "/oauth": { target: backendTarget, changeOrigin: false },
+      "/.well-known": { target: backendTarget, changeOrigin: false },
+      "/healthz": { target: backendTarget, changeOrigin: false },
+      "/openapi.json": { target: backendTarget, changeOrigin: false },
+      "/docs": { target: backendTarget, changeOrigin: false },
+    },
   },
   resolve: {
     alias: {

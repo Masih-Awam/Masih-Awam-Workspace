@@ -38,8 +38,8 @@ import {
   computeWorkflowEdgeRoutes,
   type WorkflowDirection,
 } from "@/domain/workflows";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { CanvasControls } from "../CanvasControls";
 import { useAltBypassSnap, useCtrlModifier } from "../use-alt-bypass-snap";
 import { WorkflowEdgeView, type WorkflowCanvasEdge } from "./WorkflowEdgeView";

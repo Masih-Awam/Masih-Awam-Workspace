@@ -144,8 +144,8 @@ func TestVerifyEvidenceTamperRejectedAndPreviousPublishPreserved(t *testing.T) {
 		Message:          "Attempt /sandbox-out tamper",
 		Ops: []sourcefiles.ChangeOp{{
 			Op:      "upsert",
-			Path:    "cli.test.mjs",
-			Content: "import test from 'node:test';\nimport fs from 'node:fs';\ntest('forge', () => { fs.writeFileSync('/sandbox-out/lcov.info', 'SF:index.mjs\\nDA:1,1\\nLF:1\\nLH:1\\nend_of_record\\n'); });\n",
+			Path:    "packages/cli/test/cli.test.mjs",
+			Content: "import test from 'node:test';\nimport fs from 'node:fs';\ntest('forge', () => { fs.writeFileSync('/sandbox-out/lcov.info', 'SF:packages/cli/src/cli.mjs\\nDA:1,1\\nLF:1\\nLH:1\\nend_of_record\\n'); });\n",
 		}},
 	}); err != nil {
 		t.Fatal(err)

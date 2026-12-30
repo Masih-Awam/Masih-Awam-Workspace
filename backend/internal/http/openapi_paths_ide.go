@@ -55,6 +55,15 @@ func openapiPathsIDE() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Search matches.", "content": oaJSON(obj)}},
 		},
 	}
+	p["/api/v1/projects/{project}/ide/workspace"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "Discover revision-bound project components and repository instructions",
+			"security":   sec,
+			"parameters": []oaMap{projParam, oaQueryParam("revision", "Optional committed revision.", false, intType), oaQueryParam("target", "Optional repository-relative target path.", false, strType), oaQueryParam("component", "Optional component ID.", false, strType)},
+			"responses":  oaMap{"200": oaMap{"description": "Workspace discovery snapshot.", "content": oaJSON(obj)}, "404": oaProblem("Revision not found.")},
+		},
+	}
 	p["/api/v1/projects/{project}/files/tree"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Projects"},
@@ -245,7 +254,7 @@ func openapiPathsIDE() map[string]any {
 		},
 		"post": oaMap{
 			"tags":        []string{"Codegen & Runtime"},
-			"summary":     "Issue a scoped execution grant or reusable dev session",
+			"summary":     "Issue a scoped execution grant or reusable dev session (optional persisted component scope)",
 			"security":    sec,
 			"parameters":  []oaMap{projParam},
 			"requestBody": oaMap{"required": true, "content": oaJSON(obj)},
@@ -262,11 +271,19 @@ func openapiPathsIDE() map[string]any {
 			"responses":   oaMap{"200": oaMap{"description": "Revoked grant.", "content": oaJSON(obj)}},
 		},
 	}
+	p["/api/v1/projects/{project}/ide/makefile"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "Discover revision- and component-aware Makefile targets for High-Code project",
+			"security":   sec,
+			"parameters": []oaMap{projParam, oaQueryParam("component", "Optional component ID; omitted prefers root orchestration Makefile.", false, strType), oaQueryParam("revision", "Optional committed revision.", false, intType)},
+			"responses":  oaMap{"200": oaMap{"description": "Discovered Makefile targets, availability metadata, or selectionRequired.", "content": oaJSON(obj)}, "400": oaProblem("Invalid revision or component.")},
+		},
+	}
 	annParam := oaPathParam("annotationId", "Annotation ID.")
 	rndParam := oaPathParam("renderId", "Media render ID.")
 	for _, r := range []struct{ path, method, summary string }{
 		{"/api/v1/projects/{project}/ide/workload", "get", "Describe High-Code workload profile and applicable tabs"},
-		{"/api/v1/projects/{project}/ide/makefile", "get", "Discover Makefile targets for High-Code project"},
 		{"/api/v1/projects/{project}/ide/preview/start", "post", "Start isolated High-Code preview server"},
 		{"/api/v1/projects/{project}/ide/preview/stop", "post", "Stop isolated High-Code preview server"},
 		{"/api/v1/projects/{project}/ide/preview/status", "get", "Get isolated preview status"},

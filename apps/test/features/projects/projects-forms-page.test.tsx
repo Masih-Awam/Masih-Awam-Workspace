@@ -37,7 +37,7 @@ vi.mock("@/adapters/codegen-api", () => ({
   fetchToolchainsApi: mockFetchToolchains,
   installToolchainApi: mockInstallToolchain,
 }));
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: mockProjectsStore,
 }));
 vi.mock("@/store/migrations-store", () => ({
@@ -53,7 +53,7 @@ vi.mock("@/adapters/data-api", () => ({
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <button type="button">Theme</button> }));
 vi.mock("@/components/use-is-dark", () => ({ useIsDark: () => mockUseIsDark() }));
 vi.mock("@/components/user-menu", () => ({ UserMenu: () => <button type="button">User</button> }));
-vi.mock("@/features/studio/shell/DatabaseDialog", () => ({
+vi.mock("@/shared/components/database/DatabaseDialog", () => ({
   DatabaseDialog: ({ onClose }: { onClose: () => void }) => (
     <div data-testid="db-dialog">
       <button type="button" onClick={onClose}>CloseDbDialog</button>
@@ -65,11 +65,11 @@ vi.mock("react-router-dom", async (orig) => {
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
-import { CertInput } from "@/features/projects/CertInput";
-import { ConnectorPanel } from "@/features/projects/ConnectorPanel";
+import { CertInput } from "@/shared/components/database/CertInput";
+import { ConnectorPanel } from "@/shared/components/database/ConnectorPanel";
 import { useDependenciesStore } from "@/store/dependencies-store";
 import { useSettingsStore } from "@/store/settings-store";
-import { DatabaseForm } from "@/features/projects/DatabaseForm";
+import { DatabaseForm } from "@/shared/components/database/DatabaseForm";
 import { NewProjectWizard } from "@/features/projects/NewProjectWizard";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { defaultConnection } from "@/domain/database";

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { useDependenciesStore } from "../../src/store/dependencies-store";
 import { WorkspaceToolchainsTab } from "../../src/components/WorkspaceToolchainsTab";
 import type { DependencyOperation } from "../../src/domain/dependencies";
@@ -151,4 +151,78 @@ describe("WorkspaceToolchainsTab", () => {
       { kind: "toolchain", targetId: "video", action: "install" },
     ]);
   });
+
+describe("WorkspaceToolchainsTab SDK and prerequisite flows", () => {
+  it("groups Go/Rust/Node rows, shows explicit prerequisite plans, and disables dependent Install until SDK is ready", () => {
+    useDependenciesStore.setState({
+      toolchains: [
+        { stack: "go-sdk", name: "Go SDK (compiler, gofmt, stdlib, GOROOT)", group: "go", bundled: "1.27.5", tools: ["go", "gofmt"], supported: true, healthy: false, state: "not_installed", installable: true, updatable: false, repairable: false, targetVersion: "1.27.5", source: "go.dev official archive + reviewed SHA-256 pin" },
+        { stack: "go-lsp", name: "Go Language Server (gopls)", group: "go", bundled: "v0.25.0", tools: ["gopls"], supported: true, healthy: false, state: "not_installed", installable: true, updatable: false, repairable: false, targetVersion: "v0.25.0", prerequisites: [{ stack: "go-sdk", name: "Go SDK (compiler, gofmt, stdlib, GOROOT)", targetVersion: "1.27.5", state: "not_installed", healthy: false, ready: false, blockedReason: "Install Go SDK (compiler, gofmt, stdlib, GOROOT) first (or use Install all)." }] },
+        { stack: "rust-sdk", name: "Rust SDK (rustc, cargo, stdlib, rust-src, rustfmt, clippy)", group: "rust", bundled: "1.101.0", tools: ["rustc", "cargo"], supported: true, healthy: false, state: "not_installed", installable: true, updatable: false, repairable: false, targetVersion: "1.101.0", prerequisites: [] },
+        { stack: "nodejs", name: "Node.js 26", group: "node", bundled: "26.15.1", installed: "26.15.1", tools: ["node", "npm"], supported: true, healthy: true, state: "ready", installable: false, updatable: false, repairable: true, targetVersion: "26.15.1", installedVersion: "26.15.1" },
+      ],
+    });
+    render(<WorkspaceToolchainsTab />);
+    expect(screen.getByRole("region", { name: "Go" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Rust" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Node.js & TypeScript" })).toBeTruthy();
+    const lspRow = document.querySelector('[data-settings-item="toolchain:go-lsp"]') as HTMLElement;
+    expect(within(lspRow).getByTestId("toolchain-prerequisites-go-lsp")).toBeTruthy();
+    expect(within(lspRow).getByText(/Install Go SDK .* first, or use Install all/)).toBeTruthy();
+    const lspInstall = within(lspRow).getByRole("button", { name: /^Install$/ }) as HTMLButtonElement;
+    expect(lspInstall.disabled).toBe(true);
+    const sdkRow = document.querySelector('[data-settings-item="toolchain:go-sdk"]') as HTMLElement;
+    const sdkInstall = within(sdkRow).getByRole("button", { name: /^Install$/ }) as HTMLButtonElement;
+    expect(sdkInstall.disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Install all (3)" })).toBeTruthy();
+  });
+
+  it("installs SDK prerequisites before dependent LSPs with Install all", async () => {
+    const done = (targetId: string, action: "install" | "repair"): DependencyOperation => ({
+      id: `op-${action}-${targetId}`,
+      kind: "toolchain",
+      targetId,
+      action,
+      os: "linux",
+      arch: "amd64",
+      status: "succeeded",
+      phase: "complete",
+      createdAt: "2026-12-28T00:00:00Z",
+      updatedAt: "2026-12-28T00:00:01Z",
+      retryable: false,
+      latestSequence: 1,
+    });
+    startDependencyOperation.mockImplementation(async (req: { targetId: string; action: "install" | "repair" }) => ({
+      ok: true,
+      operation: done(req.targetId, req.action),
+    }));
+    useDependenciesStore.setState({
+      toolchains: [
+        { stack: "go-lsp", name: "Go Language Server (gopls)", group: "go", bundled: "v0.25.0", tools: ["gopls"], supported: true, healthy: false, state: "not_installed", installable: true, updatable: false, repairable: false, prerequisites: [{ stack: "go-sdk", name: "Go SDK", state: "not_installed", ready: false }] },
+        { stack: "go-sdk", name: "Go SDK", group: "go", bundled: "1.27.5", tools: ["go"], supported: true, healthy: false, state: "not_installed", installable: true, updatable: false, repairable: false },
+      ],
+      operations: {}, operationOrder: [], operationEventsCursor: {},
+    });
+    render(<WorkspaceToolchainsTab />);
+    screen.getByRole("button", { name: "Install all (2)" }).click();
+    await waitFor(() => expect(startDependencyOperation).toHaveBeenCalledTimes(2));
+    expect(startDependencyOperation.mock.calls.map((c) => c[0])).toEqual([
+      { kind: "toolchain", targetId: "go-sdk", action: "install" },
+      { kind: "toolchain", targetId: "go-lsp", action: "install" },
+    ]);
+  });
+
+  it("shows SDK compatibility status for stale LSP pairs", () => {
+    useDependenciesStore.setState({
+      toolchains: [
+        { stack: "go-sdk", name: "Go SDK", group: "go", bundled: "1.27.5", installed: "1.27.5", tools: ["go"], supported: true, healthy: true, state: "ready", installable: false, updatable: false, repairable: true },
+        { stack: "go-lsp", name: "Go Language Server (gopls)", group: "go", bundled: "v0.25.0", installed: "v0.25.0", tools: ["gopls"], supported: true, healthy: false, state: "unhealthy", installable: false, updatable: false, repairable: true, sdkStack: "go-sdk", sdkVersion: "1.27.4", sdkCompatible: false, blockedReason: "Managed Go SDK changed (1.27.5 installed, LSP verified with 1.27.4); run Repair to revalidate the compatible pair.", prerequisites: [{ stack: "go-sdk", name: "Go SDK", state: "ready", ready: true, healthy: true, installedVersion: "1.27.5" }] },
+      ],
+    });
+    render(<WorkspaceToolchainsTab />);
+    const row = document.querySelector('[data-settings-item="toolchain:go-lsp"]') as HTMLElement;
+    expect(within(row).getByText(/incompatible \(Run Repair\)/)).toBeTruthy();
+    expect(within(row).getByRole("button", { name: /Repair/ }).hasAttribute("disabled")).toBe(false);
+  });
+});
 });

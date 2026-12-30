@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { isDataTab } from "@/store/studio-store";
+import { isDataTab } from "@/features/studio/state/studio-store";
 import { ElementIcon } from "./ElementIcon";
 
 interface OpenTab {

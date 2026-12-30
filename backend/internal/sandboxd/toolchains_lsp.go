@@ -22,6 +22,9 @@ func isLSPStack(stack string) bool {
 }
 
 func (s *ToolchainStore) stageLSPToolchain(ctx context.Context, stack, targetVer string) (string, string, error) {
+	if s.stageLSPFunc != nil {
+		return s.stageLSPFunc(ctx, stack, targetVer)
+	}
 	switch stack {
 	case "ts-lsp":
 		return s.stageTypeScriptLSP(ctx, targetVer)
@@ -88,7 +91,7 @@ func (s *ToolchainStore) stageRustAnalyzerLSP(ctx context.Context, targetVer str
 		return "", "", err
 	}
 	dependency.ReportPhase(ctx, dependency.PhasePreflight)
-	if err := checkRustPrerequisites(ctx); err != nil {
+	if _, _, _, _, err := s.resolveRustSDKForLSP(ctx); err != nil {
 		return "", "", err
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseSource)
@@ -144,7 +147,7 @@ func (s *ToolchainStore) stageRustAnalyzerLSP(ctx context.Context, targetVer str
 		return "", "", err
 	}
 	dependency.ReportPhase(ctx, dependency.PhaseHealth)
-	if err := verifyRustAnalyzer(ctx, stagingDir, targetVer); err != nil {
+	if err := s.verifyRustAnalyzer(ctx, stagingDir, targetVer); err != nil {
 		return "", "", err
 	}
 	revID := "rev-" + randHex(6)
@@ -342,25 +345,26 @@ func resolveRustSysroot(ctx context.Context) (string, error) {
 	return sysroot, nil
 }
 
-func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
+func (s *ToolchainStore) verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
+	return s.verifyRustAnalyzerWithSDK(ctx, dir, expected)
+}
+
+func (s *ToolchainStore) verifyRustAnalyzerWithSDK(ctx context.Context, dir, expected string) error {
+	sysroot, rustc, cargo, target, err := s.resolveRustSDKForLSP(ctx)
+	if err != nil {
+		return err
+	}
+	return s.verifyRustAnalyzerWithConfig(ctx, dir, expected, sysroot, rustc, cargo, target)
+}
+
+func (s *ToolchainStore) verifyRustAnalyzerWithConfig(ctx context.Context, dir, expected, sysroot, rustc, cargo, target string) error {
 	bin := filepath.Join(dir, "bin", rustAnalyzerBinaryName())
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: rust-analyzer binary missing", ErrToolchainVerify)
 	}
-	if err := checkRustPrerequisites(ctx); err != nil {
-		return err
-	}
-	sysroot, err := resolveRustSysroot(ctx)
-	if err != nil {
-		return err
-	}
-	out, err := boundedCommand(ctx, 10*time.Second, bin, []string{"--version"}, rustHostSafeEnv(os.TempDir()), dir)
-	if err != nil {
-		return fmt.Errorf("%w: rust-analyzer --version failed: %v (%s)", ErrToolchainVerify, err, dependency.SanitizeText(out))
-	}
-	got, ok := parseRustAnalyzerVersion(out)
-	if !ok || got != strings.TrimPrefix(expected, "v") {
-		return fmt.Errorf("%w: rust-analyzer version %q does not match reviewed %s", ErrToolchainVerify, got, expected)
+	linkerInfo, lErr := s.rustLinker(s.currentPlatformOS(), s.currentPlatformArch())
+	if lErr != nil {
+		return lErr
 	}
 	_, tmp, cleanup, err := prepareProbeDirs()
 	if err != nil {
@@ -372,20 +376,50 @@ func verifyRustAnalyzer(ctx context.Context, dir, expected string) error {
 		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
 	}
 	ensurePlatformHomeDirs(probeHome)
-	sysbin := filepath.Join(sysroot, "bin")
-	env := []string{"PATH=" + sandboxPathEnv(sysbin)}
-	env = append(env, platformRuntimeEnv(probeHome, tmp)...)
-	env = append(env, "LANG=C.UTF-8", "NO_COLOR=1", "RUST_SRC_PATH="+filepath.Join(sysroot, "lib", "rustlib", "src", "rust", "library"))
+	cargoHome := filepath.Join(tmp, "cargo")
+	if err := os.MkdirAll(cargoHome, 0o700); err != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
+	}
+	env := rustSDKEnvWithLinker(sysroot, probeHome, tmp, cargoHome, linkerInfo)
+	env = append(env, "RUSTC="+rustc, "CARGO="+cargo)
 	env = uniqueEnv(env)
-	err = runLSPProbe(ctx, lspProbeSpec{
-		Command: bin, Args: nil, Env: env, TmpDir: tmp,
-		ReadPaths: []string{dir, sysroot},
+	out, err := boundedCommand(ctx, 10*time.Second, bin, []string{"--version"}, env, dir)
+	if err != nil {
+		return fmt.Errorf("%w: rust-analyzer --version failed: %v (%s)", ErrToolchainVerify, err, dependency.SanitizeText(out))
+	}
+	got, ok := parseRustAnalyzerVersion(out)
+	if !ok || got != strings.TrimPrefix(expected, "v") {
+		return fmt.Errorf("%w: rust-analyzer version %q does not match reviewed %s", ErrToolchainVerify, got, expected)
+	}
+	probeDir := filepath.Join(tmp, "rust-lsp-probe")
+	if err := os.MkdirAll(probeDir, 0o700); err != nil {
+		return fmt.Errorf("%w: %v", ErrToolchainVerify, err)
+	}
+	modName := "example.com/mawam-probe"
+	probeErr := runLSPProbe(ctx, lspProbeSpec{
+		Command: bin, Args: nil, Env: env, TmpDir: tmp, WorkDir: probeDir,
+		ReadPaths: append([]string{dir, sysroot}, linkerInfo.ReadOnlyDirs...),
 		Language:  "rust", File: "main.rs",
 		Content: "fn main() {\n    let value: i32 = \"not a number\";\n    let _ = value;\n}\n",
-		Timeout: 60 * time.Second,
+		Extra: map[string]string{
+			"Cargo.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		},
+		Timeout: 90 * time.Second,
 	})
-	if err != nil {
-		return err
+	_ = modName
+	if probeErr != nil {
+		return probeErr
 	}
+	_ = target
 	return nil
+}
+
+func (s *ToolchainStore) currentPlatformOS() string {
+	goos, _ := s.currentPlatform()
+	return goos
+}
+
+func (s *ToolchainStore) currentPlatformArch() string {
+	_, goarch := s.currentPlatform()
+	return goarch
 }

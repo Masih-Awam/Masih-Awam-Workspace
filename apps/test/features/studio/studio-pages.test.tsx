@@ -24,8 +24,8 @@ const {
   mockUseLayout: vi.fn(),
 }));
 
-vi.mock("@/store/projects-store", () => ({ useProjectsStore: mockProjectsStore }));
-vi.mock("@/store/studio-store", () => ({ useStudioStore: mockStudioStore }));
+vi.mock("@/shared/state/projects-store", () => ({ useProjectsStore: mockProjectsStore }));
+vi.mock("@/features/studio/state/studio-store", () => ({ useStudioStore: mockStudioStore }));
 vi.mock("@/store/migrations-store", () => ({ useMigrationsStore: mockMigrationsStore }));
 vi.mock("@/adapters/runtime-api", () => mockRuntimeApi);
 vi.mock("@/lib/use-layout", () => ({ useLayout: mockUseLayout }));
@@ -53,7 +53,7 @@ vi.mock("@/features/studio/shell/BottomPanel", () => ({
 vi.mock("@/features/studio/shell/MobileNav", () => ({
   MobileNav: ({ issueCount }: { issueCount: number }) => <div data-testid="mobile-nav">{issueCount}</div>,
 }));
-vi.mock("@/features/studio/shell/DatabaseDialog", () => ({
+vi.mock("@/shared/components/database/DatabaseDialog", () => ({
   DatabaseDialog: () => <div data-testid="db-dialog" />,
 }));
 vi.mock("@/features/studio/shell/PublishDialog", () => ({

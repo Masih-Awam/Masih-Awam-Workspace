@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { dataTabId, elementIdForTab, isDataTab, useStudioStore } from "@/store/studio-store";
+import { dataTabId, elementIdForTab, isDataTab, useStudioStore } from "@/features/studio/state/studio-store";
 
 describe("useStudioStore", () => {
   beforeEach(() => {

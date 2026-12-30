@@ -14,6 +14,7 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/workspace"
 )
 
 func (s *server) loadAuthorizedHighCodeProject(c *fiber.Ctx) (*domain.Project, *domain.User, bool, error) {
@@ -59,6 +60,14 @@ func execBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusNotFound, "grant_not_found", err.Error())
 	case errors.Is(err, execbroker.ErrJobNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "job_not_found", err.Error())
+	case errors.Is(err, workspace.ErrAmbiguousComponent):
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "component_selection_required", err.Error())
+	case errors.Is(err, workspace.ErrUnknownComponent):
+		return writeProblem(c, fiber.StatusBadRequest, "unknown_component", err.Error())
+	case errors.Is(err, workspace.ErrNoComponent):
+		return writeProblem(c, fiber.StatusUnprocessableEntity, "no_eligible_component", err.Error())
+	case errors.Is(err, workspace.ErrInvalidTarget):
+		return writeProblem(c, fiber.StatusBadRequest, "invalid_component", err.Error())
 	case errors.Is(err, sourcefiles.ErrInvalidPath), errors.Is(err, sourcefiles.ErrPathEscape):
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_path", err.Error())
 	case errors.Is(err, sourcefiles.ErrNotFound):
@@ -73,7 +82,7 @@ func (s *server) getIDECapabilities(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
-	report := execbroker.DiscoverCapabilities()
+	report := execbroker.DiscoverCapabilitiesStatus()
 	return c.JSON(fiber.Map{
 		"projectId":     p.ID,
 		"authoringMode": domain.NormalizeAuthoringMode(p.AuthoringMode),
@@ -81,23 +90,61 @@ func (s *server) getIDECapabilities(c *fiber.Ctx) error {
 	})
 }
 
+func (s *server) getIDEWorkspace(c *fiber.Ctx) error {
+	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
+	if !ok {
+		return err
+	}
+	if s.sourceFiles == nil {
+		return writeProblem(c, fiber.StatusServiceUnavailable, "source_unavailable", "Canonical source is not configured.")
+	}
+	revision := int64(0)
+	if raw := strings.TrimSpace(c.Query("revision")); raw != "" {
+		parsed, pErr := strconv.ParseInt(raw, 10, 64)
+		if pErr != nil || parsed < 0 {
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_revision", "Revision must be a positive integer.")
+		}
+		revision = parsed
+	}
+	snap, err := s.sourceFiles.DiscoverWorkspace(c.UserContext(), p.ID, sourcefiles.WorkspaceDiscoverRequest{
+		Revision:  revision,
+		Target:    c.Query("target"),
+		Component: c.Query("component"),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, sourcefiles.ErrNotFound):
+			return writeProblem(c, fiber.StatusNotFound, "workspace_not_found", "The requested revision does not exist.")
+		case errors.Is(err, sourcefiles.ErrRevisionConflict):
+			return writeProblem(c, fiber.StatusConflict, "revision_conflict", err.Error())
+		default:
+			return writeProblem(c, fiber.StatusBadRequest, "workspace_discovery_failed", err.Error())
+		}
+	}
+	return c.JSON(snap)
+}
+
 func (s *server) getIDEMakefile(c *fiber.Ctx) error {
 	p, _, ok, err := s.loadAuthorizedHighCodeProject(c)
 	if !ok {
 		return err
 	}
-	file, targets, err := execbroker.DiscoverProjectMakefile(c.UserContext(), s.sourceFiles, p.ID)
+	revision := int64(0)
+	if raw := strings.TrimSpace(c.Query("revision")); raw != "" {
+		parsed, pErr := strconv.ParseInt(raw, 10, 64)
+		if pErr != nil || parsed < 0 {
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_revision", "Revision must be a positive integer.")
+		}
+		revision = parsed
+	}
+	result, err := execbroker.DiscoverProjectMakefileForComponent(c.UserContext(), s.sourceFiles, p.ID, c.Query("component"), revision)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
-	if targets == nil {
-		targets = []execbroker.MakefileTarget{}
+	if result.Targets == nil {
+		result.Targets = []execbroker.MakefileTarget{}
 	}
-	return c.JSON(fiber.Map{
-		"projectId": p.ID,
-		"file":      file,
-		"targets":   targets,
-	})
+	return c.JSON(result)
 }
 
 func (s *server) listIDEJobs(c *fiber.Ctx) error {
@@ -275,11 +322,12 @@ func (s *server) getIDELSPStatus(c *fiber.Ctx) error {
 }
 
 type lspRequest struct {
-	Language string `json:"language"`
-	Path     string `json:"path"`
-	Content  string `json:"content"`
-	Line     int    `json:"line,omitempty"`
-	Col      int    `json:"col,omitempty"`
+	Language  string `json:"language"`
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	Line      int    `json:"line,omitempty"`
+	Col       int    `json:"col,omitempty"`
+	Component string `json:"component,omitempty"`
 }
 
 func (s *server) postIDELSPDiagnostics(c *fiber.Ctx) error {
@@ -294,7 +342,7 @@ func (s *server) postIDELSPDiagnostics(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP diagnostics request.")
 	}
-	diags, err := s.lspManager.Diagnostics(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, true)
+	diags, err := s.lspManager.DiagnosticsForComponent(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, strings.TrimSpace(req.Component), true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -313,7 +361,7 @@ func (s *server) postIDELSPHover(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP hover request.")
 	}
-	res, err := s.lspManager.Hover(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, true)
+	res, err := s.lspManager.HoverForComponent(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, strings.TrimSpace(req.Component), true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -332,7 +380,7 @@ func (s *server) postIDELSPCompletion(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP completion request.")
 	}
-	items, err := s.lspManager.Completion(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, true)
+	items, err := s.lspManager.CompletionForComponent(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, strings.TrimSpace(req.Component), true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -351,7 +399,7 @@ func (s *server) postIDELSPDefinition(c *fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid LSP definition request.")
 	}
-	locs, err := s.lspManager.Definition(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, true)
+	locs, err := s.lspManager.DefinitionForComponent(c.UserContext(), user.ID, "session:"+user.ID, p.ID, strings.TrimSpace(req.Language), req.Path, req.Content, req.Line, req.Col, strings.TrimSpace(req.Component), true)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -418,6 +466,19 @@ func (s *server) issueIDEGrant(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusForbidden, "policy_denied", "Execution grant credentialId must reference an active project MCP credential or owner session.")
 	}
 	req.CredentialID = credID
+	if comp := strings.TrimSpace(req.Component); comp != "" {
+		if s.sourceFiles == nil {
+			return writeProblem(c, fiber.StatusServiceUnavailable, "source_unavailable", "Canonical source is not configured.")
+		}
+		snap, dErr := s.sourceFiles.DiscoverWorkspace(c.UserContext(), p.ID, sourcefiles.WorkspaceDiscoverRequest{Component: comp})
+		if dErr != nil {
+			return execBrokerError(c, dErr)
+		}
+		if snap.Selected == nil {
+			return writeProblem(c, fiber.StatusBadRequest, "unknown_component", "The requested component is not part of the committed project revision.")
+		}
+		req.Component = snap.Selected.ID
+	}
 	grant, err := s.grants.Issue(c.UserContext(), user.ID, req)
 	if err != nil {
 		return execBrokerError(c, err)

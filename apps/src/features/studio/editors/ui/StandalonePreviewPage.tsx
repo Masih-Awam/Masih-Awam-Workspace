@@ -9,8 +9,8 @@ import { withDesignSystem } from "@/domain/design-system";
 import type { ClientActionElement, Parameter, ScreenElement, UiElement, VariableElement } from "@/domain/model";
 import { defaultOf, runFlow, startingValue } from "@/domain/run";
 import { structuresFor } from "@/domain/service-imports";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { readProtoVar, writeProtoVar } from "./proto-storage";
 import { WidgetPreview } from "./WidgetPreview";
 

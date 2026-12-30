@@ -13,7 +13,7 @@ vi.mock("@/adapters/data-api", () => ({
 }));
 
 import { useDataStore } from "@/store/data-store";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 
 describe("data-store extra coverage", () => {
   beforeEach(() => {

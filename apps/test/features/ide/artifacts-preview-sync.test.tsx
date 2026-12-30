@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { IdeArtifactsResponse, IdeArtifactRecord } from "@/domain/artifacts";
+import type { IdeArtifactsResponse, IdeArtifactRecord } from "@/features/ide/domain/artifacts";
 
 type Handlers = Record<string, ((...args: unknown[]) => unknown) | undefined>;
 
@@ -23,7 +23,7 @@ vi.mock("@/lib/project-sync", () => ({
   subscribeCatalogSync: vi.fn(() => () => {}),
   requestProjectSyncReconcile: vi.fn(),
 }));
-vi.mock("@/adapters/ide-artifacts-api", () => artifactsApi);
+vi.mock("@/features/ide/api/ide-artifacts-api", () => artifactsApi);
 
 import { IdeArtifactsTab } from "@/features/ide/artifacts/IdeArtifactsTab";
 

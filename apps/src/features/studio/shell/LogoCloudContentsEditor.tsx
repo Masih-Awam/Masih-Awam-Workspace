@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { quoteLiteral, unquoteLiteral } from "@/domain/expression";
 import type { AssetElement, UiElement, Widget } from "@/domain/model";
 import { duplicateWidget, patchWidget, removeWidget } from "@/domain/widgets";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { IMAGE_ACCEPT, MAX_PHOTO_BYTES, isSupportedImageFile } from "./photo-upload";
 
 function readPlain(raw: string | undefined): string {

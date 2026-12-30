@@ -9,7 +9,7 @@ import { StudioFeatureGridView } from "./feature-grid-variant";
 import { StudioPricingView } from "./pricing-variant";
 import { StudioFooterView } from "./footer-variant";
 import { StudioStatCardsView } from "./stat-cards-variant";
-import { TABLE_VARIANT_CSS } from "./table-variant";
+import { TABLE_VARIANT_CSS } from "@/domain/table-variant";
 
 export function renderStudioPatternVariant({
   props,

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { Project } from "@/domain/project";
 import { importableTables, importKey, usesOfTable } from "@/domain/sharing";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { ImportPicker, type PickerGroup } from "./ImportPicker";
 
 /** Pick the tables of Database projects this project uses. They stay in that project, so changes there show up here. */

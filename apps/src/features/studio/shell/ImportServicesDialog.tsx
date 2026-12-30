@@ -3,7 +3,7 @@ import { listRuntimeStatusesApi } from "@/adapters/runtime-api";
 import type { Project } from "@/domain/project";
 import { syncBackendServiceEnvs } from "@/domain/service-env";
 import { importableServices, serviceImportKey, usesOfService } from "@/domain/service-imports";
-import { useProjectsStore } from "@/store/projects-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
 import { ImportPicker, type PickerGroup } from "./ImportPicker";
 
 /** Pick the Exposed Services of other projects this project's Client Actions call. They stay in that project. */

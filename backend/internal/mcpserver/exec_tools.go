@@ -16,6 +16,7 @@ type sourceJobStartInput struct {
 	ExecutionMode  string `json:"executionMode" jsonschema:"Must be workspace_sandbox (explicit opt-in)"`
 	GrantID        string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty" jsonschema:"Optional timeout in seconds (max 120)"`
+	Component      string `json:"component,omitempty" jsonschema:"Optional component ID from source_workspace_discover when multiple components match the task language"`
 }
 
 type sourceJobGetInput struct {
@@ -29,11 +30,18 @@ type sourceJobCancelInput struct {
 	JobID     string `json:"jobId" jsonschema:"Sandbox job identifier"`
 }
 
+type sourceMakefileTargetsInput struct {
+	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
+	Revision  int64  `json:"revision,omitempty" jsonschema:"Optional committed revision number"`
+	Component string `json:"component,omitempty" jsonschema:"Optional component ID for nested Makefiles; omit for root orchestration or single eligible Makefile"`
+}
+
 type sourceLSPDiagnosticsInput struct {
 	ProjectID string `json:"projectId" jsonschema:"The unique project identifier"`
 	Language  string `json:"language" jsonschema:"Language identifier: go, rust, or typescript"`
 	Path      string `json:"path" jsonschema:"Project-relative source file path"`
 	Content   string `json:"content" jsonschema:"Current file buffer contents"`
+	Component string `json:"component,omitempty" jsonschema:"Optional component ID when multiple components match the language"`
 	GrantID   string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 }
 
@@ -87,6 +95,7 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 			IsOwnerSession:   isOwner,
 			ExpectedRevision: tree.Revision,
 			TimeoutSeconds:   in.TimeoutSeconds,
+			Component:        in.Component,
 		})
 		if err != nil {
 			return nil, execbroker.JobRecord{}, err
@@ -142,6 +151,26 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
+		Name:        "source_makefile_targets",
+		Title:       "Discover Revision- and Component-Aware Makefile Targets",
+		Description: "List parsed Makefile targets for the project root orchestration or a selected component Makefile at an immutable revision. Multiple nested-only component Makefiles require explicit component selection.",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sourceMakefileTargetsInput) (*mcp.CallToolResult, execbroker.ProjectMakefileTargets, error) {
+		p, err := loadHighCodeProject(ctx, deps, in.ProjectID)
+		if err != nil {
+			return nil, execbroker.ProjectMakefileTargets{}, err
+		}
+		if deps.SourceFiles == nil {
+			return nil, execbroker.ProjectMakefileTargets{}, errors.New("canonical source is not configured")
+		}
+		res, err := execbroker.DiscoverProjectMakefileForComponent(ctx, deps.SourceFiles, p.ID, in.Component, in.Revision)
+		if err != nil {
+			return nil, execbroker.ProjectMakefileTargets{}, err
+		}
+		return nil, res, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
 		Name:        "source_lsp_diagnostics",
 		Title:       "Get Sandboxed LSP Diagnostics",
 		Description: "Query a supervised sandboxed language server for sanitized diagnostics when authorized by a scoped grant or reusable dev_session.",
@@ -155,7 +184,7 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 			return nil, nil, errors.New("LSP manager is not configured")
 		}
 		actorID, credID, isOwner := scopeIdentity(ctx)
-		diags, err := deps.LSPManager.Diagnostics(ctx, actorID, credID, p.ID, in.Language, in.Path, in.Content, isOwner, in.GrantID)
+		diags, err := deps.LSPManager.DiagnosticsForComponent(ctx, actorID, credID, p.ID, in.Language, in.Path, in.Content, in.Component, isOwner, in.GrantID)
 		if err != nil {
 			return nil, nil, err
 		}

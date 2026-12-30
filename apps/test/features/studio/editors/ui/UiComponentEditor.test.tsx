@@ -5,7 +5,7 @@ import type { UiComponentElement } from "@/domain/model";
 import type { Project } from "@/domain/project";
 import { UiComponentEditor } from "@/features/studio/editors/ui/UiComponentEditor";
 
-vi.mock("@/store/projects-store", () => ({
+vi.mock("@/shared/state/projects-store", () => ({
   useProjectsStore: (selector: (s: { updateElement: () => void }) => unknown) =>
     selector({ updateElement: vi.fn() }),
 }));

@@ -17,35 +17,6 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
-func r74SeedStackDir(t *testing.T, dir, marker, version, revision string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, bin := range []string{"gopls", "rust-analyzer"} {
-		if err := os.WriteFile(filepath.Join(dir, "bin", bin), []byte("#!/bin/sh\n# "+marker+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, "marker.txt"), []byte(marker), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeRevisionMetaAtomic(dir, version, nil, revision, true, version, "2026-12-28T00:00:00Z"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func r74WriteToolchainState(t *testing.T, stateDir string, st map[string]toolchainState) {
-	t.Helper()
-	raw, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stateDir, "toolchains.json"), raw, 0o640); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestToolchainRollbackFailurePreservesBackupAndRestartRestores(t *testing.T) {
 	stateDir := t.TempDir()
 	store, err := NewToolchainStore(stateDir)
@@ -107,8 +78,12 @@ func TestToolchainReconcileBackupOnlyAndCommittedCleanup(t *testing.T) {
 		root := filepath.Join(stateDir, "toolchains")
 		backup := filepath.Join(root, ".backup-go-lsp-interrupted")
 		r74SeedStackDir(t, backup, "healthy-old", "0.25.0", "rev-old")
+		backupComp, err := computeComponentDigests("go-lsp", backup, runtime.GOOS, runtime.GOARCH)
+		if err != nil {
+			t.Fatal(err)
+		}
 		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
-			"go-lsp": {Installed: "0.25.0", Verified: true, ProbeVersion: "0.25.0", Revision: "rev-old"},
+			"go-lsp": {Installed: "0.25.0", Components: backupComp, Verified: true, ProbeVersion: "0.25.0", Revision: "rev-old"},
 		})
 		restarted, err := NewToolchainStore(stateDir)
 		if err != nil {
@@ -127,8 +102,10 @@ func TestToolchainReconcileBackupOnlyAndCommittedCleanup(t *testing.T) {
 		r74SeedStackDir(t, target, "active-committed", "0.26.0", "rev-new")
 		backup := filepath.Join(root, ".backup-go-lsp-old")
 		r74SeedStackDir(t, backup, "old-backup", "0.25.0", "rev-old")
+		createFakeGoSDKLayout(t, filepath.Join(root, "go-sdk"), false)
 		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
 			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+			"go-sdk": {Installed: pinnedGoSDKVersion, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-sdk"},
 		})
 		if _, err := NewToolchainStore(stateDir); err != nil {
 			t.Fatal(err)
@@ -477,8 +454,14 @@ func TestToolchainReconcileValidatesActiveIntegrityBeforeDeletingBackup(t *testi
 		}
 		backup := filepath.Join(root, ".backup-go-lsp-old")
 		r74SeedStackDir(t, backup, "healthy-old", "0.25.0", "rev-old")
+		backupComponents, err := computeComponentDigests("go-lsp", backup, runtime.GOOS, runtime.GOARCH)
+		if err != nil {
+			t.Fatal(err)
+		}
+		createFakeGoSDKLayout(t, filepath.Join(root, "go-sdk"), false)
 		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
-			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+			"go-lsp": {Installed: "0.26.0", Components: backupComponents, Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+			"go-sdk": {Installed: pinnedGoSDKVersion, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-sdk"},
 		})
 
 		restarted, err := NewToolchainStore(stateDir)
@@ -536,8 +519,10 @@ func TestToolchainReconcileValidatesActiveIntegrityBeforeDeletingBackup(t *testi
 		if err := writeRevisionMetaAtomic(backup, "0.25.0", nil, "rev-old", true, "0.25.0", "2026-12-28T00:00:00Z"); err != nil {
 			t.Fatal(err)
 		}
+		createFakeGoSDKLayout(t, filepath.Join(root, "go-sdk"), false)
 		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
 			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+			"go-sdk": {Installed: pinnedGoSDKVersion, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-sdk"},
 		})
 
 		restarted, err := NewToolchainStore(stateDir)
@@ -622,7 +607,11 @@ func TestToolchainStateSyncFailureRetainsActivationBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m["go-lsp"] = toolchainState{Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"}
+	newComp, compErr := computeComponentDigests("go-lsp", target, runtime.GOOS, runtime.GOARCH)
+	if compErr != nil {
+		t.Fatal(compErr)
+	}
+	m["go-lsp"] = toolchainState{Installed: "0.26.0", Components: newComp, Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"}
 	if err := store.save(m); !errors.Is(err, errStateCommitUncertain) {
 		t.Fatalf("expected post-rename state commit uncertainty, got %v", err)
 	}

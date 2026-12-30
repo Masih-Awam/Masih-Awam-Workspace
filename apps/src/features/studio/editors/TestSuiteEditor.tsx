@@ -46,8 +46,8 @@ import {
   nodeNamesOf,
   resolveSuiteTarget } from "@/domain/testing";
 import { cn } from "@/lib/utils";
-import { useProjectsStore } from "@/store/projects-store";
-import { useStudioStore } from "@/store/studio-store";
+import { useProjectsStore } from "@/shared/state/projects-store";
+import { useStudioStore } from "@/features/studio/state/studio-store";
 import { InfoHint, ParameterFieldGroup } from "../shell/InputFieldsEditor";
 import { EditableTitle } from "./EditableTitle";
 

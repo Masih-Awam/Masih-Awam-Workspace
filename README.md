@@ -81,11 +81,24 @@ Or build from source (Go 1.27.5+ and Node.js 26 LTS):
 
 ```bash
 npm --prefix apps ci --workspaces=false
-npm --prefix apps run build
-node scripts/sync-webui.mjs
-go -C backend build -o ../bin/mawam ./cmd/mawam
-./bin/mawam serve
+npm run build        # production typecheck + SPA + content-aware embed sync + native binary
+./bin/mawam serve    # or: npm start
 ```
+
+### Development flow
+
+```bash
+npm --prefix apps ci --workspaces=false
+npm run dev          # loopback Vite HMR (localhost:5173) + Go backend watcher (127.0.0.1:3000)
+npm run dev:web      # frontend-only Vite dev server
+npm run dev:backend  # backend-only rebuild/restart watcher
+npm run typecheck    # app + test TypeScript projects
+npm run test:web     # Vitest suite
+npm run test:backend # Go tests
+npm run check:boundaries
+```
+
+`npm run dev` proxies `/api`, `/mcp`, `/oidc`, `/.well-known`, `/healthz` and preview paths to the loopback backend with the dev origin as issuer, keeping cookies and same-origin/CSRF behavior intact. Production remains one native binary with embedded SPA/skills and no Node/Vite runtime. See [Development & Build Workflow](docs/development-build.md) and [Architecture](docs/architecture.md).
 
 ## Product Overview
 

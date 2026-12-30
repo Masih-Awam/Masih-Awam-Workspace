@@ -270,7 +270,7 @@ func TestInstanceMetadataRejectsSymlinkAndInsecureFile(t *testing.T) {
 }
 
 func TestValidateExternalURLAndBridgeMessage(t *testing.T) {
-	good := []string{"https://masihawam.com/oidc", "http://localhost:8787/api/v1/auth/desktop/authorize?tx=abc", "https://github.com/a/b?x=1#y"}
+	good := []string{"https://masihawam.com/oidc", "https://masihawam.com/oidc/device", "https://github.com/a/b?x=1#y"}
 	for _, raw := range good {
 		if got, err := ValidateExternalURL(raw); err != nil || got == "" {
 			t.Fatalf("ValidateExternalURL(%q) = %q, %v", raw, got, err)
