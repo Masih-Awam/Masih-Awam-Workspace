@@ -218,17 +218,22 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 		defer timer.Stop()
 		idRaw, _ := json.Marshal(id)
 		seen := 0
-		lastMethod := ""
-		lastSummary := ""
+		var recent []string
 		for {
 			select {
 			case msg := <-msgCh:
 				seen++
 				if msg.Method != "" {
-					lastMethod = msg.Method
-					lastSummary = dependency.SanitizeText(string(msg.Params))
-					if len(lastSummary) > 300 {
-						lastSummary = lastSummary[:300]
+					entry := msg.Method
+					if len(msg.Params) > 0 {
+						entry += ": " + dependency.SanitizeText(string(msg.Params))
+						if len(entry) > 600 {
+							entry = entry[:600]
+						}
+					}
+					recent = append(recent, entry)
+					if len(recent) > 6 {
+						recent = recent[len(recent)-6:]
 					}
 				}
 				if len(msg.ID) > 0 && msg.Method != "" {
@@ -250,8 +255,8 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 				}
 				return lspMessage{}, fmt.Errorf("%w: read language server response during %s: %v", ErrToolchainVerify, label, err)
 			case <-timer.C:
-				return lspMessage{}, fmt.Errorf("%w: language server probe timed out during %s after %s (messages=%d lastMethod=%q lastParams=%q stderr=%q)",
-					ErrToolchainVerify, label, wait, seen, lastMethod, lastSummary, dependency.SanitizeText(stderr.String()))
+				return lspMessage{}, fmt.Errorf("%w: language server probe timed out during %s after %s (messages=%d recent=%q stderr=%q)",
+					ErrToolchainVerify, label, wait, seen, strings.Join(recent, " | "), dependency.SanitizeText(stderr.String()))
 			case <-probeCtx.Done():
 				return lspMessage{}, fmt.Errorf("%w: language server probe canceled during %s", ErrToolchainVerify, label)
 			}
