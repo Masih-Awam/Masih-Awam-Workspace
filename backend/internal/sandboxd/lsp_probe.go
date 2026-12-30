@@ -76,7 +76,7 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	if cleanupWork != nil {
 		defer cleanupWork()
 	}
-	resolvedWork, err := canonicalLSPProbeDir(workDir)
+	resolvedWork, err := canonicalWorkloadPath(workDir)
 	if err != nil {
 		return fmt.Errorf("%w: resolve probe workspace: %v", ErrToolchainVerify, err)
 	}

@@ -297,6 +297,12 @@ func (rm *RuntimeManager) Start(ctx context.Context, projectID, toolchainDir str
 	if err != nil {
 		return toolchain.RuntimeStatus{}, err
 	}
+	canonicalDir, err := canonicalWorkloadPath(workDir)
+	if err != nil {
+		_ = os.RemoveAll(workDir)
+		return toolchain.RuntimeStatus{}, err
+	}
+	workDir = canonicalDir
 	if err := os.Chmod(workDir, 0o700); err != nil {
 		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
