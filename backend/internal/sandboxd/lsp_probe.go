@@ -76,6 +76,11 @@ func runLSPProbe(ctx context.Context, spec lspProbeSpec) error {
 	if cleanupWork != nil {
 		defer cleanupWork()
 	}
+	resolvedWork, err := canonicalLSPProbeDir(workDir)
+	if err != nil {
+		return fmt.Errorf("%w: resolve probe workspace: %v", ErrToolchainVerify, err)
+	}
+	workDir = resolvedWork
 	if spec.File == "" {
 		spec.File = "main.txt"
 	}
