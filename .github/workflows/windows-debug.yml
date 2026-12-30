@@ -1,0 +1,26 @@
+name: Windows Debug
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    name: Windows diagnostic
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Run Windows diagnostic
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_DEBUG_WINDOWS: "1"
+          SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
+          MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
+        run: go test -count=1 -v -timeout 15m ./internal/sandboxd -run '^TestDebugWindowsDiagnose$'
