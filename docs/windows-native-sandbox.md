@@ -1,6 +1,6 @@
 # Native Windows Sandbox
 
-Masih Awam Workspace runs the same managed development workloads on **Windows AMD64** without requiring WSL2, Docker, or a remote sandbox. The native driver is `windows-restricted` and uses only documented Windows security primitives available to a normal user after a one-time elevated setup.
+Masih Awam Workspace runs the same managed development workloads on **Windows AMD64** without requiring WSL2, Docker, or a remote sandbox. The native driver is `windows-restricted` and uses only documented Windows security primitives available to a non-elevated user after a one-time same-account administrator UAC setup.
 
 ![Native Windows sandbox architecture](assets/diagrams/windows-native-sandbox.svg)
 
@@ -20,7 +20,7 @@ Outer Workload isolation is enforced by the OS (token/ACL/firewall/job), not by 
 | Item | Requirement |
 | --- | --- |
 | OS / architecture | Windows 10 (build 17763 / 1809 or newer) or Windows 11, **AMD64**. ARM64 is intentionally unsupported |
-| Sandbox setup | Run the bundled or standalone CLI once (UAC): see [Running setup on Windows](#running-setup-on-windows); provisions accounts, ACLs, firewall policy, WFP loopback filters, and a verified marker |
+| Sandbox setup | Run the bundled or standalone CLI once from an administrator account and approve the **same-account** UAC consent prompt: see [Running setup on Windows](#running-setup-on-windows); provisions accounts, ACLs, firewall policy, WFP loopback filters, and a verified marker. UAC elevation with different administrator credentials is not supported and fails before changing state |
 | Windows Firewall | Service running with active profiles enabled; setup verifies the rules fail-closed |
 | PowerShell | Windows PowerShell 5.1 (`powershell.exe`) used only by setup/verification helpers |
 | Node.js / TypeScript LSP / video stacks | No host prerequisite; managed from reviewed Windows AMD64 pins into the sandbox state directory |
@@ -74,7 +74,7 @@ The desktop installer does not add `mawam` to `PATH`. Run the installed executab
 | Desktop package (default per-user install) | PowerShell: `& "$env:LOCALAPPDATA\Programs\Masih Awam Workspace\mawam.exe" sandbox-setup` | Also available from **Start Menu → Masih Awam Workspace → Masih Awam Workspace CLI**, then `mawam.exe sandbox-setup`. For a custom install directory, run `<install dir>\mawam.exe sandbox-setup` |
 | Standalone CLI | `.\mawam-cli-windows-amd64.exe sandbox-setup` | From the directory containing the downloaded CLI |
 
-Approve the Windows UAC prompt. Setup elevates only for provisioning or repair, prints `Native Windows sandbox provisioned and verified.`, and fails closed if verification fails. After it completes, open **Settings → Toolchains & LSP** and select **Refresh** or **Recheck sandbox**. No app restart is required; reopen the desktop app only if the settings state does not refresh. Setup is idempotent and repairs missing or drifted accounts, firewall rules, and WFP filters. Confirm readiness with the same bundled executable:
+Approve the Windows UAC consent prompt. The Windows account running Workspace must be an administrator so UAC elevates that same account; entering different administrator credentials at the UAC prompt is not supported. Cross-account elevation is rejected before any state or policy change because sandbox credentials are protected with user-scoped DPAPI for the original Windows account. Setup elevates only for provisioning or repair, waits within a bounded timeout for the elevated process and its exit status, re-verifies readiness under the original non-elevated user, prints `Native Windows sandbox provisioned and verified.`, and fails closed if verification fails. After it completes, open **Settings → Toolchains & LSP** and select **Refresh** or **Recheck sandbox**. No app restart is required; reopen the desktop app only if the settings state does not refresh. Setup is idempotent and repairs missing or drifted accounts, firewall rules, and WFP filters. Confirm readiness with the same bundled executable:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Masih Awam Workspace\mawam.exe" doctor --json
@@ -91,7 +91,7 @@ The report must contain `"strictReady": true` and `"activeDriver": "windows-rest
 Run on a real Windows AMD64 machine where the release binary is built natively:
 
 ```powershell
-# One-time setup (elevated or approve UAC)
+# One-time setup from an administrator account (approve same-account UAC)
 .\mawam-cli-windows-amd64.exe sandbox-setup
 
 # Readiness, capabilities, and setup guidance

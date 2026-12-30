@@ -90,7 +90,7 @@ Commands:
   status                  Show daemon status and local URL
   logs                    Show or follow daemon logs (-f, --tail N)
   doctor                  Check OS sandbox drivers, directories, runtime, and health (--json)
-  sandbox-setup           Provision or repair the native Windows sandbox (requests UAC approval)
+  sandbox-setup           Provision or repair the native Windows sandbox (same-account administrator UAC approval)
   reset-admin-password    Reset admin password (TTY prompt, --password-file, --password-stdin, or ADMIN_PASSWORD_FILE)
   healthcheck             Exit 0 if the local server responds to /healthz
   version                 Print version/revision

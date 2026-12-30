@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -22,10 +24,20 @@ import (
 type WindowsSetupOptions struct {
 	Elevated bool
 	StateDir string
+	// OwnerSID is the original interactive user's SID. Elevated setup must run
+	// under that same account so user-scoped DPAPI credentials remain usable
+	// by the non-elevated Workspace runtime.
+	OwnerSID string
 }
 
 // WindowsSandboxSetupCommand is shown to users in CLI/UI guidance.
 const WindowsSandboxSetupCommand = "mawam sandbox-setup"
+
+const (
+	windowsSandboxSetupTimeout  = 180 * time.Second
+	windowsElevationWaitTimeout = windowsSandboxSetupTimeout + 30*time.Second
+	windowsProcessStillActive   = 259
+)
 
 func windowsAccountLogonWorks(username, password string) bool {
 	return verifyWindowsAccountLogon(username, password) == nil
@@ -109,18 +121,38 @@ func RunWindowsSandboxSetup(ctx context.Context, opts WindowsSetupOptions) error
 	if !procTok.IsElevated() {
 		return fmt.Errorf("administrator approval is required; run `%s` and approve the Windows UAC prompt", WindowsSandboxSetupCommand)
 	}
-	if strings.TrimSpace(opts.StateDir) != "" {
-		_ = os.Setenv("SANDBOX_STATE_DIR", opts.StateDir)
-	}
-	userSID := windowsCurrentUserSID()
-	if userSID == "" {
+	currentUserSID := windowsCurrentUserSID()
+	if currentUserSID == "" {
 		return fmt.Errorf("cannot resolve the current Windows user SID")
+	}
+	ownerSID := strings.TrimSpace(opts.OwnerSID)
+	if ownerSID == "" {
+		ownerSID = currentUserSID
+	}
+	owner, err := windows.StringToSid(ownerSID)
+	if err != nil {
+		return fmt.Errorf("invalid Windows sandbox setup owner SID: %w", err)
+	}
+	ownerSID = owner.String()
+	if err := validateWindowsSandboxSetupOwnerIdentity(ownerSID, currentUserSID); err != nil {
+		return err
+	}
+	if strings.TrimSpace(opts.StateDir) != "" {
+		stateDir, absErr := filepath.Abs(opts.StateDir)
+		if absErr != nil {
+			return fmt.Errorf("resolve Windows sandbox state directory: %w", absErr)
+		}
+		if err := os.Setenv("SANDBOX_STATE_DIR", stateDir); err != nil {
+			return fmt.Errorf("set Windows sandbox state directory: %w", err)
+		}
 	}
 	root := windowsSandboxRoot()
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return fmt.Errorf("create Windows sandbox state directory: %w", err)
 	}
-	_ = protectWindowsSensitivePath(root, userSID, true)
+	if err := protectWindowsSensitivePath(root, ownerSID, true); err != nil {
+		return fmt.Errorf("protect Windows sandbox state directory: %w", err)
+	}
 
 	existingMarker, _ := readWindowsSandboxMarker()
 	existingCreds, _ := readWindowsSandboxCredentials()
@@ -207,14 +239,14 @@ func RunWindowsSandboxSetup(ctx context.Context, opts WindowsSetupOptions) error
 	if err != nil {
 		return err
 	}
-	if err := writeProtectedWindowsFile(windowsSandboxCredentialsPath(), credJSON, userSID); err != nil {
+	if err := writeProtectedWindowsFile(windowsSandboxCredentialsPath(), credJSON, ownerSID); err != nil {
 		return fmt.Errorf("write sandbox credentials: %w", err)
 	}
 	markerJSON, err := json.MarshalIndent(marker, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := writeProtectedWindowsFile(windowsSandboxMarkerPath(), markerJSON, userSID); err != nil {
+	if err := writeProtectedWindowsFile(windowsSandboxMarkerPath(), markerJSON, ownerSID); err != nil {
 		return fmt.Errorf("write sandbox marker: %w", err)
 	}
 	invalidateWindowsSandboxCapabilityCache()
@@ -250,52 +282,141 @@ func resetWindowsSandboxUserPassword(username, password string) error {
 // RunWindowsSandboxSetupCLI handles the `mawam sandbox-setup` command, requesting
 // administrator elevation through the standard Windows UAC consent dialog when needed.
 func RunWindowsSandboxSetupCLI(args []string) error {
-	elevated := false
-	stateDir := ""
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--elevated":
-			elevated = true
-		case "--state-dir":
-			if i+1 < len(args) {
-				stateDir = args[i+1]
-				i++
-			}
-		}
+	parsed, err := parseWindowsSandboxSetupCLIArgs(args)
+	if err != nil {
+		return err
 	}
+	stateDir := strings.TrimSpace(parsed.StateDir)
 	if stateDir == "" {
 		stateDir = windowsSandboxStateDir()
 	}
-	if !windows.GetCurrentProcessToken().IsElevated() && !elevated {
+	stateDir, err = filepath.Abs(stateDir)
+	if err != nil {
+		return fmt.Errorf("resolve Windows sandbox state directory: %w", err)
+	}
+	if err := os.Setenv("SANDBOX_STATE_DIR", stateDir); err != nil {
+		return fmt.Errorf("set Windows sandbox state directory: %w", err)
+	}
+	currentUserSID := windowsCurrentUserSID()
+	if currentUserSID == "" {
+		return errors.New("cannot resolve the current Windows user SID")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if !windows.GetCurrentProcessToken().IsElevated() && !parsed.Elevated {
 		fmt.Fprintln(os.Stderr, "Requesting administrator approval to provision the native Windows sandbox...")
-		code, err := relaunchElevatedWindowsSetup(stateDir)
+		code, err := relaunchElevatedWindowsSetup(ctx, stateDir, currentUserSID)
 		if err != nil {
 			return err
 		}
 		if code != 0 {
-			return fmt.Errorf("elevated Windows sandbox setup exited with code %d", code)
+			return fmt.Errorf("elevated Windows sandbox setup exited with code %d; setup requires UAC consent for the same administrator account as this Windows user (cross-account administrator credentials are not supported)", code)
 		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("Windows sandbox setup canceled: %w", err)
+		}
+		// The elevated child verified its own exit path, but readiness must
+		// also be proven under the original non-elevated identity that owns
+		// the DPAPI credentials and runs Workspace.
+		invalidateWindowsSandboxCapabilityCache()
+		caps := DetectCapabilities()
+		if !caps.StrictReady() {
+			reason := caps.BlockedReason
+			if reason == "" {
+				reason = fmt.Sprintf("active driver %s is not strict-ready", caps.ActiveDriver)
+			}
+			return fmt.Errorf("elevated Windows sandbox setup completed but readiness verification under the current non-elevated user failed: %s", reason)
+		}
+		fmt.Println("Native Windows sandbox provisioned and verified.")
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	setupCtx, cancel := context.WithTimeout(ctx, windowsSandboxSetupTimeout)
 	defer cancel()
-	if err := RunWindowsSandboxSetup(ctx, WindowsSetupOptions{Elevated: elevated, StateDir: stateDir}); err != nil {
+	ownerSID := strings.TrimSpace(parsed.OwnerSID)
+	if ownerSID == "" {
+		ownerSID = currentUserSID
+	}
+	if err := RunWindowsSandboxSetup(setupCtx, WindowsSetupOptions{
+		Elevated: parsed.Elevated,
+		StateDir: stateDir,
+		OwnerSID: ownerSID,
+	}); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("Windows sandbox setup canceled: %w", ctx.Err())
+		}
 		return err
 	}
 	fmt.Println("Native Windows sandbox provisioned and verified.")
 	return nil
 }
 
-func relaunchElevatedWindowsSetup(stateDir string) (uint32, error) {
+func waitForElevatedSetupProcess(ctx context.Context, process windows.Handle, timeout time.Duration) (uint32, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		if err := ctx.Err(); err != nil {
+			if termErr := windows.TerminateProcess(process, 1); termErr != nil {
+				return 0, fmt.Errorf("elevated Windows sandbox setup wait canceled: %w; elevated setup termination failed: %v", err, termErr)
+			}
+			return 0, fmt.Errorf("elevated Windows sandbox setup wait canceled: %w; elevated setup was terminated", err)
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if termErr := windows.TerminateProcess(process, 1); termErr != nil {
+				return 0, fmt.Errorf("elevated Windows sandbox setup did not finish within %s; it may still be running (termination failed: %v); wait for it to stop and rerun `%s`", timeout, termErr, WindowsSandboxSetupCommand)
+			}
+			return 0, fmt.Errorf("elevated Windows sandbox setup did not finish within %s and was terminated; rerun `%s` after setup stops", timeout, WindowsSandboxSetupCommand)
+		}
+		waitMillis := uint32(500)
+		if remaining < 500*time.Millisecond {
+			waitMillis = uint32(remaining / time.Millisecond)
+			if waitMillis == 0 {
+				waitMillis = 1
+			}
+		}
+		event, err := windows.WaitForSingleObject(process, waitMillis)
+		if err != nil {
+			return 0, fmt.Errorf("wait for elevated Windows sandbox setup: %w", err)
+		}
+		switch event {
+		case windows.WAIT_OBJECT_0:
+			var code uint32
+			if err := windows.GetExitCodeProcess(process, &code); err != nil {
+				return 0, fmt.Errorf("query elevated Windows sandbox setup exit code: %w", err)
+			}
+			if code == windowsProcessStillActive {
+				return 0, fmt.Errorf("elevated Windows sandbox setup signaled completion but still reports STILL_ACTIVE")
+			}
+			return code, nil
+		case uint32(windows.WAIT_TIMEOUT):
+			continue
+		default:
+			return 0, fmt.Errorf("unexpected wait result 0x%X for elevated Windows sandbox setup", event)
+		}
+	}
+}
+
+func relaunchElevatedWindowsSetup(ctx context.Context, stateDir, ownerSID string) (uint32, error) {
+	if err := ctx.Err(); err != nil {
+		return 1, fmt.Errorf("elevated Windows sandbox setup canceled before approval: %w", err)
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return 1, err
 	}
 	shell32 := windows.NewLazySystemDLL("shell32.dll")
 	procShellExecuteEx := shell32.NewProc("ShellExecuteExW")
-	file16, _ := windows.UTF16PtrFromString(self)
-	params, _ := windows.UTF16PtrFromString("sandbox-setup --elevated --state-dir " + windows.EscapeArg(stateDir))
-	verb16, _ := windows.UTF16PtrFromString("runas")
+	file16, err := windows.UTF16PtrFromString(self)
+	if err != nil {
+		return 1, err
+	}
+	params, err := windows.UTF16PtrFromString("sandbox-setup --elevated --state-dir " + windows.EscapeArg(stateDir) + " --owner-sid " + windows.EscapeArg(ownerSID))
+	if err != nil {
+		return 1, err
+	}
+	verb16, err := windows.UTF16PtrFromString("runas")
+	if err != nil {
+		return 1, err
+	}
 	type shellExecuteInfo struct {
 		cbSize       uint32
 		fMask        uint32
@@ -322,16 +443,16 @@ func relaunchElevatedWindowsSetup(stateDir string) (uint32, error) {
 	r1, _, e1 := procShellExecuteEx.Call(uintptr(unsafe.Pointer(&info)))
 	runtime.KeepAlive([]any{file16, params, verb16, info})
 	if r1 == 0 {
+		if errors.Is(e1, windows.ERROR_CANCELLED) {
+			return 1, errors.New("administrator approval was canceled")
+		}
 		return 1, fmt.Errorf("request administrator approval failed: %w", e1)
 	}
-	if info.hProcess != 0 {
-		_, _ = windows.WaitForSingleObject(info.hProcess, 55000)
-		var code uint32
-		_ = windows.GetExitCodeProcess(info.hProcess, &code)
-		_ = windows.CloseHandle(info.hProcess)
-		return code, nil
+	if info.hProcess == 0 {
+		return 1, errors.New("administrator approval did not return an elevated setup process handle")
 	}
-	return 0, nil
+	defer windows.CloseHandle(info.hProcess)
+	return waitForElevatedSetupProcess(ctx, info.hProcess, windowsElevationWaitTimeout)
 }
 
 // Ensure unused imports remain tied to the platform implementation.

@@ -379,7 +379,7 @@ export function WorkspaceToolchainsTab({
           <p className="mt-2 text-muted-foreground">Standalone CLI:</p>
           <pre className="mt-1 w-fit max-w-full overflow-x-auto rounded-lg border border-border/70 bg-card px-2.5 py-1.5 font-mono text-[11px] text-foreground select-all">.\mawam-cli-windows-amd64.exe sandbox-setup</pre>
           <p className="mt-2 text-muted-foreground">
-            Approve the Windows UAC prompt once. After setup reports "Native Windows sandbox provisioned and verified.", select Refresh (or Recheck sandbox). No app restart is needed; reopen the app only if the status does not refresh. Untrusted workloads never run elevated.
+            Run this from an administrator account and approve the same-account Windows UAC consent prompt once; cross-account administrator credentials are not supported. After setup reports "Native Windows sandbox provisioned and verified.", select Refresh (or Recheck sandbox). No app restart is needed; reopen the app only if the status does not refresh. Untrusted workloads never run elevated.
           </p>
           <Button
             type="button"

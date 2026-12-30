@@ -3,12 +3,15 @@
 package sandboxd
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -257,5 +260,86 @@ func TestWindowsCredentialProtectionRoundTrip(t *testing.T) {
 func TestLSPFileURIWindowsDrivePath(t *testing.T) {
 	if got := lspFileURI(`C:\Users\Test User\project`); got != "file:///C:/Users/Test%20User/project" {
 		t.Fatalf("lspFileURI = %q", got)
+	}
+}
+
+func windowsTestShell() string {
+	if comspec := os.Getenv("ComSpec"); comspec != "" {
+		return comspec
+	}
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+}
+
+func startWindowsWaitTestProcess(t *testing.T, script string) (*exec.Cmd, windows.Handle) {
+	t.Helper()
+	cmd := exec.Command(windowsTestShell(), "/c", script)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper process: %v", err)
+	}
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("open helper process handle: %v", err)
+	}
+	return cmd, handle
+}
+
+func TestWindowsElevationProcessWaitSemantics(t *testing.T) {
+	t.Run("returns real exit code", func(t *testing.T) {
+		cmd, handle := startWindowsWaitTestProcess(t, "ping -n 2 127.0.0.1 >nul & exit 7")
+		defer windows.CloseHandle(handle)
+		code, err := waitForElevatedSetupProcess(context.Background(), handle, 15*time.Second)
+		_ = cmd.Wait()
+		if err != nil {
+			t.Fatalf("wait for exited process: %v", err)
+		}
+		if code != 7 {
+			t.Fatalf("exit code = %d, want 7", code)
+		}
+	})
+	t.Run("bounded timeout terminates waiter", func(t *testing.T) {
+		cmd, handle := startWindowsWaitTestProcess(t, "ping -n 30 127.0.0.1 >nul")
+		defer windows.CloseHandle(handle)
+		_, err := waitForElevatedSetupProcess(context.Background(), handle, 150*time.Millisecond)
+		_ = cmd.Wait()
+		if err == nil || !strings.Contains(err.Error(), "did not finish within") {
+			t.Fatalf("expected bounded timeout error, got %v", err)
+		}
+	})
+	t.Run("canceled context fails closed", func(t *testing.T) {
+		cmd, handle := startWindowsWaitTestProcess(t, "ping -n 30 127.0.0.1 >nul")
+		defer windows.CloseHandle(handle)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := waitForElevatedSetupProcess(ctx, handle, 15*time.Second)
+		_ = cmd.Wait()
+		if err == nil || !strings.Contains(err.Error(), "wait canceled") {
+			t.Fatalf("expected cancellation error, got %v", err)
+		}
+	})
+}
+
+func TestWindowsSandboxSetupRejectsCrossAccountOwnerSID(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("requires an elevated test process to reach identity validation")
+	}
+	state := t.TempDir()
+	t.Setenv("SANDBOX_STATE_DIR", state)
+	other, err := windows.CreateWellKnownSid(windows.WinBuiltinGuestsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RunWindowsSandboxSetup(context.Background(), WindowsSetupOptions{OwnerSID: other.String(), StateDir: state}); err == nil || !strings.Contains(err.Error(), "cross-account UAC elevation is not supported") {
+		t.Fatalf("expected cross-account identity rejection, got %v", err)
+	}
+	if _, statErr := os.Stat(windowsSandboxRoot()); !os.IsNotExist(statErr) {
+		t.Fatalf("cross-account rejection must happen before creating sandbox state: %v", statErr)
+	}
+	if err := RunWindowsSandboxSetup(context.Background(), WindowsSetupOptions{OwnerSID: "not-a-sid", StateDir: state}); err == nil || !strings.Contains(err.Error(), "invalid Windows sandbox setup owner SID") {
+		t.Fatalf("expected malformed owner SID rejection, got %v", err)
+	}
+	if _, statErr := os.Stat(windowsSandboxRoot()); !os.IsNotExist(statErr) {
+		t.Fatalf("malformed owner rejection must happen before creating sandbox state: %v", statErr)
 	}
 }

@@ -83,7 +83,7 @@ Write-Host "Verified $Asset"
   ./mawam-cli-linux-amd64 start --open
   ```
 
-  On Windows: `.\mawam-cli-windows-amd64.exe doctor` then `.\mawam-cli-windows-amd64.exe start --open`. For managed builds, previews, LSP, and video on native Windows AMD64, run the one-time elevated setup first: `.\mawam-cli-windows-amd64.exe sandbox-setup` (approve the UAC prompt). Desktop installs use the bundled CLI at `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe sandbox-setup` (no `PATH` entry is added); see [Running setup on Windows](windows-native-sandbox.md#running-setup-on-windows).
+  On Windows: `.\mawam-cli-windows-amd64.exe doctor` then `.\mawam-cli-windows-amd64.exe start --open`. For managed builds, previews, LSP, and video on native Windows AMD64, run the one-time elevated setup first: `.\mawam-cli-windows-amd64.exe sandbox-setup` (approve the UAC prompt). Desktop installs use the bundled CLI at `%LOCALAPPDATA%\Programs\Masih Awam Workspace\mawam.exe sandbox-setup` (no `PATH` entry is added) from an administrator account with same-account UAC consent; cross-account administrator credentials are not supported. See [Running setup on Windows](windows-native-sandbox.md#running-setup-on-windows).
 
 - **Windows desktop installer:** run `mawam-desktop-windows-amd64-setup.exe`; keep WebView2 Evergreen available. It installs the app and bundled CLI; see [Desktop](desktop.md).
 - **Linux desktop AppImage:** `chmod +x mawam-desktop-linux-amd64.AppImage && ./mawam-desktop-linux-amd64.AppImage`. If FUSE is unavailable, use `APPIMAGE_EXTRACT_AND_RUN=1 ./mawam-desktop-linux-amd64.AppImage` or `--appimage-extract`.
@@ -114,7 +114,7 @@ The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binarie
 | `mawam status` | Show PID, health, XDG paths, URL |
 | `mawam logs [-f] [--tail N]` | Stream daemon logs |
 | `mawam doctor [--json]` | Check sandbox drivers and health |
-| `mawam sandbox-setup` | One-time Windows native sandbox provisioning/repair (UAC) |
+| `mawam sandbox-setup` | One-time Windows native sandbox provisioning/repair (same-account administrator UAC; cross-account credentials unsupported) |
 | `mawam version` | Print version and source commit |
 | `mawam mcp [--projects-dir DIR] [--task-id ID]` | Local `stdio` MCP server |
 | `mawam desktop [serve flags]` | Launch installed native Wails shell |
