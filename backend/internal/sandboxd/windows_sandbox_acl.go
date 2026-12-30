@@ -473,12 +473,6 @@ func (g *windowsGrantContext) grantRead(path string, writable bool, persistentSh
 		grantSIDs = append(grantSIDs, g.writeCapSID)
 		cleanupSIDs = append(cleanupSIDs, g.writeCapSID)
 	}
-	if g.accountSID != nil {
-		// Also remove any legacy account-wide ACE on private workload paths so it
-		// cannot become a cross-workload grant after the account SID joins the
-		// restricted token's SID list.
-		cleanupSIDs = append(cleanupSIDs, g.accountSID)
-	}
 	if err := windowsGrantACE(canonical, grantSIDs, mask, inherit); err != nil {
 		return fmt.Errorf("grant %s access on %s: %w", map[bool]string{true: "read/write", false: "read"}[writable], canonical, err)
 	}

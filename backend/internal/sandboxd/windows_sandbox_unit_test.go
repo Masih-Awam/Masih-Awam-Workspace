@@ -134,26 +134,34 @@ func TestWindowsACLGrantPropagationAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant := &windowsGrantContext{accountSID: acct, logonSID: acct, readCapSID: readCapSID, writeCapSID: writeCapSID}
+	_, logonSID, err := newWindowsCapabilitySID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := &windowsGrantContext{accountSID: acct, logonSID: logonSID, readCapSID: readCapSID, writeCapSID: writeCapSID}
 	if err := grant.grantRead(work, true, false); err != nil {
 		t.Fatalf("grantRead: %v", err)
 	}
-	ok, err := windowsDACLAllows(existingFile, []*windows.SID{writeCapSID}, windowsWriteMask)
-	if err != nil || !ok {
-		t.Fatalf("existing child should inherit write capability ACL: ok=%v err=%v", ok, err)
-	}
-	ok, err = windowsDACLAllows(work, []*windows.SID{writeCapSID}, windowsWriteMask)
-	if err != nil || !ok {
-		t.Fatalf("work root should have write capability ACL: ok=%v err=%v", ok, err)
+	for _, sid := range []*windows.SID{logonSID, writeCapSID} {
+		ok, err := windowsDACLAllows(existingFile, []*windows.SID{sid}, windowsWriteMask)
+		if err != nil || !ok {
+			t.Fatalf("existing child should inherit write ACL for %s: ok=%v err=%v", sid, ok, err)
+		}
+		ok, err = windowsDACLAllows(work, []*windows.SID{sid}, windowsWriteMask)
+		if err != nil || !ok {
+			t.Fatalf("work root should have write ACL for %s: ok=%v err=%v", sid, ok, err)
+		}
 	}
 	grant.cleanup()
-	ok, err = windowsDACLAllows(work, []*windows.SID{writeCapSID}, windowsWriteMask)
-	if err != nil || ok {
-		t.Fatalf("cleanup should remove explicit write capability ACE from root: ok=%v err=%v", ok, err)
-	}
-	ok, err = windowsDACLAllows(existingFile, []*windows.SID{writeCapSID}, windowsWriteMask)
-	if err != nil || ok {
-		t.Fatalf("cleanup should remove inherited write capability ACE from existing child: ok=%v err=%v", ok, err)
+	for _, sid := range []*windows.SID{logonSID, writeCapSID} {
+		ok, err := windowsDACLAllows(work, []*windows.SID{sid}, windowsWriteMask)
+		if err != nil || ok {
+			t.Fatalf("cleanup should remove explicit ACE for %s from root: ok=%v err=%v", sid, ok, err)
+		}
+		ok, err = windowsDACLAllows(existingFile, []*windows.SID{sid}, windowsWriteMask)
+		if err != nil || ok {
+			t.Fatalf("cleanup should remove inherited ACE for %s from existing child: ok=%v err=%v", sid, ok, err)
+		}
 	}
 }
 
