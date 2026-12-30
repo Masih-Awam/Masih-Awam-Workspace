@@ -305,7 +305,7 @@ func (s *ToolchainStore) reconcileStackBackups(m map[string]toolchainState) bool
 		if idx := strings.LastIndex(rest, "-"); idx > 0 {
 			stack = rest[:idx]
 		}
-		if !isLSPStack(stack) && stack != "video" {
+		if !isLSPStack(stack) && !isSDKStack(stack) && stack != "video" {
 			continue
 		}
 		backupPath := filepath.Join(root, name)

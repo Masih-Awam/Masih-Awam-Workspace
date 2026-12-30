@@ -136,7 +136,9 @@ The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binarie
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
 | `SANDBOX_DRIVER` | `auto` | `auto`, `bwrap`, `landlock`, `seatbelt`, `basic` |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `true` | Fail closed without OS isolation |
-| `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Verified Go compiler path/pin for `gopls` provisioning |
+| `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Explicit host Go compiler opt-in for `gopls` when the managed Go SDK (`go-sdk`) is not installed; verified against SHA-256 when provided |
+| `MAWAM_GO_HOST_OVERRIDE` | unset | Set `true` to permit host Go discovery (`PATH`/standard GOROOT roots) for `gopls` when managed `go-sdk` is absent; never used as a silent fallback |
+| `MAWAM_RUST_HOST_OVERRIDE` | unset | Set `true` to permit verified host Rust (`rustc`/`cargo` + `rust-src`) for `rust-lsp` when managed `rust-sdk` is absent; never used as a silent fallback |
 | `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG project-dbs | Allowed project DB hosts and SQLite root |
 | `MAWAM_TASK_ID` | unset | Governance task ID for `mawam mcp` `stdio` mutations |
 

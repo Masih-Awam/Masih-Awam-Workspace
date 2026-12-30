@@ -183,7 +183,7 @@ func TestTrustedVerifyPublishAndNegativeGates(t *testing.T) {
 		// Zero-tests negative test
 		if _, err := src.ApplyChangeset(ctx, "hc-m6-cli", sourcefiles.ChangesetRequest{
 			ExpectedRevision: 2, Author: "owner-1", Message: "Remove tests",
-			Ops: []sourcefiles.ChangeOp{{Op: "delete", Path: "cli.test.mjs"}},
+			Ops: []sourcefiles.ChangeOp{{Op: "delete", Path: "packages/cli/test/cli.test.mjs"}},
 		}); err != nil {
 			t.Fatal(err)
 		}

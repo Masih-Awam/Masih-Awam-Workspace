@@ -261,6 +261,8 @@ export interface IdeJobRecord {
   revision: number;
   treeDigest: string;
   taskId: string;
+  component?: string;
+  taskWorkDir?: string;
   language: string;
   tool: string;
   args: string[];
@@ -361,6 +363,72 @@ export interface IdeMCPCredential {
   createdAt: string;
   expiresAt: string;
   lastUsedAt?: string;
+}
+
+export interface IdeWorkspaceComponent {
+  id: string;
+  root: string;
+  taskWorkDir: string;
+  language: string;
+  kind: string;
+  name?: string;
+  manifest: string;
+  lockfile?: string;
+  lockRoot?: string;
+  entrypoint?: string;
+  workspaceKind?: string;
+  workspaceRoot?: string;
+  workspaceMember?: string;
+}
+
+export interface IdeWorkspaceInstructionFile {
+  path: string;
+  scope: string;
+  kind: string;
+  order: number;
+  sha256: string;
+  size: number;
+}
+
+export interface IdeWorkspaceRepoSkill {
+  name: string;
+  description?: string;
+  path: string;
+  scope: string;
+  sha256: string;
+  size: number;
+}
+
+export interface IdeWorkspaceInstructions {
+  revision: number;
+  treeDigest: string;
+  target?: string;
+  scopeChain: string[];
+  agents: IdeWorkspaceInstructionFile[];
+  repoSkills?: IdeWorkspaceRepoSkill[];
+  authorityOrder: string[];
+  overrideRule: string;
+  boundary: string;
+  conflicts?: string[];
+  defaultsApply: boolean;
+}
+
+export interface IdeWorkspaceProject {
+  schemaVersion: number;
+  revision: number;
+  treeDigest: string;
+  workspaceKind: string;
+  components: IdeWorkspaceComponent[];
+  warnings?: string[];
+}
+
+export interface IdeWorkspaceSnapshot {
+  projectId: string;
+  revision: number;
+  treeDigest: string;
+  project: IdeWorkspaceProject;
+  instructions: IdeWorkspaceInstructions;
+  selected?: IdeWorkspaceComponent;
 }
 
 export interface IdeWorkloadDescriptor {

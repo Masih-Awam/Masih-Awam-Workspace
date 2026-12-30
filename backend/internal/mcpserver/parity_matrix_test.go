@@ -80,6 +80,7 @@ var expectedMCPTools = []string{
 	"source_checkpoint",
 	"source_handoff_update",
 	"source_resume",
+	"source_workspace_discover",
 	"source_report_submit",
 	"source_reports_list",
 	// 7. High-Code Toolchain Capabilities, Sandbox Execution & LSP (5)

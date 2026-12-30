@@ -1,6 +1,20 @@
 # Generated Code Layout
 
-Every Studio model compiles into idiomatic, feature-based source code for your chosen stack.
+Every Studio model compiles into idiomatic, feature-based source code for your chosen stack. New **High-Code** starter repositories use a language-native modular monorepo with feature boundaries, a concise root `AGENTS.md`, and a `README.md` layout diagram even when starting with one application; imported and existing repositories keep their own structure and instructions.
+
+## High-Code Starter Repositories
+
+| Profile family | Generated structure |
+| --- | --- |
+| Node.js / TypeScript | Root private `package.json` workspace + root `package-lock.json`, member under `apps/*` or `packages/*`, `src/app.mjs`/`app` composition root, `src/features/<feature>/` feature modules |
+| React / Vite, Next.js | Root npm workspace; `apps/web/` member; feature components under `src/features/<feature>/`; Next.js `src/app/*` route entries stay thin |
+| Go | Module with `cmd/<app>/main.go` entrypoint, `internal/app` composition, `internal/features/<feature>/` (or `features/<feature>/` for libraries); `go.work` only for validated multi-module coordination |
+| Rust | Root Cargo workspace with real member crate(s) under `apps/*`, thin `main.rs`, `src/features/` modules; root `Cargo.lock` after authorized restore |
+| Full-stack | Independent `apps/web` and `apps/api` components with native workspace/module discovery, root `openapi.json` contract, and root `Makefile` orchestration |
+| CLI / worker | Root npm workspace with thin `bin/` or `src/index.mjs` entrypoint and feature modules for commands/jobs |
+| SQL / media | Feature directories under `databases/features/<feature>/migrations/` and `media/features/<feature>/`; declarative contracts remain at repository root (`openapi.json`, `media.spec.json`) |
+
+Repository-owned instructions are resolved root-to-target (deeper overrides broader; `AGENTS.override.md` supersedes `AGENTS.md` in the same directory) and take precedence over Workspace defaults for target files, while platform security/authorization constraints always remain authoritative. Instruction files are preserved byte-for-byte on import, checkout, checkpoint, pull/push, and resume.
 
 ![Studio model (Data, Logic, Interface) compiling through the Go codegen engine into React/Vite frontend, Node.js backend with OpenAPI 3.1, Next.js full-stack, and SQL database migrations](assets/diagrams/generated-code-pipeline.svg)
 

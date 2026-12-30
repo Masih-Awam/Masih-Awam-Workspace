@@ -198,6 +198,9 @@ func buildSanitizedToolEnv(probe ToolProbe, homeDir, tmpDir, cacheDir string, me
 		}
 	}
 	addDir(filepath.Dir(probe.BinaryPath))
+	for _, d := range probe.BinDirs {
+		addDir(d)
+	}
 	for _, p := range probe.ReadOnlyPaths {
 		if filepath.Base(p) == "bin" {
 			addDir(p)
@@ -227,5 +230,6 @@ func buildSanitizedToolEnv(probe ToolProbe, homeDir, tmpDir, cacheDir string, me
 		"npm_config_offline=true",
 		"npm_config_ignore_scripts=true",
 	)
+	base = appendToolEnv(base, probe.Env)
 	return sandboxd.BuildWorkloadEnv(base, nil, memMB)
 }

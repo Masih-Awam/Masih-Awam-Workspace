@@ -4,15 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,173 +16,8 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/workspace"
 )
-
-type discoveredTree struct {
-	Languages           map[string]bool
-	NestedManifestPaths []string
-	GoMods              []string
-	GoSums              map[string]bool
-	PackageJSONs        []string
-	NodeLockDirs        map[string]bool
-	CargoTomls          []string
-	CargoLocks          map[string]bool
-	JSFiles             []string
-	JSSourceFiles       []string
-	TSFiles             []string
-	RustFiles           []string
-	GoFiles             []string
-}
-
-func scanWorkDirTree(workDir string) (discoveredTree, error) {
-	dt := discoveredTree{
-		Languages:    map[string]bool{},
-		GoSums:       map[string]bool{},
-		NodeLockDirs: map[string]bool{},
-		CargoLocks:   map[string]bool{},
-	}
-	err := filepath.WalkDir(workDir, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, rErr := filepath.Rel(workDir, p)
-		if rErr != nil {
-			return rErr
-		}
-		slash := filepath.ToSlash(rel)
-		if d.IsDir() {
-			if slash == "." {
-				return nil
-			}
-			base := d.Name()
-			if base == ".git" || base == ".mawam" || base == "node_modules" || base == "target" || base == ".venv" || base == ".execbroker" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		base := d.Name()
-		dir := filepath.ToSlash(filepath.Dir(slash))
-		switch base {
-		case "go.mod":
-			dt.Languages["go"] = true
-			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
-			dt.GoMods = append(dt.GoMods, slash)
-		case "go.sum":
-			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
-			dt.GoSums[dir] = true
-		case "package.json":
-			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
-			dt.PackageJSONs = append(dt.PackageJSONs, slash)
-		case "package-lock.json", "pnpm-lock.yaml", "yarn.lock":
-			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
-			dt.NodeLockDirs[dir] = true
-		case "Cargo.toml":
-			dt.Languages["rust"] = true
-			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
-			dt.CargoTomls = append(dt.CargoTomls, slash)
-		case "Cargo.lock":
-			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
-			dt.CargoLocks[dir] = true
-		case "mawam.workspace.json":
-			dt.NestedManifestPaths = append(dt.NestedManifestPaths, slash)
-		}
-		ext := strings.ToLower(filepath.Ext(base))
-		switch ext {
-		case ".go":
-			dt.Languages["go"] = true
-			dt.GoFiles = append(dt.GoFiles, slash)
-		case ".js", ".mjs", ".cjs":
-			dt.Languages["node"] = true
-			dt.JSFiles = append(dt.JSFiles, slash)
-			if !isNodeTestFile(slash) {
-				dt.JSSourceFiles = append(dt.JSSourceFiles, slash)
-			}
-		case ".ts", ".tsx":
-			dt.Languages["typescript"] = true
-			dt.TSFiles = append(dt.TSFiles, slash)
-		case ".rs":
-			dt.Languages["rust"] = true
-			dt.RustFiles = append(dt.RustFiles, slash)
-		}
-		return nil
-	})
-	sort.Strings(dt.NestedManifestPaths)
-	sort.Strings(dt.GoMods)
-	sort.Strings(dt.PackageJSONs)
-	sort.Strings(dt.JSFiles)
-	sort.Strings(dt.JSSourceFiles)
-	return dt, err
-}
-
-func isNodeTestFile(slash string) bool {
-	low := strings.ToLower(slash)
-	return strings.HasSuffix(low, ".test.js") ||
-		strings.HasSuffix(low, ".test.mjs") ||
-		strings.HasSuffix(low, ".test.cjs") ||
-		strings.Contains(low, "/test/") ||
-		strings.HasPrefix(low, "test/")
-}
-
-func computeManifestsDigest(workDir string, manifestPaths []string) string {
-	h := sha256.New()
-	for _, rel := range manifestPaths {
-		if raw, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel))); err == nil {
-			h.Write([]byte(rel))
-			h.Write([]byte{0})
-			h.Write(raw)
-			h.Write([]byte{0})
-		}
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func checkWorkDirSecurityHygiene(workDir string, dt discoveredTree) error {
-	var foundSecret string
-	var foundPattern string
-	_ = filepath.WalkDir(workDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			base := d.Name()
-			if base == ".git" || base == ".mawam" || base == "node_modules" || base == "target" || base == ".venv" || base == ".execbroker" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		base := strings.ToLower(d.Name())
-		if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") {
-			foundSecret = d.Name()
-			return errors.New("stop")
-		}
-		if info, iErr := d.Info(); iErr == nil && info.Size() <= 256*1024 {
-			if raw, rErr := os.ReadFile(path); rErr == nil {
-				txt := string(raw)
-				for _, pat := range []string{"-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----", "ghp_", "github_pat_", "AKIA", "sk_live_"} {
-					if strings.Contains(txt, pat) {
-						foundPattern = d.Name()
-						return errors.New("stop")
-					}
-				}
-			}
-		}
-		return nil
-	})
-	if foundSecret != "" {
-		return fmt.Errorf("secret file %q must not be committed in publishable source", foundSecret)
-	}
-	if foundPattern != "" {
-		return fmt.Errorf("potential hardcoded secret or private key detected in %q", foundPattern)
-	}
-	for _, rel := range dt.CargoTomls {
-		if raw, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel))); err == nil {
-			if reason := validateCargoTomlSemantic(string(raw)); reason != "" {
-				return errors.New(reason)
-			}
-		}
-	}
-	return nil
-}
 
 func (s *VerifyService) evaluateServerOwnedGates(
 	ctx context.Context,
@@ -235,15 +66,16 @@ func (s *VerifyService) evaluateServerOwnedGates(
 	if len(dt.Languages) == 0 || (len(dt.GoFiles) == 0 && len(dt.JSFiles) == 0 && len(dt.TSFiles) == 0 && len(dt.RustFiles) == 0 && desc.WorkloadKind != "sql") {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "workload_support", Name: "Supported Language Verification Plan", Status: "blocked", Required: true, Detail: "no verifiable Go or Node.js source files discovered"})
 	}
+	proj, _ := workspace.DiscoverFromDir(workDir, rec.Revision, rec.TreeDigest)
 	if dt.Languages["typescript"] {
-		evaluateTypeScriptGate(ctx, rec, caps, dt, workDir, strictOK)
+		evaluateTypeScriptGate(ctx, rec, caps, dt, workDir, strictOK, proj)
 	}
 	if dt.Languages["rust"] {
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "rust_tests", Name: "Rust Build, Clippy & Critical Unit Tests", Status: "blocked", Required: true, Detail: "sandboxed Rust cargo/clippy/test toolchain not provisioned"})
 	}
 
 	if dt.Languages["go"] {
-		evaluateGoGates(ctx, rec, caps, dt, workDir, strictOK)
+		evaluateGoGates(ctx, rec, caps, dt, workDir, strictOK, proj)
 	}
 	if dt.Languages["node"] {
 		evaluateNodeGates(ctx, rec, caps, dt, workDir, strictOK)
@@ -307,7 +139,7 @@ func (s *VerifyService) evaluateServerOwnedGates(
 	})
 }
 
-func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
+func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool, proj workspace.Project) {
 	if len(dt.PackageJSONs) > 0 {
 		extDeps, missingLock := inspectNodeManifests(workDir, dt)
 		if missingLock != "" {
@@ -339,16 +171,51 @@ func evaluateTypeScriptGate(ctx context.Context, rec *SourceVerificationReceipt,
 			}
 		}
 	}
-	out, _, err := runSandboxedVerifyCmd(ctx, tscProbe, workDir, []string{"--noEmit"}, "")
-	if err != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "failed", Required: true, Detail: sanitizeWorkDirText(out, workDir)})
+	// Typecheck each TypeScript component in its own directory/tsconfig.
+	type tsTarget struct {
+		id      string
+		taskDir string
+		comp    workspace.Component
+	}
+	var targets []tsTarget
+	for _, c := range proj.Components {
+		if c.Language != "typescript" {
+			continue
+		}
+		dir := workDir
+		if c.TaskWorkDir != "" {
+			dir = filepath.Join(workDir, filepath.FromSlash(c.TaskWorkDir))
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "tsconfig.json")); statErr == nil {
+			targets = append(targets, tsTarget{id: c.ID, taskDir: dir, comp: c})
+		}
+	}
+	if len(targets) == 0 {
+		if _, statErr := os.Stat(filepath.Join(workDir, "tsconfig.json")); statErr == nil {
+			targets = append(targets, tsTarget{id: "root", taskDir: workDir})
+		}
+	}
+	if len(targets) == 0 {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "failed", Required: true, Detail: "no tsconfig.json found for TypeScript component"})
 	} else {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "passed", Required: true, Detail: "tsc --noEmit passed"})
+		var failures []string
+		for _, target := range targets {
+			env := workspaceEnv(proj, target.comp, workDir, target.taskDir)
+			out, _, tErr := runSandboxedVerifyCmdAt(ctx, tscProbe, workDir, target.taskDir, []string{"--noEmit"}, "", env)
+			if tErr != nil {
+				failures = append(failures, fmt.Sprintf("%s: %s", target.id, sanitizeWorkDirText(out, workDir)))
+			}
+		}
+		if len(failures) > 0 {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "failed", Required: true, Detail: strings.Join(failures, "\n")})
+		} else {
+			rec.Checks = append(rec.Checks, VerificationCheck{ID: "typecheck", Name: "TypeScript Typecheck", Status: "passed", Required: true, Detail: fmt.Sprintf("tsc --noEmit passed for %d component(s)", len(targets))})
+		}
 	}
 	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "TypeScript Critical Unit Tests", Status: "blocked", Required: true, Detail: "sandboxed TypeScript test runner not provisioned"})
 }
 
-func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
+func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool, proj workspace.Project) {
 	rec.CoverageApplicable = false
 	extMods, missingSum := inspectGoModules(workDir, dt)
 	if missingSum != "" {
@@ -379,44 +246,96 @@ func evaluateGoGates(ctx context.Context, rec *SourceVerificationReceipt, caps C
 		)
 		return
 	}
-	if bOut, _, bErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"build", "./..."}, ""); bErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "build", Name: "Go Build", Status: "failed", Required: true, Detail: sanitizeWorkDirText(bOut, workDir)})
-	} else {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "build", Name: "Go Build", Status: "passed", Required: true, Detail: "go build ./... passed"})
-	}
-	if vOut, _, vErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"vet", "./..."}, ""); vErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "failed", Required: true, Detail: sanitizeWorkDirText(vOut, workDir)})
-	} else {
-		gofmtPath := filepath.Join(filepath.Dir(probe.BinaryPath), "gofmt")
-		if _, statErr := os.Stat(gofmtPath); statErr == nil {
-			gfProbe := probe
-			gfProbe.BinaryPath = gofmtPath
-			if gfOut, _, gfErr := runSandboxedVerifyCmd(ctx, gfProbe, workDir, []string{"-l", "."}, ""); gfErr != nil || strings.TrimSpace(gfOut) != "" {
-				rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "failed", Required: true, Detail: "gofmt required: " + strings.TrimSpace(gfOut)})
-				goto afterGoLint
-			}
-		}
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "passed", Required: true, Detail: "go vet ./... and gofmt -l . passed"})
-	}
-afterGoLint:
-
-	if tErr := checkWorkDirTamperHygiene(workDir, dt.GoFiles); tErr != nil {
-		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Critical Unit Tests", Status: "failed", Required: true, Detail: tErr.Error()})
+	if proj.GoWorkspace != nil && !proj.GoWorkspace.Valid {
+		rec.Checks = append(rec.Checks,
+			VerificationCheck{ID: "build", Name: "Go Build", Status: "failed", Required: true, Detail: "go.work rejected: " + proj.GoWorkspace.Reason},
+			VerificationCheck{ID: "lint_static", Name: "Go Vet", Status: "failed", Required: true, Detail: "go.work rejected: " + proj.GoWorkspace.Reason},
+			VerificationCheck{ID: "tests_coverage", Name: "Go Critical Unit Tests", Status: "failed", Required: true, Detail: "go.work rejected: " + proj.GoWorkspace.Reason},
+		)
 		return
 	}
+	type goTarget struct {
+		id      string
+		taskDir string
+		comp    workspace.Component
+	}
+	var targets []goTarget
+	for _, c := range proj.Components {
+		if c.Language != "go" {
+			continue
+		}
+		dir := workDir
+		if c.TaskWorkDir != "" {
+			dir = filepath.Join(workDir, filepath.FromSlash(c.TaskWorkDir))
+		}
+		targets = append(targets, goTarget{id: c.ID, taskDir: dir, comp: c})
+	}
+	if len(targets) == 0 && len(dt.GoMods) > 0 {
+		for _, modRel := range dt.GoMods {
+			dir := filepath.Join(workDir, filepath.Dir(filepath.FromSlash(modRel)))
+			targets = append(targets, goTarget{id: filepath.ToSlash(filepath.Dir(modRel)), taskDir: dir})
+		}
+	}
 
-	tOut, _, tErr := runSandboxedVerifyCmd(ctx, probe, workDir, []string{"test", "-json", "./..."}, "")
-	passedTests, failedTests, passedPkgs, failedPkgs := parseGoTestJSON(tOut)
-	if tErr != nil || failedTests > 0 || failedPkgs > 0 || passedTests == 0 || passedPkgs == 0 {
-		detail := sanitizeWorkDirText(tOut, workDir)
-		if (passedTests == 0 || passedPkgs == 0) && tErr == nil {
-			detail = "no passing Go test packages executed"
+	var buildFailures, lintFailures, testFailures []string
+	totalPassedTests, totalPassedPkgs := 0, 0
+	for _, target := range targets {
+		env := workspaceEnv(proj, target.comp, workDir, target.taskDir)
+		if bOut, _, bErr := runSandboxedVerifyCmdAt(ctx, probe, workDir, target.taskDir, []string{"build", "./..."}, "", env); bErr != nil {
+			buildFailures = append(buildFailures, fmt.Sprintf("%s: %s", target.id, sanitizeWorkDirText(bOut, workDir)))
+		}
+		if vOut, _, vErr := runSandboxedVerifyCmdAt(ctx, probe, workDir, target.taskDir, []string{"vet", "./..."}, "", env); vErr != nil {
+			lintFailures = append(lintFailures, fmt.Sprintf("%s: %s", target.id, sanitizeWorkDirText(vOut, workDir)))
+		} else {
+			gofmtPath := filepath.Join(filepath.Dir(probe.BinaryPath), "gofmt")
+			if _, statErr := os.Stat(gofmtPath); statErr == nil {
+				gfProbe := probe
+				gfProbe.BinaryPath = gofmtPath
+				if gfOut, _, gfErr := runSandboxedVerifyCmdAt(ctx, gfProbe, workDir, target.taskDir, []string{"-l", "."}, "", env); gfErr != nil || strings.TrimSpace(gfOut) != "" {
+					lintFailures = append(lintFailures, fmt.Sprintf("%s: gofmt required: %s", target.id, strings.TrimSpace(gfOut)))
+				}
+			}
+		}
+		if tErr := checkWorkDirTamperHygiene(target.taskDir, dt.GoFiles); tErr != nil {
+			testFailures = append(testFailures, fmt.Sprintf("%s: %s", target.id, tErr.Error()))
+			continue
+		}
+		tOut, _, tErr := runSandboxedVerifyCmdAt(ctx, probe, workDir, target.taskDir, []string{"test", "-json", "./..."}, "", env)
+		passedTests, failedTests, passedPkgs, failedPkgs := parseGoTestJSON(tOut)
+		if tErr != nil || failedTests > 0 || failedPkgs > 0 || passedTests == 0 || passedPkgs == 0 {
+			detail := sanitizeWorkDirText(tOut, workDir)
+			if (passedTests == 0 || passedPkgs == 0) && tErr == nil {
+				detail = "no passing Go test packages executed"
+			}
+			testFailures = append(testFailures, fmt.Sprintf("%s: %s", target.id, detail))
+			continue
+		}
+		totalPassedTests += passedTests
+		totalPassedPkgs += passedPkgs
+	}
+	if len(targets) == 0 {
+		buildFailures = append(buildFailures, "no Go component discovered")
+	}
+	if len(buildFailures) > 0 {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "build", Name: "Go Build", Status: "failed", Required: true, Detail: strings.Join(buildFailures, "\n")})
+	} else {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "build", Name: "Go Build", Status: "passed", Required: true, Detail: fmt.Sprintf("go build ./... passed for %d component(s)", len(targets))})
+	}
+	if len(lintFailures) > 0 {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "failed", Required: true, Detail: strings.Join(lintFailures, "\n")})
+	} else {
+		rec.Checks = append(rec.Checks, VerificationCheck{ID: "lint_static", Name: "Go Vet & Format", Status: "passed", Required: true, Detail: "go vet ./... and gofmt -l . passed"})
+	}
+	if len(testFailures) > 0 || totalPassedTests == 0 || totalPassedPkgs == 0 {
+		detail := strings.Join(testFailures, "\n")
+		if detail == "" {
+			detail = "no passing Go tests executed"
 		}
 		rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Critical Unit Tests", Status: "failed", Required: true, Detail: detail})
 		return
 	}
 	rec.CoverageApplicable = false
-	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Critical Unit Tests", Status: "passed", Required: true, Detail: fmt.Sprintf("%d passing Go tests across %d packages (numerical coverage optional)", passedTests, passedPkgs)})
+	rec.Checks = append(rec.Checks, VerificationCheck{ID: "tests_coverage", Name: "Go Critical Unit Tests", Status: "passed", Required: true, Detail: fmt.Sprintf("%d passing Go tests across %d packages (numerical coverage optional)", totalPassedTests, totalPassedPkgs)})
 }
 
 func evaluateNodeGates(ctx context.Context, rec *SourceVerificationReceipt, caps CapabilityReport, dt discoveredTree, workDir string, strictOK bool) {
@@ -522,6 +441,58 @@ func inspectGoModules(workDir string, dt discoveredTree) (extMods []string, miss
 	return extMods, missingSum
 }
 
+func nodeWorkspaceLockAvailable(workDir string, dt discoveredTree, dir string) bool {
+	if dt.NodeLockDirs[dir] {
+		return true
+	}
+	cur := dir
+	for {
+		if dt.NodeLockDirs[cur] {
+			pkgRel := "package.json"
+			if cur != "" {
+				pkgRel = cur + "/package.json"
+			}
+			if raw, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(pkgRel))); err == nil {
+				var pkg struct {
+					Workspaces json.RawMessage `json:"workspaces"`
+				}
+				if json.Unmarshal(raw, &pkg) == nil {
+					var patterns []string
+					if json.Unmarshal(pkg.Workspaces, &patterns) != nil {
+						var obj struct {
+							Packages []string `json:"packages"`
+						}
+						if json.Unmarshal(pkg.Workspaces, &obj) == nil {
+							patterns = obj.Packages
+						}
+					}
+					memberRel := dir
+					if cur != "" {
+						if !strings.HasPrefix(dir, cur+"/") {
+							goto parent
+						}
+						memberRel = strings.TrimPrefix(dir, cur+"/")
+					}
+					for _, pattern := range patterns {
+						if matched, supported := workspace.MatchWorkspacePattern(pattern, memberRel); supported && matched {
+							return true
+						}
+					}
+				}
+			}
+		}
+	parent:
+		if cur == "" {
+			return false
+		}
+		if i := strings.LastIndex(cur, "/"); i >= 0 {
+			cur = cur[:i]
+		} else {
+			cur = ""
+		}
+	}
+}
+
 func inspectNodeManifests(workDir string, dt discoveredTree) (extDeps int, missingLock string) {
 	for _, rel := range dt.PackageJSONs {
 		raw, err := os.ReadFile(filepath.Join(workDir, filepath.FromSlash(rel)))
@@ -539,7 +510,10 @@ func inspectNodeManifests(workDir string, dt discoveredTree) (extDeps int, missi
 		n := len(pkg.Dependencies) + len(pkg.DevDependencies) + len(pkg.OptionalDependencies)
 		extDeps += n
 		dir := filepath.ToSlash(filepath.Dir(rel))
-		if n > 0 && !dt.NodeLockDirs[dir] {
+		if dir == "." {
+			dir = ""
+		}
+		if n > 0 && !nodeWorkspaceLockAvailable(workDir, dt, dir) {
 			missingLock = rel
 		}
 	}
@@ -642,13 +616,21 @@ func validateGoCoverageProfile(goFiles []string, raw []byte) bool {
 }
 
 func runSandboxedVerifyCmd(ctx context.Context, probe ToolProbe, workDir string, args []string, outDir string) (string, string, error) {
+	return runSandboxedVerifyCmdAt(ctx, probe, workDir, workDir, args, outDir, nil)
+}
+
+func runSandboxedVerifyCmdAt(ctx context.Context, probe ToolProbe, workDir, taskDir string, args []string, outDir string, extraEnv []string) (string, string, error) {
+	if taskDir == "" {
+		taskDir = workDir
+	}
 	runCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	cmdArgs := append(append([]string(nil), probe.BinaryArgs...), args...)
 	cmd := exec.CommandContext(runCtx, probe.BinaryPath, cmdArgs...)
-	cmd.Dir = workDir
+	cmd.Dir = taskDir
 	limits := sandboxd.DefaultRuntimeLimits()
-	cmd.Env = buildSanitizedToolEnv(probe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+	baseEnv := buildSanitizedToolEnv(probe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+	cmd.Env = appendToolEnv(baseEnv, extraEnv)
 	out := &boundedBuffer{limit: maxVerifyOutputBytes}
 	cmd.Stdout = out
 	cmd.Stderr = out

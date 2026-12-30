@@ -24,6 +24,22 @@ const (
 	maxBundleTotalBytes = 16 * 1024 * 1024
 )
 
+var (
+	// ErrInvalidManifest indicates the previously recorded managed-file manifest is
+	// corrupt, contains unsafe paths, or has invalid digests. Nothing is modified.
+	ErrInvalidManifest = errors.New("invalid skills install manifest")
+	// ErrInstallConflict indicates one or more bundle files would overwrite a
+	// user-owned or user-modified file. Nothing is modified.
+	ErrInstallConflict = errors.New("skills installation conflict; existing user files were preserved")
+)
+
+// InstallConflict describes a path that was preserved instead of overwritten.
+type InstallConflict struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"` // user_owned_collision | modified_managed_file | preserved_modified_obsolete | unsafe_existing_path
+	Detail string `json:"detail,omitempty"`
+}
+
 // InstallManifest records managed files installed by InstallBundle so future updates
 // remove obsolete managed files without touching user-authored files.
 type InstallManifest struct {
@@ -33,19 +49,26 @@ type InstallManifest struct {
 
 // InstallResult summarizes an atomic install/update operation.
 type InstallResult struct {
-	BundleDigest string   `json:"bundleDigest"`
-	Installed    []string `json:"installed"`
-	Removed      []string `json:"removed,omitempty"`
-	RolledBack   bool     `json:"rolledBack"`
+	BundleDigest string            `json:"bundleDigest"`
+	Installed    []string          `json:"installed"`
+	Removed      []string          `json:"removed,omitempty"`
+	Preserved    []string          `json:"preserved,omitempty"`
+	Conflicts    []InstallConflict `json:"conflicts,omitempty"`
+	RolledBack   bool              `json:"rolledBack"`
 }
 
+// installerTestHook lets focused tests simulate an interrupted commit stage.
+var installerTestHook func(stage string) error
+
 // InstallBundle verifies bundleBytes against expectedDigest (when non-empty),
-// safely extracts all regular files (rejecting traversal, absolute paths, symlinks),
-// removes obsolete previously managed files, and rolls back on failure.
+// safely extracts all regular files (rejecting traversal, absolute paths, symlinks,
+// duplicate/case-fold collisions), validates the previous manifest, refuses to
+// overwrite user-owned or user-modified files, removes only unchanged obsolete
+// managed files, and commits atomically with rollback.
 func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (InstallResult, error) {
 	sum := sha256.Sum256(bundleBytes)
 	actualDigest := hex.EncodeToString(sum[:])
-	if strings.TrimSpace(expectedDigest) != "" && actualDigest != strings.TrimSpace(expectedDigest) {
+	if strings.TrimSpace(expectedDigest) != "" && !strings.EqualFold(actualDigest, strings.TrimSpace(expectedDigest)) {
 		return InstallResult{}, fmt.Errorf("bundle digest mismatch: got %s, want %s", actualDigest, expectedDigest)
 	}
 
@@ -60,44 +83,170 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 	if err := os.MkdirAll(targetDir, 0o750); err != nil {
 		return InstallResult{}, err
 	}
-
-	var prevManifest InstallManifest
-	if raw, rErr := os.ReadFile(filepath.Join(targetDir, installManifestFile)); rErr == nil {
-		_ = json.Unmarshal(raw, &prevManifest)
+	root, err := filepath.EvalSymlinks(targetDir)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return InstallResult{}, err
 	}
 
-	// Backup existing managed/overlapping files in memory for atomic rollback.
-	backups := map[string][]byte{}
-	backupExisted := map[string]bool{}
-	backupFile := func(rel string) {
-		if _, seen := backupExisted[rel]; seen {
-			return
+	prevManifest, prevExists, err := loadValidatedManifest(root)
+	if err != nil {
+		return InstallResult{}, err
+	}
+
+	// Preflight: reject symlink/non-regular components and user-owned or modified collisions
+	// BEFORE modifying anything in targetDir.
+	var conflicts []InstallConflict
+	if err := checkNoSymlinkComponent(root, installManifestFile); err != nil {
+		return InstallResult{}, err
+	}
+	newPaths := sortedKeys(extracted)
+	for _, rel := range newPaths {
+		if err := validateTargetParents(root, rel); err != nil {
+			return InstallResult{}, err
 		}
-		abs := filepath.Join(targetDir, filepath.FromSlash(rel))
-		if data, rErr := os.ReadFile(abs); rErr == nil {
-			backups[rel] = data
-			backupExisted[rel] = true
-		} else {
-			backupExisted[rel] = false
+		exists, owned, conflictKind, conflictDetail, cErr := inspectExistingTarget(root, rel, prevManifest, prevExists)
+		if cErr != nil {
+			return InstallResult{}, cErr
+		}
+		if !exists {
+			continue
+		}
+		if !owned {
+			if conflictKind == "" {
+				conflictKind = "user_owned_collision"
+			}
+			conflicts = append(conflicts, InstallConflict{Path: rel, Kind: conflictKind, Detail: conflictDetail})
 		}
 	}
-	backupFile(installManifestFile)
-	for rel := range extracted {
-		backupFile(rel)
+	if len(conflicts) > 0 {
+		sort.Slice(conflicts, func(i, j int) bool { return conflicts[i].Path < conflicts[j].Path })
+		skipped := make([]string, 0, len(conflicts))
+		for _, c := range conflicts {
+			skipped = append(skipped, c.Path)
+		}
+		return InstallResult{
+			BundleDigest: actualDigest,
+			Conflicts:    conflicts,
+			Preserved:    skipped,
+		}, fmt.Errorf("%w: %s", ErrInstallConflict, strings.Join(skipped, ", "))
 	}
-	for rel := range prevManifest.Files {
-		backupFile(rel)
+
+	// Determine obsolete managed files (present in previous manifest, absent from new bundle).
+	var removals, preserved []string
+	var unresolvedConflicts []InstallConflict
+	if prevExists {
+		for _, oldRel := range sortedKeys(prevManifest.Files) {
+			if _, keep := extracted[oldRel]; keep {
+				continue
+			}
+			if err := validateTargetParents(root, oldRel); err != nil {
+				return InstallResult{}, err
+			}
+			abs := filepath.Join(root, filepath.FromSlash(oldRel))
+			info, statErr := os.Lstat(abs)
+			if statErr != nil {
+				if errors.Is(statErr, os.ErrNotExist) {
+					continue
+				}
+				return InstallResult{}, statErr
+			}
+			if !info.Mode().IsRegular() {
+				preserved = append(preserved, oldRel)
+				unresolvedConflicts = append(unresolvedConflicts, InstallConflict{Path: oldRel, Kind: "preserved_modified_obsolete", Detail: "existing path is not a regular file; preserved"})
+				continue
+			}
+			data, readErr := os.ReadFile(abs)
+			if readErr != nil {
+				return InstallResult{}, readErr
+			}
+			onDisk := sha256Hex(data)
+			if onDisk != prevManifest.Files[oldRel] {
+				preserved = append(preserved, oldRel)
+				unresolvedConflicts = append(unresolvedConflicts, InstallConflict{Path: oldRel, Kind: "preserved_modified_obsolete", Detail: "managed file was modified by the user; preserved"})
+				continue
+			}
+			removals = append(removals, oldRel)
+		}
+	}
+	sort.Strings(removals)
+	sort.Strings(preserved)
+	sort.Slice(unresolvedConflicts, func(i, j int) bool { return unresolvedConflicts[i].Path < unresolvedConflicts[j].Path })
+
+	// Stage all new files in a private directory under root.
+	stageDir, err := os.MkdirTemp(root, ".mawam-skills-stage-")
+	if err != nil {
+		return InstallResult{}, err
+	}
+	stageCleanup := true
+	defer func() {
+		if stageCleanup {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
+	for _, rel := range newPaths {
+		stagePath := filepath.Join(stageDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(stagePath), 0o750); err != nil {
+			return InstallResult{}, err
+		}
+		if err := os.WriteFile(stagePath, extracted[rel], 0o644); err != nil {
+			return InstallResult{}, err
+		}
+	}
+
+	type backupEntry struct {
+		rel      string
+		existed  bool
+		abs      string
+		backupTo string
+	}
+	backupDir := filepath.Join(stageDir, ".backup")
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return InstallResult{}, err
+	}
+	var backups []backupEntry
+	backupPath := func(abs string) (string, error) {
+		rel, rErr := filepath.Rel(root, abs)
+		if rErr != nil {
+			return "", rErr
+		}
+		dst := filepath.Join(backupDir, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return "", err
+		}
+		return dst, nil
+	}
+	moveToBackup := func(rel string) (backupEntry, error) {
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		entry := backupEntry{rel: rel, abs: abs}
+		if _, statErr := os.Lstat(abs); statErr == nil {
+			dst, err := backupPath(abs)
+			if err != nil {
+				return entry, err
+			}
+			if err := os.Rename(abs, dst); err != nil {
+				return entry, err
+			}
+			entry.existed = true
+			entry.backupTo = dst
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return entry, statErr
+		}
+		backups = append(backups, entry)
+		return entry, nil
 	}
 
 	rollback := func() {
-		for rel, existed := range backupExisted {
-			abs := filepath.Join(targetDir, filepath.FromSlash(rel))
-			if !existed {
-				_ = os.Remove(abs)
-				continue
+		for i := len(backups) - 1; i >= 0; i-- {
+			b := backups[i]
+			_ = os.Remove(b.abs)
+			if b.existed && b.backupTo != "" {
+				_ = os.MkdirAll(filepath.Dir(b.abs), 0o750)
+				_ = os.Rename(b.backupTo, b.abs)
 			}
-			_ = os.MkdirAll(filepath.Dir(abs), 0o750)
-			_ = os.WriteFile(abs, backups[rel], 0o644)
 		}
 	}
 
@@ -106,47 +255,230 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 		Files:        make(map[string]string, len(extracted)),
 	}
 	installed := make([]string, 0, len(extracted))
-	for rel, data := range extracted {
-		abs := filepath.Join(targetDir, filepath.FromSlash(rel))
+	hook := installerTestHook
+	for _, rel := range newPaths {
+		if hook != nil {
+			if err := hook("before-write:" + rel); err != nil {
+				rollback()
+				return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+			}
+		}
+		abs := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
 			rollback()
-			return InstallResult{RolledBack: true}, err
+			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 		}
-		if err := os.WriteFile(abs, data, 0o644); err != nil {
+		if _, err := moveToBackup(rel); err != nil {
 			rollback()
-			return InstallResult{RolledBack: true}, err
+			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 		}
-		fSum := sha256.Sum256(data)
-		newManifest.Files[rel] = hex.EncodeToString(fSum[:])
+		if err := os.Rename(filepath.Join(stageDir, filepath.FromSlash(rel)), abs); err != nil {
+			rollback()
+			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+		}
+		newManifest.Files[rel] = sha256Hex(extracted[rel])
 		installed = append(installed, rel)
 	}
 	sort.Strings(installed)
 
-	var removed []string
-	for oldRel := range prevManifest.Files {
-		if _, keep := extracted[oldRel]; keep {
-			continue
+	for _, rel := range removals {
+		if hook != nil {
+			if err := hook("before-remove:" + rel); err != nil {
+				rollback()
+				return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+			}
 		}
-		abs := filepath.Join(targetDir, filepath.FromSlash(oldRel))
-		if err := os.Remove(abs); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := moveToBackup(rel); err != nil {
 			rollback()
-			return InstallResult{RolledBack: true}, err
+			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 		}
-		removed = append(removed, oldRel)
 	}
-	sort.Strings(removed)
 
-	manBytes, _ := json.MarshalIndent(newManifest, "", "  ")
-	if err := os.WriteFile(filepath.Join(targetDir, installManifestFile), manBytes, 0o644); err != nil {
-		rollback()
-		return InstallResult{RolledBack: true}, err
+	if hook != nil {
+		if err := hook("before-manifest"); err != nil {
+			rollback()
+			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+		}
 	}
+	if _, err := moveToBackup(installManifestFile); err != nil {
+		rollback()
+		return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+	}
+	manBytes, err := json.MarshalIndent(newManifest, "", "  ")
+	if err != nil {
+		rollback()
+		return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+	}
+	tmpManifest := filepath.Join(stageDir, "manifest.tmp")
+	if err := os.WriteFile(tmpManifest, manBytes, 0o644); err != nil {
+		rollback()
+		return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+	}
+	if err := os.Rename(tmpManifest, filepath.Join(root, installManifestFile)); err != nil {
+		rollback()
+		return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
+	}
+
+	// Success: drop backup and stage directory. Empty directories left behind are harmless.
+	_ = os.RemoveAll(stageDir)
+	stageCleanup = false
 
 	return InstallResult{
 		BundleDigest: actualDigest,
 		Installed:    installed,
-		Removed:      removed,
+		Removed:      removals,
+		Preserved:    preserved,
+		Conflicts:    unresolvedConflicts,
 	}, nil
+}
+
+// RecoverInterruptedInstall removes stale staging directories left by a crashed install.
+// It never touches user or managed files.
+func RecoverInterruptedInstall(targetDir string) error {
+	entries, err := os.ReadDir(targetDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), ".mawam-skills-stage-") {
+			_ = os.RemoveAll(filepath.Join(targetDir, e.Name()))
+		}
+	}
+	return nil
+}
+
+func loadValidatedManifest(root string) (InstallManifest, bool, error) {
+	abs := filepath.Join(root, installManifestFile)
+	info, err := os.Lstat(abs)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return InstallManifest{}, false, nil
+		}
+		return InstallManifest{}, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return InstallManifest{}, false, fmt.Errorf("%w: manifest path is not a regular file", ErrInvalidManifest)
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return InstallManifest{}, false, err
+	}
+	if len(raw) > maxBundleTotalBytes {
+		return InstallManifest{}, false, fmt.Errorf("%w: manifest exceeds size limit", ErrInvalidManifest)
+	}
+	var man InstallManifest
+	if err := json.Unmarshal(raw, &man); err != nil {
+		return InstallManifest{}, false, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
+	}
+	if man.Files == nil {
+		return InstallManifest{}, false, fmt.Errorf("%w: missing files map", ErrInvalidManifest)
+	}
+	seenFold := map[string]string{}
+	for rel, digest := range man.Files {
+		clean, err := cleanBundlePath(rel)
+		if err != nil || clean != rel || clean == installManifestFile {
+			return InstallManifest{}, false, fmt.Errorf("%w: unsafe manifest path %q", ErrInvalidManifest, rel)
+		}
+		if len(digest) != 64 {
+			return InstallManifest{}, false, fmt.Errorf("%w: invalid digest for %q", ErrInvalidManifest, rel)
+		}
+		if _, decErr := hex.DecodeString(digest); decErr != nil {
+			return InstallManifest{}, false, fmt.Errorf("%w: invalid digest for %q", ErrInvalidManifest, rel)
+		}
+		fold := strings.ToLower(rel)
+		if other, dup := seenFold[fold]; dup && other != rel {
+			return InstallManifest{}, false, fmt.Errorf("%w: case-fold path collision %q / %q", ErrInvalidManifest, other, rel)
+		}
+		seenFold[fold] = rel
+	}
+	return man, true, nil
+}
+
+// inspectExistingTarget returns whether rel exists, whether it is safely owned
+// (managed by the previous manifest with an unchanged digest), and conflict detail.
+func inspectExistingTarget(root, rel string, prev InstallManifest, prevExists bool) (exists, owned bool, kind, detail string, err error) {
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	info, statErr := os.Lstat(abs)
+	if errors.Is(statErr, os.ErrNotExist) {
+		// Check case-insensitive collision with a differently-cased existing entry.
+		dir := filepath.Dir(abs)
+		base := filepath.Base(abs)
+		if entries, rErr := os.ReadDir(dir); rErr == nil {
+			for _, e := range entries {
+				if e.Name() != base && strings.EqualFold(e.Name(), base) {
+					return true, false, "user_owned_collision", "case-fold collision with existing " + e.Name(), nil
+				}
+			}
+		}
+		return false, false, "", "", nil
+	}
+	if statErr != nil {
+		return false, false, "", "", statErr
+	}
+	if !info.Mode().IsRegular() {
+		return true, false, "unsafe_existing_path", "existing path is not a regular file", nil
+	}
+	if !prevExists {
+		return true, false, "user_owned_collision", "existing file is not managed by a previous install", nil
+	}
+	recorded, inManifest := prev.Files[rel]
+	if !inManifest {
+		return true, false, "user_owned_collision", "existing file is not managed by a previous install", nil
+	}
+	data, readErr := os.ReadFile(abs)
+	if readErr != nil {
+		return false, false, "", "", readErr
+	}
+	if sha256Hex(data) != recorded {
+		return true, false, "modified_managed_file", "managed file was modified by the user", nil
+	}
+	return true, true, "", "", nil
+}
+
+func validateTargetParents(root, rel string) error {
+	if _, err := cleanBundlePath(rel); err != nil {
+		return err
+	}
+	parts := strings.Split(rel, "/")
+	cur := root
+	for i := 0; i < len(parts)-1; i++ {
+		cur = filepath.Join(cur, parts[i])
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: symlink path component %q", ErrInstallConflict, rel)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%w: non-directory path component in %q", ErrInstallConflict, rel)
+		}
+	}
+	return nil
+}
+
+func checkNoSymlinkComponent(root, rel string) error {
+	cur := root
+	for _, part := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: symlink path component %q", ErrInstallConflict, rel)
+		}
+	}
+	return nil
 }
 
 func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
@@ -158,6 +490,7 @@ func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
 
 	tr := tar.NewReader(gz)
 	files := map[string][]byte{}
+	foldSeen := map[string]string{}
 	var totalBytes int64
 	for {
 		hdr, err := tr.Next()
@@ -170,13 +503,24 @@ func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
 		if hdr.Typeflag == tar.TypeDir {
 			continue
 		}
-		if hdr.Typeflag != tar.TypeReg {
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
 			return nil, fmt.Errorf("unsafe tar entry type %v for %q", hdr.Typeflag, hdr.Name)
 		}
-		clean := path.Clean(strings.TrimPrefix(hdr.Name, "./"))
-		if clean == "." || strings.HasPrefix(clean, "/") || strings.Contains(clean, "\\") || !fs.ValidPath(clean) {
-			return nil, fmt.Errorf("unsafe tar path %q", hdr.Name)
+		clean, err := cleanBundlePath(hdr.Name)
+		if err != nil {
+			return nil, fmt.Errorf("unsafe tar path %q: %v", hdr.Name, err)
 		}
+		if clean == installManifestFile {
+			return nil, fmt.Errorf("bundled path %q is reserved", clean)
+		}
+		if _, dup := files[clean]; dup {
+			return nil, fmt.Errorf("duplicate tar entry %q", clean)
+		}
+		fold := strings.ToLower(clean)
+		if other, collision := foldSeen[fold]; collision {
+			return nil, fmt.Errorf("case-fold tar entry collision %q / %q", other, clean)
+		}
+		foldSeen[fold] = clean
 		if hdr.Size < 0 || hdr.Size > maxBundleFileBytes {
 			return nil, fmt.Errorf("tar entry %q exceeds max size", clean)
 		}
@@ -194,4 +538,41 @@ func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
 		files[clean] = data
 	}
 	return files, nil
+}
+
+func cleanBundlePath(raw string) (string, error) {
+	if raw == "" || strings.ContainsAny(raw, "\\\x00") {
+		return "", errors.New("empty or invalid characters")
+	}
+	if strings.HasPrefix(raw, "/") {
+		return "", errors.New("absolute path")
+	}
+	trimmed := strings.TrimPrefix(raw, "./")
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", errors.New("empty, dot, or traversal segment")
+		}
+		if strings.Contains(seg, ":") || strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
+			return "", errors.New("windows-unsafe segment")
+		}
+	}
+	clean := path.Clean(trimmed)
+	if clean == "." || clean == "" || !fs.ValidPath(clean) {
+		return "", errors.New("invalid relative path")
+	}
+	return clean, nil
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

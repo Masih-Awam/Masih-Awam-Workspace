@@ -47,12 +47,31 @@ func (s *ToolchainStore) capabilityFor(stack, goos, goarch string) (bool, string
 		if len(asset.SHA256) != 64 || !validSHA256Hex(asset.SHA256) {
 			return false, "BLOCKED: reviewed SHA-256 pin missing for rust-analyzer " + rustAnalyzerReleaseTag + " " + asset.Platform
 		}
-	case "go-lsp":
-		if findTrustedGoCandidate() == "" {
-			return false, "BLOCKED: verified Go compiler prerequisite not found (requires Go " + minGoplsGoVersion + "+; set MAWAM_GO_BIN to a verified GOROOT/bin/go and Repair)"
+		if _, _, err := rustSDKAssetsFor(goos, goarch); err != nil {
+			return false, "BLOCKED: " + err.Error()
 		}
+		if !rustHostOverrideExplicit() {
+			if err := s.checkRustLinker(goos, goarch); err != nil {
+				return false, "BLOCKED: " + err.Error()
+			}
+		}
+	case "go-lsp":
 		if len(goplsManifestGoMod) == 0 || len(goplsManifestGoSum) == 0 {
 			return false, "BLOCKED: reviewed gopls provisioning module is missing"
+		}
+		if _, err := goSDKArchivePin(goos, goarch); err != nil {
+			return false, "BLOCKED: " + err.Error()
+		}
+	case "go-sdk":
+		if _, err := goSDKArchivePin(goos, goarch); err != nil {
+			return false, "BLOCKED: " + err.Error()
+		}
+	case "rust-sdk":
+		if _, _, err := rustSDKAssetsFor(goos, goarch); err != nil {
+			return false, "BLOCKED: " + err.Error()
+		}
+		if err := s.checkRustLinker(goos, goarch); err != nil {
+			return false, "BLOCKED: " + err.Error()
 		}
 	case "ts-lsp":
 		if len(tsLSPPackageJSON) == 0 || len(tsLSPPackageLock) == 0 {
@@ -140,6 +159,10 @@ func (s *ToolchainStore) onDiskHealthyInDir(stack string, st toolchainState, dir
 	case "go-lsp":
 		info, err := os.Stat(filepath.Join(dir, "bin", goplsBinaryFileName()))
 		return err == nil && !info.IsDir()
+	case "go-sdk":
+		return hasGoSDKLayout(dir, goos, goarch)
+	case "rust-sdk":
+		return hasRustSDKLayout(dir, goos, goarch)
 	}
 	return false
 }
@@ -207,6 +230,7 @@ func (s *ToolchainStore) itemFor(stack string, spec ToolchainSpec, st toolchainS
 	item := toolchain.Item{
 		Stack:             stack,
 		Name:              spec.Name,
+		Group:             spec.Group,
 		Bundled:           spec.Version,
 		TargetVersion:     spec.Version,
 		Source:            spec.Source,
@@ -224,6 +248,8 @@ func (s *ToolchainStore) itemFor(stack string, spec ToolchainSpec, st toolchainS
 		// CompatibilityNote should remain empty for clean supported rows.
 		item.CompatibilityNote = ""
 	}
+	s.attachPrerequisites(&item, stack)
+	s.markHostOverridePrerequisite(&item, stack)
 	if st.Installed == "" {
 		item.BlockedReason = note
 		if !supported {
@@ -233,6 +259,30 @@ func (s *ToolchainStore) itemFor(stack string, spec ToolchainSpec, st toolchainS
 			item.ErrorCode = capabilityErrorCode(note)
 		}
 		return item
+	}
+	if len(item.Prerequisites) > 0 {
+		allReady := true
+		for _, prerequisite := range item.Prerequisites {
+			if !prerequisite.Ready {
+				allReady = false
+				break
+			}
+		}
+		if !allReady {
+			item.Installed = st.Installed
+			item.InstalledVersion = st.Installed
+			item.Profiles = append([]string(nil), st.Profiles...)
+			item.HealthCheckedAt = st.HealthCheckedAt
+			item.Supported = false
+			item.State = "blocked"
+			item.Healthy = false
+			item.Installable = false
+			item.Updatable = false
+			item.Repairable = false
+			item.BlockedReason = s.missingPrerequisiteReason(stack)
+			item.ErrorCode = dependency.CodeMissingPrerequisite
+			return item
+		}
 	}
 	disk := s.onDiskHealthy(stack, st)
 	if !disk {
@@ -260,6 +310,20 @@ func (s *ToolchainStore) itemFor(stack string, spec ToolchainSpec, st toolchainS
 	item.Profiles = append([]string(nil), st.Profiles...)
 	item.Healthy = true
 	item.HealthCheckedAt = st.HealthCheckedAt
+	item.SDKStack = st.SDKStack
+	item.SDKVersion = st.SDKVersion
+	if !s.sdkCompatible(stack, st, &item) {
+		item.Healthy = false
+		item.State = "unhealthy"
+		item.Installable = false
+		item.Updatable = false
+		item.Repairable = supported
+		if item.BlockedReason == "" {
+			item.BlockedReason = "Managed SDK changed after this LSP was verified. Run Repair to revalidate and reinstall a compatible pair."
+		}
+		item.ErrorCode = dependency.CodeHealthCheckFailed
+		return item
+	}
 	cmp, comparable := compareNumericSemver(st.Installed, spec.Version)
 	if !comparable {
 		item.State = "unhealthy"
@@ -335,7 +399,7 @@ func sortItems(items []toolchain.Item) {
 
 // Recheck performs an explicit bounded health re-probe of installed toolchains and updates cached metadata.
 func (s *ToolchainStore) Recheck(ctx context.Context) ([]toolchain.Item, error) {
-	for _, stack := range []string{"nodejs", "video", "ts-lsp", "rust-lsp", "go-lsp"} {
+	for _, stack := range []string{"nodejs", "video", "go-sdk", "rust-sdk", "ts-lsp", "rust-lsp", "go-lsp"} {
 		sl := s.stackLock(stack)
 		sl.Lock()
 		s.mu.Lock()
@@ -377,9 +441,19 @@ func (s *ToolchainStore) verifyInstalledStack(ctx context.Context, stack, expect
 	case "ts-lsp":
 		return verifyTypeScriptLSP(ctx, s.stackDir("ts-lsp"), s.stackDir("nodejs"), expected)
 	case "rust-lsp":
-		return verifyRustAnalyzer(ctx, s.stackDir("rust-lsp"), expected)
+		return s.verifyRustAnalyzer(ctx, s.stackDir("rust-lsp"), expected)
 	case "go-lsp":
-		return verifyGopls(ctx, s.stackDir("go-lsp"), expected)
+		return s.verifyGopls(ctx, s.stackDir("go-lsp"), expected)
+	case "go-sdk":
+		goos, goarch := s.currentPlatform()
+		return verifyGoSDK(ctx, s.stackDir("go-sdk"), expected, goos, goarch)
+	case "rust-sdk":
+		goos, goarch := s.currentPlatform()
+		target, ok := rustSDKTargets[goos+"/"+goarch]
+		if !ok {
+			return fmt.Errorf("%w: unsupported Rust SDK platform %s/%s", ErrToolchainVerify, goos, goarch)
+		}
+		return verifyRustSDK(ctx, s.stackDir("rust-sdk"), expected, target, goos, goarch)
 	case "video":
 		return verifyVideoHealth(ctx, s.stackDir("video"), s.stackDir("nodejs"), expected)
 	default:

@@ -5,6 +5,14 @@ description: High-Code language guidance for Go, Rust, and Node.js/TypeScript pr
 
 # High-Code Language Guidance (Go, Rust, Node.js/TS)
 
+## Modular Monorepo & Feature-Based Layout (New Generations)
+
+- Newly generated High-Code repositories are language-native modular monorepos with feature-based boundaries, even when starting with one application. Use the language's native workspace/member mechanism (npm workspaces with a root lockfile; Cargo workspace with a shared root lockfile; Go modules with `cmd/` entrypoints and `internal/features/<feature>/`, using `go.work` only when multiple real modules need coordination) rather than forcing one layout onto every ecosystem.
+- Keep thin composition roots/entrypoints, real shared packages only when needed, and no fake empty packages, needless microservices, or duplicate dependencies. SQL/media/CLI/worker repositories use meaningful feature/module structure without unrelated runtime tooling.
+- Existing or imported repositories retain their structure and rules; do not migrate them unless the owner explicitly requests migration. Low-Code generators/models are unchanged.
+- Discover components statically with `source_workspace_discover` (`root`, `language`, `manifest`, `lockfile`/`lockRoot`, `entrypoint`, workspace membership). Run tasks from the selected component's `taskWorkDir`; root workspace lockfiles apply to member components. Multiple eligible components require explicit selection.
+- Go workspace policy: reviewed provisioning always uses `GOWORK=off`; a project-controlled `go.work` is honored only when every local `use` path is validated inside the repository. Rust/npm lifecycle and build-script boundaries remain enforced.
+
 ## Manifests & Lockfiles
 
 - **Go**: Preserve `go.mod`, `go.sum`, and explicit `vendor/` if present. Keep packages cohesive and run focused risk-based tests plus `go vet ./...` in your agent environment when Go is available.

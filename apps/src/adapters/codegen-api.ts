@@ -1,6 +1,18 @@
+export interface ToolchainPrerequisite {
+  stack: string;
+  name: string;
+  targetVersion?: string;
+  installedVersion?: string;
+  state?: string;
+  healthy?: boolean;
+  ready?: boolean;
+  blockedReason?: string;
+}
+
 export interface ToolchainItem {
   stack: string;
   name: string;
+  group?: string;
   bundled: string;
   installed?: string;
   profiles?: string[];
@@ -21,6 +33,10 @@ export interface ToolchainItem {
   healthCheckedAt?: string;
   platformOs?: string;
   platformArch?: string;
+  prerequisites?: ToolchainPrerequisite[];
+  sdkStack?: string;
+  sdkVersion?: string;
+  sdkCompatible?: boolean;
 }
 
 export interface CodegenStep {

@@ -183,6 +183,13 @@ func openapiPathsCore() map[string]any {
 			"responses": oaMap{"200": oaMap{"description": "Agent Skills manifest.", "content": oaJSON(oaMap{"type": "object"})}},
 		},
 	}
+	p["/api/v1/skills/installer.mjs"] = oaMap{
+		"get": oaMap{
+			"tags":      []string{"Session"},
+			"summary":   "Download the cross-platform safe Agent Skills installer script",
+			"responses": oaMap{"200": oaMap{"description": "Node.js installer script.", "content": oaMap{"text/javascript": oaMap{"schema": oaMap{"type": "string"}}}}},
+		},
+	}
 	p["/api/v1/skills/bundle.tar.gz"] = oaMap{
 		"get": oaMap{
 			"tags":      []string{"Session"},

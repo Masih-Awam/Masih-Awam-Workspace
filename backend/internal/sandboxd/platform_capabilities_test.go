@@ -68,20 +68,27 @@ func TestManagedToolchainsWindowsCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.currentPlatformFunc = func() (string, string) { return "windows", "amd64" }
-	for _, stack := range []string{"nodejs", "ts-lsp", "rust-lsp", "video"} {
+	for _, stack := range []string{"nodejs", "ts-lsp", "video", "go-sdk", "go-lsp"} {
 		if supported, note := store.capabilityFor(stack, "windows", "amd64"); !supported {
 			t.Fatalf("Windows capability %s must be supported on amd64: %s", stack, note)
 		}
 	}
-	// go-lsp is gated by a genuine verified Go compiler prerequisite.
-	if findTrustedGoCandidate() != "" {
-		if supported, note := store.capabilityFor("go-lsp", "windows", "amd64"); !supported {
-			t.Fatalf("go-lsp with verified Go prerequisite must be supported: %s", note)
+	// Rust SDK/LSP on Windows AMD64 use the reviewed MSVC target and require an MSVC linker.
+	store.rustLinkerFunc = func(goos, goarch string) (string, error) {
+		return `C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.40\bin\Hostx64\x64\link.exe`, nil
+	}
+	for _, stack := range []string{"rust-sdk", "rust-lsp"} {
+		if supported, note := store.capabilityFor(stack, "windows", "amd64"); !supported {
+			t.Fatalf("Windows capability %s with MSVC linker must be supported on amd64: %s", stack, note)
 		}
-	} else {
-		supported, note := store.capabilityFor("go-lsp", "windows", "amd64")
-		if supported || !strings.Contains(strings.ToLower(note), "verified go compiler prerequisite") {
-			t.Fatalf("go-lsp without verified Go must fail closed with prerequisite guidance: %v %q", supported, note)
+	}
+	store.rustLinkerFunc = func(goos, goarch string) (string, error) {
+		return "", fmt.Errorf("%w: Visual Studio Build Tools MSVC linker not found", ErrMissingPrerequisite)
+	}
+	for _, stack := range []string{"rust-sdk", "rust-lsp"} {
+		supported, note := store.capabilityFor(stack, "windows", "amd64")
+		if supported || !strings.Contains(strings.ToLower(note), "linker") {
+			t.Fatalf("Windows %s without MSVC linker must fail closed with actionable linker guidance: %v %q", stack, supported, note)
 		}
 	}
 	for _, stack := range []string{"nodejs", "ts-lsp", "rust-lsp", "video"} {

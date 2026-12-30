@@ -93,6 +93,7 @@ type lspSession struct {
 	projectID      string
 	language       string
 	serverName     string
+	component      string
 	grantID        string
 	grantExpiresAt time.Time
 	revision       int64
@@ -304,6 +305,10 @@ func (m *LSPManager) Shutdown() {
 }
 
 func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, projectID, language, grantID string, isOwner bool) (*lspSession, error) {
+	return m.getOrStartSessionAt(ctx, actorID, credID, projectID, language, grantID, isOwner, "", "")
+}
+
+func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, projectID, language, grantID string, isOwner bool, relPath, requestedComponent string) (*lspSession, error) {
 	spec, ok := lspSpecs[strings.ToLower(strings.TrimSpace(language))]
 	if !ok {
 		return nil, fmt.Errorf("%w: unsupported language %q", ErrLSPUnavailable, language)
@@ -319,8 +324,23 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 	if err != nil {
 		return nil, err
 	}
+	snap, err := m.src.DiscoverWorkspace(ctx, projectID, sourcefiles.WorkspaceDiscoverRequest{Revision: tree.Revision})
+	if err != nil {
+		return nil, err
+	}
+	proj := snap.Project
+	if spec.language == "go" && proj.GoWorkspace != nil && !proj.GoWorkspace.Valid {
+		return nil, fmt.Errorf("%w: go.work is not permitted: %s", ErrPolicyDenied, proj.GoWorkspace.Reason)
+	}
+	component, err := resolveLSPComponent(proj, spec.language, relPath, requestedComponent)
+	if err != nil {
+		return nil, err
+	}
 
 	key := actorID + ":" + credID + ":" + projectID + ":" + spec.language
+	if component.TaskWorkDir != "" {
+		key += ":" + component.ID
+	}
 	m.mu.Lock()
 	if m.shuttingDown {
 		m.mu.Unlock()
@@ -440,9 +460,23 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 		failCleanup()
 		return nil, err
 	}
-	if err := enforceLSPWorkspacePolicy(spec.language, workDir); err != nil {
+	taskDir := workDir
+	if component.TaskWorkDir != "" {
+		taskDir, err = componentWorkDir(workDir, component)
+		if err != nil {
+			failCleanup()
+			return nil, err
+		}
+	}
+	if err := enforceLSPWorkspacePolicy(spec.language, taskDir); err != nil {
 		failCleanup()
 		return nil, err
+	}
+	if taskDir != workDir {
+		if err := enforceLSPWorkspacePolicy(spec.language, workDir); err != nil {
+			failCleanup()
+			return nil, err
+		}
 	}
 
 	m.mu.Lock()
@@ -469,6 +503,7 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 			ExecutionLocation: ExecutionModeWorkspaceSandbox,
 			Revision:          rev,
 			TreeDigest:        digest,
+			Component:         component.ID,
 		})
 		if aErr != nil {
 			failCleanup()
@@ -479,6 +514,8 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 
 	combinedProbe := lspProbe
 	combinedProbe.ReadOnlyPaths = mergeUniqueStrings(combinedProbe.ReadOnlyPaths, compProbe.ReadOnlyPaths)
+	combinedProbe.BinDirs = mergeUniqueStrings(combinedProbe.BinDirs, compProbe.BinDirs)
+	combinedProbe.Env = mergeProbeEnv(combinedProbe.Env, compProbe.Env)
 
 	limits := sandboxd.DefaultRuntimeLimits()
 	sessCtx, sessCancel := context.WithCancel(context.Background())
@@ -494,8 +531,9 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 
 	lspArgs := append(append([]string(nil), lspProbe.BinaryArgs...), spec.args...)
 	cmd := exec.CommandContext(sessCtx, lspProbe.BinaryPath, lspArgs...)
-	cmd.Dir = workDir
-	cmd.Env = buildSanitizedToolEnv(combinedProbe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+	cmd.Dir = taskDir
+	baseLSPEnv := buildSanitizedToolEnv(combinedProbe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+	cmd.Env = appendToolEnv(baseLSPEnv, workspaceEnv(proj, component, workDir, taskDir))
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -546,6 +584,7 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 		projectID:      projectID,
 		language:       spec.language,
 		serverName:     spec.serverName,
+		component:      component.ID,
 		grantID:        gid,
 		grantExpiresAt: grantExp,
 		revision:       rev,
@@ -572,9 +611,14 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 	}
 	go sess.readLoop(stdout)
 
+	rootURI := "file://" + filepath.ToSlash(taskDir)
 	initParams := map[string]any{
-		"processId":             nil,
-		"rootUri":               "file://" + filepath.ToSlash(workDir),
+		"processId": nil,
+		"rootUri":   rootURI,
+		"rootPath":  taskDir,
+		"workspaceFolders": []any{
+			map[string]any{"uri": rootURI, "name": component.ID},
+		},
 		"initializationOptions": lspInitOptions(spec.language),
 		"capabilities": map[string]any{
 			"textDocument": map[string]any{
@@ -625,6 +669,11 @@ func (m *LSPManager) getOrStartSession(ctx context.Context, actorID, credID, pro
 
 // Diagnostics synchronizes a document buffer and returns fresh, sanitized diagnostics for relPath.
 func (m *LSPManager) Diagnostics(ctx context.Context, actorID, credID, projectID, language, relPath, content string, isOwner bool, grantID ...string) ([]LSPDiagnostic, error) {
+	return m.DiagnosticsForComponent(ctx, actorID, credID, projectID, language, relPath, content, "", isOwner, grantID...)
+}
+
+// DiagnosticsForComponent is Diagnostics with an explicit workspace component selection.
+func (m *LSPManager) DiagnosticsForComponent(ctx context.Context, actorID, credID, projectID, language, relPath, content, component string, isOwner bool, grantID ...string) ([]LSPDiagnostic, error) {
 	clean, err := sourcefiles.CleanRelativePath(relPath)
 	if err != nil {
 		return nil, err
@@ -633,7 +682,7 @@ func (m *LSPManager) Diagnostics(ctx context.Context, actorID, credID, projectID
 	if len(grantID) > 0 {
 		gid = grantID[0]
 	}
-	sess, err := m.getOrStartSession(ctx, actorID, credID, projectID, language, gid, isOwner)
+	sess, err := m.getOrStartSessionAt(ctx, actorID, credID, projectID, language, gid, isOwner, clean, component)
 	if err != nil {
 		return nil, err
 	}

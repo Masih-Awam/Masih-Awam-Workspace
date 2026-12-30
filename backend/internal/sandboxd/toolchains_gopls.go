@@ -264,7 +264,7 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 	if len(goplsManifestGoMod) == 0 || len(goplsManifestGoSum) == 0 {
 		return "", "", fmt.Errorf("%w: reviewed gopls provisioning module is missing", ErrTrustPinMissing)
 	}
-	goBin, goroot, goVersionOut, goHash, err := resolveTrustedGo(ctx)
+	goBin, goroot, goVersionOut, goHash, err := s.resolveGoSDKForLSP(ctx)
 	if err != nil {
 		return "", "", err
 	}
@@ -329,7 +329,7 @@ func (s *ToolchainStore) stageGoplsLSP(ctx context.Context, targetVer string) (s
 	if err := verifyGoBinaryMetadata(ctx, goBin, goplsOut, targetVer); err != nil {
 		return "", "", err
 	}
-	if err := verifyGopls(ctx, stagingDir, targetVer); err != nil {
+	if err := verifyGoplsWithGo(ctx, stagingDir, targetVer, goBin, goroot); err != nil {
 		return "", "", err
 	}
 	_ = removeAllForce(tmpRoot)
@@ -358,7 +358,15 @@ func verifyGoBinaryMetadata(ctx context.Context, goBin, binPath, expected string
 	return nil
 }
 
-func verifyGopls(ctx context.Context, dir, expected string) error {
+func (s *ToolchainStore) verifyGopls(ctx context.Context, dir, expected string) error {
+	goBin, goroot, _, _, err := s.resolveGoSDKForLSP(ctx)
+	if err != nil {
+		return err
+	}
+	return verifyGoplsWithGo(ctx, dir, expected, goBin, goroot)
+}
+
+func verifyGoplsWithGo(ctx context.Context, dir, expected, goBin, goroot string) error {
 	bin := filepath.Join(dir, "bin", goplsBinaryFileName())
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		return fmt.Errorf("%w: gopls binary missing", ErrToolchainVerify)
@@ -373,10 +381,6 @@ func verifyGopls(ctx context.Context, dir, expected string) error {
 	m := re.FindStringSubmatch(out)
 	if len(m) < 2 || m[1] != expected {
 		return fmt.Errorf("%w: gopls version %q does not match reviewed %s", ErrToolchainVerify, out, expected)
-	}
-	goBin, goroot, _, _, err := resolveTrustedGo(ctx)
-	if err != nil {
-		return err
 	}
 	_, tmp, cleanup, err := prepareProbeDirs()
 	if err != nil {

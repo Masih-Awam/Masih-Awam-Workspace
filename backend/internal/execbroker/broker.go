@@ -16,6 +16,7 @@ import (
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/workspace"
 )
 
 const (
@@ -52,6 +53,7 @@ type StartJobRequest struct {
 	IsOwnerSession   bool   `json:"-"`
 	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
 	TimeoutSeconds   int    `json:"timeoutSeconds,omitempty"`
+	Component        string `json:"component,omitempty"`
 }
 
 // JobRecord captures the immutable metadata and live/final status of a sandbox job.
@@ -61,6 +63,8 @@ type JobRecord struct {
 	Revision          int64      `json:"revision"`
 	TreeDigest        string     `json:"treeDigest"`
 	TaskID            string     `json:"taskId"`
+	Component         string     `json:"component,omitempty"`
+	TaskWorkDir       string     `json:"taskWorkDir,omitempty"`
 	Language          string     `json:"language"`
 	Tool              string     `json:"tool"`
 	Args              []string   `json:"args"`
@@ -355,37 +359,81 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		failCleanup()
 		return JobRecord{}, fmt.Errorf("%w: checkout revision %d differs from admitted revision %d", ErrPolicyDenied, rev, req.ExpectedRevision)
 	}
+	proj, discErr := DiscoverWorkspaceAtRevision(workDir, rev, digest)
+	if discErr != nil {
+		failCleanup()
+		return JobRecord{}, discErr
+	}
+	var selected workspace.Component
+	var taskDir string
+	var makeDir string
 	var declaredOutputs *DeclaredArtifactTarget
 	if isMakeTask {
-		_, targets, mErr := readMakefileTargetsFromDir(workDir)
+		md, targets, compID, mErr := resolveMakefileTarget(workDir, proj, req.Component)
 		if mErr != nil {
 			failCleanup()
 			return JobRecord{}, mErr
+		}
+		makeDir = md
+		taskDir = md
+		if compID != "" {
+			if c, ok := proj.ComponentByID(compID); ok {
+				selected = c
+			}
 		}
 		if !hasMakefileTarget(targets, makeTarget) {
 			failCleanup()
 			return JobRecord{}, ErrUnknownTask
 		}
-		if pErr := enforceMakefileWorkdirPolicy(workDir); pErr != nil {
+		if pErr := enforceMakefileWorkdirPolicy(md); pErr != nil {
 			failCleanup()
 			return JobRecord{}, pErr
 		}
 		var dErr error
-		declaredOutputs, dErr = LookupDeclaredArtifactTarget(workDir, makeTarget)
+		declaredOutputs, dErr = LookupDeclaredArtifactTarget(md, makeTarget)
 		if dErr != nil {
 			failCleanup()
 			return JobRecord{}, dErr
 		}
 	} else {
-		for _, reqFile := range profile.RequiredFiles {
-			if _, sErr := os.Stat(filepath.Join(workDir, filepath.FromSlash(reqFile))); sErr != nil {
+		comp, compErr := resolveTaskComponent(proj, profile, req.Component)
+		if compErr != nil {
+			failCleanup()
+			if errors.Is(compErr, workspace.ErrNoComponent) && len(profile.RequiredFiles) > 0 {
+				return JobRecord{}, fmt.Errorf("%w: %s is required for %s (no eligible %s component)", ErrMissingLockfile, profile.RequiredFiles[0], profile.ID, profile.Language)
+			}
+			return JobRecord{}, compErr
+		}
+		selected = comp
+		if comp.TaskWorkDir == "" {
+			taskDir = workDir
+		} else {
+			td, dirErr := componentWorkDir(workDir, comp)
+			if dirErr != nil {
 				failCleanup()
-				return JobRecord{}, fmt.Errorf("%w: %s is required for %s", ErrMissingLockfile, reqFile, profile.ID)
+				return JobRecord{}, dirErr
+			}
+			taskDir = td
+		}
+		if profile.Language == "go" && proj.GoWorkspace != nil && !proj.GoWorkspace.Valid {
+			failCleanup()
+			return JobRecord{}, fmt.Errorf("%w: go.work is not permitted: %s", ErrPolicyDenied, proj.GoWorkspace.Reason)
+		}
+		for _, reqFile := range profile.RequiredFiles {
+			if !requiredFileExists(workDir, proj, comp, reqFile) {
+				failCleanup()
+				return JobRecord{}, fmt.Errorf("%w: %s is required for %s (component %s)", ErrMissingLockfile, reqFile, profile.ID, comp.ID)
 			}
 		}
-		if err := enforceLanguagePolicy(profile, workDir); err != nil {
+		if err := enforceLanguagePolicy(profile, taskDir); err != nil {
 			failCleanup()
 			return JobRecord{}, err
+		}
+		if taskDir != workDir {
+			if err := enforceLanguagePolicy(profile, workDir); err != nil {
+				failCleanup()
+				return JobRecord{}, err
+			}
 		}
 	}
 
@@ -417,6 +465,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 			ExecutionLocation: ExecutionModeWorkspaceSandbox,
 			Revision:          rev,
 			TreeDigest:        digest,
+			Component:         selected.ID,
 		})
 		if aErr != nil {
 			failCleanup()
@@ -446,7 +495,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 	readOnlyWorkDir := true
 	if isMakeTask {
 		cmd = exec.CommandContext(jobCtx, makeBin, "--", makeTarget)
-		cmd.Dir = workDir
+		cmd.Dir = makeDir
 		extraReadPaths = makeROPaths
 		readOnlyWorkDir = false
 		scratch := sandboxd.SandboxScratchRoot(workDir)
@@ -458,12 +507,19 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 			"CARGO_HOME="+filepath.Join(scratch, "cargo"),
 			"npm_config_cache="+filepath.Join(scratch, "npm"),
 		)
-		cmd.Env = baseEnv
+		managedEnv := []string{}
+		for _, tool := range []string{"go", "rustc", "cargo", "node"} {
+			if p, ok := caps.Toolchains[tool]; ok {
+				managedEnv = append(managedEnv, p.Env...)
+			}
+		}
+		cmd.Env = appendToolEnv(baseEnv, append(managedEnv, workspaceEnv(proj, selected, workDir, taskDir)...))
 	} else {
 		toolArgs := append(append([]string(nil), toolProbe.BinaryArgs...), profile.Args...)
 		cmd = exec.CommandContext(jobCtx, toolProbe.BinaryPath, toolArgs...)
-		cmd.Dir = workDir
-		cmd.Env = buildSanitizedToolEnv(toolProbe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+		cmd.Dir = taskDir
+		baseEnv := buildSanitizedToolEnv(toolProbe, sandboxd.SandboxHomeDir(workDir), sandboxd.SandboxTmpDir(workDir), sandboxd.SandboxScratchRoot(workDir), limits.MemoryMB)
+		cmd.Env = appendToolEnv(baseEnv, workspaceEnv(proj, selected, workDir, taskDir))
 	}
 
 	cleanup, sbErr := sandboxd.PrepareIsolatedWorkload(jobID, workDir, cmd, sandboxd.SandboxOptions{
@@ -496,6 +552,8 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 		ExecutionLocation: ExecutionModeWorkspaceSandbox,
 		GrantID:           grantID,
 		CredentialID:      req.CredentialID,
+		Component:         selected.ID,
+		TaskWorkDir:       relativeTaskWorkDir(workDir, taskDir),
 		Provenance:        ProvenanceWorkspaceSandboxDev,
 		TrustedForPublish: false,
 		SandboxDriver:     string(caps.Sandbox.ActiveDriver),
@@ -637,145 +695,4 @@ func (b *Broker) waitJob(
 		}
 	}
 	entry.notifyAllLocked()
-}
-
-// GetJob returns a job detail snapshot with output starting at offset.
-func (b *Broker) GetJob(projectID, jobID string, offset int) (JobDetail, error) {
-	b.mu.Lock()
-	entry, ok := b.jobs[jobID]
-	b.mu.Unlock()
-	if !ok {
-		return JobDetail{}, ErrJobNotFound
-	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if entry.record.ProjectID != projectID {
-		return JobDetail{}, ErrJobNotFound
-	}
-	all := entry.output.String()
-	if offset < 0 || offset > len(all) {
-		offset = len(all)
-	}
-	return JobDetail{
-		Job:        entry.record,
-		Output:     all[offset:],
-		NextOffset: len(all),
-		Done:       entry.record.Status != "running",
-	}, nil
-}
-
-// ListJobs returns recent jobs for a project, newest first.
-func (b *Broker) ListJobs(projectID string, limit int) []JobRecord {
-	if limit <= 0 || limit > maxJobsPerProject {
-		limit = 20
-	}
-	b.mu.Lock()
-	ids := append([]string(nil), b.byProj[projectID]...)
-	entries := make([]*jobEntry, 0, len(ids))
-	for i := len(ids) - 1; i >= 0 && len(entries) < limit; i-- {
-		if e, ok := b.jobs[ids[i]]; ok {
-			entries = append(entries, e)
-		}
-	}
-	b.mu.Unlock()
-
-	out := make([]JobRecord, 0, len(entries))
-	for _, e := range entries {
-		e.mu.Lock()
-		out = append(out, e.record)
-		e.mu.Unlock()
-	}
-	return out
-}
-
-// CancelJob cancels a running job in projectID if caller is owner or the job's actor+credential.
-func (b *Broker) CancelJob(projectID, jobID, callerActorID, callerCredID string, isOwner bool) (JobRecord, error) {
-	b.mu.Lock()
-	entry, ok := b.jobs[jobID]
-	b.mu.Unlock()
-	if !ok {
-		return JobRecord{}, ErrJobNotFound
-	}
-	entry.mu.Lock()
-	if entry.record.ProjectID != projectID {
-		entry.mu.Unlock()
-		return JobRecord{}, ErrJobNotFound
-	}
-	if !isOwner && (entry.record.Actor != callerActorID || (entry.record.CredentialID != "" && entry.record.CredentialID != callerCredID)) {
-		entry.mu.Unlock()
-		return JobRecord{}, fmt.Errorf("%w: cannot cancel job owned by another actor/credential", ErrPolicyDenied)
-	}
-	cancel := entry.cancel
-	rec := entry.record
-	entry.mu.Unlock()
-	if rec.Status == "running" && cancel != nil {
-		cancel()
-	}
-	return rec, nil
-}
-
-// CancelByGrant cancels all active jobs launched under grantID.
-func (b *Broker) CancelByGrant(grantID string) {
-	if strings.TrimSpace(grantID) == "" {
-		return
-	}
-	b.mu.Lock()
-	var toCancel []*jobEntry
-	for _, e := range b.jobs {
-		e.mu.Lock()
-		if e.record.GrantID == grantID && e.record.Status == "running" {
-			toCancel = append(toCancel, e)
-		}
-		e.mu.Unlock()
-	}
-	b.mu.Unlock()
-	for _, e := range toCancel {
-		e.mu.Lock()
-		if e.cancel != nil {
-			e.cancel()
-		}
-		e.mu.Unlock()
-	}
-}
-
-// SubscribeJobOutput registers a channel notified whenever new output or completion arrives.
-func (b *Broker) SubscribeJobOutput(projectID, jobID string) (chan struct{}, func(), error) {
-	b.mu.Lock()
-	entry, ok := b.jobs[jobID]
-	b.mu.Unlock()
-	if !ok {
-		return nil, nil, ErrJobNotFound
-	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if entry.record.ProjectID != projectID {
-		return nil, nil, ErrJobNotFound
-	}
-	ch := make(chan struct{}, 8)
-	entry.subscribers[ch] = struct{}{}
-	unsub := func() {
-		entry.mu.Lock()
-		delete(entry.subscribers, ch)
-		entry.mu.Unlock()
-	}
-	return ch, unsub, nil
-}
-
-// EvictProjectCache removes disposable per-project caches if no job or LSP holds a lease.
-func (b *Broker) EvictProjectCache(projectID string) error {
-	return b.caches.Evict(projectID)
-}
-
-// Shutdown cancels all running jobs and waits for process-tree and workspace cleanup.
-func (b *Broker) Shutdown() {
-	b.mu.Lock()
-	for _, e := range b.jobs {
-		e.mu.Lock()
-		if e.record.Status == "running" && e.cancel != nil {
-			e.cancel()
-		}
-		e.mu.Unlock()
-	}
-	b.mu.Unlock()
-	b.wg.Wait()
 }

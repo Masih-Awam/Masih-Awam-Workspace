@@ -18,9 +18,14 @@ describe("buildAgentSkillInstallPrompt", () => {
     expect(prompt).toContain("MAWAM_MCP_TOKEN");
     expect(prompt).not.toContain("oauth-protected-resource");
     expect(prompt).not.toContain("oauth-authorization-server");
-    expect(prompt).toContain("https://studio.example.com/api/v1/skills/bundle.tar.gz");
     expect(prompt).toContain("https://studio.example.com/api/v1/skills");
     expect(prompt).toContain("bundleDigest");
+    expect(prompt).toContain("installerUrl");
+    expect(prompt).toContain("installerSha256");
+    expect(prompt).toContain("mawam-skills-installer.mjs");
+    expect(prompt).toContain("source_workspace_discover");
+    expect(prompt).toContain("AGENTS.override.md");
+    expect(prompt).not.toContain("tar -xzf");
     expect(prompt).toContain("Install or update");
     expect(prompt).toContain("even if already installed");
     expect(prompt).toContain("Do not search the local filesystem");
@@ -51,6 +56,6 @@ describe("buildAgentSkillInstallPrompt", () => {
     const fallback = buildAgentSkillInstallPrompt();
     expect(fallback).toContain("http://localhost:8787/mcp");
     expect(fallback).toContain("<generate-token-in-workspace-settings>");
-    expect(buildAgentSkillInstallPrompt({ origin: "   " })).toContain("http://localhost:8787/api/v1/skills/bundle.tar.gz");
+    expect(buildAgentSkillInstallPrompt({ origin: "   " })).toContain("http://localhost:8787/api/v1/skills");
   });
 });

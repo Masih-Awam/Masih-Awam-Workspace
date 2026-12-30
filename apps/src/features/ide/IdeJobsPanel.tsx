@@ -24,6 +24,7 @@ import type {
   IdeJobRecord,
   IdeLSPDiagnostic,
   IdeMakefileTarget,
+  IdeWorkspaceSnapshot,
 } from "@/domain/ide";
 
 interface IdeJobsPanelProps {
@@ -32,6 +33,10 @@ interface IdeJobsPanelProps {
   jobs: IdeJobRecord[];
   activeJob: IdeJobDetail | null;
   diagnostics: IdeLSPDiagnostic[];
+  workspace?: IdeWorkspaceSnapshot | null;
+  workspaceError?: string;
+  selectedComponent?: string;
+  onSelectComponent?: (componentId: string) => void;
   startingJob?: boolean;
   taskError?: string;
   onClearTaskError?: () => void;
@@ -50,6 +55,10 @@ export function IdeJobsPanel({
   jobs,
   activeJob,
   diagnostics,
+  workspace = null,
+  workspaceError = "",
+  selectedComponent = "",
+  onSelectComponent,
   startingJob = false,
   taskError = "",
   onClearTaskError,
@@ -132,6 +141,11 @@ export function IdeJobsPanel({
         t.category?.toLowerCase().includes(q),
     );
   }, [scopedTargets, targetFilter]);
+
+  const workspaceComponents = useMemo(() => workspace?.project.components ?? [], [workspace]);
+  const selectedComponentEntry = workspaceComponents.find((c) => c.id === selectedComponent) ?? null;
+  const instructionFiles = workspace?.instructions.agents ?? [];
+  const repoSkills = workspace?.instructions.repoSkills ?? [];
 
   const runTarget = (name: string) => {
     setClearedJobId(null);
@@ -234,6 +248,49 @@ export function IdeJobsPanel({
       {tab === "tasks" && (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="flex w-64 shrink-0 flex-col border-r border-border">
+            {(workspaceComponents.length > 0 || workspaceError) && (
+              <div className="space-y-1 border-b border-border p-1.5 text-[11px]">
+                {workspaceError ? (
+                  <p role="alert" className="text-destructive">{workspaceError}</p>
+                ) : (
+                  <>
+                    <label className="block text-[10px] font-medium tracking-wider text-muted-foreground uppercase" htmlFor="ide-component-select">
+                      Component
+                    </label>
+                    <select
+                      id="ide-component-select"
+                      aria-label="Select project component"
+                      value={selectedComponent}
+                      onChange={(e) => onSelectComponent?.(e.target.value)}
+                      className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground outline-none focus:border-ring"
+                    >
+                      <option value="">Auto{workspaceComponents.length > 1 ? " (select required)" : ""}</option>
+                      {workspaceComponents.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.id} · {c.language}{c.kind !== "unknown" ? ` · ${c.kind}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedComponentEntry && (
+                      <p className="truncate font-mono text-[10px] text-muted-foreground" title={selectedComponentEntry.manifest}>
+                        {selectedComponentEntry.manifest}{selectedComponentEntry.lockfile ? ` · lock ${selectedComponentEntry.lockfile}` : ""}
+                      </p>
+                    )}
+                    {workspaceComponents.length > 1 && !selectedComponent && (
+                      <p className="text-[10px] text-amber-700 dark:text-amber-300">Multiple components: select one before running tasks or LSP.</p>
+                    )}
+                    {(instructionFiles.length > 0 || repoSkills.length > 0) && (
+                      <p className="truncate text-[10px] text-muted-foreground" title={[...instructionFiles.map((f) => f.path), ...repoSkills.map((s) => s.path)].join("\n")}>
+                        Rules: {[...instructionFiles.map((f) => f.path), ...repoSkills.map((s) => s.path)].join(", ")}
+                      </p>
+                    )}
+                    {(workspace?.instructions.conflicts?.length ?? 0) > 0 && (
+                      <p className="text-[10px] text-amber-700 dark:text-amber-300">{workspace?.instructions.conflicts?.join("; ")}</p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
             {makeTargets.length > 0 && (
               <div className="border-b border-border p-1.5">
                 <input

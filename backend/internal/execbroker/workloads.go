@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -250,9 +251,15 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 			if desc.WorkloadKind == "blank" {
 				desc.WorkloadKind = "web"
 			}
-		case has["go.mod"] && has["main.go"]:
-			if mainRaw, ok := readFile("main.go"); ok && strings.Contains(string(mainRaw), "MAWAM_PREVIEW_SOCKET") {
-				desc.Preview = PreviewSpec{Supported: true, Tool: "go", Args: []string{"run", "."}}
+		case has["go.mod"]:
+			entry := findGoPreviewMain(has, readFile)
+			if entry != "" {
+				if has["main.go"] && entry == "main.go" {
+					desc.Preview = PreviewSpec{Supported: true, Tool: "go", Args: []string{"run", "."}}
+				} else {
+					arg := "./" + strings.TrimSuffix(entry, "/main.go")
+					desc.Preview = PreviewSpec{Supported: true, Tool: "go", Args: []string{"run", arg}}
+				}
 				if desc.WorkloadKind == "blank" {
 					desc.WorkloadKind = "api"
 				}
@@ -294,6 +301,38 @@ func buildWorkloadDescriptor(projectID string, rev int64, digest string, has map
 	return desc, nil
 }
 
+func findGoPreviewMain(has map[string]bool, readFile func(string) ([]byte, bool)) string {
+	var candidates []string
+	for p := range has {
+		if p == "main.go" || strings.HasSuffix(p, "/main.go") {
+			candidates = append(candidates, p)
+		}
+	}
+	sort.Strings(candidates)
+	for _, p := range candidates {
+		if raw, ok := readFile(p); ok && strings.Contains(string(raw), "MAWAM_PREVIEW_SOCKET") {
+			return p
+		}
+	}
+	return ""
+}
+
+func safeRelativeEntrypoint(raw string) bool {
+	if raw == "" || strings.HasPrefix(raw, "-") || strings.HasPrefix(raw, "/") || strings.ContainsAny(raw, "\\:\x00;|&$`><") || strings.Contains(raw, "..") {
+		return false
+	}
+	clean := path.Clean(raw)
+	if clean != raw || clean == "." || strings.HasPrefix(clean, "../") {
+		return false
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func validateAllowlistedPreviewLaunch(tool string, args []string) error {
 	if len(args) > 4 {
 		return fmt.Errorf("%w: too many launch args", ErrInvalidWorkloadDescriptor)
@@ -305,12 +344,25 @@ func validateAllowlistedPreviewLaunch(tool string, args []string) error {
 	}
 	switch tool {
 	case "node":
-		if len(args) >= 1 && (args[0] == "server.mjs" || args[0] == "index.mjs") {
-			return nil
+		if len(args) >= 1 {
+			entry := args[0]
+			if entry == "server.mjs" || entry == "index.mjs" {
+				return nil
+			}
+			if (strings.HasPrefix(entry, "apps/") || strings.HasPrefix(entry, "packages/")) &&
+				(strings.HasSuffix(entry, ".mjs") || strings.HasSuffix(entry, ".js") || strings.HasSuffix(entry, ".cjs")) &&
+				safeRelativeEntrypoint(entry) {
+				return nil
+			}
 		}
 	case "go":
-		if len(args) == 2 && args[0] == "run" && args[1] == "." {
-			return nil
+		if len(args) == 2 && args[0] == "run" {
+			if args[1] == "." {
+				return nil
+			}
+			if strings.HasPrefix(args[1], "./") && safeRelativeEntrypoint(strings.TrimPrefix(args[1], "./")) {
+				return nil
+			}
 		}
 	}
 	return fmt.Errorf("%w: launch profile %s %v is not allowlisted", ErrInvalidWorkloadDescriptor, tool, args)

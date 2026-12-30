@@ -63,15 +63,19 @@ func (s *server) listSkills(c *fiber.Ctx) error {
 		})
 	}
 
+	_, installerDigest := skills.AgentInstallerScript()
 	c.Set("Cache-Control", "public, max-age=300")
 	c.Set("ETag", `"`+cat.BundleDigest+`"`)
 	return c.JSON(fiber.Map{
-		"manifestVersion": cat.ManifestVersion,
-		"policyVersion":   cat.PolicyVersion,
-		"bundleUrl":       origin + "/api/v1/skills/bundle.tar.gz",
-		"bundleDigest":    cat.BundleDigest,
-		"skillCount":      cat.SkillCount,
-		"skills":          out,
+		"manifestVersion":   cat.ManifestVersion,
+		"policyVersion":     cat.PolicyVersion,
+		"bundleUrl":         origin + "/api/v1/skills/bundle.tar.gz",
+		"bundleDigest":      cat.BundleDigest,
+		"installerUrl":      origin + "/api/v1/skills/installer.mjs",
+		"installerSha256":   installerDigest,
+		"installerRequires": "Node.js 18+",
+		"skillCount":        cat.SkillCount,
+		"skills":            out,
 	})
 }
 
@@ -87,6 +91,15 @@ func (s *server) downloadSkillsBundle(c *fiber.Ctx) error {
 	c.Set("ETag", `"`+cat.BundleDigest+`"`)
 	c.Set("Cache-Control", "public, max-age=300")
 	return c.Send(bundleBytes)
+}
+
+func (s *server) downloadSkillsInstaller(c *fiber.Ctx) error {
+	script, digest := skills.AgentInstallerScript()
+	c.Set("Content-Type", "text/javascript; charset=utf-8")
+	c.Set("X-Installer-SHA256", digest)
+	c.Set("Content-Disposition", `inline; filename="mawam-skills-installer.mjs"`)
+	c.Set("Cache-Control", "public, max-age=300")
+	return c.Send(script)
 }
 
 func (s *server) getSkillFile(c *fiber.Ctx) error {

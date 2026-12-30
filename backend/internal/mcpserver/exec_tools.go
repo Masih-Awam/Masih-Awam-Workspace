@@ -16,6 +16,7 @@ type sourceJobStartInput struct {
 	ExecutionMode  string `json:"executionMode" jsonschema:"Must be workspace_sandbox (explicit opt-in)"`
 	GrantID        string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty" jsonschema:"Optional timeout in seconds (max 120)"`
+	Component      string `json:"component,omitempty" jsonschema:"Optional component ID from source_workspace_discover when multiple components match the task language"`
 }
 
 type sourceJobGetInput struct {
@@ -34,6 +35,7 @@ type sourceLSPDiagnosticsInput struct {
 	Language  string `json:"language" jsonschema:"Language identifier: go, rust, or typescript"`
 	Path      string `json:"path" jsonschema:"Project-relative source file path"`
 	Content   string `json:"content" jsonschema:"Current file buffer contents"`
+	Component string `json:"component,omitempty" jsonschema:"Optional component ID when multiple components match the language"`
 	GrantID   string `json:"grantId,omitempty" jsonschema:"Optional explicit scoped grant ID (if omitted, requires an active reusable dev_session)"`
 }
 
@@ -87,6 +89,7 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 			IsOwnerSession:   isOwner,
 			ExpectedRevision: tree.Revision,
 			TimeoutSeconds:   in.TimeoutSeconds,
+			Component:        in.Component,
 		})
 		if err != nil {
 			return nil, execbroker.JobRecord{}, err
@@ -155,7 +158,7 @@ func registerExecTools(s *mcp.Server, deps Dependencies) {
 			return nil, nil, errors.New("LSP manager is not configured")
 		}
 		actorID, credID, isOwner := scopeIdentity(ctx)
-		diags, err := deps.LSPManager.Diagnostics(ctx, actorID, credID, p.ID, in.Language, in.Path, in.Content, isOwner, in.GrantID)
+		diags, err := deps.LSPManager.DiagnosticsForComponent(ctx, actorID, credID, p.ID, in.Language, in.Path, in.Content, in.Component, isOwner, in.GrantID)
 		if err != nil {
 			return nil, nil, err
 		}

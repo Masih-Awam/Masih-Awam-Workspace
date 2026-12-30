@@ -55,6 +55,15 @@ func openapiPathsIDE() map[string]any {
 			"responses":  oaMap{"200": oaMap{"description": "Search matches.", "content": oaJSON(obj)}},
 		},
 	}
+	p["/api/v1/projects/{project}/ide/workspace"] = oaMap{
+		"get": oaMap{
+			"tags":       []string{"Codegen & Runtime"},
+			"summary":    "Discover revision-bound project components and repository instructions",
+			"security":   sec,
+			"parameters": []oaMap{projParam, oaQueryParam("revision", "Optional committed revision.", false, intType), oaQueryParam("target", "Optional repository-relative target path.", false, strType), oaQueryParam("component", "Optional component ID.", false, strType)},
+			"responses":  oaMap{"200": oaMap{"description": "Workspace discovery snapshot.", "content": oaJSON(obj)}, "404": oaProblem("Revision not found.")},
+		},
+	}
 	p["/api/v1/projects/{project}/files/tree"] = oaMap{
 		"get": oaMap{
 			"tags":       []string{"Projects"},

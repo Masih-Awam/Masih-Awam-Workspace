@@ -107,6 +107,7 @@ type AuthorizeGrantRequest struct {
 	ExecutionLocation string
 	Revision          int64
 	TreeDigest        string
+	Component         string
 }
 
 // GrantAuditEvent records grant issuance, use, denial, expiry, and revocation without secrets.
@@ -119,6 +120,7 @@ type GrantAuditEvent struct {
 	Capability string    `json:"capability,omitempty"`
 	TaskID     string    `json:"taskId,omitempty"`
 	Revision   int64     `json:"revision,omitempty"`
+	Component  string    `json:"component,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 }
 
@@ -549,6 +551,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 			Capability: req.Capability,
 			TaskID:     taskID,
 			Revision:   req.Revision,
+			Component:  req.Component,
 			Reason:     reason,
 		})
 		return nil, fmt.Errorf("%w: %s", err, reason)
@@ -640,6 +643,7 @@ func (gs *GrantStore) admit(ctx context.Context, req AuthorizeGrantRequest, cons
 		Capability: req.Capability,
 		TaskID:     taskID,
 		Revision:   req.Revision,
+		Component:  req.Component,
 		Reason:     candidate.Kind,
 	}); err != nil {
 		if consumedNow {

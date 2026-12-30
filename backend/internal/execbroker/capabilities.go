@@ -54,6 +54,8 @@ type ToolProbe struct {
 	BinaryPath      string   `json:"-"`
 	BinaryArgs      []string `json:"-"`
 	ReadOnlyPaths   []string `json:"-"`
+	BinDirs         []string `json:"-"`
+	Env             []string `json:"-"`
 	Reason          string   `json:"reason,omitempty"`
 }
 
@@ -687,16 +689,29 @@ func DiscoverCapabilities() CapabilityReport {
 		rustSysroot = resolveRustSysroot()
 	}
 
-	goProbe := probeWithPins("go", "go", "toolchain", nil, "", pins, pinsActive, pinErr, "version")
+	managed := loadManagedSnapshot()
+	probeSimple := func(name, lang, role, rustSysroot string, args ...string) ToolProbe {
+		if p, ok := managed.managedProbe(name, lang, role); ok {
+			return p
+		}
+		return probeWithPins(name, lang, role, nil, rustSysroot, pins, pinsActive, pinErr, args...)
+	}
+	probeCandidates := func(name, lang, role string, extra []probeCandidate, rustSysroot string, args ...string) ToolProbe {
+		if p, ok := managed.managedProbe(name, lang, role); ok {
+			return p
+		}
+		return probeWithPinsCandidates(name, lang, role, extra, rustSysroot, pins, pinsActive, pinErr, args...)
+	}
+	goProbe := probeSimple("go", "go", "toolchain", "", "version")
 	goplsCandidatesAll := append(stringCandidates(goplsCandidates(goProbe)), managedToolchainCandidates("gopls")...)
-	goplsProbe := probeWithPinsCandidates("gopls", "go", "lsp", goplsCandidatesAll, "", pins, pinsActive, pinErr, "version")
-	rustcProbe := probeWithPins("rustc", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
-	cargoProbe := probeWithPins("cargo", "rust", "toolchain", nil, rustSysroot, pins, pinsActive, pinErr, "--version")
-	raProbe := probeWithPinsCandidates("rust-analyzer", "rust", "lsp", managedToolchainCandidates("rust-analyzer"), rustSysroot, pins, pinsActive, pinErr, "--version")
-	nodeProbe := probeWithPins("node", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
-	npmProbe := probeWithPins("npm", "node", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")
-	tscProbe := probeWithPinsCandidates("tsc", "typescript", "toolchain", managedToolchainCandidates("tsc"), "", pins, pinsActive, pinErr, "--version")
-	tsLSPProbe := probeWithPinsCandidates("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", pins, pinsActive, pinErr, "--version")
+	goplsProbe := probeCandidates("gopls", "go", "lsp", goplsCandidatesAll, "", "version")
+	rustcProbe := probeSimple("rustc", "rust", "toolchain", rustSysroot, "--version")
+	cargoProbe := probeSimple("cargo", "rust", "toolchain", rustSysroot, "--version")
+	raProbe := probeCandidates("rust-analyzer", "rust", "lsp", managedToolchainCandidates("rust-analyzer"), rustSysroot, "--version")
+	nodeProbe := probeSimple("node", "node", "toolchain", "", "--version")
+	npmProbe := probeSimple("npm", "node", "toolchain", "", "--version")
+	tscProbe := probeCandidates("tsc", "typescript", "toolchain", managedToolchainCandidates("tsc"), "", "--version")
+	tsLSPProbe := probeCandidates("typescript-language-server", "typescript", "lsp", managedToolchainCandidates("typescript-language-server"), "", "--version")
 	ffmpegProbe := probeWithPins("ffmpeg", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	ffprobeProbe := probeWithPins("ffprobe", "media", "toolchain", nil, "", pins, pinsActive, pinErr, "-version")
 	makeProbe := probeWithPins("make", "make", "toolchain", nil, "", pins, pinsActive, pinErr, "--version")

@@ -127,8 +127,10 @@ func TestToolchainReconcileBackupOnlyAndCommittedCleanup(t *testing.T) {
 		r74SeedStackDir(t, target, "active-committed", "0.26.0", "rev-new")
 		backup := filepath.Join(root, ".backup-go-lsp-old")
 		r74SeedStackDir(t, backup, "old-backup", "0.25.0", "rev-old")
+		createFakeGoSDKLayout(t, filepath.Join(root, "go-sdk"), false)
 		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
 			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+			"go-sdk": {Installed: pinnedGoSDKVersion, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-sdk"},
 		})
 		if _, err := NewToolchainStore(stateDir); err != nil {
 			t.Fatal(err)
@@ -477,8 +479,10 @@ func TestToolchainReconcileValidatesActiveIntegrityBeforeDeletingBackup(t *testi
 		}
 		backup := filepath.Join(root, ".backup-go-lsp-old")
 		r74SeedStackDir(t, backup, "healthy-old", "0.25.0", "rev-old")
+		createFakeGoSDKLayout(t, filepath.Join(root, "go-sdk"), false)
 		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
 			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+			"go-sdk": {Installed: pinnedGoSDKVersion, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-sdk"},
 		})
 
 		restarted, err := NewToolchainStore(stateDir)
@@ -536,8 +540,10 @@ func TestToolchainReconcileValidatesActiveIntegrityBeforeDeletingBackup(t *testi
 		if err := writeRevisionMetaAtomic(backup, "0.25.0", nil, "rev-old", true, "0.25.0", "2026-12-28T00:00:00Z"); err != nil {
 			t.Fatal(err)
 		}
+		createFakeGoSDKLayout(t, filepath.Join(root, "go-sdk"), false)
 		r74WriteToolchainState(t, stateDir, map[string]toolchainState{
 			"go-lsp": {Installed: "0.26.0", Verified: true, ProbeVersion: "0.26.0", Revision: "rev-new"},
+			"go-sdk": {Installed: pinnedGoSDKVersion, Verified: true, ProbeVersion: pinnedGoSDKVersion, Revision: "rev-sdk"},
 		})
 
 		restarted, err := NewToolchainStore(stateDir)

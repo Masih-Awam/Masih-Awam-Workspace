@@ -4,6 +4,7 @@ import {
   getIdeCapabilitiesApi,
   getIdeJobApi,
   getIdeLspStatusApi,
+  getIdeWorkspaceApi,
   listIdeJobsApi,
   startIdeJobApi,
 } from "@/adapters/ide-api";
@@ -14,6 +15,7 @@ import type {
   IdeJobRecord,
   IdeLSPServerStatus,
   IdeWorkloadDescriptor,
+  IdeWorkspaceSnapshot,
 } from "@/domain/ide";
 import type { AuthoringMode } from "@/domain/project";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
@@ -25,6 +27,9 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
   const [capabilitiesByProject, setCapabilitiesByProject] = useState<Record<string, IdeCapabilityReport>>({});
   const [lspServersByProject, setLspServersByProject] = useState<Record<string, IdeLSPServerStatus[]>>({});
   const [workloadByProject, setWorkloadByProject] = useState<Record<string, IdeWorkloadDescriptor>>({});
+  const [workspaceByProject, setWorkspaceByProject] = useState<Record<string, IdeWorkspaceSnapshot>>({});
+  const [workspaceErrorByProject, setWorkspaceErrorByProject] = useState<Record<string, string>>({});
+  const [selectedComponentByProject, setSelectedComponentByProject] = useState<Record<string, string>>({});
   const [jobsByProject, setJobsByProject] = useState<Record<string, IdeJobRecord[]>>({});
   const [activeJobByProject, setActiveJobByProject] = useState<Record<string, IdeJobDetail | null>>({});
   const [startingJobByProject, setStartingJobByProject] = useState<Record<string, boolean>>({});
@@ -58,6 +63,15 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
           setWorkloadByProject((prev) => ({ ...prev, [activeProjectId]: res.data }));
         }
       }),
+      getIdeWorkspaceApi(activeProjectId, undefined, ac.signal).then((res) => {
+        if (ac.signal.aborted) return;
+        if (res.ok) {
+          setWorkspaceByProject((prev) => ({ ...prev, [activeProjectId]: res.data }));
+          setWorkspaceErrorByProject((prev) => ({ ...prev, [activeProjectId]: "" }));
+        } else {
+          setWorkspaceErrorByProject((prev) => ({ ...prev, [activeProjectId]: res.message }));
+        }
+      }),
     ]).finally(() => {
       if (!ac.signal.aborted) setTelemetryLoading(false);
     });
@@ -78,6 +92,13 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
   const capabilities = activeProjectId ? (capabilitiesByProject[activeProjectId] ?? null) : null;
   const lspServers = activeProjectId ? (lspServersByProject[activeProjectId] ?? EMPTY_LSP) : EMPTY_LSP;
   const workload = activeProjectId ? (workloadByProject[activeProjectId] ?? null) : null;
+  const workspace = activeProjectId ? (workspaceByProject[activeProjectId] ?? null) : null;
+  const workspaceError = activeProjectId ? (workspaceErrorByProject[activeProjectId] ?? "") : "";
+  const selectedComponent = activeProjectId ? (selectedComponentByProject[activeProjectId] ?? "") : "";
+  const setSelectedComponent = useCallback((componentId: string) => {
+    if (!activeProjectId) return;
+    setSelectedComponentByProject((prev) => ({ ...prev, [activeProjectId]: componentId }));
+  }, [activeProjectId]);
   const jobs = activeProjectId ? (jobsByProject[activeProjectId] ?? EMPTY_JOBS) : EMPTY_JOBS;
   const activeJob = activeProjectId ? (activeJobByProject[activeProjectId] ?? null) : null;
   const startingJob = activeProjectId ? (startingJobByProject[activeProjectId] ?? false) : false;
@@ -97,7 +118,7 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
     setTaskErrorByProject((prev) => ({ ...prev, [targetProjectId]: "" }));
     setStartingJobByProject((prev) => ({ ...prev, [targetProjectId]: true }));
     try {
-      const res = await startIdeJobApi(targetProjectId, taskId);
+      const res = await startIdeJobApi(targetProjectId, taskId, selectedComponent);
       if (!res.ok) {
         setTaskErrorByProject((prev) => ({ ...prev, [targetProjectId]: res.message || "Failed to start task." }));
         return;
@@ -114,7 +135,7 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
     } finally {
       setStartingJobByProject((prev) => ({ ...prev, [targetProjectId]: false }));
     }
-  }, [activeProjectId]);
+  }, [activeProjectId, selectedComponent]);
 
   const selectJob = useCallback(async (jobId: string) => {
     const targetProjectId = activeProjectId;
@@ -194,6 +215,10 @@ export function useIdeTelemetry(activeProjectId: string, mode: AuthoringMode, sh
     capabilities,
     lspServers,
     workload,
+    workspace,
+    workspaceError,
+    selectedComponent,
+    setSelectedComponent,
     jobs,
     activeJob,
     startingJob,

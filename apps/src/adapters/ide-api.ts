@@ -16,6 +16,7 @@ import type {
   IdeRevisionMeta,
   IdeSearchMatch,
   IdeSnapshotSummary,
+  IdeWorkspaceSnapshot,
 } from "@/domain/ide";
 
 export type ApiResult<T> =
@@ -260,16 +261,35 @@ export async function listIdeJobsApi(
   return { ok: true, data: res.data.jobs ?? [] };
 }
 
+export async function getIdeWorkspaceApi(
+  projectId: string,
+  options?: { revision?: number; target?: string; component?: string },
+  signal?: AbortSignal,
+): Promise<ApiResult<IdeWorkspaceSnapshot>> {
+  const params = new URLSearchParams();
+  if (options?.revision && options.revision > 0) params.set("revision", String(options.revision));
+  if (options?.target) params.set("target", options.target);
+  if (options?.component) params.set("component", options.component);
+  const query = params.toString();
+  return fetchJSON<IdeWorkspaceSnapshot>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ide/workspace${query ? `?${query}` : ""}`,
+    { signal },
+  );
+}
+
 export async function startIdeJobApi(
   projectId: string,
   taskId: string,
+  component?: string,
 ): Promise<ApiResult<IdeJobRecord>> {
+  const body: Record<string, unknown> = { taskId, executionMode: "workspace_sandbox" };
+  if (component && component.trim()) body.component = component.trim();
   return fetchJSON<IdeJobRecord>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/jobs`,
     {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ taskId, executionMode: "workspace_sandbox" }),
+      body: JSON.stringify(body),
     },
   );
 }
@@ -321,13 +341,16 @@ export async function getIdeLspDiagnosticsApi(
   path: string,
   content: string,
   signal?: AbortSignal,
+  component?: string,
 ): Promise<ApiResult<IdeLSPDiagnostic[]>> {
+  const body: Record<string, unknown> = { language, path, content };
+  if (component && component.trim()) body.component = component.trim();
   const res = await fetchJSON<{ diagnostics: IdeLSPDiagnostic[] }>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/diagnostics`,
     {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ language, path, content }),
+      body: JSON.stringify(body),
       signal,
     },
   );
@@ -342,13 +365,16 @@ export async function getIdeLspHoverApi(
   content: string,
   line: number,
   col: number,
+  component?: string,
 ): Promise<ApiResult<{ found: boolean; contents?: string }>> {
+  const body: Record<string, unknown> = { language, path, content, line, col };
+  if (component && component.trim()) body.component = component.trim();
   return fetchJSON<{ found: boolean; contents?: string }>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/hover`,
     {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ language, path, content, line, col }),
+      body: JSON.stringify(body),
     },
   );
 }
@@ -360,13 +386,16 @@ export async function getIdeLspCompletionApi(
   content: string,
   line: number,
   col: number,
+  component?: string,
 ): Promise<ApiResult<IdeLSPCompletionItem[]>> {
+  const body: Record<string, unknown> = { language, path, content, line, col };
+  if (component && component.trim()) body.component = component.trim();
   const res = await fetchJSON<{ items: IdeLSPCompletionItem[] }>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/completion`,
     {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ language, path, content, line, col }),
+      body: JSON.stringify(body),
     },
   );
   if (!res.ok) return res;
@@ -380,13 +409,16 @@ export async function getIdeLspDefinitionApi(
   content: string,
   line: number,
   col: number,
+  component?: string,
 ): Promise<ApiResult<IdeLSPLocation[]>> {
+  const body: Record<string, unknown> = { language, path, content, line, col };
+  if (component && component.trim()) body.component = component.trim();
   const res = await fetchJSON<{ locations: IdeLSPLocation[] }>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/ide/lsp/definition`,
     {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ language, path, content, line, col }),
+      body: JSON.stringify(body),
     },
   );
   if (!res.ok) return res;

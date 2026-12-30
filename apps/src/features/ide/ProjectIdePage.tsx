@@ -140,6 +140,10 @@ export function ProjectIdePage() {
     capabilities,
     lspServers,
     workload,
+    workspace,
+    workspaceError,
+    selectedComponent,
+    setSelectedComponent,
     jobs,
     activeJob,
     startingJob,
@@ -272,7 +276,7 @@ export function ProjectIdePage() {
   }, [activeTabContentForLsp]);
 
   const lspEligible = Boolean(activeProjectId && mode === "highcode" && activeTabPathForLsp && !activeTabBinaryForLsp);
-  const diagKey = lspEligible ? `${activeProjectId}:${activeTabPathForLsp}:${revision}:${bufferDigest}` : "";
+  const diagKey = lspEligible ? `${activeProjectId}:${activeTabPathForLsp}:${revision}:${bufferDigest}:${selectedComponent}` : "";
 
   useEffect(() => {
     if (!activeProjectId || !lspEligible) return;
@@ -280,7 +284,7 @@ export function ProjectIdePage() {
     if (lang !== "go" && lang !== "rust" && lang !== "typescript") return;
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
-      void getIdeLspDiagnosticsApi(activeProjectId, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal).then((res) => {
+      void getIdeLspDiagnosticsApi(activeProjectId, lang, activeTabPathForLsp, activeTabContentForLsp, ac.signal, selectedComponent).then((res) => {
         if (res.ok) setDiagState({ key: diagKey, items: res.data });
       });
     }, 500);
@@ -288,7 +292,7 @@ export function ProjectIdePage() {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [activeProjectId, lspEligible, diagKey, activeTabPathForLsp, activeTabContentForLsp]);
+  }, [activeProjectId, lspEligible, diagKey, activeTabPathForLsp, activeTabContentForLsp, selectedComponent]);
 
   const visibleDiagnostics = lspEligible && diagState.key === diagKey ? diagState.items : [];
   const activeSnapshot = useMemo(
@@ -676,7 +680,7 @@ export function ProjectIdePage() {
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return null;
-                            const res = await getIdeLspHoverApi(project.id, lang, activeTab.path, activeTab.content, line, col);
+                            const res = await getIdeLspHoverApi(project.id, lang, activeTab.path, activeTab.content, line, col, selectedComponent);
                             return res.ok && res.data.found ? (res.data.contents ?? null) : null;
                           }
                         : undefined
@@ -686,7 +690,7 @@ export function ProjectIdePage() {
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return [];
-                            const res = await getIdeLspCompletionApi(project.id, lang, activeTab.path, activeTab.content, line, col);
+                            const res = await getIdeLspCompletionApi(project.id, lang, activeTab.path, activeTab.content, line, col, selectedComponent);
                             return res.ok ? res.data : [];
                           }
                         : undefined
@@ -696,7 +700,7 @@ export function ProjectIdePage() {
                         ? async (line, col) => {
                             const lang = detectLanguage(activeTab.path);
                             if (lang !== "go" && lang !== "rust" && lang !== "typescript") return;
-                            const res = await getIdeLspDefinitionApi(project.id, lang, activeTab.path, activeTab.content, line, col);
+                            const res = await getIdeLspDefinitionApi(project.id, lang, activeTab.path, activeTab.content, line, col, selectedComponent);
                             if (res.ok && res.data.length > 0) {
                               const loc = res.data[0];
                               await openFile(loc.path);
@@ -750,6 +754,10 @@ export function ProjectIdePage() {
             jobs={jobs}
             activeJob={activeJob}
             diagnostics={visibleDiagnostics}
+            workspace={workspace}
+            workspaceError={workspaceError}
+            selectedComponent={selectedComponent}
+            onSelectComponent={setSelectedComponent}
             startingJob={startingJob}
             taskError={taskError}
             onClearTaskError={clearTaskError}
