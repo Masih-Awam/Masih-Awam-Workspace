@@ -390,6 +390,7 @@ var windowsWriteMask = windows.ACCESS_MASK(windows.FILE_GENERIC_READ | windows.F
 
 type windowsGrantContext struct {
 	accountSID  *windows.SID
+	logonSID    *windows.SID // per-launch logon session SID for private access
 	readCapSID  *windows.SID
 	writeCapSID *windows.SID // per-workload capability SID
 	cleanups    []windowsACLCleanup
@@ -421,45 +422,64 @@ func (g *windowsGrantContext) grantRead(path string, writable bool, persistentSh
 	usersSID, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
 	authSID, _ := windows.CreateWellKnownSid(windows.WinAuthenticatedUserSid)
 	everyoneSID, _ := windows.CreateWellKnownSid(windows.WinWorldSid)
-	normalSIDs := []*windows.SID{g.accountSID, usersSID, authSID, everyoneSID}
-	restrictedSIDs := []*windows.SID{g.writeCapSID, g.readCapSID, usersSID, authSID, everyoneSID}
-	normalOK, _ := windowsDACLAllows(canonical, normalSIDs, mask)
-	restrictedOK, _ := windowsDACLAllows(canonical, restrictedSIDs, mask)
-	if normalOK && restrictedOK {
-		// For writable paths we still want the per-workload capability SID to be the
-		// only path to writes via the restricted check; if access came only from a
-		// world-readable baseline that is read-only in practice, require explicit ACEs.
-		if !writable {
+	if persistentShared {
+		normalSIDs := []*windows.SID{g.accountSID, usersSID, authSID, everyoneSID}
+		restrictedSIDs := []*windows.SID{g.readCapSID, usersSID, authSID, everyoneSID}
+		normalOK, _ := windowsDACLAllows(canonical, normalSIDs, mask)
+		restrictedOK, _ := windowsDACLAllows(canonical, restrictedSIDs, mask)
+		if normalOK && restrictedOK {
 			return nil
 		}
-		// Writable dirs are always private app temp roots; do not skip explicit grants.
-		normalOK, restrictedOK = false, false
-	}
-	var grantSIDs []*windows.SID
-	if !normalOK {
-		grantSIDs = append(grantSIDs, g.accountSID)
-	}
-	if persistentShared {
-		if g.readCapSID != nil {
+		var grantSIDs []*windows.SID
+		if !normalOK && g.accountSID != nil {
+			grantSIDs = append(grantSIDs, g.accountSID)
+		}
+		if !restrictedOK && g.readCapSID != nil {
 			grantSIDs = append(grantSIDs, g.readCapSID)
 		}
-	} else if g.writeCapSID != nil {
-		grantSIDs = append(grantSIDs, g.writeCapSID)
-	}
-	if len(grantSIDs) == 0 {
-		if !restrictedOK {
-			return fmt.Errorf("sandbox has no restricted access capability for %s", canonical)
+		if len(grantSIDs) == 0 {
+			return fmt.Errorf("sandbox has no shared read capability for %s", canonical)
+		}
+		if err := windowsGrantACE(canonical, grantSIDs, mask, inherit); err != nil {
+			nOK, _ := windowsDACLAllows(canonical, normalSIDs, mask)
+			rOK, _ := windowsDACLAllows(canonical, restrictedSIDs, mask)
+			if nOK && rOK {
+				return nil
+			}
+			return fmt.Errorf("grant shared read access on %s: %w", canonical, err)
+		}
+		if nOK, _ := windowsDACLAllows(canonical, normalSIDs, mask); !nOK {
+			return fmt.Errorf("granted shared ACL on %s but sandbox account token check still fails", canonical)
+		}
+		if rOK, _ := windowsDACLAllows(canonical, restrictedSIDs, mask); !rOK {
+			return fmt.Errorf("granted shared ACL on %s but restricted token check still fails", canonical)
 		}
 		return nil
 	}
+	if g.logonSID == nil {
+		return fmt.Errorf("Windows sandbox grant for %s is missing the workload logon SID", canonical)
+	}
+	normalSIDs := []*windows.SID{g.logonSID, usersSID, authSID, everyoneSID}
+	restrictedSIDs := []*windows.SID{g.writeCapSID, g.logonSID, usersSID, authSID, everyoneSID}
+	normalOK, _ := windowsDACLAllows(canonical, normalSIDs, mask)
+	restrictedOK, _ := windowsDACLAllows(canonical, restrictedSIDs, mask)
+	if normalOK && restrictedOK && !writable {
+		return nil
+	}
+	// Writable roots and other per-workload reads always receive explicit per-launch ACEs.
+	grantSIDs := []*windows.SID{g.logonSID}
+	cleanupSIDs := []*windows.SID{g.logonSID}
+	if g.writeCapSID != nil {
+		grantSIDs = append(grantSIDs, g.writeCapSID)
+		cleanupSIDs = append(cleanupSIDs, g.writeCapSID)
+	}
+	if g.accountSID != nil {
+		// Also remove any legacy account-wide ACE on private workload paths so it
+		// cannot become a cross-workload grant after the account SID joins the
+		// restricted token's SID list.
+		cleanupSIDs = append(cleanupSIDs, g.accountSID)
+	}
 	if err := windowsGrantACE(canonical, grantSIDs, mask, inherit); err != nil {
-		// Existing system-owned ACL (for example Program Files) may already grant read
-		// to Users/Authenticated Users; verify the effective checks rather than failing.
-		nOK, _ := windowsDACLAllows(canonical, normalSIDs, mask)
-		rOK, _ := windowsDACLAllows(canonical, restrictedSIDs, mask)
-		if !writable && nOK && rOK {
-			return nil
-		}
 		return fmt.Errorf("grant %s access on %s: %w", map[bool]string{true: "read/write", false: "read"}[writable], canonical, err)
 	}
 	// Verify both the normal account token and the restricted capability token can
@@ -470,9 +490,23 @@ func (g *windowsGrantContext) grantRead(path string, writable bool, persistentSh
 	if rOK, _ := windowsDACLAllows(canonical, restrictedSIDs, mask); !rOK {
 		return fmt.Errorf("granted ACL on %s but restricted token check still fails", canonical)
 	}
-	if !persistentShared && g.writeCapSID != nil {
-		g.cleanups = append(g.cleanups, windowsACLCleanup{path: canonical, sids: []*windows.SID{g.writeCapSID}})
+	uniqueCleanup := make([]*windows.SID, 0, len(cleanupSIDs))
+	for _, sid := range cleanupSIDs {
+		if sid == nil {
+			continue
+		}
+		dup := false
+		for _, existing := range uniqueCleanup {
+			if windows.EqualSid(existing, sid) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			uniqueCleanup = append(uniqueCleanup, sid)
+		}
 	}
+	g.cleanups = append(g.cleanups, windowsACLCleanup{path: canonical, sids: uniqueCleanup})
 	return nil
 }
 

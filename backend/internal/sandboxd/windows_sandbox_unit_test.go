@@ -134,7 +134,7 @@ func TestWindowsACLGrantPropagationAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant := &windowsGrantContext{accountSID: acct, readCapSID: readCapSID, writeCapSID: writeCapSID}
+	grant := &windowsGrantContext{accountSID: acct, logonSID: acct, readCapSID: readCapSID, writeCapSID: writeCapSID}
 	if err := grant.grantRead(work, true, false); err != nil {
 		t.Fatalf("grantRead: %v", err)
 	}

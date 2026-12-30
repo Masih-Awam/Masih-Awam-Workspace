@@ -223,7 +223,12 @@ func createWindowsRestrictedToken(spec windowsRunnerSpec) (windows.Token, error)
 	if err != nil {
 		return 0, err
 	}
-	all := []*windows.SID{writeCap, readCap, logonSID, usersSID, authSID, everyoneSID}
+	userInfo, err := base.GetTokenUser()
+	if err != nil {
+		return 0, fmt.Errorf("GetTokenUser: %w", err)
+	}
+	accountSID := userInfo.User.Sid
+	all := []*windows.SID{writeCap, readCap, logonSID, accountSID, usersSID, authSID, everyoneSID}
 	seen := map[string]bool{}
 	restrict := make([]windows.SIDAndAttributes, 0, len(all))
 	for _, sid := range all {
@@ -252,14 +257,12 @@ func createWindowsRestrictedToken(spec windowsRunnerSpec) (windows.Token, error)
 		uintptr(unsafe.Pointer(&newToken)))
 	runtime.KeepAlive(restrict)
 	runtime.KeepAlive(all)
+	runtime.KeepAlive(userInfo)
+	runtime.KeepAlive(accountSID)
 	if r1 == 0 {
 		return 0, fmt.Errorf("CreateRestrictedToken: %w", e1)
 	}
 	if err := setWindowsTokenDefaultDACL(newToken, logonSID); err != nil {
-		newToken.Close()
-		return 0, err
-	}
-	if err := setWindowsTokenOwner(newToken, logonSID); err != nil {
 		newToken.Close()
 		return 0, err
 	}
@@ -308,16 +311,6 @@ func setWindowsTokenDefaultDACL(token windows.Token, logonSID *windows.SID) erro
 	}
 	runtime.KeepAlive(acl)
 	runtime.KeepAlive(entries)
-	runtime.KeepAlive(logonSID)
-	return nil
-}
-
-func setWindowsTokenOwner(token windows.Token, logonSID *windows.SID) error {
-	type tokenOwner struct{ Owner *windows.SID }
-	info := tokenOwner{Owner: logonSID}
-	if err := windows.SetTokenInformation(token, windows.TokenOwner, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
-		return fmt.Errorf("SetTokenInformation(TokenOwner): %w", err)
-	}
 	runtime.KeepAlive(logonSID)
 	return nil
 }

@@ -31,3 +31,16 @@ jobs:
           SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
           MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
         run: go test -count=1 -v -timeout 15m ./internal/sandboxd -run '^TestDebugWindowsDiagnose$'
+      - name: Node and TypeScript LSP provisioning diagnostic
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_REAL_SMOKE: "1"
+          MAWAM_SMOKE_EXPECT_OS: windows
+          SANDBOX_STATE_DIR: ${{ runner.temp }}\mawam-win-debug-state
+          MAWAM_SMOKE_STATE: ${{ runner.temp }}\mawam-win-debug-toolchains
+        run: |
+          set -euo pipefail
+          for stack in nodejs ts-lsp; do
+            MAWAM_SMOKE_STACK="$stack" go test -count=1 -v -timeout 8m ./internal/sandboxd -run '^TestRealProvisionSmoke$'
+          done
