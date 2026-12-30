@@ -82,6 +82,10 @@ Approve the Windows UAC prompt. Setup elevates only for provisioning or repair, 
 
 The report must contain `"strictReady": true` and `"activeDriver": "windows-restricted"`.
 
+![Real Windows 11 desktop smoke screenshot of the installed Masih Awam Workspace package](assets/issue-100/windows-desktop-smoke.png)
+
+*Real Windows 11 desktop smoke screenshot of the installed package: native window, bundled Studio SPA, and system-browser sign-in handoff captured after the installed bundled `mawam.exe sandbox-setup` and `doctor --json` readiness check passed.*
+
 ## Verification
 
 Run on a real Windows AMD64 machine where the release binary is built natively:
