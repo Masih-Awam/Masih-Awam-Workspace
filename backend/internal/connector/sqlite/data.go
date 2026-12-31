@@ -100,7 +100,7 @@ func dataFail(format string, args ...any) projectdb.DataResult {
 
 func fileURI(path, mode string) string {
 	escaped := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
-	return "file:" + escaped + "?mode=" + mode + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	return "file:" + escaped + "?mode=" + mode + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=temp_store(memory)"
 }
 
 // kindOf decides how a declared type is read and written, following SQLite's own affinity rules.

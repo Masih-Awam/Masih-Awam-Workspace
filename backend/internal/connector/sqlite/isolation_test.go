@@ -93,7 +93,7 @@ func TestSQLiteProjectFolderSymlinkRejected(t *testing.T) {
 	}
 }
 
-func TestSQLiteLegacyProjectDatabaseMigratesNonDestructively(t *testing.T) {
+func TestSQLiteLegacyProjectDatabaseRequiresAuthoritativeMigration(t *testing.T) {
 	base := t.TempDir()
 	legacy := filepath.Join(base, "app.db")
 	db, err := sql.Open("sqlite", legacy)
@@ -104,29 +104,48 @@ func TestSQLiteLegacyProjectDatabaseMigratesNonDestructively(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
+	before, _ := os.ReadFile(legacy)
 	c := New(projectdb.Config{Dir: base, Project: "project-a"})
-	res := c.Data(context.Background(), projectdb.DataRequest{
+	// A normal project-scoped connector must not implicitly claim or move legacy data.
+	if res := c.Test(context.Background(), projectdb.Request{Engine: "sqlite", Database: "app.db"}); res.OK || !strings.Contains(res.Message, "Legacy SQLite database requires") {
+		t.Fatalf("legacy database was implicitly claimed by connector: %+v", res)
+	}
+	if res := c.Data(context.Background(), projectdb.DataRequest{
 		Action:     projectdb.ActionList,
 		Connection: projectdb.Request{Engine: "sqlite", Database: "app.db"},
 		Table:      "notes",
-	})
-	if !res.OK || res.Total != 1 || len(res.Rows) != 1 || res.Rows[0][1] == nil || *res.Rows[0][1] != "legacy-data" {
-		t.Fatalf("legacy database data was not preserved: %+v", res)
+	}); res.OK || !strings.Contains(res.Message, "Legacy SQLite database requires") {
+		t.Fatalf("legacy database was opened for data access without migration: %+v", res)
 	}
 	scoped := filepath.Join(base, projectStoreDir, "project-a", "app.db")
-	if _, err := os.Stat(scoped); err != nil {
-		t.Fatalf("expected migrated project-scoped file: %v", err)
+	if _, err := os.Lstat(scoped); !os.IsNotExist(err) {
+		t.Fatalf("connector created/moved scoped database without authoritative migration: %v", err)
 	}
-	if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
-		t.Fatalf("legacy file should be moved, not copied/left behind: %v", err)
+	if after, _ := os.ReadFile(legacy); string(after) != string(before) {
+		t.Fatal("connector mutated legacy database file")
 	}
-	// Test preflight resolves the same migrated target.
-	if testRes := c.Test(context.Background(), projectdb.Request{Engine: "sqlite", Database: "app.db"}); !testRes.OK || !strings.Contains(testRes.Message, "found") {
-		t.Fatalf("preflight did not resolve migrated project database: %+v", testRes)
+	// Read-only preflight is allowed only when the sandbox controller explicitly grants it.
+	preflight := New(projectdb.Config{Dir: base, Project: "project-a", LegacyReadOnly: true})
+	if res := preflight.Test(context.Background(), projectdb.Request{Engine: "sqlite", Database: "app.db"}); !res.OK || !strings.Contains(res.Message, "found") {
+		t.Fatalf("authorized read-only legacy preflight failed: %+v", res)
+	}
+	if _, err := os.Lstat(scoped); !os.IsNotExist(err) {
+		t.Fatalf("read-only preflight moved/created scoped file: %v", err)
+	}
+	if after, _ := os.ReadFile(legacy); string(after) != string(before) {
+		t.Fatal("read-only preflight mutated legacy database file")
+	}
+	// Preflight flag never authorizes data writes.
+	if res := preflight.Data(context.Background(), projectdb.DataRequest{
+		Action:     projectdb.ActionList,
+		Connection: projectdb.Request{Engine: "sqlite", Database: "app.db"},
+		Table:      "notes",
+	}); res.OK {
+		t.Fatalf("LegacyReadOnly config allowed data access: %+v", res)
 	}
 }
 
-func TestSQLiteLegacyMigrationRefusesConflictsAndSymlinks(t *testing.T) {
+func TestSQLiteLegacyConflictSymlinkAndOrphanSidecarsFailClosed(t *testing.T) {
 	base := t.TempDir()
 	legacy := filepath.Join(base, "conflict.db")
 	if err := os.WriteFile(legacy, []byte("legacy"), 0o600); err != nil {
@@ -140,15 +159,15 @@ func TestSQLiteLegacyMigrationRefusesConflictsAndSymlinks(t *testing.T) {
 	if err := os.WriteFile(scoped, []byte("scoped"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := New(projectdb.Config{Dir: base, Project: "project-a"})
+	c := New(projectdb.Config{Dir: base, Project: "project-a", LegacyReadOnly: true})
 	if res := c.Test(context.Background(), projectdb.Request{Engine: "sqlite", Database: "conflict.db"}); res.OK || !strings.Contains(res.Message, "Both a legacy") {
 		t.Fatalf("expected conflict failure, got %+v", res)
 	}
 	if b, _ := os.ReadFile(legacy); string(b) != "legacy" {
-		t.Fatal("conflict migration altered legacy file")
+		t.Fatal("conflict resolution altered legacy file")
 	}
 	if b, _ := os.ReadFile(scoped); string(b) != "scoped" {
-		t.Fatal("conflict migration altered scoped file")
+		t.Fatal("conflict resolution altered scoped file")
 	}
 
 	outside := t.TempDir()
@@ -159,8 +178,28 @@ func TestSQLiteLegacyMigrationRefusesConflictsAndSymlinks(t *testing.T) {
 	if err := os.Symlink(ext, filepath.Join(base, "link.db")); err != nil {
 		t.Skip("symlinks unavailable:", err)
 	}
-	c2 := New(projectdb.Config{Dir: base, Project: "project-b"})
+	c2 := New(projectdb.Config{Dir: base, Project: "project-b", LegacyReadOnly: true})
 	if res := c2.Test(context.Background(), projectdb.Request{Engine: "sqlite", Database: "link.db"}); res.OK {
-		t.Fatalf("legacy symlink was migrated/accepted: %+v", res)
+		t.Fatalf("legacy symlink was accepted: %+v", res)
+	}
+
+	// Orphan journal/sidecar files must fail closed instead of being ignored or replaced.
+	if err := os.WriteFile(filepath.Join(base, "orphan.db-wal"), []byte("wal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c3 := New(projectdb.Config{Dir: base, Project: "project-c"})
+	if res := c3.Test(context.Background(), projectdb.Request{Engine: "sqlite", Database: "orphan.db"}); res.OK || !strings.Contains(res.Message, "without its main database file") {
+		t.Fatalf("orphan legacy sidecar accepted: %+v", res)
+	}
+	orphanTargetDir := filepath.Join(base, projectStoreDir, "project-d")
+	if err := os.MkdirAll(orphanTargetDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphanTargetDir, "scoped.db-shm"), []byte("shm"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c4 := New(projectdb.Config{Dir: base, Project: "project-d"})
+	if res := c4.Test(context.Background(), projectdb.Request{Engine: "sqlite", Database: "scoped.db"}); res.OK || !strings.Contains(res.Message, "without its main database file") {
+		t.Fatalf("orphan scoped sidecar accepted: %+v", res)
 	}
 }

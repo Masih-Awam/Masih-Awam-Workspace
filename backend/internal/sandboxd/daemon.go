@@ -32,14 +32,15 @@ type Config struct {
 }
 
 type Daemon struct {
-	cfg        Config
-	store      *Store
-	conns      *Connections
-	toolchains *ToolchainStore
-	runtime    *RuntimeManager
-	slots      chan struct{}
-	ops        *dependency.Manager
-	opsMu      sync.Mutex
+	cfg                     Config
+	store                   *Store
+	conns                   *Connections
+	toolchains              *ToolchainStore
+	runtime                 *RuntimeManager
+	slots                   chan struct{}
+	ops                     *dependency.Manager
+	opsMu                   sync.Mutex
+	sqliteMigrationTestHook func(stage string) error
 }
 
 // SetToolchains attaches an optional on-demand language toolchain store to the sandbox daemon.
@@ -551,15 +552,19 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 // run starts the installed connector for an engine, gives it one request and reads its one answer. The connector
 // sees only the limits in ConnectorEnv, and is killed when the time is up.
 func (d *Daemon) run(ctx context.Context, engine, project string, req protocol.Request, timeout time.Duration) (protocol.Response, int, error) {
+	var sqliteDecision sqliteScopeDecision
 	if engine == "sqlite" && project != "" {
 		var database string
+		preflight := req.Test != nil
 		switch {
 		case req.Data != nil:
 			database = req.Data.Connection.Database
 		case req.Test != nil:
 			database = req.Test.Database
 		}
-		if err := d.prepareSQLiteScope(project, database); err != nil {
+		var err error
+		sqliteDecision, err = d.prepareSQLiteScope(project, database, preflight)
+		if err != nil {
 			return protocol.Response{}, http.StatusConflict, err
 		}
 	}
@@ -586,6 +591,12 @@ func (d *Daemon) run(ctx context.Context, engine, project string, req protocol.R
 			baseEnv = os.Environ()
 		}
 		cmd.Env = append(append([]string(nil), baseEnv...), "PROJECT_DB_PROJECT="+project)
+		if req.Data != nil && sqliteDecision.ScopedRoot != "" {
+			cmd.Env = append(cmd.Env, "PROJECT_DB_SCOPE_ROOT="+sqliteDecision.ScopedRoot)
+		}
+		if sqliteDecision.AllowLegacyRead {
+			cmd.Env = append(cmd.Env, "PROJECT_DB_ALLOW_LEGACY_READ=1")
+		}
 	} else {
 		cmd.Env = d.cfg.ConnectorEnv
 	}

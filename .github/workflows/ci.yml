@@ -153,7 +153,6 @@ jobs:
         run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${{ needs.resolve-version.outputs.version }} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
       - name: Smoke check CLI
         run: ./bin/mawam version && ./bin/mawam doctor --json
-
   release-gates:
     name: Release Security Gates
     if: github.event_name == 'workflow_dispatch'
@@ -759,6 +758,30 @@ jobs:
             release-assets/mawam-desktop-windows-amd64-setup.exe
             attestation-artifacts/checksums.txt
             attestation-artifacts/sbom.cdx.json
+      - name: Verify prepublication attestations and source/workflow identity
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p attestation-verification
+          verify_one() {
+            local subject="$1" name="$2"
+            gh attestation verify "$subject" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+              --source-digest "$GITHUB_SHA" \
+              --source-ref "$GITHUB_REF" \
+              --predicate-type "https://slsa.dev/provenance/v1" \
+              --deny-self-hosted-runners \
+              --format json > "attestation-verification/$name.json"
+          }
+          for name in mawam-cli-linux-amd64 mawam-cli-macos-amd64 mawam-cli-windows-amd64.exe mawam-desktop-linux-amd64.AppImage mawam-desktop-macos-amd64.dmg mawam-desktop-windows-amd64-setup.exe; do
+            verify_one "release-assets/$name" "$name"
+          done
+          verify_one attestation-artifacts/checksums.txt checksums.txt
+          verify_one attestation-artifacts/sbom.cdx.json sbom.cdx.json
+          node scripts/release/verify-attestations.mjs --assets-dir release-assets --sbom attestation-artifacts/sbom.cdx.json --checksums attestation-artifacts/checksums.txt \
+            --attestations-dir attestation-verification --revision "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --workflow ".github/workflows/ci.yml"
       - name: Publish patch release with verified assets
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

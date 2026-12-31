@@ -139,6 +139,9 @@ func TestApplyWorkloadRlimitsEnforcesFileSizeOnLinux(t *testing.T) {
 }
 
 func TestRuntimeManagerStopKillsProcessGroupAndCleansWorkDir(t *testing.T) {
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
 	rm := NewRuntimeManager()
 	workDir := t.TempDir()
 	pidFile := filepath.Join(workDir, "child.pid")
@@ -182,6 +185,9 @@ func TestRuntimeManagerStopKillsProcessGroupAndCleansWorkDir(t *testing.T) {
 }
 
 func TestDaemonAndLocalSandboxRuntimeLifecycle(t *testing.T) {
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
 	const sandboxToken = "sandbox-secret-token-1234567890abcde"
 
 	pyPath, pyErr := exec.LookPath("python3")

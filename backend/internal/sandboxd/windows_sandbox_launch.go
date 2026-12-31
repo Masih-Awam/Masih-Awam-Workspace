@@ -33,6 +33,7 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 
 func applyRlimitsSelf(_ WorkloadLimits) error { return nil }
 func applyLandlockSelf(_ shimSpec) error      { return nil }
+func applyEgressSocketPolicy() error          { return nil }
 
 func augmentShimSpecForPlatform(spec *shimSpec, opts SandboxOptions, workDir string) error {
 	role := roleOffline

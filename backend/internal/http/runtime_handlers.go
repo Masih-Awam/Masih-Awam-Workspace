@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -267,8 +268,11 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 	for k, v := range c.Request().Header.All() {
 		hdrs.Add(string(k), string(v))
 	}
-	upstreamCtx, cancel := context.WithCancel(c.UserContext())
-	defer cancel()
+	timeout := s.runtimeProxyUpstreamTimeout
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+	upstreamCtx, cancel := context.WithTimeout(c.UserContext(), timeout)
 	resp, err := s.opt.Sandbox.ProxyRuntime(
 		upstreamCtx,
 		projectID,
@@ -279,7 +283,11 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 		body,
 	)
 	if err != nil {
+		deadline := errors.Is(err, context.DeadlineExceeded) || errors.Is(upstreamCtx.Err(), context.DeadlineExceeded)
 		cancel()
+		if deadline {
+			return writeProblem(c, fiber.StatusGatewayTimeout, "runtime_upstream_timeout", "Runtime upstream response timed out.")
+		}
 		return sandboxProblem(c, err)
 	}
 	if resp.ContentLength > respLimit {
@@ -329,7 +337,11 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 		}
 		if copyErr != nil {
 			cleanupTmp()
+			deadline := errors.Is(copyErr, context.DeadlineExceeded) || errors.Is(upstreamCtx.Err(), context.DeadlineExceeded)
 			cancel()
+			if deadline {
+				return writeProblem(c, fiber.StatusGatewayTimeout, "runtime_upstream_timeout", "Runtime upstream response timed out.")
+			}
 			return writeProblem(c, fiber.StatusBadGateway, "runtime_upstream_incomplete", "Runtime upstream response ended unexpectedly.")
 		}
 		if written > respLimit {
@@ -342,6 +354,7 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 			cancel()
 			return writeProblem(c, fiber.StatusBadGateway, "runtime_proxy_error", "Runtime proxy response could not be read.")
 		}
+		cancel()
 		bodyReader = tmp
 		streamSize = written
 	}

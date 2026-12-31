@@ -167,10 +167,32 @@ test("publish workflow generates and verifies SBOM/checksums/attestation before 
   const sbomIdx = publishJob.indexOf("scripts/release/sbom.mjs");
   const checksumsIdx = publishJob.indexOf("scripts/release/checksums.mjs");
   const attestIdx = publishJob.indexOf("uses: actions/attest-build-provenance@");
+  const verifyIdx = publishJob.indexOf("Verify prepublication attestations and source/workflow identity");
   const publishIdx = publishJob.indexOf("scripts/release/publish.mjs");
   assert.ok(sbomIdx > 0 && checksumsIdx > sbomIdx, "SBOM and checksum subject must be generated");
   assert.ok(attestIdx > checksumsIdx, "attestation must follow SBOM/checksums");
-  assert.ok(publishIdx > attestIdx, "public release publish must run only after attestation succeeds");
+  assert.ok(verifyIdx > attestIdx, "prepublication attestation verification must follow attestation");
+  assert.ok(publishIdx > verifyIdx, "public release publish must run only after attestation verification succeeds");
+  const verifyBlock = publishJob.slice(verifyIdx, publishIdx);
+  for (const needle of [
+    "gh attestation verify",
+    "--signer-workflow \"github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml\"",
+    "--source-digest \"$GITHUB_SHA\"",
+    "--source-ref \"$GITHUB_REF\"",
+    "--predicate-type \"https://slsa.dev/provenance/v1\"",
+    "--deny-self-hosted-runners",
+    "scripts/release/verify-attestations.mjs",
+    "--workflow \".github/workflows/ci.yml\"",
+    "attestation-verification",
+    "mawam-cli-linux-amd64",
+    "release-assets/$name",
+    "attestation-artifacts/checksums.txt",
+    "attestation-artifacts/sbom.cdx.json",
+  ]) {
+    assert.ok(verifyBlock.includes(needle), `attestation verification step missing ${needle}`);
+  }
+  assert.equal(verifyBlock.includes("continue-on-error"), false, "attestation verification must not be continue-on-error");
+  assert.equal(/^ +if: /m.test(verifyBlock), false, "attestation verification must always execute before publish");
   assert.match(publishJob, /name: release-sbom/);
   assert.match(publishJob, /MAWAM_IMMUTABLE_RELEASES_TOKEN: \$\{\{ secrets\.MAWAM_IMMUTABLE_RELEASES_TOKEN \}\}/);
   assert.equal(/MAWAM_IMMUTABLE_RELEASES_ENABLED/.test(publishJob), false, "no owner-variable confirmation may bypass the read-only policy API preflight");

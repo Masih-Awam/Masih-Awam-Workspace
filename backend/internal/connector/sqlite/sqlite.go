@@ -6,15 +6,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	_ "github.com/glebarez/go-sqlite" // registers the "sqlite" database/sql driver
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
 
-var projectIDPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`)
+func validSQLiteProjectScope(project string) bool {
+	return project == projectdb.ProbeProject || domain.ValidProjectID(project)
+}
 
 const projectStoreDir = ".mawam-projects"
 
@@ -40,7 +42,7 @@ func (c *Connector) root() (string, string) {
 	if c.cfg.Project == "" {
 		return base, ""
 	}
-	if !projectIDPattern.MatchString(c.cfg.Project) {
+	if !validSQLiteProjectScope(c.cfg.Project) {
 		return "", "The project database folder is not valid."
 	}
 	baseInfo, err := os.Lstat(base)
@@ -61,87 +63,6 @@ func (c *Connector) root() (string, string) {
 		return "", "The file must stay inside the projects folder."
 	}
 	return root, ""
-}
-
-func syncDirBestEffort(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
-}
-
-// migrateLegacySQLiteFile non-destructively relocates a pre-project-scoped SQLite file
-// from the shared database root into the project's isolated storage root. It refuses
-// ambiguous states (both old and new files present, symlink/unsafe paths) and never
-// creates an empty replacement database.
-func (c *Connector) migrateLegacySQLiteFile(base, root, legacy, full string) string {
-	if c.cfg.Project == projectdb.ProbeProject {
-		return ""
-	}
-	if _, err := os.Lstat(full); err == nil {
-		if _, legacyErr := os.Lstat(legacy); legacyErr == nil {
-			return "Both a legacy database file and a project-scoped database file exist; resolve the duplicate manually."
-		}
-		return ""
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "The database file cannot be read."
-	}
-	legacyInfo, err := os.Lstat(legacy)
-	if errors.Is(err, os.ErrNotExist) {
-		return ""
-	}
-	if err != nil {
-		return "The legacy database file cannot be read."
-	}
-	if legacyInfo.Mode()&os.ModeSymlink != 0 {
-		return "The file must stay inside the projects folder."
-	}
-	if legacyInfo.IsDir() {
-		return "That path is a folder, not a database file."
-	}
-	if !legacyInfo.Mode().IsRegular() {
-		return "The legacy database file is not a regular file."
-	}
-	if !rejectSymlinkComponents(base, legacy) || !rejectSymlinkComponents(base, full) {
-		return "The file must stay inside the projects folder."
-	}
-	parent := filepath.Dir(full)
-	if err := os.MkdirAll(filepath.Dir(legacy), 0o750); err != nil {
-		return "The projects folder is not writable."
-	}
-	if err := os.MkdirAll(parent, 0o750); err != nil {
-		return "The project database folder is not writable."
-	}
-	if !rejectSymlinkComponents(base, parent) {
-		return "The file must stay inside the projects folder."
-	}
-	if _, err := os.Lstat(full); err == nil {
-		return "Both a legacy database file and a project-scoped database file exist; resolve the duplicate manually."
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "The database file cannot be read."
-	}
-	if err := os.Rename(legacy, full); err != nil {
-		return "The legacy database file could not be migrated into project storage."
-	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		from, to := legacy+suffix, full+suffix
-		info, statErr := os.Lstat(from)
-		if errors.Is(statErr, os.ErrNotExist) {
-			continue
-		}
-		if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "The legacy database sidecar file is unsafe to migrate."
-		}
-		if _, dstErr := os.Lstat(to); dstErr == nil {
-			return "Both legacy and project-scoped database sidecar files exist; resolve manually."
-		}
-		if err := os.Rename(from, to); err != nil {
-			return "The legacy database sidecar file could not be migrated into project storage."
-		}
-	}
-	syncDirBestEffort(filepath.Dir(legacy))
-	syncDirBestEffort(parent)
-	return ""
 }
 
 // rejectSymlinkComponents refuses any existing symlink between root and full. This covers
@@ -170,9 +91,41 @@ func rejectSymlinkComponents(root, full string) bool {
 	return true
 }
 
-// resolve maps the path a user typed to a file below the (optionally project-scoped) database
-// root. It refuses anything that could leave that folder: absolute paths, "..", and symlinks.
-func (c *Connector) resolve(file string) (string, string) {
+// inspectSQLiteFileSet validates the complete main + rollback-journal + WAL/SHM
+// inventory without mutating it and reports whether the main database exists.
+func inspectSQLiteFileSet(main string) (bool, error) {
+	hasMain := false
+	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
+		info, err := os.Lstat(main + suffix)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, errors.New("the file cannot be read")
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return false, errors.New("the file must be a regular file inside the projects folder")
+		}
+		if suffix == "" {
+			hasMain = true
+		}
+	}
+	if !hasMain {
+		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+			if _, err := os.Lstat(main + suffix); err == nil {
+				return false, errors.New("database journal or sidecar exists without its main database file")
+			}
+		}
+	}
+	return hasMain, nil
+}
+
+// resolve maps the path a user typed to a file below the (optionally project-scoped)
+// database root. It refuses anything that could leave that folder: absolute paths,
+// "..", symlinks, orphan sidecars, and un-migrated legacy files for write/data use.
+// allowLegacyRead is true only for the read-only preflight path authorized by the
+// sandbox controller after it verifies unique ownership and clean sidecar state.
+func (c *Connector) resolveFile(file string, allowLegacyRead bool) (string, string) {
 	file = strings.TrimSpace(file)
 	switch {
 	case file == "" || len(file) > projectdb.MaxField || projectdb.HasControl(file):
@@ -200,29 +153,58 @@ func (c *Connector) resolve(file string) (string, string) {
 	if !strings.HasPrefix(full, root+string(filepath.Separator)) {
 		return "", "The file must stay inside the projects folder."
 	}
-	if c.cfg.Project != "" {
-		legacy := filepath.Join(base, clean)
-		if !strings.HasPrefix(legacy, base+string(filepath.Separator)) {
-			return "", "The file must stay inside the projects folder."
-		}
-		if msg := c.migrateLegacySQLiteFile(base, root, legacy, full); msg != "" {
-			return "", msg
-		}
-	}
 	if !rejectSymlinkComponents(root, full) {
 		return "", "The file must stay inside the projects folder."
 	}
-	// Resolve links in the part that exists, so a symlink inside the folder cannot lead out of it.
-	if real, err := filepath.EvalSymlinks(filepath.Dir(full)); err == nil {
-		full = filepath.Join(real, filepath.Base(full))
+	scopedExists, err := inspectSQLiteFileSet(full)
+	if err != nil {
+		return "", err.Error()
 	}
-	if !strings.HasPrefix(full, root+string(filepath.Separator)) {
+	if c.cfg.Project == "" || c.cfg.Project == projectdb.ProbeProject {
+		if scopedExists {
+			if real, evalErr := filepath.EvalSymlinks(filepath.Dir(full)); evalErr == nil {
+				full = filepath.Join(real, filepath.Base(full))
+			}
+			if !strings.HasPrefix(full, root+string(filepath.Separator)) {
+				return "", "The file must stay inside the projects folder."
+			}
+		}
+		return full, ""
+	}
+	legacy := filepath.Join(base, clean)
+	if !strings.HasPrefix(legacy, base+string(filepath.Separator)) {
 		return "", "The file must stay inside the projects folder."
 	}
-	if info, err := os.Lstat(full); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	if !rejectSymlinkComponents(base, legacy) {
 		return "", "The file must stay inside the projects folder."
+	}
+	legacyExists, err := inspectSQLiteFileSet(legacy)
+	if err != nil {
+		return "", err.Error()
+	}
+	if scopedExists && legacyExists {
+		return "", "Both a legacy database file and a project-scoped database file exist; resolve the duplicate manually."
+	}
+	if scopedExists {
+		if real, evalErr := filepath.EvalSymlinks(filepath.Dir(full)); evalErr == nil {
+			full = filepath.Join(real, filepath.Base(full))
+		}
+		if !strings.HasPrefix(full, root+string(filepath.Separator)) {
+			return "", "The file must stay inside the projects folder."
+		}
+		return full, ""
+	}
+	if legacyExists {
+		if !allowLegacyRead {
+			return "", "Legacy SQLite database requires authoritative project migration before use."
+		}
+		return legacy, ""
 	}
 	return full, ""
+}
+
+func (c *Connector) resolve(file string) (string, string) {
+	return c.resolveFile(file, false)
 }
 
 // ensureDatabaseParent creates missing directories for an explicit new database apply.
@@ -267,7 +249,7 @@ func (c *Connector) ensureDatabaseParent(path string) (string, error) {
 
 // Test checks that the file can be opened read-only, or that a new one could be created. It never creates it.
 func (c *Connector) Test(ctx context.Context, req projectdb.Request) projectdb.Result {
-	path, problem := c.resolve(req.Database)
+	path, problem := c.resolveFile(req.Database, c.cfg.LegacyReadOnly)
 	if problem != "" {
 		return fail("%s", problem)
 	}

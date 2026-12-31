@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -43,6 +44,31 @@ func WithStartLock(lockPath string, fn func() error) error {
 	}
 	defer release()
 	return fn()
+}
+
+// TryAcquireStartLock attempts to acquire the profile lifecycle lock without blocking.
+func TryAcquireStartLock(lockPath string) (release func(), acquired bool, err error) {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+			return func() {}, false, nil
+		}
+		return nil, false, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+			_ = f.Close()
+		})
+	}, true, nil
 }
 
 // TryAcquireDesktopLock tries to hold the per-profile desktop single-window

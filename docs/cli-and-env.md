@@ -121,7 +121,7 @@ The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binarie
 | `mawam mcp [--projects-dir DIR] [--task-id ID]` | Local `stdio` MCP server |
 | `mawam desktop [serve flags]` | Launch installed native Wails shell |
 | `mawam reset-admin-password` | Reset local admin via hidden prompt/file/stdin |
-| `mawam adopt-unowned-projects (--owner-email EMAIL \| --owner-id ID) (--id ID... \| --all) [--projects-dir DIR]` | Offline explicit assignment of legacy ownerless projects to a verified existing user; unknown IDs fail before mutation, already-owned projects are never reassigned |
+| `mawam adopt-unowned-projects (--owner-email EMAIL \| --owner-id ID) (--id ID... \| --all) [--projects-dir DIR]` | Offline explicit assignment of legacy ownerless projects to a verified existing user; requires Workspace stopped (profile lifecycle lock excludes serving/other adoption processes); unknown/invalid IDs fail before mutation, already-owned projects are never reassigned |
 
 ## Key Environment Variables
 
@@ -143,7 +143,7 @@ The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binarie
 | `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Explicit host Go compiler opt-in for `gopls` when the managed Go SDK (`go-sdk`) is not installed; verified against SHA-256 when provided |
 | `MAWAM_GO_HOST_OVERRIDE` | unset | Set `true` to permit host Go discovery (`PATH`/standard GOROOT roots) for `gopls` when managed `go-sdk` is absent; never used as a silent fallback |
 | `MAWAM_RUST_HOST_OVERRIDE` | unset | Set `true` to permit verified host Rust (`rustc`/`cargo` + `rust-src`) for `rust-lsp` when managed `rust-sdk` is absent; never used as a silent fallback |
-| `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG `project-dbs` | Allowed project DB hosts and SQLite root; project-scoped files live under `<PROJECT_DB_DIR>/.mawam-projects/<projectID>/`. Uniquely owned legacy flat files migrate atomically on first access; ambiguous shared legacy paths fail closed (409) |
+| `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG `project-dbs` | Allowed project DB hosts and SQLite root; project-scoped files live under `<PROJECT_DB_DIR>/.mawam-projects/<projectID>/`. Preflight never moves data; execution migrates a legacy flat file only when one saved project connection uniquely owns it, using hashed journal/crash recovery and fail-closed checks for absent/shared/changed ownership or conflicts. SQL file-access operations (`ATTACH`, `VACUUM INTO`, extensions/virtual/file functions, PRAGMAs) are blocked; Linux connectors are Landlock-confined to the project DB directory |
 | `PROJECTS_DIR` | XDG `workspace-projects` | Canonical project models, source revisions, assets, published generations and `.execbroker/` receipts (including `verify/receipt.key`) |
 | `MAWAM_TASK_ID` | unset | Governance task ID for `mawam mcp` `stdio` mutations |
 

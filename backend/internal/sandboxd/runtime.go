@@ -650,6 +650,7 @@ func (rm *RuntimeManager) Proxy(w http.ResponseWriter, r *http.Request, projectI
 	}
 
 	proxy := &httputil.ReverseProxy{
+		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.URL.Path = tailPath

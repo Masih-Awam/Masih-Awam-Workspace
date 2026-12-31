@@ -118,7 +118,9 @@ func detectWindowsCapabilities(requested SandboxDriver) SandboxCapabilities {
 			caps.FilesystemIsolation = true
 			caps.ProcessIsolation = true
 			caps.NetworkIsolation = true
-			caps.RuntimeEgressIsolation = true
+			// Runtime bind-port-only egress remains fail-closed until native Windows
+			// network enforcement (WFP/firewall runtime role) is verified by native gates.
+			caps.RuntimeEgressIsolation = false
 			caps.ResourceLimits = true
 			caps.StorageQuotaIsolation = true
 			caps.Resources = ResourceCapabilities{

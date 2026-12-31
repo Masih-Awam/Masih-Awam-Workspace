@@ -51,7 +51,6 @@ func runAdoptUnownedProjects(args []string) error {
 	if err != nil {
 		return err
 	}
-	_ = paths
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -61,6 +60,18 @@ func runAdoptUnownedProjects(args []string) error {
 			return fmt.Errorf("application database %q is not accessible: %w", cfg.DBDSN, statErr)
 		}
 	}
+	// Offline exclusion: the serving daemon holds the profile lifecycle lock for
+	// its whole lifetime, and concurrent adoption processes take the same lock here.
+	// Refuse rather than racing a live server's project reads/mutations.
+	releaseLock, acquired, lockErr := launch.TryAcquireStartLock(paths.LockFile)
+	if lockErr != nil {
+		return fmt.Errorf("acquire workspace lifecycle lock: %w", lockErr)
+	}
+	if !acquired {
+		return fmt.Errorf("workspace is running or another adoption process holds the lifecycle lock; stop Workspace and retry")
+	}
+	defer releaseLock()
+
 	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
 	if err != nil {
 		return fmt.Errorf("open application database: %w", err)

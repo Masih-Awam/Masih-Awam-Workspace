@@ -104,6 +104,9 @@ type Options struct {
 	// generated-runtime proxy. Zero picks the production defaults.
 	RuntimeProxyRequestLimitBytes  int64
 	RuntimeProxyResponseLimitBytes int64
+	// RuntimeProxyUpstreamTimeout bounds a single generated-runtime upstream request
+	// (including stalled headers/body). Zero picks the 2 minute production default.
+	RuntimeProxyUpstreamTimeout time.Duration
 }
 
 type server struct {
@@ -136,12 +139,13 @@ type server struct {
 	deviceAuth   *oidcclient.DeviceManager
 	// desktopProvisional maps an established browser credential to its stable
 	// provisional desktop instance/generation before the companion cookie exists.
-	desktopProvisional        map[string]provisionalDesktopBinding
-	desktopGitHub             *desktopGitHubManager
-	desktopSessions           *desktopSessionRegistry
-	trustedProxies            []*net.IPNet
-	runtimeProxyRequestLimit  int64
-	runtimeProxyResponseLimit int64
+	desktopProvisional          map[string]provisionalDesktopBinding
+	desktopGitHub               *desktopGitHubManager
+	desktopSessions             *desktopSessionRegistry
+	trustedProxies              []*net.IPNet
+	runtimeProxyRequestLimit    int64
+	runtimeProxyResponseLimit   int64
+	runtimeProxyUpstreamTimeout time.Duration
 	// deviceSessionMu is a short finalization/cancellation lock only; it is
 	// never held across provider network I/O.
 	deviceSessionMu sync.Mutex
@@ -194,6 +198,9 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	}
 	if opt.RuntimeProxyResponseLimitBytes <= 0 {
 		opt.RuntimeProxyResponseLimitBytes = maxRuntimeProxyResponseBodyBytes
+	}
+	if opt.RuntimeProxyUpstreamTimeout <= 0 {
+		opt.RuntimeProxyUpstreamTimeout = 2 * time.Minute
 	}
 	if opt.Sandbox == nil {
 		opt.Sandbox = sandbox.New("", "", "")
@@ -263,31 +270,32 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		govSvc = governance.NewService(nil)
 	}
 	s := &server{
-		svc:                       svc,
-		oidcRP:                    oidcRP,
-		opt:                       opt,
-		tpl:                       template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:                    events,
-		sourceFiles:               srcSvc,
-		projectDeps:               projectDeps,
-		execBroker:                execBroker,
-		lspManager:                lspManager,
-		grants:                    grants,
-		previewMgr:                previewMgr,
-		annotations:               annotations,
-		mediaMgr:                  mediaMgr,
-		artifacts:                 artifactReg,
-		verifySvc:                 verifySvc,
-		github:                    opt.GitHub,
-		githubGrants:              githubGrants,
-		governance:                govSvc,
-		deviceAuth:                oidcclient.NewDeviceManager(oidcRP),
-		desktopProvisional:        make(map[string]provisionalDesktopBinding),
-		desktopGitHub:             newDesktopGitHubManager(),
-		desktopSessions:           newDesktopSessionRegistry(),
-		trustedProxies:            parseTrustedProxyNets(opt.TrustedProxies),
-		runtimeProxyRequestLimit:  opt.RuntimeProxyRequestLimitBytes,
-		runtimeProxyResponseLimit: opt.RuntimeProxyResponseLimitBytes,
+		svc:                         svc,
+		oidcRP:                      oidcRP,
+		opt:                         opt,
+		tpl:                         template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:                      events,
+		sourceFiles:                 srcSvc,
+		projectDeps:                 projectDeps,
+		execBroker:                  execBroker,
+		lspManager:                  lspManager,
+		grants:                      grants,
+		previewMgr:                  previewMgr,
+		annotations:                 annotations,
+		mediaMgr:                    mediaMgr,
+		artifacts:                   artifactReg,
+		verifySvc:                   verifySvc,
+		github:                      opt.GitHub,
+		githubGrants:                githubGrants,
+		governance:                  govSvc,
+		deviceAuth:                  oidcclient.NewDeviceManager(oidcRP),
+		desktopProvisional:          make(map[string]provisionalDesktopBinding),
+		desktopGitHub:               newDesktopGitHubManager(),
+		desktopSessions:             newDesktopSessionRegistry(),
+		trustedProxies:              parseTrustedProxyNets(opt.TrustedProxies),
+		runtimeProxyRequestLimit:    opt.RuntimeProxyRequestLimitBytes,
+		runtimeProxyResponseLimit:   opt.RuntimeProxyResponseLimitBytes,
+		runtimeProxyUpstreamTimeout: opt.RuntimeProxyUpstreamTimeout,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
