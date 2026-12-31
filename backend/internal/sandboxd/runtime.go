@@ -485,17 +485,17 @@ func (rm *RuntimeManager) launchProcessWithOptions(ctx context.Context, projectI
 		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
 	}
-	// Landlock ABI >=4 can enforce loopback-only network policy while still allowing the
-	// allocated listener port (deny outbound connect, allow bind on port). bwrap's
-	// network namespace is unreachable from the host proxy, so shared-net bwrap keeps
-	// BindPort policy and relies on loopback-only binding.
-	denyEgress := DetectCapabilities().ActiveDriver == DriverLandlock
+	// Runtime workloads keep a shared network namespace so the host proxy can
+	// reach the allocated loopback listener, while RestrictEgress enforces a
+	// bind-port-only TCP ruleset (Landlock ABI v4+) and a seccomp deny filter for
+	// UDP/raw sockets. Admission fails closed when the active driver cannot
+	// enforce this workload-specific boundary.
 	sandboxCleanup, err := prepareIsolatedWorkloadWithOptions("runtime:"+projectID, workDir, cmd, SandboxOptions{
-		ToolchainDir: toolchainDir,
-		TmpDir:       filepath.Join(workDir, ".tmp"),
-		IsolateNet:   denyEgress,
-		BindPort:     port,
-		Limits:       lim,
+		ToolchainDir:   toolchainDir,
+		TmpDir:         filepath.Join(workDir, ".tmp"),
+		RestrictEgress: true,
+		BindPort:       port,
+		Limits:         lim,
 	})
 	if err != nil {
 		return toolchain.RuntimeStatus{}, err

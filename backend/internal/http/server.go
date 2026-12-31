@@ -100,6 +100,10 @@ type Options struct {
 	EventHeartbeat time.Duration
 	// EventRevalidate overrides the SSE session/access revalidation interval (default 5s).
 	EventRevalidate time.Duration
+	// RuntimeProxyRequestLimitBytes and RuntimeProxyResponseLimitBytes bound the
+	// generated-runtime proxy. Zero picks the production defaults.
+	RuntimeProxyRequestLimitBytes  int64
+	RuntimeProxyResponseLimitBytes int64
 }
 
 type server struct {
@@ -132,10 +136,12 @@ type server struct {
 	deviceAuth   *oidcclient.DeviceManager
 	// desktopProvisional maps an established browser credential to its stable
 	// provisional desktop instance/generation before the companion cookie exists.
-	desktopProvisional map[string]provisionalDesktopBinding
-	desktopGitHub      *desktopGitHubManager
-	desktopSessions    *desktopSessionRegistry
-	trustedProxies     []*net.IPNet
+	desktopProvisional        map[string]provisionalDesktopBinding
+	desktopGitHub             *desktopGitHubManager
+	desktopSessions           *desktopSessionRegistry
+	trustedProxies            []*net.IPNet
+	runtimeProxyRequestLimit  int64
+	runtimeProxyResponseLimit int64
 	// deviceSessionMu is a short finalization/cancellation lock only; it is
 	// never held across provider network I/O.
 	deviceSessionMu sync.Mutex
@@ -182,6 +188,12 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	}
 	if len(opt.InstanceAdmins) == 0 {
 		opt.InstanceAdmins = []string{config.DefaultAdminEmail}
+	}
+	if opt.RuntimeProxyRequestLimitBytes <= 0 {
+		opt.RuntimeProxyRequestLimitBytes = maxRuntimeProxyRequestBodyBytes
+	}
+	if opt.RuntimeProxyResponseLimitBytes <= 0 {
+		opt.RuntimeProxyResponseLimitBytes = maxRuntimeProxyResponseBodyBytes
 	}
 	if opt.Sandbox == nil {
 		opt.Sandbox = sandbox.New("", "", "")
@@ -251,29 +263,31 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		govSvc = governance.NewService(nil)
 	}
 	s := &server{
-		svc:                svc,
-		oidcRP:             oidcRP,
-		opt:                opt,
-		tpl:                template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		events:             events,
-		sourceFiles:        srcSvc,
-		projectDeps:        projectDeps,
-		execBroker:         execBroker,
-		lspManager:         lspManager,
-		grants:             grants,
-		previewMgr:         previewMgr,
-		annotations:        annotations,
-		mediaMgr:           mediaMgr,
-		artifacts:          artifactReg,
-		verifySvc:          verifySvc,
-		github:             opt.GitHub,
-		githubGrants:       githubGrants,
-		governance:         govSvc,
-		deviceAuth:         oidcclient.NewDeviceManager(oidcRP),
-		desktopProvisional: make(map[string]provisionalDesktopBinding),
-		desktopGitHub:      newDesktopGitHubManager(),
-		desktopSessions:    newDesktopSessionRegistry(),
-		trustedProxies:     parseTrustedProxyNets(opt.TrustedProxies),
+		svc:                       svc,
+		oidcRP:                    oidcRP,
+		opt:                       opt,
+		tpl:                       template.Must(template.ParseFS(templateFS, "templates/*.html")),
+		events:                    events,
+		sourceFiles:               srcSvc,
+		projectDeps:               projectDeps,
+		execBroker:                execBroker,
+		lspManager:                lspManager,
+		grants:                    grants,
+		previewMgr:                previewMgr,
+		annotations:               annotations,
+		mediaMgr:                  mediaMgr,
+		artifacts:                 artifactReg,
+		verifySvc:                 verifySvc,
+		github:                    opt.GitHub,
+		githubGrants:              githubGrants,
+		governance:                govSvc,
+		deviceAuth:                oidcclient.NewDeviceManager(oidcRP),
+		desktopProvisional:        make(map[string]provisionalDesktopBinding),
+		desktopGitHub:             newDesktopGitHubManager(),
+		desktopSessions:           newDesktopSessionRegistry(),
+		trustedProxies:            parseTrustedProxyNets(opt.TrustedProxies),
+		runtimeProxyRequestLimit:  opt.RuntimeProxyRequestLimitBytes,
+		runtimeProxyResponseLimit: opt.RuntimeProxyResponseLimitBytes,
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -573,20 +587,60 @@ func errorHandler(c *fiber.Ctx, err error) error {
 // originAllowed reports whether a browser Origin may call the API: the issuer's own origin, or, when the issuer is
 // plain http (a development or private-network deployment), the same port on a loopback name. Loopback is reachable
 // only from the machine itself, so it widens nothing for other hosts. An https issuer never allows it.
-func (s *server) originAllowed(origin string) bool {
-	if origin == s.origin {
+func isLoopbackHTTPHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if h == "localhost" {
 		return true
 	}
-	issuer, err := url.Parse(s.origin)
-	if err != nil || issuer.Scheme != "http" {
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func parseStrictOrigin(raw string) (*url.URL, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 2048 || strings.ContainsAny(trimmed, "\r\n\x00 \t") {
+		return nil, false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return nil, false
+	}
+	if strings.ContainsAny(u.Host, "@?#") {
+		return nil, false
+	}
+	return u, true
+}
+
+// canonicalOrigin is the single configured public issuer origin used for public links
+// and injected browser bridge origins. It never reflects untrusted Host/forwarded headers.
+func (s *server) canonicalOrigin(c *fiber.Ctx) string {
+	if u, ok := parseStrictOrigin(s.origin); ok {
+		return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+	}
+	if c == nil {
+		return ""
+	}
+	return s.requestOrigin(c)
+}
+
+func (s *server) originAllowed(origin string) bool {
+	u, ok := parseStrictOrigin(origin)
+	if !ok {
 		return false
 	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "http" || u.Port() != issuer.Port() {
+	issuer, okIssuer := parseStrictOrigin(s.origin)
+	if !okIssuer {
 		return false
 	}
-	switch u.Hostname() {
-	case "localhost", "127.0.0.1", "::1":
+	if strings.EqualFold(u.Scheme, issuer.Scheme) && strings.EqualFold(u.Host, issuer.Host) {
+		return true
+	}
+	// HTTP loopback aliases on the same port are allowed only for plain-HTTP
+	// local/dev issuers. Production non-loopback origins are HTTPS (config validation
+	// rejects non-loopback plain HTTP), so this cannot widen an HTTPS deployment.
+	if strings.EqualFold(issuer.Scheme, "http") && u.Scheme == "http" &&
+		u.Port() == issuer.Port() && isLoopbackHTTPHost(u.Hostname()) {
 		return true
 	}
 	return false

@@ -32,7 +32,14 @@ type Request struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	SSL      SSL    `json:"ssl"`
+	// ProjectID scopes SQLite preflight/execution to the authorized project's storage root.
+	// It is never trusted for authorization on its own; callers must verify ownership.
+	ProjectID string `json:"projectId,omitempty"`
 }
+
+// ProbeProject is the isolated scratch scope used for new-project SQLite preflight when
+// no project exists yet. It never migrates or reads legacy/other-project files.
+const ProbeProject = "_probe"
 
 // SSL carries the encryption mode and the PEM text of any certificates the user picked.
 type SSL struct {

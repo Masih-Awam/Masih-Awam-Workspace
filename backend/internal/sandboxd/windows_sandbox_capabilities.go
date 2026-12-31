@@ -118,6 +118,7 @@ func detectWindowsCapabilities(requested SandboxDriver) SandboxCapabilities {
 			caps.FilesystemIsolation = true
 			caps.ProcessIsolation = true
 			caps.NetworkIsolation = true
+			caps.RuntimeEgressIsolation = true
 			caps.ResourceLimits = true
 			caps.StorageQuotaIsolation = true
 			caps.Resources = ResourceCapabilities{

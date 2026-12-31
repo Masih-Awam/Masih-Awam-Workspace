@@ -110,8 +110,15 @@ func (l *LocalSandbox) Test(ctx context.Context, req projectdb.Request) (project
 	if name, soon := projectdb.ComingSoon[req.Engine]; soon {
 		return projectdb.Result{Message: name + " support is coming soon."}, nil
 	}
-	resp, _, err := l.daemon.run(ctx, req.Engine, "", protocol.Request{Op: "test", Test: &req}, l.daemon.cfg.TestTimeout)
+	project := strings.TrimSpace(req.ProjectID)
+	if req.Engine == "sqlite" && project == "" {
+		project = projectdb.ProbeProject
+	}
+	resp, _, err := l.daemon.run(ctx, req.Engine, project, protocol.Request{Op: "test", Test: &req}, l.daemon.cfg.TestTimeout)
 	if err != nil {
+		if errors.Is(err, errSQLiteLegacyConflict) {
+			return projectdb.Result{Message: "The legacy database file is ambiguous or shared with another project; resolve it manually before retrying."}, nil
+		}
 		if errors.Is(err, ErrUnknownEngine) {
 			return projectdb.Result{Message: "Unknown database engine."}, nil
 		}
@@ -173,6 +180,9 @@ func (l *LocalSandbox) Data(ctx context.Context, project string, req projectdb.D
 	}
 	resp, _, err := l.daemon.run(ctx, saved.Request.Engine, project, protocol.Request{Op: "data", Data: &req}, timeout)
 	if err != nil {
+		if errors.Is(err, errSQLiteLegacyConflict) {
+			return projectdb.DataResult{Message: "The legacy database file is ambiguous or shared with another project; resolve it manually before retrying."}, nil
+		}
 		if errors.Is(err, ErrUnknownEngine) || errors.Is(err, ErrNotInstalled) {
 			return projectdb.DataResult{}, mapLocalErrorClassified(err)
 		}

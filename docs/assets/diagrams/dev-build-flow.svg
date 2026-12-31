@@ -1,27 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="980" height="360" viewBox="0 0 980 360" role="img" aria-label="Development and production build flows">
-  <rect width="980" height="360" fill="#0f172a"/>
-  <text x="24" y="34" fill="#f8fafc" font-family="sans-serif" font-size="20" font-weight="700">Development vs Production Build Flow</text>
-  <g font-family="sans-serif" font-size="13" fill="#e2e8f0">
-    <rect x="24" y="60" width="450" height="260" rx="10" fill="#1e293b" stroke="#38bdf8"/>
-    <text x="42" y="88" font-weight="700" fill="#7dd3fc">npm run dev (loopback only)</text>
-    <text x="42" y="118">UI edit → Vite HMR over WebSocket (~152 ms) → browser</text>
-    <text x="42" y="144">zero Go build · zero embed sync · zero production bundle</text>
-    <text x="42" y="176">Go edit → watcher (ignores *_test.go, dist, skills, UI)</text>
-    <text x="42" y="202">build temp bin/mawam-dev-* → restart backend only</text>
-    <text x="42" y="234">Skills edit → sync-webui --skills-only → backend refresh</text>
-    <text x="42" y="260">no SPA build · no dist rewrite</text>
-    <text x="42" y="292">Vite proxies /api /mcp /oidc /.well-known /healthz</text>
-    <text x="42" y="312">backend 127.0.0.1:3000 · issuer = dev origin</text>
-    <rect x="506" y="60" width="450" height="260" rx="10" fill="#1e293b" stroke="#34d399"/>
-    <text x="524" y="88" font-weight="700" fill="#6ee7b7">npm run build / npm start (production)</text>
-    <text x="524" y="118">tsc -b tsconfig.app.json (incremental cache) + vite build</text>
-    <text x="524" y="144">↓</text>
-    <text x="524" y="168">sync-webui: hash real contents · write changed only</text>
-    <text x="524" y="192">atomic rename · remove obsolete · corrupt recovery</text>
-    <text x="524" y="216">↓ validate dist/index.html + embedded skills</text>
-    <text x="524" y="244">go -C backend build → bin/mawam (embedded SPA)</text>
-    <text x="524" y="270">npm start: freshness check skips rebuild when unchanged</text>
-    <text x="524" y="296">one native binary · one port · no Node/Vite runtime</text>
-    <text x="524" y="312">release packaging contract unchanged</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 560" width="560" height="560" role="img" aria-labelledby="dbf-title dbf-desc">
+  <title id="dbf-title">Development vs production build flow</title>
+  <desc id="dbf-desc">Development runs Vite hot reload and a Go watcher without rewriting production assets. Production builds the SPA, syncs content-checked assets and skills, and embeds them into one Go binary.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .blue { fill: #eff8ff; stroke: #2563eb; }
+    .green { fill: #e2f3ec; stroke: #0c6b4d; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .b-ink { fill: #1d4ed8; }
+    .g-ink { fill: #0c6b4d; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .blue { fill: #10202f; stroke: #60a5fa; }
+      .green { fill: #152b22; stroke: #81c9a8; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #b7c8c0; }
+      .b-ink { fill: #93c5fd; }
+      .g-ink { fill: #81c9a8; }
+    }
+  </style>
+  <rect class="bg" x="1" y="1" width="558" height="558" rx="18" stroke-width="1.5"/>
+  <text class="ink" x="24" y="34" font-size="18" font-weight="700">Development vs Production Build Flow</text>
+
+  <rect class="blue" x="20" y="50" width="520" height="232" rx="12" stroke-width="1.5"/>
+  <text class="b-ink" x="36" y="78" font-size="17" font-weight="700">npm run dev (loopback only)</text>
+  <g class="ink" font-size="15">
+    <text x="36" y="106">UI edit → Vite HMR WebSocket → browser</text>
+    <text x="36" y="130">zero Go build · zero embed sync · no bundle</text>
+    <text x="36" y="160">Go edit → watcher → temp binary → restart</text>
+    <text x="36" y="184">Skills edit → sync-webui --skills-only</text>
+    <text x="36" y="208">no SPA build · no dist rewrite</text>
+    <text x="36" y="238">Vite proxies /api /mcp /oidc /healthz</text>
+    <text x="36" y="262">backend 127.0.0.1:3000 · issuer = dev origin</text>
+  </g>
+
+  <rect class="green" x="20" y="300" width="520" height="240" rx="12" stroke-width="1.5"/>
+  <text class="g-ink" x="36" y="328" font-size="17" font-weight="700">npm run build / npm start (production)</text>
+  <g class="ink" font-size="15">
+    <text x="36" y="356">tsc -b tsconfig.app.json + vite build</text>
+    <text x="36" y="380">sync-webui: hash contents · write changed only</text>
+    <text x="36" y="404">atomic rename · remove obsolete · recovery</text>
+    <text x="36" y="428">validate dist/index.html + embedded skills</text>
+    <text x="36" y="452">go -C backend build → bin/mawam</text>
+    <text x="36" y="482">npm start skips rebuild when unchanged</text>
+    <text x="36" y="506">one native binary · one port · no Node runtime</text>
+    <text x="36" y="526">release packaging contract unchanged</text>
   </g>
 </svg>

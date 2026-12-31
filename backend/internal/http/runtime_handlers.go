@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -183,18 +185,35 @@ type cancelOnCloseReadCloser struct {
 	rc        io.ReadCloser
 	cancel    context.CancelFunc
 	remaining int64
+	eof       bool
 }
 
 func (b *cancelOnCloseReadCloser) Read(p []byte) (int, error) {
+	if b.eof {
+		return 0, io.EOF
+	}
 	if b.remaining <= 0 {
-		return 0, errors.New("runtime proxy response exceeded size limit")
+		var extra [1]byte
+		m, probeErr := b.rc.Read(extra[:])
+		if m > 0 {
+			b.cancel()
+			_ = b.rc.Close()
+			return 0, errors.New("runtime proxy response exceeded size limit")
+		}
+		if probeErr != nil && !errors.Is(probeErr, io.EOF) {
+			b.cancel()
+			_ = b.rc.Close()
+			return 0, probeErr
+		}
+		b.eof = true
+		return 0, io.EOF
 	}
 	if int64(len(p)) > b.remaining {
 		p = p[:b.remaining]
 	}
 	n, err := b.rc.Read(p)
 	b.remaining -= int64(n)
-	if b.remaining == 0 {
+	if b.remaining == 0 && err == nil {
 		// Probe for an additional byte so exact-limit responses still EOF cleanly.
 		var extra [1]byte
 		m, probeErr := b.rc.Read(extra[:])
@@ -208,10 +227,14 @@ func (b *cancelOnCloseReadCloser) Read(p []byte) (int, error) {
 			_ = b.rc.Close()
 			return n, probeErr
 		}
+		b.eof = true
 		if n > 0 {
 			return n, nil
 		}
 		return 0, io.EOF
+	}
+	if errors.Is(err, io.EOF) {
+		b.eof = true
 	}
 	return n, err
 }
@@ -228,8 +251,16 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 	}
 	projectID := p.ID
 	tail := "/" + strings.TrimPrefix(c.Params("*"), "/")
+	reqLimit := s.runtimeProxyRequestLimit
+	if reqLimit <= 0 {
+		reqLimit = maxRuntimeProxyRequestBodyBytes
+	}
+	respLimit := s.runtimeProxyResponseLimit
+	if respLimit <= 0 {
+		respLimit = maxRuntimeProxyResponseBodyBytes
+	}
 	body := c.Body()
-	if len(body) > maxRuntimeProxyRequestBodyBytes {
+	if int64(len(body)) > reqLimit {
 		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "runtime_request_too_large", "Runtime proxy request body exceeds the configured limit.")
 	}
 	hdrs := make(http.Header)
@@ -237,6 +268,7 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 		hdrs.Add(string(k), string(v))
 	}
 	upstreamCtx, cancel := context.WithCancel(c.UserContext())
+	defer cancel()
 	resp, err := s.opt.Sandbox.ProxyRuntime(
 		upstreamCtx,
 		projectID,
@@ -250,27 +282,89 @@ func (s *server) proxyRuntime(c *fiber.Ctx) error {
 		cancel()
 		return sandboxProblem(c, err)
 	}
-	if resp.ContentLength > maxRuntimeProxyResponseBodyBytes {
+	if resp.ContentLength > respLimit {
 		cancel()
 		_ = resp.Body.Close()
 		return writeProblem(c, fiber.StatusBadGateway, "runtime_response_too_large", "Runtime response exceeds the configured size limit.")
 	}
-	for k, vals := range filterRuntimeResponseHeaders(resp.Header, projectID, s.opt.SecureCookies) {
-		for _, v := range vals {
-			c.Response().Header.Add(k, v)
+	applyHeaders := func() {
+		for k, vals := range filterRuntimeResponseHeaders(resp.Header, projectID, s.opt.SecureCookies) {
+			for _, v := range vals {
+				c.Response().Header.Add(k, v)
+			}
 		}
+		// Workspace API responses are never shared-cacheable; generated backends
+		// cannot relax this via their own Cache-Control header.
+		c.Set("Cache-Control", "no-store")
 	}
-	// Workspace API responses are never shared-cacheable; generated backends
-	// cannot relax this via their own Cache-Control header.
-	c.Set("Cache-Control", "no-store")
-	c.Status(resp.StatusCode)
-	stream := &cancelOnCloseReadCloser{rc: resp.Body, cancel: cancel, remaining: maxRuntimeProxyResponseBodyBytes}
-	streamSize := int(resp.ContentLength)
+	if c.Method() == http.MethodHead {
+		applyHeaders()
+		if resp.ContentLength >= 0 {
+			c.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+		}
+		_ = resp.Body.Close()
+		cancel()
+		return c.Status(resp.StatusCode).Send(nil)
+	}
+	var spillFile *os.File
+	bodyReader := io.ReadCloser(resp.Body)
+	streamSize := resp.ContentLength
 	if streamSize <= 0 {
-		// Unknown/chunked or omitted Content-Length: stream until EOF while enforcing the bound.
-		streamSize = -1
+		// Unknown/chunked or omitted Content-Length: buffer bounded bytes to a temporary
+		// file first so exact/oversized/incomplete responses get a deterministic status
+		// instead of a partially written success response.
+		tmp, err := os.CreateTemp("", "mawam-runtime-proxy-*")
+		if err != nil {
+			_ = resp.Body.Close()
+			cancel()
+			return writeProblem(c, fiber.StatusBadGateway, "runtime_proxy_error", "Runtime proxy response could not be buffered.")
+		}
+		spillFile = tmp
+		written, copyErr := io.Copy(tmp, io.LimitReader(resp.Body, respLimit+1))
+		_ = resp.Body.Close()
+		cleanupTmp := func() {
+			name := tmp.Name()
+			_ = tmp.Close()
+			_ = os.Remove(name)
+		}
+		if copyErr != nil {
+			cleanupTmp()
+			cancel()
+			return writeProblem(c, fiber.StatusBadGateway, "runtime_upstream_incomplete", "Runtime upstream response ended unexpectedly.")
+		}
+		if written > respLimit {
+			cleanupTmp()
+			cancel()
+			return writeProblem(c, fiber.StatusBadGateway, "runtime_response_too_large", "Runtime response exceeds the configured size limit.")
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			cleanupTmp()
+			cancel()
+			return writeProblem(c, fiber.StatusBadGateway, "runtime_proxy_error", "Runtime proxy response could not be read.")
+		}
+		bodyReader = tmp
+		streamSize = written
 	}
-	if err := c.SendStream(stream, streamSize); err != nil {
+	applyHeaders()
+	c.Status(resp.StatusCode)
+	if spillFile != nil {
+		file := spillFile
+		c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
+			name := file.Name()
+			defer func() {
+				_ = file.Close()
+				_ = os.Remove(name)
+				cancel()
+			}()
+			if _, err := io.Copy(w, file); err != nil {
+				return
+			}
+			_ = w.Flush()
+		})
+		return nil
+	}
+	stream := &cancelOnCloseReadCloser{rc: bodyReader, cancel: cancel, remaining: respLimit}
+	if err := c.SendStream(stream, int(streamSize)); err != nil {
 		_ = stream.Close()
 		return err
 	}

@@ -101,7 +101,10 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 	// 2. Real connector-sqlite sandboxed SQL inspection & two-project isolation
 	ctx := context.Background()
 	for _, pair := range []struct{ id, val string }{{"hc-sql", "real-connector-proj-a"}, {"hc-sql-b", "real-connector-proj-b"}} {
-		dbPath := filepath.Join(dir, pair.id, "app.db")
+		dbPath := filepath.Join(dir, ".mawam-projects", pair.id, "app.db")
+		if mkErr := os.MkdirAll(filepath.Dir(dbPath), 0o750); mkErr != nil {
+			t.Fatal(mkErr)
+		}
 		dbConn, dErr := sql.Open("sqlite", dbPath)
 		if dErr != nil {
 			t.Fatal(dErr)

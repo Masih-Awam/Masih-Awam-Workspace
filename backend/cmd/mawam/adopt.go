@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/launch"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
 
@@ -23,39 +24,83 @@ func (m *multiFlag) Set(v string) error {
 	return nil
 }
 
-// runAdoptUnownedProjects explicitly assigns legacy projects without an owner to a named
-// user ID. It is the documented recovery path after ownership checks become fail-closed.
+// runAdoptUnownedProjects explicitly assigns legacy projects without an owner
+// to a verified existing user. It is the documented offline recovery path after
+// ownership checks become fail-closed.
 func runAdoptUnownedProjects(args []string) error {
 	fs := flag.NewFlagSet("adopt-unowned-projects", flag.ContinueOnError)
-	owner := fs.String("owner", "", "owner user ID to assign to unowned legacy projects")
-	projectsDir := fs.String("projects-dir", "", "projects directory (defaults to PROJECTS_DIR or XDG data projects)")
+	ownerEmail := fs.String("owner-email", "", "existing user email to assign as project owner")
+	ownerID := fs.String("owner-id", "", "existing user ID to assign as project owner")
+	projectsDir := fs.String("projects-dir", "", "projects directory (defaults to effective PROJECTS_DIR/XDG path)")
+	all := fs.Bool("all", false, "explicitly confirm bulk adoption of all currently unowned projects")
 	var ids multiFlag
-	fs.Var(&ids, "id", "optional project ID(s) to adopt (comma-separated or repeated)")
+	fs.Var(&ids, "id", "project ID(s) to adopt (comma-separated or repeated)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	ownerID := strings.TrimSpace(*owner)
-	if ownerID == "" {
-		return fmt.Errorf("--owner <user-id> is required")
+	email := strings.ToLower(strings.TrimSpace(*ownerEmail))
+	id := strings.TrimSpace(*ownerID)
+	if (email == "") == (id == "") {
+		return fmt.Errorf("specify exactly one of --owner-email <email> or --owner-id <user-id>")
+	}
+	if len(ids) == 0 && !*all {
+		return fmt.Errorf("select explicit project IDs with --id <id> or confirm bulk adoption with --all")
+	}
+	// Resolve the same effective XDG/MAWAM_HOME defaults used by serve/desktop.
+	paths, err := launch.ApplyConfigDefaults(launch.ServeFlags{})
+	if err != nil {
+		return err
+	}
+	_ = paths
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(cfg.DBDriver, "sqlite") {
+		if _, statErr := os.Stat(cfg.DBDSN); statErr != nil {
+			return fmt.Errorf("application database %q is not accessible: %w", cfg.DBDSN, statErr)
+		}
+	}
+	db, err := store.Open(cfg.DBDriver, cfg.DBDSN)
+	if err != nil {
+		return fmt.Errorf("open application database: %w", err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		defer func() { _ = sqlDB.Close() }()
+	}
+	repo := store.NewRepo(db)
+	var userEmailResult string
+	var resolvedOwnerID string
+	if email != "" {
+		user, lookupErr := repo.UserByEmail(context.Background(), email)
+		if lookupErr != nil {
+			return fmt.Errorf("verify owner email %q: %w", email, lookupErr)
+		}
+		resolvedOwnerID = user.ID
+		userEmailResult = user.Email
+	} else {
+		user, lookupErr := repo.UserByID(context.Background(), id)
+		if lookupErr != nil {
+			return fmt.Errorf("verify owner ID %q: %w", id, lookupErr)
+		}
+		resolvedOwnerID = user.ID
+		userEmailResult = user.Email
 	}
 	dir := strings.TrimSpace(*projectsDir)
 	if dir == "" {
-		dir = strings.TrimSpace(os.Getenv("PROJECTS_DIR"))
-	}
-	if dir == "" {
-		dir = config.ResolveXDGPaths().ProjectsDir
+		dir = cfg.ProjectsDir
 	}
 	projects, err := store.NewFileProjectStore(dir)
 	if err != nil {
 		return err
 	}
-	adopted, skipped, err := projects.AdoptUnownedProjects(context.Background(), ownerID, ids)
+	adopted, skipped, err := projects.AdoptUnownedProjects(context.Background(), resolvedOwnerID, ids, *all)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Adopted %d unowned project(s); skipped %d already-owned project(s).\n", len(adopted), len(skipped))
-	for _, id := range adopted {
-		fmt.Printf("adopted: %s\n", id)
+	fmt.Printf("Adopted %d unowned project(s) for %s (%s); skipped %d already-owned project(s).\n", len(adopted), userEmailResult, resolvedOwnerID, len(skipped))
+	for _, adoptedID := range adopted {
+		fmt.Printf("adopted: %s\n", adoptedID)
 	}
 	return nil
 }

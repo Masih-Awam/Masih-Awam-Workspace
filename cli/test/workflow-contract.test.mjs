@@ -73,13 +73,13 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
   assert.match(text, /--releases-file "\$RUNNER_TEMP\/release-list\.json"/);
 
   const uploadBlocks = text.split("uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7").slice(1);
-  assert.equal(uploadBlocks.length, 3, "expected SPA, Windows screenshot evidence, and native release artifact uploads");
+  assert.equal(uploadBlocks.length, 4, "expected SPA, Windows screenshot evidence, native release assets, and retained SBOM uploads");
   for (const block of uploadBlocks) {
     assert.match(block.slice(0, 400), /overwrite: true/, "every artifact upload must overwrite on retry");
   }
   assert.match(uploadBlocks[0].slice(0, 400), /name: frontend-app-dist/);
   assert.match(text, /name: windows-desktop-smoke-screenshot\n          path: windows-desktop-smoke\.png\n          if-no-files-found: error\n          overwrite: true/);
-  assert.equal((text.match(/^          overwrite: true$/gm) ?? []).length, 3);
+  assert.equal((text.match(/^          overwrite: true$/gm) ?? []).length, 4);
   for (const name of ["release-linux", "release-windows", "release-darwin"]) {
     assert.match(text, new RegExp(`^          name: ${name}$`, "m"));
   }
@@ -159,4 +159,20 @@ test("workflow pins all actions to verified commit SHAs, runtimes, checksum mode
   assert.match(text, /subject-path: \|\n\s+release-assets\/mawam-cli-linux-amd64/);
   assert.match(text, /attestation-artifacts\/checksums\.txt/);
   assert.match(text, /attestation-artifacts\/sbom\.cdx\.json/);
+});
+
+test("publish workflow generates and verifies SBOM/checksums/attestation before public release and scopes immutable policy token", () => {
+  const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+  const publishJob = text.slice(text.indexOf("\n  publish-release:\n"));
+  const sbomIdx = publishJob.indexOf("scripts/release/sbom.mjs");
+  const checksumsIdx = publishJob.indexOf("scripts/release/checksums.mjs");
+  const attestIdx = publishJob.indexOf("uses: actions/attest-build-provenance@");
+  const publishIdx = publishJob.indexOf("scripts/release/publish.mjs");
+  assert.ok(sbomIdx > 0 && checksumsIdx > sbomIdx, "SBOM and checksum subject must be generated");
+  assert.ok(attestIdx > checksumsIdx, "attestation must follow SBOM/checksums");
+  assert.ok(publishIdx > attestIdx, "public release publish must run only after attestation succeeds");
+  assert.match(publishJob, /name: release-sbom/);
+  assert.match(publishJob, /MAWAM_IMMUTABLE_RELEASES_TOKEN: \$\{\{ secrets\.MAWAM_IMMUTABLE_RELEASES_TOKEN \}\}/);
+  assert.equal(/MAWAM_IMMUTABLE_RELEASES_ENABLED/.test(publishJob), false, "no owner-variable confirmation may bypass the read-only policy API preflight");
+  assert.match(publishJob, /--checksums-file "attestation-artifacts\/checksums\.txt"/);
 });

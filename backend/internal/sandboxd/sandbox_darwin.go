@@ -29,6 +29,7 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 	caps.ActiveDriver = DriverSeatbelt
 	caps.FilesystemIsolation = true
 	caps.NetworkIsolation = true
+	caps.RuntimeEgressIsolation = true
 	caps.ResourceLimits = true
 	caps.Resources = ResourceCapabilities{CPUTime: true, MaxFileSize: true, MaxOpenFiles: true}
 	return caps
@@ -132,6 +133,7 @@ func writeSeatbeltProfile(spec shimSpec) (string, error) {
 }
 
 func applyLandlockSelf(_ shimSpec) error { return nil }
+func applyEgressSocketPolicy() error     { return nil }
 
 func execTarget(target string, args []string, env []string) error {
 	return syscall.Exec(target, args, env)

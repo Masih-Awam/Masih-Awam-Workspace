@@ -90,6 +90,7 @@ function createFakeApi({
   throwAfterPublish = false,
   failLatestAfterPublishCount = 0,
   immutableReleasesEnabled = true,
+  immutablePolicyStatus = 200,
   createTagOnUpload = null,
 } = {}) {
   let nextReleaseId = 1;
@@ -103,6 +104,7 @@ function createFakeApi({
     throwAfterPublish,
     failLatestAfterPublishCount,
     immutableReleasesEnabled,
+    immutablePolicyStatus,
     createTagOnUpload,
     uploadAttempts: 0,
     calls: { listTags: 0, listReleases: 0, deleteRelease: 0, createDraft: 0, upload: 0, publish: 0, download: 0, latest: 0 },
@@ -204,7 +206,14 @@ function createFakeApi({
       const release = state.releases.get(state.latestId);
       return release ? publicRelease(release) : null;
     },
-    async getImmutableReleasesPolicy() {
+    async getImmutableReleasesPolicy(policyToken) {
+      if (!policyToken) throw new Error("immutable releases policy requires a dedicated token");
+      if (state.immutablePolicyStatus !== 200) {
+        const err = new Error(`policy HTTP ${state.immutablePolicyStatus}`);
+        err.status = state.immutablePolicyStatus;
+        err.statusCode = state.immutablePolicyStatus;
+        throw err;
+      }
       return { enabled: state.immutableReleasesEnabled, enforced_by_owner: state.immutableReleasesEnabled };
     },
     async getTagCommit(tag) {
@@ -223,6 +232,7 @@ function publishOptions(assetsDir, api, overrides = {}) {
     ref: "refs/heads/main",
     repository: "Masih-Awam/Masih-Awam-Workspace",
     api,
+    immutablePolicyToken: "policy-read-only-token",
     verifyMainHead: async () => REVISION,
     log: () => {},
     ...overrides,
@@ -722,6 +732,61 @@ test("planPublication never deletes foreign drafts without this run marker", asy
     assert.equal(api.state.calls.deleteRelease, 0);
     assert.ok(api.state.releases.has(foreign.id), "foreign draft must be preserved");
     assert.equal(api.state.calls.createDraft, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("publishRelease fails closed without read-only immutable policy preflight token", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-policy-confirm-"));
+  try {
+    writeAssets(tmp);
+    const api = createFakeApi();
+    await assert.rejects(
+      () => publishRelease(publishOptions(tmp, api, { immutablePolicyToken: "" })),
+      /immutable releases preflight blocked/i,
+    );
+    assert.equal(api.state.calls.createDraft, 0);
+    assert.equal(api.state.calls.publish, 0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("immutable policy preflight reports 403/404 permission and disabled semantics", async () => {
+  for (const [status, pattern] of [[403, /403/], [404, /404/], [401, /401/]]) {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), `mawam-policy-${status}-`));
+    try {
+      writeAssets(tmp);
+      const api = createFakeApi({ immutablePolicyStatus: status });
+      await assert.rejects(
+        () => publishRelease(publishOptions(tmp, api)),
+        pattern,
+      );
+      assert.equal(api.state.calls.createDraft, 0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+});
+
+test("publishRelease refuses a prepared checksum subject that differs from local asset digests", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-checksum-mismatch-"));
+  try {
+    writeAssets(tmp);
+    const checksumsFile = path.join(path.dirname(tmp), `${path.basename(tmp)}-checksums.txt`);
+    writeFileSync(checksumsFile, `${"0".repeat(64)}  mawam-cli-linux-amd64\n`);
+    try {
+    const api = createFakeApi();
+    await assert.rejects(
+      () => publishRelease(publishOptions(tmp, api, { checksumsFile })),
+      /prepared checksums subject/i,
+    );
+    assert.equal(api.state.calls.createDraft, 0);
+    assert.equal(api.state.calls.upload, 0);
+    } finally {
+      rmSync(checksumsFile, { force: true });
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

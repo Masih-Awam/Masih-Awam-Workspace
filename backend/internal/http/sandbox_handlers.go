@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -156,13 +157,35 @@ func (s *server) connectorSkip(c *fiber.Ctx) error {
 }
 
 // dbTest checks a project's database connection through the sandbox. The password travels in the body only.
+// When projectId is supplied, ownership is verified and the preflight resolves the same
+// project-scoped target as execution; otherwise SQLite preflight uses an isolated probe scope.
 func (s *server) dbTest(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
 	}
 	var req projectdb.Request
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	projectID := strings.TrimSpace(req.ProjectID)
+	if projectID != "" {
+		if !domain.ValidProjectID(projectID) {
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
+		}
+		if s.opt.Projects == nil {
+			return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
+		}
+		p, pErr := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
+		if pErr != nil {
+			return projectError(c, pErr)
+		}
+		if !canAccessProject(user, p) {
+			return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+		}
+		req.ProjectID = p.ID
+	} else if strings.EqualFold(strings.TrimSpace(req.Engine), "sqlite") {
+		req.ProjectID = projectdb.ProbeProject
 	}
 	res, err := s.opt.Sandbox.Test(c.UserContext(), req)
 	if err != nil {

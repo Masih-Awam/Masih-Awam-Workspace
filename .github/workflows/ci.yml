@@ -729,19 +729,6 @@ jobs:
           name: release-darwin
           path: release-assets
           digest-mismatch: error
-      - name: Publish patch release with verified assets
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          node scripts/release/publish.mjs \
-            --version "${{ needs.resolve-version.outputs.version }}" \
-            --revision "${{ needs.resolve-version.outputs.revision }}" \
-            --assets-dir "release-assets" \
-            --run-id "${{ github.run_id }}" \
-            --ref "${{ github.ref }}" \
-            --repository "${{ github.repository }}" \
-            --remote origin
       - name: Generate release SBOM and attestation checksum subject
         run: |
           set -euo pipefail
@@ -750,15 +737,17 @@ jobs:
             --version "${{ needs.resolve-version.outputs.version }}" \
             --revision "${{ needs.resolve-version.outputs.revision }}" \
             --out attestation-artifacts/sbom.cdx.json
-          (cd release-assets && sha256sum \
-            mawam-cli-linux-amd64 \
-            mawam-cli-macos-amd64 \
-            mawam-cli-windows-amd64.exe \
-            mawam-desktop-linux-amd64.AppImage \
-            mawam-desktop-macos-amd64.dmg \
-            mawam-desktop-windows-amd64-setup.exe \
-            | sort -k2 > ../attestation-artifacts/checksums.txt)
-      - name: Attest release build provenance
+          node scripts/release/checksums.mjs \
+            --assets-dir release-assets \
+            --out attestation-artifacts/checksums.txt
+      - name: Upload retained release SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-sbom
+          path: attestation-artifacts/sbom.cdx.json
+          if-no-files-found: error
+          overwrite: true
+      - name: Attest release build provenance before publication
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
@@ -770,3 +759,19 @@ jobs:
             release-assets/mawam-desktop-windows-amd64-setup.exe
             attestation-artifacts/checksums.txt
             attestation-artifacts/sbom.cdx.json
+      - name: Publish patch release with verified assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MAWAM_IMMUTABLE_RELEASES_TOKEN: ${{ secrets.MAWAM_IMMUTABLE_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/release/publish.mjs \
+            --version "${{ needs.resolve-version.outputs.version }}" \
+            --revision "${{ needs.resolve-version.outputs.revision }}" \
+            --assets-dir "release-assets" \
+            --checksums-file "attestation-artifacts/checksums.txt" \
+            --run-id "${{ github.run_id }}" \
+            --ref "${{ github.ref }}" \
+            --repository "${{ github.repository }}" \
+            --remote origin

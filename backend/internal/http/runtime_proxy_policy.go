@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 )
@@ -167,16 +168,52 @@ func filterRuntimeResponseHeaders(in http.Header, projectID string, secureCookie
 }
 
 // sanitizeRuntimeLocation keeps redirects inside this project's runtime proxy
-// namespace; absolute, protocol-relative, scheme-changing and malformed values
-// are dropped so generated apps cannot emit open redirects from Workspace origin.
+// namespace. It rejects absolute/protocol-relative URLs, scheme smuggling,
+// backslashes/control characters, dot-segments (raw or percent-encoded), and
+// re-encodes the normalized path under the project's runtime prefix.
 func sanitizeRuntimeLocation(raw, projectID string) string {
 	loc := strings.TrimSpace(raw)
-	if loc == "" || !strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "//") || strings.ContainsAny(loc, "\\\r\n") || strings.Contains(loc, "://") {
+	if loc == "" || strings.HasPrefix(loc, "//") || strings.ContainsAny(loc, "\\\r\n\x00") || strings.Contains(loc, "://") {
+		return ""
+	}
+	u, err := url.Parse(loc)
+	if err != nil || u.IsAbs() || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return ""
+	}
+	if !strings.HasPrefix(u.Path, "/") {
+		return ""
+	}
+	decoded, err := url.PathUnescape(u.Path)
+	if err != nil || strings.ContainsAny(decoded, "\\\r\n\x00") {
+		return ""
+	}
+	for _, segment := range strings.Split(decoded, "/") {
+		if segment == "." || segment == ".." {
+			return ""
+		}
+	}
+	cleaned := path.Clean(decoded)
+	if cleaned == "." || !strings.HasPrefix(cleaned, "/") {
 		return ""
 	}
 	basePath := "/api/v1/runtime/" + projectID
-	if loc == basePath || strings.HasPrefix(loc, basePath+"/") || strings.HasPrefix(loc, basePath+"?") {
-		return loc
+	final := cleaned
+	if final != basePath && !strings.HasPrefix(final, basePath+"/") {
+		final = basePath + final
 	}
-	return basePath + loc
+	if final != basePath && !strings.HasPrefix(final, basePath+"/") {
+		return ""
+	}
+	query := u.RawQuery
+	if strings.ContainsAny(query, "\r\n\x00") {
+		return ""
+	}
+	out := url.URL{Path: final, RawQuery: query}
+	if u.Fragment != "" {
+		if strings.ContainsAny(u.Fragment, "\r\n\x00") {
+			return ""
+		}
+		out.Fragment = u.Fragment
+	}
+	return out.String()
 }

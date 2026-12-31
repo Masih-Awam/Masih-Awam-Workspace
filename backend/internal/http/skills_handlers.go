@@ -39,7 +39,7 @@ func (s *server) listSkills(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusInternalServerError, "skills_unavailable", "Built-in skills are unavailable: "+err.Error())
 	}
 
-	origin := s.requestOrigin(c)
+	origin := s.canonicalOrigin(c)
 	out := make([]skillSummary, 0, len(cat.Skills))
 	for _, entry := range cat.Skills {
 		files := make([]skillFileEntry, 0, len(entry.Files))
@@ -67,7 +67,6 @@ func (s *server) listSkills(c *fiber.Ctx) error {
 	// The manifest embeds absolute URLs derived from the request origin/proxy headers, so it
 	// must never be stored in a shared cache or reused across hosts.
 	c.Set("Cache-Control", "private, no-store")
-	c.Set("Vary", "Host, X-Forwarded-Host, X-Forwarded-Proto")
 	c.Set("ETag", `"`+cat.BundleDigest+`"`)
 	return c.JSON(fiber.Map{
 		"manifestVersion":   cat.ManifestVersion,

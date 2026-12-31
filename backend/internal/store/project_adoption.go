@@ -12,6 +12,8 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
+var errAdoptionAlreadyOwned = errors.New("project already has an owner")
+
 // AdoptableProjectStore is the minimal store surface needed for explicit legacy
 // project ownership adoption (implemented by FileProjectStore and Repo).
 type AdoptableProjectStore interface {
@@ -20,10 +22,18 @@ type AdoptableProjectStore interface {
 	SaveProject(ctx context.Context, p *domain.Project) error
 }
 
-// AdoptUnownedProjects explicitly assigns legacy projects with an empty OwnerID to ownerID.
-// Already-owned projects are never reassigned. The operation is idempotent and non-destructive:
-// existing model data is preserved; only ownerId/owner_id is filled in for unowned projects.
-func AdoptUnownedProjects(ctx context.Context, s AdoptableProjectStore, ownerID string, projectIDs []string) (adopted []string, skipped []string, err error) {
+// atomicAdoptionStore is implemented by stores that can atomically claim one
+// unowned project under their project write lock/transaction.
+type atomicAdoptionStore interface {
+	AdoptUnownedProject(ctx context.Context, projectID, ownerID string) (bool, error)
+}
+
+// AdoptUnownedProjects explicitly assigns legacy projects with an empty OwnerID
+// to ownerID. Already-owned projects are never reassigned. Callers must pass
+// explicit project IDs or confirm bulk adoption via AllowAll. Unknown IDs fail
+// before any mutation. Each project is adopted atomically; partial failure never
+// reassigns a project that already has an owner.
+func AdoptUnownedProjects(ctx context.Context, s AdoptableProjectStore, ownerID string, projectIDs []string, allowAll bool) (adopted []string, skipped []string, err error) {
 	if s == nil {
 		return nil, nil, errors.New("project store is not configured")
 	}
@@ -31,41 +41,90 @@ func AdoptUnownedProjects(ctx context.Context, s AdoptableProjectStore, ownerID 
 	if ownerID == "" {
 		return nil, nil, errors.New("owner ID is required")
 	}
+	atomicStore, hasAtomic := s.(atomicAdoptionStore)
 	projects, err := s.ListProjects(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	filter := map[string]bool{}
-	for _, id := range projectIDs {
-		if id = strings.TrimSpace(id); id != "" {
-			filter[id] = true
-		}
+	byID := make(map[string]domain.Project, len(projects))
+	for _, p := range projects {
+		byID[p.ID] = p
 	}
-	sort.Slice(projects, func(i, j int) bool { return projects[i].ID < projects[j].ID })
-	for i := range projects {
-		p := projects[i]
-		if len(filter) > 0 && !filter[p.ID] {
-			continue
+	var ids []string
+	seen := map[string]bool{}
+	if len(projectIDs) == 0 {
+		if !allowAll {
+			return nil, nil, errors.New("no project IDs selected; pass --id <id> or explicitly confirm bulk adoption with --all")
 		}
+		for id := range byID {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+	} else {
+		for _, raw := range projectIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if !domain.ValidProjectID(id) {
+				return nil, nil, fmt.Errorf("invalid project ID %q", id)
+			}
+			if _, ok := byID[id]; !ok {
+				return nil, nil, fmt.Errorf("unknown project ID %q", id)
+			}
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			return nil, nil, errors.New("no project IDs selected")
+		}
+		sort.Strings(ids)
+	}
+	for _, id := range ids {
+		p := byID[id]
 		if strings.TrimSpace(p.OwnerID) != "" {
-			skipped = append(skipped, p.ID)
+			skipped = append(skipped, id)
 			continue
 		}
-		doc, parseErr := studio.ParseDocument(p.Data)
-		if parseErr != nil {
-			return adopted, skipped, fmt.Errorf("project %q has invalid data: %w", p.ID, parseErr)
+		var claimed bool
+		var claimErr error
+		if hasAtomic {
+			claimed, claimErr = atomicStore.AdoptUnownedProject(ctx, id, ownerID)
+		} else {
+			doc, parseErr := parseProjectForAdoption(p, ownerID)
+			if parseErr != nil {
+				claimErr = parseErr
+			} else {
+				p.OwnerID = ownerID
+				p.Data = doc
+				claimErr = s.SaveProject(ctx, &p)
+				claimed = claimErr == nil
+			}
 		}
-		doc["ownerId"] = ownerID
-		encoded, mErr := json.Marshal(doc)
-		if mErr != nil {
-			return adopted, skipped, fmt.Errorf("project %q owner update failed: %w", p.ID, mErr)
+		if claimErr != nil {
+			return adopted, skipped, fmt.Errorf("adopt project %q: %w", id, claimErr)
 		}
-		p.OwnerID = ownerID
-		p.Data = string(encoded)
-		if saveErr := s.SaveProject(ctx, &p); saveErr != nil {
-			return adopted, skipped, fmt.Errorf("adopt project %q: %w", p.ID, saveErr)
+		if claimed {
+			adopted = append(adopted, id)
+		} else {
+			skipped = append(skipped, id)
 		}
-		adopted = append(adopted, p.ID)
 	}
 	return adopted, skipped, nil
+}
+
+func parseProjectForAdoption(p domain.Project, ownerID string) (string, error) {
+	doc, err := studio.ParseDocument(p.Data)
+	if err != nil {
+		return "", err
+	}
+	doc["ownerId"] = ownerID
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }

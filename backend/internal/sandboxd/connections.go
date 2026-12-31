@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -201,4 +202,47 @@ func info(s stored) projectdb.ConnectionInfo {
 		Engine: r.Engine, Host: r.Host, Port: r.Port, Database: r.Database, Username: r.Username,
 		Schema: s.Schema, SSLMode: r.SSL.Mode, HasPassword: r.Password != "",
 	}
+}
+
+// DatabaseRefs returns normalized SQLite relative database paths referenced by saved
+// project connections, mapped to their project IDs. Used to refuse ambiguous legacy
+// database migration when multiple projects claim the same old flat path.
+func (c *Connections) DatabaseRefs() (map[string][]string, error) {
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string][]string{}, nil
+		}
+		return nil, err
+	}
+	refs := map[string][]string{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".enc") {
+			continue
+		}
+		project := strings.TrimSuffix(entry.Name(), ".enc")
+		if !projectID.MatchString(project) {
+			continue
+		}
+		st, readErr := c.read(project)
+		if readErr != nil {
+			if errors.Is(readErr, ErrNoConnection) {
+				continue
+			}
+			return nil, readErr
+		}
+		if !strings.EqualFold(strings.TrimSpace(st.Request.Engine), "sqlite") {
+			continue
+		}
+		db := strings.TrimSpace(st.Request.Database)
+		if db == "" {
+			continue
+		}
+		clean := path.Clean(strings.ReplaceAll(db, "\\", "/"))
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || strings.Contains(clean, ":") {
+			continue
+		}
+		refs[clean] = append(refs[clean], project)
+	}
+	return refs, nil
 }

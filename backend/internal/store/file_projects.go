@@ -427,8 +427,8 @@ func (s *FileProjectStore) MutateProject(
 }
 
 // AdoptUnownedProjects explicitly assigns legacy unowned projects to ownerID.
-func (s *FileProjectStore) AdoptUnownedProjects(ctx context.Context, ownerID string, projectIDs []string) ([]string, []string, error) {
-	return AdoptUnownedProjects(ctx, s, ownerID, projectIDs)
+func (s *FileProjectStore) AdoptUnownedProjects(ctx context.Context, ownerID string, projectIDs []string, allowAll bool) ([]string, []string, error) {
+	return AdoptUnownedProjects(ctx, s, ownerID, projectIDs, allowAll)
 }
 
 // DeleteProject removes a project directory from disk under an exclusive per-project lock.

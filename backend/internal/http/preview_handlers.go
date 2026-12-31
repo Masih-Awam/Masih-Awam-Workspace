@@ -147,7 +147,7 @@ func (s *server) proxyIDEPreview(c *fiber.Ctx) error {
 	}
 	relPath := "/" + strings.TrimPrefix(c.Params("*"), "/")
 	rawQuery := string(c.Request().URI().QueryString())
-	resp, err := s.previewMgr.ProxyHTTPForOrigin(c.UserContext(), p.ID, c.Method(), relPath, rawQuery, c.Body(), c.Get("Content-Type"), s.requestOrigin(c))
+	resp, err := s.previewMgr.ProxyHTTPForOrigin(c.UserContext(), p.ID, c.Method(), relPath, rawQuery, c.Body(), c.Get("Content-Type"), s.canonicalOrigin(c))
 	if err != nil {
 		return previewBrokerError(c, err)
 	}

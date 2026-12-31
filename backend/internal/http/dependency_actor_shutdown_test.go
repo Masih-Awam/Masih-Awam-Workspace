@@ -168,15 +168,15 @@ func TestDependencyOperationsAreActorPrivateAndLogsRedactedOverHTTP(t *testing.T
 		t.Fatalf("actor B get must be hidden 404 without details: %d %s", getB.StatusCode, bodyB)
 	}
 	retryB := e.apiCall("POST", "/api/v1/dependencies/operations/"+opA.ID+"/retry", `{}`, map[string]string{"Origin": issuer, "Content-Type": "application/json"})
-	if retryB.StatusCode != http.StatusNotFound {
-		t.Fatalf("actor B retry must be hidden 404: %d %s", retryB.StatusCode, readBody(retryB))
+	if retryB.StatusCode != http.StatusForbidden || !strings.Contains(readBody(retryB), "instance_admin_required") {
+		t.Fatalf("non-admin actor B retry must fail closed with 403 instance_admin_required: %d", retryB.StatusCode)
 	}
 	conflictB := e.apiCall("POST", "/api/v1/dependencies/operations",
 		`{"kind":"toolchain","targetId":"sqlite","action":"install"}`,
 		map[string]string{"Origin": issuer, "Content-Type": "application/json"})
 	conflictBody := readBody(conflictB)
-	if conflictB.StatusCode != http.StatusConflict || !strings.Contains(conflictBody, `"code":"operation_conflict"`) || strings.Contains(conflictBody, secret) || strings.Contains(conflictBody, "working on") {
-		t.Fatalf("actor B conflict response unexpected: %d %s", conflictB.StatusCode, conflictBody)
+	if conflictB.StatusCode != http.StatusForbidden || !strings.Contains(conflictBody, "instance_admin_required") || strings.Contains(conflictBody, secret) || strings.Contains(conflictBody, "working on") {
+		t.Fatalf("non-admin actor B start must fail closed with 403 instance_admin_required: %d %s", conflictB.StatusCode, conflictBody)
 	}
 
 	// Actor A still owns the operation after switching sessions back.

@@ -206,7 +206,11 @@ func (d *Daemon) dbTest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, projectdb.Result{Message: name + " support is coming soon."})
 		return
 	}
-	resp, status, err := d.run(r.Context(), req.Engine, "", protocol.Request{Op: "test", Test: &req}, d.cfg.TestTimeout)
+	project := strings.TrimSpace(req.ProjectID)
+	if req.Engine == "sqlite" && project == "" {
+		project = projectdb.ProbeProject
+	}
+	resp, status, err := d.run(r.Context(), req.Engine, project, protocol.Request{Op: "test", Test: &req}, d.cfg.TestTimeout)
 	if err != nil {
 		d.runFailed(w, req.Engine, status, err)
 		return
@@ -309,6 +313,8 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (d *Daemon) runFailed(w http.ResponseWriter, engine string, status int, err error) {
 	switch {
+	case errors.Is(err, errSQLiteLegacyConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "legacy_database_conflict", "message": err.Error()})
 	case errors.Is(err, ErrUnknownEngine):
 		writeJSON(w, http.StatusOK, projectdb.Result{Message: "Unknown database engine."})
 	case errors.Is(err, ErrNotInstalled):
@@ -545,6 +551,18 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 // run starts the installed connector for an engine, gives it one request and reads its one answer. The connector
 // sees only the limits in ConnectorEnv, and is killed when the time is up.
 func (d *Daemon) run(ctx context.Context, engine, project string, req protocol.Request, timeout time.Duration) (protocol.Response, int, error) {
+	if engine == "sqlite" && project != "" {
+		var database string
+		switch {
+		case req.Data != nil:
+			database = req.Data.Connection.Database
+		case req.Test != nil:
+			database = req.Test.Database
+		}
+		if err := d.prepareSQLiteScope(project, database); err != nil {
+			return protocol.Response{}, http.StatusConflict, err
+		}
+	}
 	path, args, err := d.store.RunSpec(engine)
 	if err != nil {
 		return protocol.Response{}, 0, err

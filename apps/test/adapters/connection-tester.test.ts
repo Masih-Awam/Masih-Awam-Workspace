@@ -82,6 +82,8 @@ describe("testPayload", () => {
       "pw",
     );
     expect(payload).toMatchObject({ host: "postgres", ssl: { mode: "verify-full", ca: "CA-PEM", cert: "", key: "" } });
+    expect(payload).not.toHaveProperty("projectId");
+    expect(testPayload(postgres, "pw", "proj-1")).toMatchObject({ projectId: "proj-1" });
   });
 });
 

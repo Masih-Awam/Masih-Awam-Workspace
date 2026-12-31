@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -146,13 +145,6 @@ type VerifyService struct {
 	receiptKeyErr       error
 }
 
-// receiptKnownKeys records server-side receipt signing keys loaded by VerifyService instances
-// so legacy package-level validation helpers can verify HMAC-bound receipts without exposing keys.
-var (
-	receiptKnownKeysMu sync.RWMutex
-	receiptKnownKeys   = map[string][]byte{}
-)
-
 // NewVerifyService constructs a VerifyService rooted at projectsDir and execRoot.
 func NewVerifyService(src *sourcefiles.Service, projectsDir, execRoot string, caches *CacheCoordinator) *VerifyService {
 	if caches == nil {
@@ -169,86 +161,6 @@ func NewVerifyService(src *sourcefiles.Service, projectsDir, execRoot string, ca
 }
 
 // SetGrants attaches the scoped GrantStore for MCP agent verification admission and revocation cancellation.
-// ensureReceiptKey loads (or initializes once) the persistent HMAC key used to authenticate
-// verification receipts. Missing key material is created atomically with 0600 permissions;
-// unreadable or malformed key files fail closed.
-func (s *VerifyService) ensureReceiptKey() ([]byte, error) {
-	s.receiptKeyMu.Lock()
-	defer s.receiptKeyMu.Unlock()
-	if len(s.receiptKey) == 32 {
-		return s.receiptKey, nil
-	}
-	if s.receiptKeyErr != nil {
-		return nil, s.receiptKeyErr
-	}
-	if strings.TrimSpace(s.execRoot) == "" {
-		s.receiptKeyErr = errors.New("verification receipt key root is not configured")
-		return nil, s.receiptKeyErr
-	}
-	keyPath := filepath.Join(s.execRoot, "verify", "receipt.key")
-	raw, err := os.ReadFile(keyPath)
-	if errors.Is(err, os.ErrNotExist) {
-		raw = make([]byte, 32)
-		if _, rErr := rand.Read(raw); rErr != nil {
-			s.receiptKeyErr = fmt.Errorf("generate verification receipt key: %w", rErr)
-			return nil, s.receiptKeyErr
-		}
-		if err := os.MkdirAll(filepath.Dir(keyPath), 0o750); err != nil {
-			s.receiptKeyErr = err
-			return nil, err
-		}
-		tmp := keyPath + ".tmp"
-		if err := writeSyncedFile(tmp, raw, 0o600); err != nil {
-			s.receiptKeyErr = err
-			return nil, err
-		}
-		if err := os.Rename(tmp, keyPath); err != nil {
-			_ = os.Remove(tmp)
-			s.receiptKeyErr = err
-			return nil, err
-		}
-	} else if err != nil {
-		s.receiptKeyErr = fmt.Errorf("read verification receipt key: %w", err)
-		return nil, s.receiptKeyErr
-	}
-	if len(raw) != 32 {
-		s.receiptKeyErr = errors.New("verification receipt key is invalid")
-		return nil, s.receiptKeyErr
-	}
-	s.receiptKey = append([]byte(nil), raw...)
-	receiptKnownKeysMu.Lock()
-	receiptKnownKeys[string(raw)] = append([]byte(nil), raw...)
-	receiptKnownKeysMu.Unlock()
-	return s.receiptKey, nil
-}
-
-func receiptDigestWithKey(rec SourceVerificationReceipt, key []byte) string {
-	copyRec := rec
-	copyRec.ReceiptDigest = ""
-	copyRec.Stale = false
-	raw, _ := json.Marshal(copyRec)
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write(raw)
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// computeReceiptDigest signs the receipt with this service's persistent HMAC key.
-func (s *VerifyService) computeReceiptDigest(rec SourceVerificationReceipt) (string, error) {
-	key, err := s.ensureReceiptKey()
-	if err != nil {
-		return "", err
-	}
-	return receiptDigestWithKey(rec, key), nil
-}
-
-func (s *VerifyService) validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt) error {
-	key, err := s.ensureReceiptKey()
-	if err != nil {
-		return ErrReceiptUntrusted
-	}
-	return validateReceiptForPromotionWithKey(projectID, rec, []byte(key))
-}
-
 func (s *VerifyService) SetGrants(gs *GrantStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -664,6 +576,11 @@ func (s *VerifyService) ListReceipts(projectID string) ([]SourceVerificationRece
 				}
 				if curRev > 0 && (r.Revision != curRev || r.TreeDigest != curDigest) {
 					r.Stale = true
+				}
+				if r.PublishReady && !s.receiptTrust(r) {
+					// Historical unkeyed/keyless receipts remain visible for audit, but are
+					// never presented as publish-ready under the HMAC trust policy.
+					r.PublishReady = false
 				}
 				out = append(out, r)
 			}

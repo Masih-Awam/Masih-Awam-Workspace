@@ -45,6 +45,11 @@ type env struct {
 
 func newEnv(t *testing.T, opt httpapi.Options) *env {
 	t.Helper()
+	return newEnvWithIssuer(t, opt, issuer)
+}
+
+func newEnvWithIssuer(t *testing.T, opt httpapi.Options, configuredIssuer string) *env {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open("sqlite", filepath.Join(t.TempDir(), "idp.db"))
 	if err != nil {
@@ -88,7 +93,7 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	if opt.QueryHistory == nil {
 		opt.QueryHistory = repo
 	}
-	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(issuer))
+	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(configuredIssuer))
 	app := httpapi.New(svc, opt)
 	return &env{t: t, app: app, jar: map[string]string{}, repo: repo, svc: svc}
 }

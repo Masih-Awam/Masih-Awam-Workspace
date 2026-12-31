@@ -17,6 +17,7 @@ func applyOSSandbox(_ string, _ *exec.Cmd, _ SandboxOptions, _ SandboxDriver) (f
 }
 
 func applyLandlockSelf(_ shimSpec) error { return nil }
+func applyEgressSocketPolicy() error     { return nil }
 func applyRlimitsSelf(_ WorkloadLimits) error {
 	return nil
 }

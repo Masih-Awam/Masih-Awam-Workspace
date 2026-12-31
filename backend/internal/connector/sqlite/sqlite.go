@@ -14,12 +14,14 @@ import (
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
 
-var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+var projectIDPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`)
+
+const projectStoreDir = ".mawam-projects"
 
 // root returns the canonical database root. In project-scoped mode (sandboxd always sets
 // PROJECT_DB_PROJECT) this is Dir/<project>, so one project cannot address another project's
 // SQLite files by supplying its folder in the relative database path.
-func (c *Connector) root() (string, string) {
+func (c *Connector) baseRoot() (string, string) {
 	base, err := filepath.Abs(c.cfg.Dir)
 	if err != nil || strings.TrimSpace(c.cfg.Dir) == "" {
 		return "", "The projects folder is not configured."
@@ -27,20 +29,119 @@ func (c *Connector) root() (string, string) {
 	if real, err := filepath.EvalSymlinks(base); err == nil {
 		base = real
 	}
+	return base, ""
+}
+
+func (c *Connector) root() (string, string) {
+	base, problem := c.baseRoot()
+	if problem != "" {
+		return "", problem
+	}
 	if c.cfg.Project == "" {
 		return base, ""
 	}
 	if !projectIDPattern.MatchString(c.cfg.Project) {
 		return "", "The project database folder is not valid."
 	}
-	root := filepath.Join(base, c.cfg.Project)
-	if info, err := os.Lstat(root); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	baseInfo, err := os.Lstat(base)
+	if err == nil && baseInfo.Mode()&os.ModeSymlink != 0 {
 		return "", "The file must stay inside the projects folder."
 	}
-	if info, err := os.Stat(root); err == nil && !info.IsDir() {
-		return "", "The project database folder is not valid."
+	container := filepath.Join(base, projectStoreDir)
+	if info, err := os.Lstat(container); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", "The file must stay inside the projects folder."
+		}
+	}
+	root := filepath.Join(container, c.cfg.Project)
+	if info, err := os.Lstat(root); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
+		return "", "The file must stay inside the projects folder."
+	}
+	if !rejectSymlinkComponents(base, root) {
+		return "", "The file must stay inside the projects folder."
 	}
 	return root, ""
+}
+
+func syncDirBestEffort(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// migrateLegacySQLiteFile non-destructively relocates a pre-project-scoped SQLite file
+// from the shared database root into the project's isolated storage root. It refuses
+// ambiguous states (both old and new files present, symlink/unsafe paths) and never
+// creates an empty replacement database.
+func (c *Connector) migrateLegacySQLiteFile(base, root, legacy, full string) string {
+	if c.cfg.Project == projectdb.ProbeProject {
+		return ""
+	}
+	if _, err := os.Lstat(full); err == nil {
+		if _, legacyErr := os.Lstat(legacy); legacyErr == nil {
+			return "Both a legacy database file and a project-scoped database file exist; resolve the duplicate manually."
+		}
+		return ""
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "The database file cannot be read."
+	}
+	legacyInfo, err := os.Lstat(legacy)
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return "The legacy database file cannot be read."
+	}
+	if legacyInfo.Mode()&os.ModeSymlink != 0 {
+		return "The file must stay inside the projects folder."
+	}
+	if legacyInfo.IsDir() {
+		return "That path is a folder, not a database file."
+	}
+	if !legacyInfo.Mode().IsRegular() {
+		return "The legacy database file is not a regular file."
+	}
+	if !rejectSymlinkComponents(base, legacy) || !rejectSymlinkComponents(base, full) {
+		return "The file must stay inside the projects folder."
+	}
+	parent := filepath.Dir(full)
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o750); err != nil {
+		return "The projects folder is not writable."
+	}
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return "The project database folder is not writable."
+	}
+	if !rejectSymlinkComponents(base, parent) {
+		return "The file must stay inside the projects folder."
+	}
+	if _, err := os.Lstat(full); err == nil {
+		return "Both a legacy database file and a project-scoped database file exist; resolve the duplicate manually."
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "The database file cannot be read."
+	}
+	if err := os.Rename(legacy, full); err != nil {
+		return "The legacy database file could not be migrated into project storage."
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		from, to := legacy+suffix, full+suffix
+		info, statErr := os.Lstat(from)
+		if errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "The legacy database sidecar file is unsafe to migrate."
+		}
+		if _, dstErr := os.Lstat(to); dstErr == nil {
+			return "Both legacy and project-scoped database sidecar files exist; resolve manually."
+		}
+		if err := os.Rename(from, to); err != nil {
+			return "The legacy database sidecar file could not be migrated into project storage."
+		}
+	}
+	syncDirBestEffort(filepath.Dir(legacy))
+	syncDirBestEffort(parent)
+	return ""
 }
 
 // rejectSymlinkComponents refuses any existing symlink between root and full. This covers
@@ -87,9 +188,26 @@ func (c *Connector) resolve(file string) (string, string) {
 	if problem != "" {
 		return "", problem
 	}
+	base, problem := c.baseRoot()
+	if problem != "" {
+		return "", problem
+	}
+	parts := strings.Split(filepath.ToSlash(clean), "/")
+	if c.cfg.Project != "" && len(parts) > 0 && parts[0] == projectStoreDir {
+		return "", "The file must stay inside the projects folder."
+	}
 	full := filepath.Join(root, clean)
 	if !strings.HasPrefix(full, root+string(filepath.Separator)) {
 		return "", "The file must stay inside the projects folder."
+	}
+	if c.cfg.Project != "" {
+		legacy := filepath.Join(base, clean)
+		if !strings.HasPrefix(legacy, base+string(filepath.Separator)) {
+			return "", "The file must stay inside the projects folder."
+		}
+		if msg := c.migrateLegacySQLiteFile(base, root, legacy, full); msg != "" {
+			return "", msg
+		}
 	}
 	if !rejectSymlinkComponents(root, full) {
 		return "", "The file must stay inside the projects folder."
