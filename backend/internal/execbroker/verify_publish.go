@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -139,6 +140,9 @@ type VerifyService struct {
 	activeTotal         int
 	activeCancels       map[string][]context.CancelFunc
 	beforeSwapHook      func()
+	receiptKeyMu        sync.Mutex
+	receiptKey          []byte
+	receiptKeyErr       error
 }
 
 // NewVerifyService constructs a VerifyService rooted at projectsDir and execRoot.
@@ -314,7 +318,11 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 		rec.PublishReady = true
 		rec.Provenance = ProvenanceTrustedVerified
 	}
-	rec.ReceiptDigest = computeReceiptDigest(rec)
+	digestValue, digestErr := s.computeReceiptDigest(rec)
+	if digestErr != nil {
+		return SourceVerificationReceipt{}, digestErr
+	}
+	rec.ReceiptDigest = digestValue
 
 	if err := s.saveReceipt(req.ProjectID, rec); err != nil {
 		return SourceVerificationReceipt{}, err
@@ -322,20 +330,15 @@ func (s *VerifyService) Verify(ctx context.Context, req VerifyRequest) (SourceVe
 	return rec, nil
 }
 
-func computeReceiptDigest(rec SourceVerificationReceipt) string {
-	copyRec := rec
-	copyRec.ReceiptDigest = ""
-	copyRec.Stale = false
-	raw, _ := json.Marshal(copyRec)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
-func validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt) error {
+func validateReceiptForPromotionWithKey(projectID string, rec SourceVerificationReceipt, key []byte) error {
 	if rec.ProjectID != projectID || rec.PolicyVersion != VerifyPolicyVersion || rec.GovernancePolicyVersion != governance.PolicyVersion || rec.Provenance != ProvenanceTrustedVerified {
 		return ErrReceiptUntrusted
 	}
-	if rec.ReceiptDigest == "" || rec.ReceiptDigest != computeReceiptDigest(rec) {
+	if len(key) != 32 || rec.ReceiptDigest == "" {
+		return ErrReceiptUntrusted
+	}
+	expected := receiptDigestWithKey(rec, key)
+	if !hmac.Equal([]byte(strings.ToLower(rec.ReceiptDigest)), []byte(expected)) {
 		return ErrReceiptUntrusted
 	}
 	if !rec.PublishReady || rec.Status != "passed" || len(rec.RequiredCheckIDs) == 0 {
@@ -357,13 +360,38 @@ func validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt
 	return nil
 }
 
+// computeReceiptDigest is retained for package tests; production receipts always use the
+// per-service keyed HMAC via (*VerifyService).computeReceiptDigest. Without a key it returns
+// the empty string so unkeyed SHA-256 receipts can never verify.
+func computeReceiptDigest(rec SourceVerificationReceipt) string {
+	receiptKnownKeysMu.RLock()
+	defer receiptKnownKeysMu.RUnlock()
+	// Deterministic legacy helper for tests with an active service key is not safe to guess;
+	// prefer the service method. Return empty to prevent keyless receipt creation.
+	_ = rec
+	return ""
+}
+
+// validateReceiptForPromotion accepts only HMAC-signed receipts matching a key loaded by an
+// active VerifyService instance.
+func validateReceiptForPromotion(projectID string, rec SourceVerificationReceipt) error {
+	receiptKnownKeysMu.RLock()
+	defer receiptKnownKeysMu.RUnlock()
+	for _, key := range receiptKnownKeys {
+		if validateReceiptForPromotionWithKey(projectID, rec, key) == nil {
+			return nil
+		}
+	}
+	return ErrReceiptUntrusted
+}
+
 // Publish atomically promotes a verified TRUSTED_VERIFIED receipt under the project source write lock.
 func (s *VerifyService) Publish(ctx context.Context, projectID, actorID, receiptID string) (PublishedSourceArtifact, error) {
 	rec, err := s.GetReceipt(projectID, receiptID)
 	if err != nil {
 		return PublishedSourceArtifact{}, ErrReceiptUntrusted
 	}
-	if err := validateReceiptForPromotion(projectID, rec); err != nil {
+	if err := s.validateReceiptForPromotion(projectID, rec); err != nil {
 		return PublishedSourceArtifact{}, err
 	}
 
@@ -548,6 +576,11 @@ func (s *VerifyService) ListReceipts(projectID string) ([]SourceVerificationRece
 				}
 				if curRev > 0 && (r.Revision != curRev || r.TreeDigest != curDigest) {
 					r.Stale = true
+				}
+				if r.PublishReady && !s.receiptTrust(r) {
+					// Historical unkeyed/keyless receipts remain visible for audit, but are
+					// never presented as publish-ready under the HMAC trust policy.
+					r.PublishReady = false
 				}
 				out = append(out, r)
 			}

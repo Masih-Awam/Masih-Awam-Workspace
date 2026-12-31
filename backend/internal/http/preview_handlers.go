@@ -24,6 +24,10 @@ func previewBrokerError(c *fiber.Ctx, err error) error {
 		return writeProblem(c, fiber.StatusForbidden, "preview_blocked", err.Error())
 	case errors.Is(err, execbroker.ErrPreviewRedirectBlocked):
 		return writeProblem(c, fiber.StatusBadGateway, "preview_redirect_blocked", err.Error())
+	case errors.Is(err, execbroker.ErrPreviewRequestTooLarge):
+		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "preview_request_too_large", "Preview request body exceeds the proxy limit.")
+	case errors.Is(err, execbroker.ErrPreviewResponseTooLarge):
+		return writeProblem(c, fiber.StatusBadGateway, "preview_response_too_large", "Preview response exceeds the proxy limit.")
 	case errors.Is(err, execbroker.ErrAnnotationNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "annotation_not_found", err.Error())
 	case errors.Is(err, execbroker.ErrNoOpenAPISpec):
@@ -143,7 +147,7 @@ func (s *server) proxyIDEPreview(c *fiber.Ctx) error {
 	}
 	relPath := "/" + strings.TrimPrefix(c.Params("*"), "/")
 	rawQuery := string(c.Request().URI().QueryString())
-	resp, err := s.previewMgr.ProxyHTTP(c.UserContext(), p.ID, c.Method(), relPath, rawQuery, c.Body(), c.Get("Content-Type"))
+	resp, err := s.previewMgr.ProxyHTTPForOrigin(c.UserContext(), p.ID, c.Method(), relPath, rawQuery, c.Body(), c.Get("Content-Type"), s.canonicalOrigin(c))
 	if err != nil {
 		return previewBrokerError(c, err)
 	}
@@ -151,6 +155,7 @@ func (s *server) proxyIDEPreview(c *fiber.Ctx) error {
 		c.Set("Content-Type", resp.ContentType)
 	}
 	c.Set("Content-Security-Policy", execbroker.PreviewCSPHeader)
+	c.Set("X-Frame-Options", "SAMEORIGIN")
 	c.Set("Cross-Origin-Opener-Policy", "same-origin")
 	c.Set("Cross-Origin-Resource-Policy", "same-origin")
 	c.Set("Referrer-Policy", "no-referrer")

@@ -71,6 +71,7 @@ func emitSuiteTestFile(
 		importsByJS[jsPath][sym] = true
 	}
 	needCtx := false
+	needExecuteCrypto := false
 
 	for _, tc := range suite.Cases {
 		kind, fl, h, op, ok := resolveCaseTarget(tc)
@@ -99,6 +100,11 @@ func emitSuiteTestFile(
 			if len(h.Ops) > 0 {
 				addImport("src/handlers/index.js", handlerImportSymbol(proj))
 			}
+			if h.AuthActionID != "" && !op.AllowAnonymous && !tcExpectsError(tc) {
+				if _, hasToken := tc.AuthInputs["token"].(string); !hasToken {
+					needExecuteCrypto = true
+				}
+			}
 		}
 	}
 
@@ -119,6 +125,10 @@ func emitSuiteTestFile(
 	if needCtx {
 		infraRel := ir.RelativeImport(testPath, "src/infra/index.js")
 		fmt.Fprintf(&b, "import type { ActionExecutionContext } from %q;\n", infraRel)
+	}
+	if needExecuteCrypto {
+		infraRel := ir.RelativeImport(testPath, "src/infra/index.js")
+		fmt.Fprintf(&b, "import { executeCrypto } from %q;\n", infraRel)
 	}
 	jsPaths := make([]string, 0, len(importsByJS))
 	for p := range importsByJS {
@@ -551,18 +561,27 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
 	} else if !tcExpectsError(tc) && len(proj.Roles) > 0 {
 		rolesVal = proj.Roles[0]
 	}
-	authHeader := ""
-	if tok, ok := tc.AuthInputs["token"].(string); ok && tok != "" {
-		authHeader = "Bearer " + tok
-	} else if !op.AllowAnonymous && h.AuthActionID != "" && !tcExpectsError(tc) {
-		authHeader = "Bearer test-token"
-	}
-
 	var b strings.Builder
 	fmt.Fprintf(&b, `    const reqPayload = %s as Record<string, unknown>;
-    const reqHeaders: Record<string, string> = { "x-roles": %q, authorization: %q };
     const response: { status: number; body: unknown } = { status: 200, body: undefined };
-`, inputJSON, rolesVal, authHeader)
+`, inputJSON)
+	if tok, ok := tc.AuthInputs["token"].(string); ok && tok != "" {
+		fmt.Fprintf(&b, "    const reqHeaders: Record<string, string> = { authorization: %q };\n", "Bearer "+tok)
+	} else if !op.AllowAnonymous && h.AuthActionID != "" && !tcExpectsError(tc) {
+		authSA, _ := proj.FindServerAction(h.AuthActionID)
+		cfg := authJWTConfigForFlow(proj, authSA, true)
+		fmt.Fprintf(&b, `    const authSecretKey = %q;
+    if (!authSecretKey) {
+      throw new Error("Generated auth test requires a JWT secret environment variable.");
+    }
+    const authSecret = "mawam-generated-test-jwt-secret-at-least-32-bytes";
+    process.env[authSecretKey] = authSecret;
+    const signedAuth = await executeCrypto({ operation: "signJwt", input: { sub: "generated-test", roles: [%q] }, secret: authSecret, expiresIn: 300 });
+    const reqHeaders: Record<string, string> = { authorization: "Bearer " + String(signedAuth.token) };
+`, cfg.SecretKey, rolesVal)
+	} else {
+		b.WriteString("    const reqHeaders: Record<string, string> = {};\n")
+	}
 
 	switch strings.ToLower(proj.FrameworkID) {
 	case "fastify":
@@ -620,7 +639,7 @@ func buildHandlerDispatchTS(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp
         : undefined;
     response.status = typeof metaStatus === "number" ? metaStatus : %d;
     try {
-      response.body = await (ctrl as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[%q](reqPayload, reqPayload, reqPayload, reqHeaders["x-roles"]%s);
+      response.body = await (ctrl as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[%q](reqPayload, reqPayload, reqPayload%s);
     } catch (err) {
       const e = err as { getStatus?: () => number; statusCode?: number; status?: number; message?: string };
       response.status = (typeof e?.getStatus === "function" ? e.getStatus() : undefined) ?? e?.statusCode ?? e?.status ?? 500;

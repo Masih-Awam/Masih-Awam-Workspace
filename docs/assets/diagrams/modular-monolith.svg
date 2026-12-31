@@ -1,26 +1,67 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="980" height="520" viewBox="0 0 980 520" role="img" aria-label="Feature-based modular monolith architecture">
-  <rect width="980" height="520" fill="#0f172a"/>
-  <text x="24" y="34" fill="#f8fafc" font-family="sans-serif" font-size="20" font-weight="700">Masih Awam Workspace — Feature-Based Modular Monolith</text>
-  <g font-family="sans-serif" font-size="13" fill="#e2e8f0">
-    <rect x="24" y="58" width="932" height="88" rx="10" fill="#1e293b" stroke="#38bdf8"/>
-    <text x="40" y="84" font-weight="700" fill="#7dd3fc">Frontend composition root (apps/src/app)</text>
-    <text x="40" y="106">Lazy route pages via feature public indexes · Vite dev server + same-origin proxy / production SPA</text>
-    <text x="40" y="126">Features: auth · projects · ide (highcode) · studio (lowcode) · shared primitives/contracts</text>
-    <rect x="24" y="166" width="932" height="100" rx="10" fill="#1e293b" stroke="#a78bfa"/>
-    <text x="40" y="192" font-weight="700" fill="#c4b5fd">HTTP + MCP transport adapters (internal/http routes.go, internal/mcpserver)</text>
-    <text x="40" y="214">Thin translation / auth / grants / RFC 9457 / schemas · same application services for both transports</text>
-    <text x="40" y="236">Composition: cmd/mawam + internal/appserver + internal/http composition; route order preserved</text>
-    <rect x="24" y="286" width="932" height="112" rx="10" fill="#1e293b" stroke="#34d399"/>
-    <text x="40" y="312" font-weight="700" fill="#6ee7b7">Feature modules (application/domain logic)</text>
-    <rect x="40" y="326" width="168" height="52" rx="8" fill="#064e3b"/><text x="52" y="356">projects-source: sourcefiles + workspace</text>
-    <rect x="220" y="326" width="150" height="52" rx="8" fill="#064e3b"/><text x="232" y="356">highcode-execution: execbroker</text>
-    <rect x="382" y="326" width="140" height="52" rx="8" fill="#064e3b"/><text x="394" y="356">lowcode-codegen: codegen</text>
-    <rect x="534" y="326" width="122" height="52" rx="8" fill="#064e3b"/><text x="546" y="356">source-control: github</text>
-    <rect x="668" y="326" width="126" height="52" rx="8" fill="#064e3b"/><text x="680" y="356">dependencies: projectdeps</text>
-    <rect x="806" y="326" width="136" height="52" rx="8" fill="#064e3b"/><text x="818" y="356">publish / skills / governance / identity</text>
-    <rect x="24" y="418" width="932" height="82" rx="10" fill="#1e293b" stroke="#fbbf24"/>
-    <text x="40" y="444" font-weight="700" fill="#fde68a">Shared contracts &amp; platform boundaries</text>
-    <text x="40" y="466">shared: domain · studio model · syncstate · toolchain · dependency · buildinfo</text>
-    <text x="40" y="486">platform: config/security/launch · webui assets · sandbox/sandboxd · connector binaries · projectdb · store</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 820" width="560" height="820" role="img" aria-labelledby="mm-title mm-desc">
+  <title id="mm-title">Feature-based modular monolith architecture</title>
+  <desc id="mm-desc">One Go binary serves the frontend composition root, HTTP and MCP transport adapters, feature modules with shared contracts, and platform boundaries over canonical project storage and the isolated sandbox.</desc>
+  <style>
+    .bg { fill: #f7faf8; stroke: #d7e2dc; }
+    .blue { fill: #eff8ff; stroke: #2563eb; }
+    .violet { fill: #f5f3ff; stroke: #7c3aed; }
+    .green { fill: #e2f3ec; stroke: #0c6b4d; }
+    .deep { fill: #d7efe4; stroke: #0c6b4d; }
+    .amber { fill: #fff7e6; stroke: #b45309; }
+    .ink { fill: #0d1512; }
+    .muted { fill: #46564f; }
+    .b-ink { fill: #1d4ed8; }
+    .v-ink { fill: #5b21b6; }
+    .g-ink { fill: #0c6b4d; }
+    .a-ink { fill: #92400e; }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0b100e; stroke: #1f2c26; }
+      .blue { fill: #10202f; stroke: #60a5fa; }
+      .violet { fill: #1d1730; stroke: #a78bfa; }
+      .green { fill: #152b22; stroke: #81c9a8; }
+      .deep { fill: #19382c; stroke: #81c9a8; }
+      .amber { fill: #2c2210; stroke: #fbbf24; }
+      .ink { fill: #f4f7f5; }
+      .muted { fill: #b7c8c0; }
+      .b-ink { fill: #93c5fd; }
+      .v-ink { fill: #c4b5fd; }
+      .g-ink { fill: #81c9a8; }
+      .a-ink { fill: #fde68a; }
+    }
+  </style>
+  <rect class="bg" x="1" y="1" width="558" height="818" rx="18" stroke-width="1.5"/>
+  <text class="ink" x="24" y="34" font-size="18" font-weight="700">Feature-Based Modular Monolith</text>
+
+  <rect class="blue" x="20" y="48" width="520" height="82" rx="12" stroke-width="1.5"/>
+  <text class="b-ink" x="36" y="72" font-size="16" font-weight="700">Frontend composition root (apps/src/app)</text>
+  <text class="ink" x="36" y="96" font-size="15">Lazy routes via feature public indexes</text>
+  <text class="ink" x="36" y="116" font-size="15">Vite dev proxy / production SPA · shared contracts</text>
+
+  <rect class="violet" x="20" y="142" width="520" height="82" rx="12" stroke-width="1.5"/>
+  <text class="v-ink" x="36" y="166" font-size="16" font-weight="700">HTTP + MCP transport adapters</text>
+  <text class="ink" x="36" y="190" font-size="15">internal/http · internal/mcpserver · shared services</text>
+  <text class="ink" x="36" y="210" font-size="15">auth · grants · RFC 9457 · schemas · same policy</text>
+
+  <rect class="green" x="20" y="236" width="520" height="350" rx="12" stroke-width="1.5"/>
+  <text class="g-ink" x="36" y="262" font-size="16" font-weight="700">Feature modules (application / domain logic)</text>
+  <g font-size="15" font-weight="600">
+    <rect class="deep" x="36" y="278" width="488" height="42" rx="8" stroke-width="1.2"/><text class="ink" x="50" y="304">projects-source: sourcefiles + workspace</text>
+    <rect class="deep" x="36" y="328" width="488" height="42" rx="8" stroke-width="1.2"/><text class="ink" x="50" y="354">highcode-execution: execbroker</text>
+    <rect class="deep" x="36" y="378" width="488" height="42" rx="8" stroke-width="1.2"/><text class="ink" x="50" y="404">lowcode-codegen: codegen</text>
+    <rect class="deep" x="36" y="428" width="488" height="42" rx="8" stroke-width="1.2"/><text class="ink" x="50" y="454">source-control: github</text>
+    <rect class="deep" x="36" y="478" width="488" height="42" rx="8" stroke-width="1.2"/><text class="ink" x="50" y="504">dependencies: projectdeps</text>
+    <rect class="deep" x="36" y="528" width="488" height="42" rx="8" stroke-width="1.2"/><text class="ink" x="50" y="554">publish · skills · governance · identity</text>
+  </g>
+
+  <rect class="amber" x="20" y="600" width="520" height="202" rx="12" stroke-width="1.5"/>
+  <text class="a-ink" x="36" y="626" font-size="16" font-weight="700">Shared contracts &amp; platform boundaries</text>
+  <g class="ink" font-size="15">
+    <text x="36" y="652">shared: domain · studio model · syncstate</text>
+    <text x="36" y="676">toolchain · dependency · buildinfo</text>
+    <text x="36" y="706">platform: config · security · launch · webui</text>
+    <text x="36" y="730">sandbox / sandboxd · connectors · projectdb</text>
+    <text x="36" y="754">canonical storage: PROJECTS_DIR + app DB</text>
+    <text x="36" y="778">isolated workloads: bwrap / Landlock / Seatbelt / Windows</text>
   </g>
 </svg>

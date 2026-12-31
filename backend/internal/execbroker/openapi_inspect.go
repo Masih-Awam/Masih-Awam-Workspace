@@ -70,7 +70,7 @@ func InspectOpenAPI(ctx context.Context, src *sourcefiles.Service, projectID str
 	if len(revOpt) > 0 && revOpt[0] > 0 {
 		targetRev = revOpt[0]
 	}
-	desc, err := DescribeWorkload(ctx, src, projectID)
+	desc, err := DescribeWorkloadAtRevision(ctx, src, projectID, targetRev)
 	if err != nil {
 		return OpenAPIInspection{}, "", err
 	}
@@ -79,6 +79,9 @@ func InspectOpenAPI(ctx context.Context, src *sourcefiles.Service, projectID str
 	}
 	if targetRev <= 0 {
 		targetRev = desc.Revision
+	}
+	if desc.Revision != targetRev {
+		return OpenAPIInspection{}, "", fmt.Errorf("%w: revision mismatch", ErrInvalidOpenAPISpec)
 	}
 	file, err := src.ReadFile(ctx, projectID, desc.OpenAPIPath, targetRev)
 	if err != nil {

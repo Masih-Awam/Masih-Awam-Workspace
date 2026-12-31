@@ -17,6 +17,9 @@ import (
 )
 
 func TestRuntimeManager_StopLockedGuardsGeneration(t *testing.T) {
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
 	rm := NewRuntimeManager()
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
@@ -54,6 +57,9 @@ func TestRuntimeManager_StopLockedGuardsGeneration(t *testing.T) {
 }
 
 func TestRuntimeManager_CancelledContextAbortsLaunchAndCleansWorkDir(t *testing.T) {
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
 	rm := NewRuntimeManager()
 	workDir, err := os.MkdirTemp("", "mawam-cancel-*")
 	if err != nil {
@@ -75,6 +81,9 @@ func TestRuntimeManager_CancelledContextAbortsLaunchAndCleansWorkDir(t *testing.
 }
 
 func TestRuntimeManager_PerProjectLockSerializesSameProject(t *testing.T) {
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
 	rm := NewRuntimeManager()
 	var wg sync.WaitGroup
 	inFlight := 0
@@ -110,6 +119,9 @@ func TestRuntimeManager_PerProjectLockSerializesSameProject(t *testing.T) {
 }
 
 func TestRuntimeManager_ReadinessCancellationTerminatesWorkload(t *testing.T) {
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
 	rm := NewRuntimeManager()
 	workDir, err := os.MkdirTemp("", "mawam-ready-cancel-*")
 	if err != nil {
@@ -142,6 +154,12 @@ func TestRuntimeManager_ReadinessCancellationTerminatesWorkload(t *testing.T) {
 }
 
 func TestRuntimeManager_StopKillsDescendantsEvenAfterLeaderExitsOnSIGTERM(t *testing.T) {
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("flock utility is unavailable on this host")
+	}
 	rm := NewRuntimeManager()
 	workDir := t.TempDir()
 	lockFile := filepath.Join(workDir, "child.lock")

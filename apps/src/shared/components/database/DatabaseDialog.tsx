@@ -49,6 +49,7 @@ export function DatabaseDialog({ projectId, initial, onSave, onClose }: Props) {
           password={password}
           onChange={setValue}
           onPasswordChange={setPassword}
+          projectId={projectId}
         />
         </DialogBody>
         <DialogFooter className="items-center border-t px-6 py-4">

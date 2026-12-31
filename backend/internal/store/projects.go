@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/studio"
 )
 
 func (r *Repo) ListProjects(ctx context.Context) ([]domain.Project, error) {
@@ -63,4 +67,58 @@ func (r *Repo) DeleteProject(ctx context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// AdoptUnownedProjects explicitly assigns legacy unowned projects to ownerID.
+func (r *Repo) AdoptUnownedProjects(ctx context.Context, ownerID string, projectIDs []string, allowAll bool) ([]string, []string, error) {
+	return AdoptUnownedProjects(ctx, r, ownerID, projectIDs, allowAll)
+}
+
+// AdoptUnownedProject atomically assigns one legacy unowned project row.
+func (r *Repo) AdoptUnownedProject(ctx context.Context, projectID, ownerID string) (bool, error) {
+	ownerID = strings.TrimSpace(ownerID)
+	if ownerID == "" {
+		return false, errors.New("owner ID is required")
+	}
+	if !domain.ValidProjectID(projectID) {
+		return false, domain.ErrInvalidProject
+	}
+	adopted := false
+	err := r.q(ctx).Transaction(func(tx *gorm.DB) error {
+		var current domain.Project
+		if err := tx.Where("id = ?", projectID).First(&current).Error; err != nil {
+			return notFound(err)
+		}
+		if strings.TrimSpace(current.OwnerID) != "" {
+			return errAdoptionAlreadyOwned
+		}
+		doc, err := studio.ParseDocument(current.Data)
+		if err != nil {
+			return domain.ErrInvalidProject
+		}
+		doc["ownerId"] = ownerID
+		encoded, err := json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		res := tx.Model(&domain.Project{}).Where("id = ? AND (owner_id IS NULL OR owner_id = '')", projectID).Updates(map[string]any{
+			"owner_id": ownerID,
+			"data":     string(encoded),
+		})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errAdoptionAlreadyOwned
+		}
+		adopted = true
+		return nil
+	})
+	if errors.Is(err, errAdoptionAlreadyOwned) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return adopted, nil
 }

@@ -222,8 +222,17 @@ export function planPublication({ tags = [], releases = [], targetVersion, runId
     return { action: "conflict", reason: "stale-target-version", target, expected };
   }
 
-  const draftsToDelete = parsedReleases
-    .filter((release) => release.draft && (release.tag_name === target.tag || parseStableTag(release.tag_name)?.tag === target.tag))
+  const targetDrafts = parsedReleases.filter(
+    (release) => release.draft && (release.tag_name === target.tag || parseStableTag(release.tag_name)?.tag === target.tag),
+  );
+  const foreignDraft = targetDrafts.find((release) => {
+    const marker = parseReleaseMarker(release.body);
+    return !marker || String(marker.runId) !== String(runId) || marker.revision !== revision;
+  });
+  if (foreignDraft) {
+    return { action: "conflict", reason: "foreign-draft-exists", target, existing: foreignDraft };
+  }
+  const draftsToDelete = targetDrafts
     .map((release) => release.id)
     .filter((id) => id !== undefined && id !== null);
 

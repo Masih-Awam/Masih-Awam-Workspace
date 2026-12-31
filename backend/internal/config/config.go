@@ -2,6 +2,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -87,6 +89,11 @@ type Config struct {
 	AdminBootstrapFile string
 	ExtraClients       []ExtraClient
 	GitHub             GitHubConfig
+	// TrustedProxies lists proxy IPs/CIDRs whose X-Forwarded-* headers are trusted.
+	TrustedProxies []string
+	// InstanceAdmins lists user IDs or emails allowed to mutate instance-global resources
+	// (connectors, managed toolchains). Defaults to ADMIN_EMAIL when unset.
+	InstanceAdmins []string
 }
 
 // ResolveEffectivePort resolves the HTTP listen port using the standard precedence:
@@ -149,6 +156,8 @@ func Load() (*Config, error) {
 		SandboxURL:         strings.TrimRight(os.Getenv("SANDBOX_URL"), "/"),
 		SandboxTokenFile:   os.Getenv("SANDBOX_TOKEN_FILE"),
 		SandboxToken:       os.Getenv("SANDBOX_TOKEN"),
+		TrustedProxies:     parseCSV(os.Getenv("TRUSTED_PROXIES")),
+		InstanceAdmins:     parseCSV(os.Getenv("INSTANCE_ADMINS")),
 	}
 	var err error
 	if c.AdminPassword, err = secret("ADMIN_PASSWORD", ""); err != nil {
@@ -187,6 +196,9 @@ func Load() (*Config, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
+	if len(c.InstanceAdmins) == 0 && c.AdminEmail != "" {
+		c.InstanceAdmins = []string{c.AdminEmail}
+	}
 	return c, nil
 }
 
@@ -198,8 +210,11 @@ func (c *Config) validate() error {
 		return fmt.Errorf("BIND_HOST must be an IP address or localhost, got %q", c.BindHost)
 	}
 	u, err := url.Parse(c.Issuer)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("ISSUER must be an absolute http(s) URL without query or fragment, got %q", c.Issuer)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || (u.Path != "" && u.Path != "/") {
+		return fmt.Errorf("ISSUER must be an absolute http(s) URL without userinfo, path, query, or fragment, got %q", c.Issuer)
+	}
+	if u.Scheme == "http" && !isLoopbackHostname(u.Hostname()) {
+		return fmt.Errorf("ISSUER must use https unless it targets loopback, got %q", c.Issuer)
 	}
 	if c.SandboxURL != "" {
 		su, err := url.Parse(c.SandboxURL)
@@ -237,8 +252,16 @@ func (c *Config) validate() error {
 	}
 	if c.GitHub.BrokerURL != "" {
 		bu, err := url.Parse(c.GitHub.BrokerURL)
-		if err != nil || bu.Host == "" || bu.User != nil || bu.RawQuery != "" || bu.Fragment != "" || (bu.Scheme != "http" && bu.Scheme != "https") {
-			return fmt.Errorf("GITHUB_CONNECTOR_BROKER_URL must be an absolute http(s) URL without userinfo, query, or fragment, got %q", c.GitHub.BrokerURL)
+		if err != nil || bu.Host == "" || bu.User != nil || bu.RawQuery != "" || bu.Fragment != "" || (bu.Scheme != "https" && !(bu.Scheme == "http" && isLoopbackHostname(bu.Hostname()))) {
+			return fmt.Errorf("GITHUB_CONNECTOR_BROKER_URL must be an https URL (http only on loopback) without userinfo, query, or fragment, got %q", c.GitHub.BrokerURL)
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("SESSION_SECRET")); raw != "" && !validSessionSecret(raw) {
+		return fmt.Errorf("SESSION_SECRET must be 32 bytes encoded as 64 hex characters or canonical base64")
+	}
+	for _, proxy := range c.TrustedProxies {
+		if !validProxyAddress(proxy) {
+			return fmt.Errorf("TRUSTED_PROXIES entry %q must be an IP address or CIDR", proxy)
 		}
 	}
 	if c.GitHub.DirectConfigured() || c.GitHub.UseBroker() {
@@ -250,7 +273,49 @@ func (c *Config) validate() error {
 	return nil
 }
 
-func isLoopback(host string) bool { return host == "localhost" || host == "127.0.0.1" || host == "::1" }
+func isLoopback(host string) bool { return isLoopbackHostname(host) }
+
+func isLoopbackHostname(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func parseCSV(raw string) []string {
+	var out []string
+	for _, item := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(item); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func validSessionSecret(raw string) bool {
+	if len(raw) == 64 {
+		if b, err := hex.DecodeString(raw); err == nil && len(b) == 32 {
+			return true
+		}
+	}
+	if b, err := base64.StdEncoding.DecodeString(raw); err == nil && len(b) == 32 {
+		return true
+	}
+	if b, err := base64.RawURLEncoding.DecodeString(raw); err == nil && len(b) == 32 {
+		return true
+	}
+	return false
+}
+
+func validProxyAddress(raw string) bool {
+	if strings.Contains(raw, "/") {
+		_, _, err := net.ParseCIDR(raw)
+		return err == nil
+	}
+	return net.ParseIP(raw) != nil
+}
 
 // secret reads NAME, or the file NAME_FILE points to (a Docker secret). The file wins, and one trailing newline is dropped.
 func secret(name, def string) (string, error) {

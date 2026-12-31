@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -22,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
@@ -62,7 +64,7 @@ type managedProcess struct {
 }
 
 func (m *managedProcess) appendLog(line string) {
-	line = strings.TrimRight(line, "\r\n")
+	line = dependency.SanitizeText(strings.TrimRight(line, "\r\n"))
 	if line == "" {
 		return
 	}
@@ -121,12 +123,21 @@ func appPortRange() (int, int) {
 	return lo, hi
 }
 
+// runtimeBindHost limits generated app processes to loopback. App previews are proxied by
+// the Workspace server, so a public BIND_HOST such as 0.0.0.0 must never widen the runtime
+// listener to host interfaces. Non-loopback override values are ignored (fail closed).
 func runtimeBindHost() string {
-	if v := strings.TrimSpace(os.Getenv("RUNTIME_BIND_HOST")); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(os.Getenv("BIND_HOST")); v != "" {
-		return v
+	for _, key := range []string{"RUNTIME_BIND_HOST", "BIND_HOST"} {
+		v := strings.TrimSpace(os.Getenv(key))
+		if v == "" {
+			continue
+		}
+		if ip := net.ParseIP(v); ip != nil && ip.IsLoopback() {
+			return v
+		}
+		if strings.EqualFold(v, "localhost") {
+			return "127.0.0.1"
+		}
 	}
 	return "127.0.0.1"
 }
@@ -474,12 +485,17 @@ func (rm *RuntimeManager) launchProcessWithOptions(ctx context.Context, projectI
 		_ = os.RemoveAll(workDir)
 		return toolchain.RuntimeStatus{}, err
 	}
+	// Runtime workloads keep a shared network namespace so the host proxy can
+	// reach the allocated loopback listener, while RestrictEgress enforces a
+	// bind-port-only TCP ruleset (Landlock ABI v4+) and a seccomp deny filter for
+	// UDP/raw sockets. Admission fails closed when the active driver cannot
+	// enforce this workload-specific boundary.
 	sandboxCleanup, err := prepareIsolatedWorkloadWithOptions("runtime:"+projectID, workDir, cmd, SandboxOptions{
-		ToolchainDir: toolchainDir,
-		TmpDir:       filepath.Join(workDir, ".tmp"),
-		IsolateNet:   false,
-		BindPort:     port,
-		Limits:       lim,
+		ToolchainDir:   toolchainDir,
+		TmpDir:         filepath.Join(workDir, ".tmp"),
+		RestrictEgress: true,
+		BindPort:       port,
+		Limits:         lim,
 	})
 	if err != nil {
 		return toolchain.RuntimeStatus{}, err
@@ -539,7 +555,7 @@ func (rm *RuntimeManager) launchProcessWithOptions(ctx context.Context, projectI
 		rm.mu.Lock()
 		proc.running = false
 		if waitErr != nil && proc.lastErr == "" {
-			proc.lastErr = waitErr.Error()
+			proc.lastErr = dependency.SanitizeText(waitErr.Error())
 		}
 		rm.mu.Unlock()
 		close(proc.done)
@@ -634,6 +650,7 @@ func (rm *RuntimeManager) Proxy(w http.ResponseWriter, r *http.Request, projectI
 	}
 
 	proxy := &httputil.ReverseProxy{
+		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.URL.Path = tailPath
@@ -649,9 +666,10 @@ func (rm *RuntimeManager) Proxy(w http.ResponseWriter, r *http.Request, projectI
 			}
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
+			slog.Warn("runtime proxy upstream failed", "project", projectID, "err", dependency.SanitizeText(proxyErr.Error()))
 			writeJSON(rw, http.StatusBadGateway, map[string]string{
 				"error":   "runtime_proxy_error",
-				"message": proxyErr.Error(),
+				"message": "The runtime upstream did not answer.",
 			})
 		},
 	}

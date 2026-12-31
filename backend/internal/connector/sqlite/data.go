@@ -53,7 +53,7 @@ func (c *Connector) Data(ctx context.Context, req projectdb.DataRequest) project
 		}
 		return dataFail("The table %q does not exist yet.", req.Table)
 	}
-	db, err := sql.Open("sqlite", fileURI(path, "rw"))
+	db, err := sql.Open(authorizedDriverName, fileURI(path, "rw"))
 	if err != nil {
 		return dataFail("The file cannot be opened.")
 	}
@@ -100,7 +100,7 @@ func dataFail(format string, args ...any) projectdb.DataResult {
 
 func fileURI(path, mode string) string {
 	escaped := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
-	return "file:" + escaped + "?mode=" + mode + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	return "file:" + escaped + "?mode=" + mode + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=temp_store(memory)"
 }
 
 // kindOf decides how a declared type is read and written, following SQLite's own affinity rules.
@@ -392,7 +392,7 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 	var db *sql.DB
 	if fileExists {
 		var err error
-		if db, err = sql.Open("sqlite", fileURI(path, "rw")); err != nil {
+		if db, err = sql.Open(authorizedDriverName, fileURI(path, "rw")); err != nil {
 			return dataFail("The file cannot be opened.")
 		}
 		defer func() { _ = db.Close() }()
@@ -430,7 +430,7 @@ func (c *Connector) apply(ctx context.Context, path string, fileExists bool, req
 		if err != nil {
 			return dataFail("The database folder could not be created safely.")
 		}
-		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
+		if db, err = sql.Open(authorizedDriverName, fileURI(path, "rwc")); err != nil {
 			return dataFail("The file cannot be created.")
 		}
 		defer func() { _ = db.Close() }()
@@ -460,7 +460,7 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 	var db *sql.DB
 	if fileExists {
 		var err error
-		if db, err = sql.Open("sqlite", fileURI(path, "rw")); err != nil {
+		if db, err = sql.Open(authorizedDriverName, fileURI(path, "rw")); err != nil {
 			return dataFail("The file cannot be opened.")
 		}
 		defer func() { _ = db.Close() }()
@@ -594,7 +594,7 @@ func (c *Connector) sync(ctx context.Context, path string, fileExists bool, req 
 		if err != nil {
 			return dataFail("The database folder could not be created safely.")
 		}
-		if db, err = sql.Open("sqlite", fileURI(path, "rwc")); err != nil {
+		if db, err = sql.Open(authorizedDriverName, fileURI(path, "rwc")); err != nil {
 			return dataFail("The file cannot be created.")
 		}
 		defer func() { _ = db.Close() }()
@@ -679,7 +679,7 @@ func (c *Connector) rollback(ctx context.Context, path string, fileExists bool, 
 	if len(req.RollbackStatements) == 0 {
 		return dataFail("There are no rollback statements to run.")
 	}
-	db, err := sql.Open("sqlite", fileURI(path, "rw"))
+	db, err := sql.Open(authorizedDriverName, fileURI(path, "rw"))
 	if err != nil {
 		return dataFail("The file cannot be opened.")
 	}

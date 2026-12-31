@@ -241,9 +241,8 @@ func NewStreamableHTTPHandler(deps Dependencies) http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
 		return srv
 	}, &mcp.StreamableHTTPOptions{
-		Stateless:                  true,
-		JSONResponse:               true,
-		DisableLocalhostProtection: true,
+		Stateless:    true,
+		JSONResponse: true, // SDK DNS-rebinding protection stays enabled; HTTP boundary enforces Origin/Host policy.
 	})
 }
 

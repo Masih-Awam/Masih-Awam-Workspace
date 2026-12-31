@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
 
@@ -19,8 +20,6 @@ var (
 	ErrNoConnection = errors.New("the project has no saved database connection")
 	ErrBadProject   = errors.New("that is not a valid project id")
 )
-
-var projectID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
 // stored is what is kept for a project: the connection with its password and certificates, and the chosen schema.
 type stored struct {
@@ -31,9 +30,12 @@ type stored struct {
 // Connections keeps each project's database connection, password included, encrypted at rest. The browser can write a
 // connection and read back who it points at, never the secrets: they only ever flow from here to a connector.
 type Connections struct {
-	mu      sync.Mutex
-	dir     string
-	keyPath string
+	mu                sync.Mutex
+	dir               string
+	keyPath           string
+	migrationsDir     string
+	migrationLockPath string
+	ownershipPath     string
 }
 
 // NewConnections stores connections under dir and creates the encryption key next to it on first use.
@@ -42,7 +44,25 @@ func NewConnections(stateDir string) (*Connections, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Connections{dir: dir, keyPath: filepath.Join(stateDir, "connections.key")}, nil
+	migrationsDir := filepath.Join(stateDir, "sqlite-migrations")
+	if err := os.MkdirAll(migrationsDir, 0o700); err != nil {
+		return nil, err
+	}
+	lockPath := filepath.Join(stateDir, "sqlite-migration.lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile.Close(); err != nil {
+		return nil, err
+	}
+	return &Connections{
+		dir:               dir,
+		keyPath:           filepath.Join(stateDir, "connections.key"),
+		migrationsDir:     migrationsDir,
+		migrationLockPath: lockPath,
+		ownershipPath:     filepath.Join(stateDir, "sqlite-legacy-ownership.enc"),
+	}, nil
 }
 
 // aead returns the cipher, creating a random 256-bit key the first time.
@@ -69,8 +89,12 @@ func (c *Connections) aead() (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
+func validStoredProjectID(project string) bool {
+	return domain.ValidProjectID(project)
+}
+
 func (c *Connections) path(project string) (string, error) {
-	if !projectID.MatchString(project) {
+	if !validStoredProjectID(project) {
 		return "", ErrBadProject
 	}
 	return filepath.Join(c.dir, project+".enc"), nil
@@ -125,10 +149,33 @@ func (c *Connections) write(project string, s stored) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, gcm.Seal(nonce, nonce, plain, []byte(project)), 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if _, err := f.Write(gcm.Seal(nonce, nonce, plain, []byte(project))); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if d, derr := os.Open(filepath.Dir(path)); derr == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 func sameServer(a, b projectdb.Request) bool {
@@ -201,4 +248,56 @@ func info(s stored) projectdb.ConnectionInfo {
 		Engine: r.Engine, Host: r.Host, Port: r.Port, Database: r.Database, Username: r.Username,
 		Schema: s.Schema, SSLMode: r.SSL.Mode, HasPassword: r.Password != "",
 	}
+}
+
+// DatabaseRefs returns normalized SQLite relative database paths captured in the
+// frozen immutable pre-upgrade ownership inventory, mapped to their owners.
+func (c *Connections) DatabaseRefs() (map[string][]string, error) {
+	var out map[string][]string
+	err := c.withOwnershipSnapshot(func(refs map[string][]string) error {
+		out = refs
+		return nil
+	})
+	return out, err
+}
+
+func (c *Connections) databaseRefsLocked() (map[string][]string, error) {
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string][]string{}, nil
+		}
+		return nil, err
+	}
+	refs := map[string][]string{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".enc") {
+			continue
+		}
+		project := strings.TrimSuffix(entry.Name(), ".enc")
+		if !validStoredProjectID(project) {
+			continue
+		}
+		st, readErr := c.read(project)
+		if readErr != nil {
+			if errors.Is(readErr, ErrNoConnection) {
+				continue
+			}
+			return nil, readErr
+		}
+		if !strings.EqualFold(strings.TrimSpace(st.Request.Engine), "sqlite") {
+			continue
+		}
+		db := strings.TrimSpace(st.Request.Database)
+		if db == "" {
+			continue
+		}
+		clean := path.Clean(strings.ReplaceAll(db, "\\", "/"))
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || strings.Contains(clean, ":") || strings.Split(clean, "/")[0] == ".mawam-projects" {
+			continue
+		}
+		key := canonicalSQLiteKey(clean)
+		refs[key] = append(refs[key], project)
+	}
+	return refs, nil
 }

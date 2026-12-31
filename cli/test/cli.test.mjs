@@ -452,7 +452,7 @@ test("runInstall surfaces missing binary failure, recovery instructions, and MAW
     });
     assert.equal(code, 1);
     const combined = errs.join("\n");
-    assert.ok(combined.includes("go install"));
+    assert.ok(combined.includes("build from source"));
     assert.ok(combined.includes("MAWAM_BIN"));
     assert.ok(combined.includes("checksums"));
 
@@ -743,7 +743,7 @@ test("isUsableBinary and resolveMawamBinary reject directories and non-executabl
     assert.equal(exitCode, 1);
     const msg = errs.join("\n");
     assert.ok(msg.includes("Native `mawam` binary not found"));
-    assert.ok(msg.includes("go install"));
+    assert.ok(msg.includes("build from source"));
     assert.ok(msg.includes("MAWAM_BIN"));
   } finally {
     rmSync(tmp, { recursive: true, force: true });

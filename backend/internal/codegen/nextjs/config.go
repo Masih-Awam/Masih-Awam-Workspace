@@ -130,10 +130,10 @@ export default defineConfig({
 });
 `
 
-	envExample := `# Native SQL database connection
-DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/app
-# Server-side secrets (never exposed to browser)
-JWT_SECRET=change-me-in-production
+	envExample := `# Native SQL database connection (fill in real local credentials; never commit secrets)
+DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/app
+# Server-side secrets (required; never leave a default value or expose to browser)
+JWT_SECRET=
 # Public variables prefixed with NEXT_PUBLIC_
 NEXT_PUBLIC_APP_NAME=` + proj.Name + "\n"
 

@@ -163,11 +163,13 @@ export interface ConnectionTestPayload {
   username: string;
   password: string;
   ssl: { mode: string; ca: string; cert: string; key: string };
+  /** Existing project whose scoped SQLite preflight target must match execution. */
+  projectId?: string;
 }
 
-export function testPayload(connection: DbConnection, password: string): ConnectionTestPayload {
+export function testPayload(connection: DbConnection, password: string, projectId?: string): ConnectionTestPayload {
   const files = connection.ssl.files;
-  return {
+  const payload: ConnectionTestPayload = {
     engine: connection.engine,
     host: connection.host.trim(),
     port: connection.port,
@@ -181,6 +183,8 @@ export function testPayload(connection: DbConnection, password: string): Connect
       key: files.key?.content ?? "",
     },
   };
+  if (projectId?.trim()) payload.projectId = projectId.trim();
+  return payload;
 }
 
 /** What to tell the user when the backend answers with a status other than 200. */
@@ -198,6 +202,7 @@ export function testFailureMessage(status: number): string {
 export type ConnectionTester = (
   connection: DbConnection,
   password: string,
+  projectId?: string,
 ) => Promise<ConnectionResult>;
 
 const SCHEMA_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;

@@ -170,6 +170,9 @@ func buildSandbox(ctx context.Context, cfg *config.Config, paths config.XDGPaths
 	if err != nil {
 		return nil, err
 	}
+	if err := conns.FreezeLegacyOwnership(); err != nil {
+		return nil, fmt.Errorf("freeze legacy SQLite ownership: %w", err)
+	}
 	tcStore, err := sandboxd.NewToolchainStore(toolchainsDir)
 	if err != nil {
 		return nil, err

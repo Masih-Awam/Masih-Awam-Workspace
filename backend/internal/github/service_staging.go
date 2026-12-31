@@ -196,7 +196,7 @@ func (s *Service) loadLocalBoundProject(ctx context.Context, userID, projectID s
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if p.OwnerID != "" && p.OwnerID != userID {
+	if !domain.CanAccessProject(p.OwnerID, userID) {
 		return nil, nil, nil, ErrForbidden
 	}
 	binding, err := s.repo.GetGitHubBinding(ctx, projectID)

@@ -56,7 +56,7 @@ const maxUnreadBody = 1 << 20
 
 func limitBody(limit int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) {
+		if isProjectDocumentPath(c.Path()) || isProjectAssetPath(c.Path()) || isRuntimeProxyPath(c.Path()) {
 			return c.Next()
 		}
 		// A body announced as large is refused before it is read: reading it to measure it would hold all of it in memory,
@@ -206,13 +206,10 @@ func sendRawJSON(c *fiber.Ctx, status int, raw string) error {
 }
 
 func canAccessProject(user *domain.User, p *domain.Project) bool {
-	if p == nil {
+	if p == nil || user == nil {
 		return false
 	}
-	if p.OwnerID == "" {
-		return true
-	}
-	return user != nil && p.OwnerID == user.ID
+	return domain.CanAccessProject(p.OwnerID, user.ID)
 }
 
 func (s *server) listProjects(c *fiber.Ctx) error {
@@ -496,4 +493,8 @@ func (s *server) deleteProject(c *fiber.Ctx) error {
 		slog.Warn("failed to delete project sandbox connection", "project", id, "err", err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func isRuntimeProxyPath(p string) bool {
+	return strings.HasPrefix(p, "/api/v1/runtime/")
 }

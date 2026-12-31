@@ -196,7 +196,7 @@ func (s *server) setDesktopInstanceCookie(c *fiber.Ctx, creds desktopInstanceCre
 		MaxAge:   ssoSessionMaxAge,
 		HTTPOnly: true,
 		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
-		SameSite: "Lax",
+		SameSite: s.sessionCookieSameSite(),
 	})
 	return nil
 }
@@ -214,7 +214,7 @@ func (s *server) clearDesktopInstanceCookie(c *fiber.Ctx) {
 		MaxAge:   -1,
 		HTTPOnly: true,
 		Secure:   secure,
-		SameSite: "Lax",
+		SameSite: s.sessionCookieSameSite(),
 	})
 }
 

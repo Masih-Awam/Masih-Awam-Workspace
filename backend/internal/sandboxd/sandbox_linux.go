@@ -17,12 +17,14 @@ import (
 	"unsafe"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
+	"golang.org/x/sys/unix"
 )
 
 const (
 	rlimitNoFile        = syscall.RLIMIT_NOFILE
 	rlimitNProc         = 6   // Linux RLIMIT_NPROC
 	prSetNoNewPrivs     = 38  // PR_SET_NO_NEW_PRIVS
+	prSetSeccomp        = 22  // PR_SET_SECCOMP
 	sysLandlockVersion  = 444 // __NR_landlock_create_ruleset on x86_64/arm64
 	landlockFlagVersion = 1   // LANDLOCK_CREATE_RULESET_VERSION
 )
@@ -96,6 +98,12 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 		caps.FilesystemIsolation = true
 		caps.ProcessIsolation = true
 		caps.NetworkIsolation = true
+		// Shared-network runtime workloads keep the listener reachable from the
+		// host proxy and enforce bind-port-only egress in the shim via Landlock
+		// net rules (ABI v4+) plus a deny-UDP/raw seccomp filter. Older kernels
+		// cannot combine host-reachable loopback with outbound denial, so the
+		// runtime fails closed through admission.
+		caps.RuntimeEgressIsolation = cachedLLABI >= 4
 		caps.ResourceLimits = true
 		caps.StorageQuotaIsolation = true
 		caps.Resources = ResourceCapabilities{
@@ -106,7 +114,12 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 		caps.FilesystemIsolation = true
 		caps.ResourceLimits = true
 		caps.Resources = ResourceCapabilities{CPUTime: true, MaxProcesses: true, MaxFileSize: true, MaxOpenFiles: true}
-		caps.BlockedReason = "Landlock provides filesystem isolation only; bwrap is required for PID/network namespace isolation."
+		if cachedLLABI >= 4 {
+			caps.NetworkIsolation = true
+			caps.RuntimeEgressIsolation = true
+		} else {
+			caps.BlockedReason = "Landlock filesystem isolation is active; network isolation requires Landlock ABI v4+ or bwrap."
+		}
 	default:
 		caps.ResourceLimits = true
 		caps.Resources = ResourceCapabilities{CPUTime: true, MaxProcesses: true, MaxFileSize: true, MaxOpenFiles: true}
@@ -210,6 +223,9 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 	}
 	if spec.Target != "" {
 		roBindIfExists(filepath.Dir(spec.Target))
+		if resolved, rerr := filepath.EvalSymlinks(spec.Target); rerr == nil && resolved != spec.Target {
+			roBindIfExists(filepath.Dir(resolved))
+		}
 	}
 	if spec.WorkDir != "" {
 		if spec.ReadOnlyWorkDir {
@@ -293,93 +309,133 @@ func applyLandlockSelf(spec shimSpec) error {
 	if errno != 0 && !errors.Is(errno, syscall.ENOSYS) {
 		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", errno)
 	}
+	if spec.ApplyLandlock {
+		var roDirs []string
+		var rwDirs []string
+		var rwFiles []string
 
-	var roDirs []string
-	var rwDirs []string
-	var rwFiles []string
+		addRO := func(p string) {
+			p = filepath.Clean(p)
+			if p == "" || p == "/" {
+				return
+			}
+			if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != "" && resolved != "/" {
+				p = resolved
+			}
+			if info, err := os.Stat(p); err == nil && info.IsDir() {
+				roDirs = append(roDirs, p)
+			}
+		}
+		addRWDir := func(p string) {
+			p = filepath.Clean(p)
+			if p == "" || p == "/" {
+				return
+			}
+			if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != "" && resolved != "/" {
+				p = resolved
+			}
+			if info, err := os.Stat(p); err == nil && info.IsDir() {
+				rwDirs = append(rwDirs, p)
+			}
+		}
+		addRWFile := func(p string) {
+			if _, err := os.Stat(p); err == nil {
+				rwFiles = append(rwFiles, p)
+			}
+		}
 
-	addRO := func(p string) {
-		p = filepath.Clean(p)
-		if p == "" || p == "/" {
-			return
+		for _, sysDir := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/dev", "/var/cache"} {
+			addRO(sysDir)
 		}
-		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != "" && resolved != "/" {
-			p = resolved
+		for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
+			addRWFile(dev)
 		}
-		if info, err := os.Stat(p); err == nil && info.IsDir() {
-			roDirs = append(roDirs, p)
+		if spec.ToolchainDir != "" {
+			addRO(spec.ToolchainDir)
 		}
-	}
-	addRWDir := func(p string) {
-		p = filepath.Clean(p)
-		if p == "" || p == "/" {
-			return
+		for _, extra := range spec.ExtraReadPaths {
+			addRO(extra)
 		}
-		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil && resolved != "" && resolved != "/" {
-			p = resolved
+		if spec.Target != "" {
+			addRO(filepath.Dir(spec.Target))
 		}
-		if info, err := os.Stat(p); err == nil && info.IsDir() {
-			rwDirs = append(rwDirs, p)
+		if spec.WorkDir != "" {
+			addRWDir(spec.WorkDir)
 		}
-	}
-	addRWFile := func(p string) {
-		if _, err := os.Stat(p); err == nil {
-			rwFiles = append(rwFiles, p)
+		if spec.TmpDir != "" {
+			addRWDir(spec.TmpDir)
 		}
-	}
+		if spec.SocketBindDir != "" {
+			addRWDir(spec.SocketBindDir)
+			addRWDir("/sandbox-sock")
+		}
+		if spec.OutputBindDir != "" {
+			addRWDir(spec.OutputBindDir)
+			addRWDir("/sandbox-out")
+		}
+		if len(rwDirs) == 0 {
+			// Fallback for tests without explicit WorkDir: still protect sensitive home/system roots while allowing OS temp.
+			addRWDir(os.TempDir())
+		}
 
-	for _, sysDir := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/dev", "/var/cache"} {
-		addRO(sysDir)
+		rules := make([]landlock.Rule, 0, 4)
+		if len(roDirs) > 0 {
+			rules = append(rules, landlock.RODirs(roDirs...).IgnoreIfMissing())
+		}
+		if len(rwDirs) > 0 {
+			rules = append(rules, landlock.RWDirs(rwDirs...).IgnoreIfMissing())
+		}
+		if len(rwFiles) > 0 {
+			rules = append(rules, landlock.RWFiles(rwFiles...).IgnoreIfMissing())
+		}
+		if err := landlock.V5.BestEffort().RestrictPaths(rules...); err != nil {
+			return err
+		}
 	}
-	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
-		addRWFile(dev)
+	if spec.IsolateNet || spec.RestrictEgress {
+		if probeLandlockABI() < 4 {
+			return errors.New("network isolation requires Landlock ABI v4 or later")
+		}
+		var rules []landlock.Rule
+		if spec.BindPort > 0 && spec.BindPort <= 65535 {
+			rules = append(rules, landlock.BindTCP(uint16(spec.BindPort)))
+		}
+		// Non-best-effort net restriction: fail closed if the kernel cannot
+		// enforce the network ruleset rather than silently allowing egress.
+		if err := landlock.V4.RestrictNet(rules...); err != nil {
+			return fmt.Errorf("restrict network: %w", err)
+		}
 	}
-	if spec.ToolchainDir != "" {
-		addRO(spec.ToolchainDir)
-	}
-	for _, extra := range spec.ExtraReadPaths {
-		addRO(extra)
-	}
-	if spec.Target != "" {
-		addRO(filepath.Dir(spec.Target))
-	}
-	if spec.WorkDir != "" {
-		addRWDir(spec.WorkDir)
-	}
-	if spec.TmpDir != "" {
-		addRWDir(spec.TmpDir)
-	}
-	if spec.SocketBindDir != "" {
-		addRWDir(spec.SocketBindDir)
-		addRWDir("/sandbox-sock")
-	}
-	if spec.OutputBindDir != "" {
-		addRWDir(spec.OutputBindDir)
-		addRWDir("/sandbox-out")
-	}
-	if len(rwDirs) == 0 {
-		// Fallback for tests without explicit WorkDir: still protect sensitive home/system roots while allowing OS temp.
-		addRWDir(os.TempDir())
-	}
+	return nil
+}
 
-	rules := make([]landlock.Rule, 0, 4)
-	if len(roDirs) > 0 {
-		rules = append(rules, landlock.RODirs(roDirs...).IgnoreIfMissing())
+// applyEgressSocketPolicy installs a seccomp filter that rejects newly created
+// non-stream IPv4/IPv6 sockets while a runtime egress boundary is active.
+// Landlock ABI v4-9 only governs TCP; this closes UDP/raw datagram egress.
+func applyEgressSocketPolicy() error {
+	const (
+		seccompModeFilter = 2
+	)
+	filter := []unix.SockFilter{
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},                                            // 0: load syscall nr
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 7, K: unix.SYS_SOCKET},               // 1: if != socket allow (9)
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 16},                                           // 2: load domain arg0
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, Jf: 0, K: unix.AF_INET},                  // 3: AF_INET -> 5
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 0, Jf: 4, K: unix.AF_INET6},                 // 4: AF_INET6 -> 5, else allow (9)
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 24},                                           // 5: load type arg1
+		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: 0xf},                                         // 6: mask socket type flags
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, Jf: 0, K: unix.SOCK_STREAM},              // 7: stream -> allow (9), else deny
+		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.EPERM&0xffff)}, // 8: deny with EPERM
+		{Code: unix.BPF_RET | unix.BPF_K, K: uint32(unix.SECCOMP_RET_ALLOW)},                             // 9: allow
 	}
-	if len(rwDirs) > 0 {
-		rules = append(rules, landlock.RWDirs(rwDirs...).IgnoreIfMissing())
+	prog := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
+	_, _, errno := syscall.Syscall(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0)
+	if errno != 0 && !errors.Is(errno, syscall.ENOSYS) {
+		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", errno)
 	}
-	if len(rwFiles) > 0 {
-		rules = append(rules, landlock.RWFiles(rwFiles...).IgnoreIfMissing())
-	}
-	if err := landlock.V5.BestEffort().RestrictPaths(rules...); err != nil {
-		return err
-	}
-	if spec.IsolateNet {
-		// Restrict TCP bind/connect when Landlock ABI V4+ is available on the kernel.
-		_ = landlock.V4.BestEffort().RestrictNet()
-	} else if spec.BindPort > 0 && spec.BindPort <= 65535 {
-		_ = landlock.V4.BestEffort().RestrictNet(landlock.BindTCP(uint16(spec.BindPort)))
+	_, _, errno = syscall.Syscall6(syscall.SYS_PRCTL, prSetSeccomp, seccompModeFilter, uintptr(unsafe.Pointer(&prog)), 0, 0, 0)
+	if errno != 0 {
+		return fmt.Errorf("seccomp filter: %w", errno)
 	}
 	return nil
 }

@@ -2,7 +2,7 @@
 
 AI coding agents connect to Masih Awam Workspace through its native Go **Model Context Protocol (MCP)** server, sharing the same domain engine and validators as the Studio UI.
 
-![Two distinct MCP paths: Streamable HTTP /mcp with Nexus SSO and Bearer/session auth, versus standalone local stdio mawam mcp with OS-user trust and codegen_only mode, both driving the shared domain engine, 116 tools, 15 resources, and 24 Agent Skills](assets/diagrams/mcp-dual-paths.svg)
+![Two distinct MCP paths: Streamable HTTP /mcp with Nexus SSO and Bearer/session auth, versus standalone local stdio mawam mcp with OS-user trust and codegen_only mode, both driving the shared domain engine, 118 tools, 15 resources, and 24 Agent Skills](assets/diagrams/mcp-dual-paths.svg)
 
 ## Two Transport Paths
 

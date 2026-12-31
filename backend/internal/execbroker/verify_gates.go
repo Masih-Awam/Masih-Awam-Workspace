@@ -111,7 +111,7 @@ func (s *VerifyService) evaluateServerOwnedGates(
 	}
 
 	if desc.WorkloadKind == "sql" {
-		sqlInfo, sErr := InspectSQLWorkspace(ctx, s.src, rec.ProjectID)
+		sqlInfo, sErr := InspectSQLWorkspace(ctx, s.src, rec.ProjectID, rec.Revision)
 		if sErr != nil {
 			rec.Checks = append(rec.Checks, VerificationCheck{ID: "sql_static", Name: "SQL Migration Plan Hints", Status: "failed", Required: true, Detail: sErr.Error()})
 		} else {

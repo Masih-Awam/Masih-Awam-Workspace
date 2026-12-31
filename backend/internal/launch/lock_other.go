@@ -9,3 +9,6 @@ func WithStartLock(_ string, fn func() error) error { return fn() }
 
 // TryAcquireDesktopLock is a no-op on platforms without an OS file lock.
 func TryAcquireDesktopLock(_ string) (func(), bool, error) { return func() {}, true, nil }
+
+// TryAcquireStartLock is a no-op fallback where no OS lock primitive is supported.
+func TryAcquireStartLock(_ string) (func(), bool, error) { return func() {}, true, nil }

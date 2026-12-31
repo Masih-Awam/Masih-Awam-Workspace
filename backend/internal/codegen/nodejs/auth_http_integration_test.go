@@ -26,6 +26,9 @@ func TestGeneratedHTTPAuthorizationAllFrameworks(t *testing.T) {
 				StackID:     "nodejs",
 				FrameworkID: fw,
 				Roles:       []string{"Admin"},
+				Environments: []ir.IREnvVar{
+					{ID: "env-jwt", Name: "JWT_SECRET", DataType: "Text", Visibility: ir.EnvVisibilitySecret},
+				},
 				ServerActions: []ir.IRFlow{
 					{
 						ID:   "sa-auth",
@@ -118,6 +121,7 @@ func TestGeneratedHTTPAuthorizationAllFrameworks(t *testing.T) {
   return r;
 }
 export default function(){};`)
+			writeShim("jose", joseShimSource)
 			writeShim("fastify", `export default function(){};`)
 			writeShim("@hapi/hapi", `export default {};`)
 			writeShim("@nestjs/common", `
@@ -196,6 +200,11 @@ registerHooks({
 
 const mod = await import("./` + handlerRel + `");
 
+process.env.JWT_SECRET = "mawam-test-jwt-signing-secret-at-least-32-bytes";
+const { executeCrypto } = await import("./src/infra/index.js");
+const adminToken = String((await executeCrypto({ operation: "signJwt", input: { sub: "u-admin", roles: ["Admin"] }, secret: process.env.JWT_SECRET, expiresIn: 300 })).token);
+const viewerToken = String((await executeCrypto({ operation: "signJwt", input: { sub: "u-viewer", roles: ["Viewer"] }, secret: process.env.JWT_SECRET, expiresIn: 300 })).token);
+
 const norm = (p) => String(p || "/").replace(/\/+$/, "") || "/";
 async function dispatch(routes, method, path, headers = {}) {
   const r = routes.find((x) => x.method === method && norm(x.path) === norm(path));
@@ -240,20 +249,26 @@ if ("` + fw + `" === "express") {
   const ctrl = new mod.AppController();
   for (const meta of mod.AppController._routes ?? []) {
     routes.push({ method: meta.method, path: meta.path, fn: async (headers) => {
-      try { const out = await ctrl[meta.key]({}, {}, {}, headers["x-roles"], headers.authorization); return { status: 200, body: out }; }
+      try { const out = await ctrl[meta.key]({}, {}, {}, headers.authorization); return { status: 200, body: out }; }
       catch (e) { return { status: errStatus(e), body: { error: e.message } }; }
     }});
   }
 }
 
 const denied = await dispatch(routes, "GET", "/api/orders", {});
-assert.equal(denied.status, 403, "expected 403 for unauthenticated protected route, got " + JSON.stringify(denied));
+assert.equal(denied.status, 401, "expected 401 for unauthenticated protected route, got " + JSON.stringify(denied));
 
-const wrongRole = await dispatch(routes, "GET", "/api/orders", { "x-roles": "Viewer" });
-assert.equal(wrongRole.status, 403, "expected 403 for wrong role on protected route, got " + JSON.stringify(wrongRole));
+const forgedOnly = await dispatch(routes, "GET", "/api/orders", { "x-roles": "Admin" });
+assert.equal(forgedOnly.status, 401, "expected forged x-roles without token to be ignored and rejected, got " + JSON.stringify(forgedOnly));
 
-const allowed = await dispatch(routes, "GET", "/api/orders", { "x-roles": "Admin", authorization: "Bearer valid-token" });
-assert.equal(allowed.status, 200, "expected 200 for authorized protected route, got " + JSON.stringify(allowed));
+const forgedWithInvalidToken = await dispatch(routes, "GET", "/api/orders", { "x-roles": "Admin", authorization: "Bearer invalid-token" });
+assert.equal(forgedWithInvalidToken.status, 401, "expected forged x-roles with invalid token to be rejected, got " + JSON.stringify(forgedWithInvalidToken));
+
+const wrongRole = await dispatch(routes, "GET", "/api/orders", { "x-roles": "Admin", authorization: "Bearer " + viewerToken });
+assert.equal(wrongRole.status, 403, "expected 403 for verified wrong role even with forged x-roles, got " + JSON.stringify(wrongRole));
+
+const allowed = await dispatch(routes, "GET", "/api/orders", { "x-roles": "Viewer", authorization: "Bearer " + adminToken });
+assert.equal(allowed.status, 200, "expected 200 for verified Admin token regardless of x-roles, got " + JSON.stringify(allowed));
 
 const pub = await dispatch(routes, "GET", "/api/orders/ping", {});
 assert.equal(pub.status, 200, "expected 200 for explicit AllowAnonymous route, got " + JSON.stringify(pub));

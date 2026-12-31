@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -31,14 +32,15 @@ type Config struct {
 }
 
 type Daemon struct {
-	cfg        Config
-	store      *Store
-	conns      *Connections
-	toolchains *ToolchainStore
-	runtime    *RuntimeManager
-	slots      chan struct{}
-	ops        *dependency.Manager
-	opsMu      sync.Mutex
+	cfg                     Config
+	store                   *Store
+	conns                   *Connections
+	toolchains              *ToolchainStore
+	runtime                 *RuntimeManager
+	slots                   chan struct{}
+	ops                     *dependency.Manager
+	opsMu                   sync.Mutex
+	sqliteMigrationTestHook func(stage string) error
 }
 
 // SetToolchains attaches an optional on-demand language toolchain store to the sandbox daemon.
@@ -205,7 +207,11 @@ func (d *Daemon) dbTest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, projectdb.Result{Message: name + " support is coming soon."})
 		return
 	}
-	resp, status, err := d.run(r.Context(), req.Engine, protocol.Request{Op: "test", Test: &req}, d.cfg.TestTimeout)
+	project := strings.TrimSpace(req.ProjectID)
+	if req.Engine == "sqlite" && project == "" {
+		project = projectdb.ProbeProject
+	}
+	resp, status, err := d.run(r.Context(), req.Engine, project, protocol.Request{Op: "test", Test: &req}, d.cfg.TestTimeout)
 	if err != nil {
 		d.runFailed(w, req.Engine, status, err)
 		return
@@ -286,7 +292,7 @@ func (d *Daemon) data(w http.ResponseWriter, r *http.Request) {
 	if req.Action == projectdb.ActionApply || req.Action == projectdb.ActionSync || req.Action == projectdb.ActionRollback {
 		timeout = d.cfg.ApplyTimeout
 	}
-	resp, status, err := d.run(r.Context(), saved.Request.Engine, protocol.Request{Op: "data", Data: &req}, timeout)
+	resp, status, err := d.run(r.Context(), saved.Request.Engine, r.PathValue("project"), protocol.Request{Op: "data", Data: &req}, timeout)
 	if err != nil {
 		d.runFailed(w, saved.Request.Engine, status, err)
 		return
@@ -308,6 +314,8 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (d *Daemon) runFailed(w http.ResponseWriter, engine string, status int, err error) {
 	switch {
+	case errors.Is(err, errSQLiteLegacyConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "legacy_database_conflict", "message": err.Error()})
 	case errors.Is(err, ErrUnknownEngine):
 		writeJSON(w, http.StatusOK, projectdb.Result{Message: "Unknown database engine."})
 	case errors.Is(err, ErrNotInstalled):
@@ -543,7 +551,23 @@ func (d *Daemon) testToolchain(w http.ResponseWriter, r *http.Request) {
 
 // run starts the installed connector for an engine, gives it one request and reads its one answer. The connector
 // sees only the limits in ConnectorEnv, and is killed when the time is up.
-func (d *Daemon) run(ctx context.Context, engine string, req protocol.Request, timeout time.Duration) (protocol.Response, int, error) {
+func (d *Daemon) run(ctx context.Context, engine, project string, req protocol.Request, timeout time.Duration) (protocol.Response, int, error) {
+	var sqliteDecision sqliteScopeDecision
+	if engine == "sqlite" && project != "" {
+		var database string
+		preflight := req.Test != nil
+		switch {
+		case req.Data != nil:
+			database = req.Data.Connection.Database
+		case req.Test != nil:
+			database = req.Test.Database
+		}
+		var err error
+		sqliteDecision, err = d.prepareSQLiteScope(project, database, preflight)
+		if err != nil {
+			return protocol.Response{}, http.StatusConflict, err
+		}
+	}
 	path, args, err := d.store.RunSpec(engine)
 	if err != nil {
 		return protocol.Response{}, 0, err
@@ -561,7 +585,21 @@ func (d *Daemon) run(ctx context.Context, engine string, req protocol.Request, t
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = d.cfg.ConnectorEnv
+	if project != "" {
+		baseEnv := d.cfg.ConnectorEnv
+		if len(baseEnv) == 0 {
+			baseEnv = os.Environ()
+		}
+		cmd.Env = append(append([]string(nil), baseEnv...), "PROJECT_DB_PROJECT="+project)
+		if req.Data != nil && sqliteDecision.ScopedRoot != "" {
+			cmd.Env = append(cmd.Env, "PROJECT_DB_SCOPE_ROOT="+sqliteDecision.ScopedRoot)
+		}
+		if sqliteDecision.AllowLegacyRead {
+			cmd.Env = append(cmd.Env, "PROJECT_DB_ALLOW_LEGACY_READ=1")
+		}
+	} else {
+		cmd.Env = d.cfg.ConnectorEnv
+	}
 	contain(cmd)
 	cmd.Stdin = bytes.NewReader(in)
 	var out bytes.Buffer

@@ -2,6 +2,7 @@ package execbroker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -98,6 +99,15 @@ type GitHubGrantStore struct {
 	workRoot string
 	mu       sync.Mutex
 	grants   map[string]*GitHubGrant
+	loadErr  error
+}
+
+type githubGrantTombstone struct {
+	GrantID      string     `json:"grantId"`
+	ConsumedAt   *time.Time `json:"consumedAt,omitempty"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
+	RevokedBy    string     `json:"revokedBy,omitempty"`
+	RevokeReason string     `json:"revokeReason,omitempty"`
 }
 
 // NewGitHubGrantStore loads or initializes a GitHubGrantStore under workRoot.
@@ -118,21 +128,95 @@ func (s *GitHubGrantStore) auditFile() string {
 	return filepath.Join(s.workRoot, "grants", "github-grants-audit.jsonl")
 }
 
+func (s *GitHubGrantStore) tombstoneFile() string {
+	return filepath.Join(s.workRoot, "grants", "github-grants-tombstones.jsonl")
+}
+
+func (s *GitHubGrantStore) dirtySentinelFile() string {
+	return filepath.Join(s.workRoot, "grants", ".github-grants-dirty")
+}
+
+func (s *GitHubGrantStore) appendTombstoneLocked(tb githubGrantTombstone) error {
+	if err := os.MkdirAll(filepath.Dir(s.tombstoneFile()), 0o750); err != nil {
+		return err
+	}
+	line, err := json.Marshal(tb)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.tombstoneFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func (s *GitHubGrantStore) markDirtyLocked(err error) {
+	_ = os.MkdirAll(filepath.Dir(s.dirtySentinelFile()), 0o750)
+	_ = os.WriteFile(s.dirtySentinelFile(), []byte("github-grant-persistence-failed\n"), 0o600)
+	s.loadErr = fmt.Errorf("%w: github grant persistence failed: %v", ErrCorruptGrantStore, err)
+}
+
 func (s *GitHubGrantStore) loadLocked() {
 	if strings.TrimSpace(s.workRoot) == "" {
 		return
 	}
+	if _, err := os.Stat(s.dirtySentinelFile()); err == nil {
+		s.loadErr = fmt.Errorf("%w: unresolved persistence-failure sentinel present", ErrCorruptGrantStore)
+		return
+	}
 	raw, err := os.ReadFile(s.grantsFile())
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			s.loadErr = fmt.Errorf("%w: %v", ErrCorruptGrantStore, err)
+		}
 		return
 	}
 	var list []*GitHubGrant
 	if err := json.Unmarshal(raw, &list); err != nil {
+		s.loadErr = fmt.Errorf("%w: %v", ErrCorruptGrantStore, err)
 		return
 	}
 	for _, g := range list {
 		if g != nil && g.ID != "" {
 			s.grants[g.ID] = g
+		}
+	}
+	tbRaw, tbErr := os.ReadFile(s.tombstoneFile())
+	if tbErr != nil && !errors.Is(tbErr, os.ErrNotExist) {
+		s.loadErr = fmt.Errorf("%w: %v", ErrCorruptGrantStore, tbErr)
+		return
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(tbRaw)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var tb githubGrantTombstone
+		if err := json.Unmarshal([]byte(line), &tb); err != nil || strings.TrimSpace(tb.GrantID) == "" {
+			s.loadErr = fmt.Errorf("%w: corrupt github grant tombstone log", ErrCorruptGrantStore)
+			return
+		}
+		g, ok := s.grants[tb.GrantID]
+		if !ok {
+			continue
+		}
+		if tb.ConsumedAt != nil && g.ConsumedAt == nil {
+			ts := *tb.ConsumedAt
+			g.ConsumedAt = &ts
+		}
+		if tb.RevokedAt != nil && g.RevokedAt == nil {
+			ts := *tb.RevokedAt
+			g.RevokedAt = &ts
+			g.RevokedBy = tb.RevokedBy
+			g.RevokeReason = tb.RevokeReason
 		}
 	}
 }
@@ -175,7 +259,15 @@ func (s *GitHubGrantStore) appendAuditLocked(action string, g *GitHubGrant, reas
 	}
 	if f, err := os.OpenFile(s.auditFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 		_, _ = f.Write(append(line, '\n'))
+		_ = f.Sync()
 		_ = f.Close()
+	}
+}
+
+func syncDirPath(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 }
 
@@ -195,11 +287,21 @@ func writeGitHubGrantsAtomic(target string, data []byte) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmpName, target)
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	syncDirPath(filepath.Dir(target))
+	return nil
 }
 
 func validGitHubGrantOp(op string) bool {
@@ -270,9 +372,14 @@ func (s *GitHubGrantStore) Issue(req IssueGitHubGrantRequest, issuedBy string) (
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return GitHubGrant{}, s.loadErr
+	}
 	s.grants[g.ID] = g
 	s.pruneProjectLocked(req.ProjectID)
 	if err := s.persistLocked(); err != nil {
+		delete(s.grants, g.ID)
+		s.markDirtyLocked(err)
 		return GitHubGrant{}, err
 	}
 	s.appendAuditLocked("issued", g, "")
@@ -286,6 +393,9 @@ func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return GitHubGrant{}, s.loadErr
+	}
 
 	g, ok := s.grants[req.GrantID]
 	if !ok {
@@ -342,8 +452,16 @@ func (s *GitHubGrantStore) AuthorizeAndConsume(req AuthorizeGitHubGrantRequest) 
 	}
 
 	g.ConsumedAt = &now
-	if err := s.persistLocked(); err != nil {
-		return GitHubGrant{}, err
+	var persistErr error
+	if err := s.appendTombstoneLocked(githubGrantTombstone{GrantID: g.ID, ConsumedAt: &now}); err != nil {
+		persistErr = err
+	}
+	if err := s.persistLocked(); err != nil && persistErr == nil {
+		persistErr = err
+	}
+	if persistErr != nil {
+		s.markDirtyLocked(persistErr)
+		return GitHubGrant{}, persistErr
 	}
 	s.appendAuditLocked("consumed", g, "")
 	return *g, nil
@@ -354,6 +472,9 @@ func (s *GitHubGrantStore) ListByProject(projectID string) []GitHubGrant {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]GitHubGrant, 0)
+	if s.loadErr != nil {
+		return out
+	}
 	for _, g := range s.grants {
 		if g.ProjectID == projectID {
 			out = append(out, *g)
@@ -367,6 +488,9 @@ func (s *GitHubGrantStore) ListByProject(projectID string) []GitHubGrant {
 func (s *GitHubGrantStore) Revoke(projectID, grantID, revokedBy, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return s.loadErr
+	}
 	g, ok := s.grants[grantID]
 	if !ok || g.ProjectID != projectID {
 		return fmt.Errorf("%w: grant not found", ErrGrantDenied)
@@ -376,8 +500,20 @@ func (s *GitHubGrantStore) Revoke(projectID, grantID, revokedBy, reason string) 
 		g.RevokedAt = &now
 		g.RevokedBy = revokedBy
 		g.RevokeReason = reason
+		var persistErr error
+		if err := s.appendTombstoneLocked(githubGrantTombstone{
+			GrantID: g.ID, RevokedAt: &now, RevokedBy: revokedBy, RevokeReason: reason,
+		}); err != nil {
+			persistErr = err
+		}
+		if err := s.persistLocked(); err != nil && persistErr == nil {
+			persistErr = err
+		}
+		if persistErr != nil {
+			s.markDirtyLocked(persistErr)
+			return persistErr
+		}
 		s.appendAuditLocked("revoked", g, reason)
-		return s.persistLocked()
 	}
 	return nil
 }
@@ -386,19 +522,33 @@ func (s *GitHubGrantStore) Revoke(projectID, grantID, revokedBy, reason string) 
 func (s *GitHubGrantStore) RevokeByUser(userID, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return
+	}
 	now := time.Now().UTC()
 	changed := false
+	var persistErr error
 	for _, g := range s.grants {
 		if g.ConnectionUserID == userID && g.RevokedAt == nil && g.ConsumedAt == nil {
 			g.RevokedAt = &now
 			g.RevokedBy = "system"
 			g.RevokeReason = reason
+			if err := s.appendTombstoneLocked(githubGrantTombstone{
+				GrantID: g.ID, RevokedAt: &now, RevokedBy: "system", RevokeReason: reason,
+			}); err != nil && persistErr == nil {
+				persistErr = err
+			}
 			s.appendAuditLocked("revoked", g, reason)
 			changed = true
 		}
 	}
 	if changed {
-		_ = s.persistLocked()
+		if err := s.persistLocked(); err != nil && persistErr == nil {
+			persistErr = err
+		}
+		if persistErr != nil {
+			s.markDirtyLocked(persistErr)
+		}
 	}
 }
 

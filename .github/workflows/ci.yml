@@ -1,15 +1,12 @@
 name: CI & Release
-
 on:
   workflow_dispatch:
 
 concurrency:
   group: ci-v2-${{ github.ref }}
   cancel-in-progress: false
-
 permissions:
   contents: read
-
 jobs:
   resolve-version:
     name: Resolve Release Version
@@ -22,10 +19,12 @@ jobs:
       is_main: ${{ steps.resolve.outputs.is_main }}
       rerun: ${{ steps.resolve.outputs.rerun }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 26
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26.15.1"
       - name: List existing stable tags
         run: git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's#.*refs/tags/##' > "$RUNNER_TEMP/release-tags.txt"
       - name: List existing releases
@@ -42,22 +41,23 @@ jobs:
             --tags-file "$RUNNER_TEMP/release-tags.txt" \
             --releases-file "$RUNNER_TEMP/release-list.json" \
             --github-output "$GITHUB_OUTPUT"
-
   test-frontend:
     name: Frontend Fast Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 26
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: |
             apps/package-lock.json
             web/package-lock.json
       - name: Install apps dependencies
         working-directory: apps
-        run: npm install --workspaces=false --no-audit --no-fund
+        run: npm ci --workspaces=false
       - name: Test apps
         working-directory: apps
         run: npm test
@@ -90,27 +90,28 @@ jobs:
       - run: diff -rq skills/ backend/internal/webui/skills/
       - run: node --test cli/test/*.test.mjs
       - name: Upload built SPA artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: frontend-app-dist
           path: apps/dist
           if-no-files-found: error
           overwrite: true
-
   test-backend:
     name: Backend Fast Check
     needs: [test-frontend, resolve-version]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 26
-      - uses: actions/setup-go@v7
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          go-version-file: backend/go.mod
+          node-version: "26.15.1"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: frontend-app-dist
           path: apps/dist
@@ -122,7 +123,7 @@ jobs:
         working-directory: backend
         run: go vet ./...
       - name: GolangCI-Lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.16.0
           working-directory: backend
@@ -147,24 +148,25 @@ jobs:
         run: go build -ldflags "-X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Version=${{ needs.resolve-version.outputs.version }} -X github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo.Revision=${{ github.sha }}" -o ../bin/mawam ./cmd/mawam
       - name: Smoke check CLI
         run: ./bin/mawam version && ./bin/mawam doctor --json
-
   release-gates:
     name: Release Security Gates
     if: github.event_name == 'workflow_dispatch'
     needs: [test-frontend, test-backend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 26
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: |
             apps/package-lock.json
             web/package-lock.json
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version-file: backend/go.mod
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
       - name: Audit apps dependencies
         working-directory: apps
@@ -187,8 +189,8 @@ jobs:
         run: |
           go mod verify
           go list -m all >/dev/null
-          go run golang.org/x/vuln/cmd/govulncheck@latest golang.org/x/tools/gopls
-      - uses: actions/download-artifact@v8
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 golang.org/x/tools/gopls
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: frontend-app-dist
           path: apps/dist
@@ -199,11 +201,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
       - name: Run govulncheck
         working-directory: backend
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Run govulncheck on nested Wails desktop module
         working-directory: backend/cmd/mawam-desktop
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags=production,gtk3 ./...
-
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags=production,gtk3 ./...
   connector-sqlite:
     name: Connector SQLite
     runs-on: ubuntu-latest
@@ -211,19 +212,20 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          go-version-file: backend/go.mod
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
       - run: go test -v -race ./internal/connector/sqlite/...
-
   connector-postgres:
     name: Connector PostgreSQL 17
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -239,10 +241,12 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          go-version-file: backend/go.mod
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
       - env:
           TEST_POSTGRES_HOST: 127.0.0.1
@@ -257,7 +261,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.4
+        image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
         env:
           MYSQL_ROOT_PASSWORD: mysql
           MYSQL_DATABASE: shared
@@ -274,10 +278,12 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          go-version-file: backend/go.mod
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
       - env:
           TEST_MYSQL_HOST: 127.0.0.1
@@ -292,7 +298,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mariadb:
-        image: mariadb:11
+        image: mariadb:11@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
         env:
           MARIADB_ROOT_PASSWORD: mariadb
           MARIADB_DATABASE: shared
@@ -309,10 +315,12 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          go-version-file: backend/go.mod
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
       - env:
           TEST_MARIADB_HOST: 127.0.0.1
@@ -328,7 +336,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -341,7 +349,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
       mysql:
-        image: mysql:8.4
+        image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
         env:
           MYSQL_ROOT_PASSWORD: mysql
           MYSQL_DATABASE: shared
@@ -355,7 +363,7 @@ jobs:
           --health-timeout=5s
           --health-retries=15
       mariadb:
-        image: mariadb:11
+        image: mariadb:11@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
         env:
           MARIADB_ROOT_PASSWORD: mariadb
           MARIADB_DATABASE: shared
@@ -369,15 +377,17 @@ jobs:
           --health-timeout=5s
           --health-retries=15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 26
-      - uses: actions/setup-go@v7
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          go-version-file: backend/go.mod
+          node-version: "26.15.1"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: frontend-app-dist
           path: apps/dist
@@ -460,15 +470,21 @@ jobs:
             desktop_asset: mawam-desktop-macos-amd64.dmg
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 26
-      - uses: actions/setup-go@v7
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          go-version-file: backend/go.mod
+          node-version: "26.15.1"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
-      - uses: actions/download-artifact@v8
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          components: rust-src
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: frontend-app-dist
           path: apps/dist
@@ -518,6 +534,13 @@ jobs:
         env:
           MAWAM_WINDOWS_SANDBOX_TEST_FIXTURE: "1"
         run: go test -count=1 -v -timeout 10m ./internal/sandboxd -run '^TestWindowsSandbox(RealIsolation|NetworkDenial|ProcessTreeCleanup|CrossWorkloadFilesystemIsolation|StorageQuota)$'
+      - name: Native runtime egress gate
+        if: matrix.platform == 'windows' || matrix.platform == 'darwin'
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_NATIVE_SANDBOX_REQUIRED: "1"
+        run: go test -count=1 -v -timeout 10m ./internal/sandboxd -run "^TestNative${{ matrix.platform == 'windows' && 'Windows' || 'Darwin' }}RuntimeEgressGate$"
       - name: Real AMD64 managed dependency provisioning smoke
         if: matrix.platform == 'linux' || matrix.platform == 'darwin' || matrix.platform == 'windows'
         shell: bash
@@ -533,12 +556,7 @@ jobs:
           mkdir -p "$state"
           if [ "${{ matrix.platform }}" = "windows" ]; then
             export PATH="$HOME/.cargo/bin:$PATH"
-            if ! command -v rustup >/dev/null 2>&1; then
-              curl -sSfL https://win.rustup.rs/x86_64 -o "$RUNNER_TEMP/rustup-init.exe"
-              "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain stable
-              export PATH="$HOME/.cargo/bin:$PATH"
-            fi
-            rustup component add rust-src
+            command -v cargo >/dev/null 2>&1
             goroot="$(go env GOROOT)"
             go_bin="${goroot}/bin/go.exe"
             ls -ld "$(cygpath -u "$goroot")" "$(cygpath -u "$go_bin")"
@@ -550,15 +568,8 @@ jobs:
             done
             exit 0
           fi
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          fi
           if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
-          if ! command -v cargo >/dev/null 2>&1; then
-            rustup toolchain install stable --profile minimal
-            rustup default stable
-          fi
-          rustup component add rust-src
+          command -v cargo >/dev/null 2>&1
           if [ "${{ matrix.platform }}" = "linux" ] && ! command -v xz >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends xz-utils
@@ -651,7 +662,7 @@ jobs:
         run: node scripts/desktop/native-smoke.mjs --platform windows --artifact "dist-release/mawam-desktop-windows-amd64-setup.exe" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}" --screenshot windows-desktop-smoke.png --verify-windows-sandbox-setup
       - name: Upload Windows desktop smoke screenshot
         if: matrix.goos == 'windows'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-desktop-smoke-screenshot
           path: windows-desktop-smoke.png
@@ -661,7 +672,7 @@ jobs:
         if: matrix.goos == 'darwin'
         run: node scripts/desktop/native-smoke.mjs --platform darwin --artifact "dist-release/mawam-desktop-macos-amd64.dmg" --version "${{ needs.resolve-version.outputs.version }}" --revision "${{ github.sha }}"
       - name: Upload native release assets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ matrix.goos }}
           path: |
@@ -690,40 +701,99 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 26
+          node-version: "26.15.1"
       - name: Download verified Linux release asset
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-linux
           path: release-assets
           digest-mismatch: error
       - name: Download verified Windows release asset
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-windows
           path: release-assets
           digest-mismatch: error
       - name: Download verified macOS release asset
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-darwin
           path: release-assets
           digest-mismatch: error
+      - name: Generate release SBOM and attestation checksum subject
+        run: |
+          set -euo pipefail
+          mkdir -p attestation-artifacts
+          node scripts/release/sbom.mjs \
+            --version "${{ needs.resolve-version.outputs.version }}" \
+            --revision "${{ needs.resolve-version.outputs.revision }}" \
+            --out attestation-artifacts/sbom.cdx.json
+          node scripts/release/checksums.mjs \
+            --assets-dir release-assets \
+            --out attestation-artifacts/checksums.txt
+      - name: Upload retained release SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-sbom
+          path: attestation-artifacts/sbom.cdx.json
+          if-no-files-found: error
+          overwrite: true
+      - name: Attest release build provenance before publication
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            release-assets/mawam-cli-linux-amd64
+            release-assets/mawam-cli-macos-amd64
+            release-assets/mawam-cli-windows-amd64.exe
+            release-assets/mawam-desktop-linux-amd64.AppImage
+            release-assets/mawam-desktop-macos-amd64.dmg
+            release-assets/mawam-desktop-windows-amd64-setup.exe
+            attestation-artifacts/checksums.txt
+            attestation-artifacts/sbom.cdx.json
+      - name: Verify prepublication attestations and source/workflow identity
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p attestation-verification
+          verify_one() {
+            local subject="$1" name="$2"
+            gh attestation verify "$subject" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+              --source-digest "$GITHUB_SHA" \
+              --source-ref "$GITHUB_REF" \
+              --predicate-type "https://slsa.dev/provenance/v1" \
+              --deny-self-hosted-runners \
+              --format json > "attestation-verification/$name.json"
+          }
+          for name in mawam-cli-linux-amd64 mawam-cli-macos-amd64 mawam-cli-windows-amd64.exe mawam-desktop-linux-amd64.AppImage mawam-desktop-macos-amd64.dmg mawam-desktop-windows-amd64-setup.exe; do
+            verify_one "release-assets/$name" "$name"
+          done
+          verify_one attestation-artifacts/checksums.txt checksums.txt
+          verify_one attestation-artifacts/sbom.cdx.json sbom.cdx.json
+          node scripts/release/verify-attestations.mjs --assets-dir release-assets --sbom attestation-artifacts/sbom.cdx.json --checksums attestation-artifacts/checksums.txt \
+            --attestations-dir attestation-verification --revision "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --workflow ".github/workflows/ci.yml"
       - name: Publish patch release with verified assets
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          MAWAM_IMMUTABLE_RELEASES_TOKEN: ${{ secrets.MAWAM_IMMUTABLE_RELEASES_TOKEN }}
         run: |
+          set -euo pipefail
           node scripts/release/publish.mjs \
             --version "${{ needs.resolve-version.outputs.version }}" \
             --revision "${{ needs.resolve-version.outputs.revision }}" \
             --assets-dir "release-assets" \
+            --checksums-file "attestation-artifacts/checksums.txt" \
             --run-id "${{ github.run_id }}" \
             --ref "${{ github.ref }}" \
             --repository "${{ github.repository }}" \

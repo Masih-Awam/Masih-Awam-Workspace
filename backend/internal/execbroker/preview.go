@@ -3,6 +3,7 @@ package execbroker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,12 +32,20 @@ const (
 )
 
 var (
-	ErrPreviewNotRunning      = errors.New("preview server is not running for this project")
-	ErrPreviewBlocked         = errors.New("preview is not supported or blocked for this project")
-	ErrPreviewRedirectBlocked = errors.New("preview HTTP redirects are blocked by strict isolation policy")
+	ErrPreviewNotRunning       = errors.New("preview server is not running for this project")
+	ErrPreviewBlocked          = errors.New("preview is not supported or blocked for this project")
+	ErrPreviewRedirectBlocked  = errors.New("preview HTTP redirects are blocked by strict isolation policy")
+	ErrPreviewRequestTooLarge  = errors.New("preview request body exceeds proxy limit")
+	ErrPreviewResponseTooLarge = errors.New("preview response body exceeds proxy limit")
 )
 
-const agentationBridgeScript = `<script>(function(){var active=false;window.addEventListener("message",function(e){if(e.data&&e.data.type==="mawam:agentation-toggle"){active=!!e.data.active;document.documentElement.style.outline=active?"2px dashed #38bdf8":"";}});document.addEventListener("click",function(e){if(!active)return;e.preventDefault();e.stopPropagation();var el=e.target;var sel=el.id?"#"+el.id:(el.tagName?el.tagName.toLowerCase():"body");if(!el.id&&el.className&&typeof el.className==="string"){var cls=el.className.trim().split(/\s+/).filter(Boolean).slice(0,2);if(cls.length)sel+="."+cls.join(".");}window.parent.postMessage({type:"mawam:agentation-pick",selector:sel.slice(0,256),tagName:(el.tagName||"").toLowerCase(),elementText:(el.innerText||"").trim().slice(0,256),route:window.location.pathname||"/"},"*");},true);})();</script>`
+// previewBridgeScript renders the opt-in DOM picker bridge. Messages are accepted only
+// from the embedding parent window, and picks are posted only to the configured parent
+// origin (never a wildcard).
+func previewBridgeScript(parentOrigin string) string {
+	quotedOrigin, _ := json.Marshal(parentOrigin)
+	return `<script>(function(){var active=false;var targetOrigin=` + string(quotedOrigin) + `||(window.location.origin&&window.location.origin!=="null"?window.location.origin:"");window.addEventListener("message",function(e){if(e.source!==window.parent)return;if(targetOrigin&&e.origin!==targetOrigin)return;if(e.data&&e.data.type==="mawam:agentation-toggle"){active=!!e.data.active;document.documentElement.style.outline=active?"2px dashed #38bdf8":"";}});document.addEventListener("click",function(e){if(!active)return;e.preventDefault();e.stopPropagation();var el=e.target;var sel=el.id?"#"+el.id:(el.tagName?el.tagName.toLowerCase():"body");if(!el.id&&el.className&&typeof el.className==="string"){var cls=el.className.trim().split(/\s+/).filter(Boolean).slice(0,2);if(cls.length)sel+="."+cls.join(".");}if(targetOrigin){window.parent.postMessage({type:"mawam:agentation-pick",selector:sel.slice(0,256),tagName:(el.tagName||"").toLowerCase(),elementText:(el.innerText||"").trim().slice(0,256),route:window.location.pathname||"/"},targetOrigin);}},true);})();</script>`
+}
 
 // PreviewStatus captures the live/stale state of a project's sandboxed preview server.
 type PreviewStatus struct {
@@ -254,10 +263,6 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		m.mu.Unlock()
 	}()
 
-	caps := DiscoverCapabilities()
-	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
-		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
-	}
 	if err := m.caches.CheckQuota(projectID); err != nil {
 		return PreviewStatus{}, err
 	}
@@ -298,7 +303,6 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 		}
 		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrPreviewBlocked, reason)
 	}
-
 	var lease *AdmissionLease
 	gid := strings.TrimSpace(grantID)
 	if !isOwner || gid != "" {
@@ -322,6 +326,11 @@ func (m *PreviewManager) Start(ctx context.Context, projectID, actorID, credID, 
 			return PreviewStatus{}, err
 		}
 		gid = lease.Grant.ID
+	}
+	caps := DiscoverCapabilities()
+	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
+		failClean()
+		return PreviewStatus{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
 	}
 
 	// Authorize replacement of any existing running preview BEFORE building or stopping it.
@@ -609,6 +618,12 @@ func (m *PreviewManager) Logs(projectID string, offset int) (string, int, bool, 
 
 // ProxyHTTP forwards a single bounded HTTP request over the isolated Unix socket, blocking redirects and injecting the dev picker on HTML.
 func (m *PreviewManager) ProxyHTTP(ctx context.Context, projectID, method, relPath, rawQuery string, body []byte, contentType string) (PreviewProxyResponse, error) {
+	return m.ProxyHTTPForOrigin(ctx, projectID, method, relPath, rawQuery, body, contentType, "")
+}
+
+// ProxyHTTPForOrigin is ProxyHTTP with an explicit parent origin used to constrain
+// postMessage targets in the injected DOM picker bridge.
+func (m *PreviewManager) ProxyHTTPForOrigin(ctx context.Context, projectID, method, relPath, rawQuery string, body []byte, contentType, parentOrigin string) (PreviewProxyResponse, error) {
 	m.mu.Lock()
 	e := m.entries[projectID]
 	m.mu.Unlock()
@@ -630,7 +645,7 @@ func (m *PreviewManager) ProxyHTTP(ctx context.Context, projectID, method, relPa
 		idx := bytes.LastIndex(bytes.ToLower(resp.Body), []byte("</body>"))
 		var out bytes.Buffer
 		out.Write(resp.Body[:idx])
-		out.WriteString(agentationBridgeScript)
+		out.WriteString(previewBridgeScript(parentOrigin))
 		out.Write(resp.Body[idx:])
 		resp.Body = out.Bytes()
 	}
@@ -648,7 +663,7 @@ func (m *PreviewManager) proxyDirect(ctx context.Context, sockPath, method, relP
 	var bodyReader io.Reader
 	if len(body) > 0 {
 		if len(body) > maxPreviewProxyBodyBytes {
-			body = body[:maxPreviewProxyBodyBytes]
+			return PreviewProxyResponse{}, ErrPreviewRequestTooLarge
 		}
 		bodyReader = bytes.NewReader(body)
 	}
@@ -683,9 +698,12 @@ func (m *PreviewManager) proxyDirect(ctx context.Context, sockPath, method, relP
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return PreviewProxyResponse{}, ErrPreviewRedirectBlocked
 	}
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxPreviewProxyBodyBytes))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxPreviewProxyBodyBytes+1))
 	if err != nil {
 		return PreviewProxyResponse{}, err
+	}
+	if len(respBody) > maxPreviewProxyBodyBytes {
+		return PreviewProxyResponse{}, ErrPreviewResponseTooLarge
 	}
 	return PreviewProxyResponse{
 		StatusCode:  resp.StatusCode,

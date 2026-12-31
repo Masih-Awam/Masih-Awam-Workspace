@@ -60,7 +60,7 @@ func writeDependencyProblem(c *fiber.Ctx, de *dependency.Error, operationID stri
 		"title":       title,
 		"status":      status,
 		"detail":      detail,
-		"instance":    c.OriginalURL(),
+		"instance":    c.Path(),
 		"code":        de.Code,
 		"error":       legacyDependencyCode(de.Code),
 		"retryable":   de.Retryable,
@@ -94,6 +94,9 @@ func (s *server) startDependencyOperation(c *fiber.Ctx) error {
 	user, ok, err := s.requireUser(c)
 	if !ok {
 		return err
+	}
+	if !s.isInstanceAdmin(user) {
+		return writeProblem(c, fiber.StatusForbidden, "instance_admin_required", "Instance administrator permission is required to start connector or toolchain operations.")
 	}
 	limit := uint64(64 << 10)
 	if uint64(len(c.Body())) > limit {
@@ -155,6 +158,9 @@ func (s *server) retryDependencyOperation(c *fiber.Ctx) error {
 	user, ok, err := s.requireUser(c)
 	if !ok {
 		return err
+	}
+	if !s.isInstanceAdmin(user) {
+		return writeProblem(c, fiber.StatusForbidden, "instance_admin_required", "Instance administrator permission is required to retry connector or toolchain operations.")
 	}
 	op, err := s.opt.Sandbox.RetryDependencyOperation(dependency.WithActor(c.UserContext(), user.ID), c.Params("id"))
 	if err != nil {

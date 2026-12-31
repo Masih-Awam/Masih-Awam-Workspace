@@ -13,7 +13,7 @@ func configureWorkloadCmd(cmd *exec.Cmd, withCancel bool) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
-	if withCancel {
+	if withCancel && cmd.Cancel != nil {
 		cmd.Cancel = func() error {
 			if cmd.Process == nil {
 				return nil

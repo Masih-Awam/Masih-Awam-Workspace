@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"crypto/subtle"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -80,6 +81,7 @@ func TestRuntimeProxyCredentialAndCookieBoundaryEndToEnd(t *testing.T) {
 
 	// 2. Sign in to Workspace (populates mawam_session in e.jar).
 	e.signedIn()
+	seedProject(t, e, "proj-1", "backend", `{"id":"proj-1","name":"Runtime One","kind":"backend","stackId":"nodejs","frameworkId":"express","elements":[]}`)
 	if e.jar["mawam_session"] == "" {
 		t.Fatal("expected mawam_session cookie after login")
 	}
@@ -217,6 +219,7 @@ func TestRuntimeProxyConnectionCookieAndFourHopChain(t *testing.T) {
 		Sandbox:       sandbox.New(sandboxServer.URL, "", sandboxToken),
 	})
 	e.signedIn()
+	seedProject(t, e, "proj-chain", "backend", `{"id":"proj-chain","name":"Runtime Chain","kind":"backend","stackId":"nodejs","frameworkId":"express","elements":[]}`)
 	e.jar["app_session"] = "user-99"
 
 	// Connection: Cookie must strip Cookie rather than reconstructing app_session.
@@ -243,5 +246,22 @@ func TestRuntimeProxyConnectionCookieAndFourHopChain(t *testing.T) {
 	}
 	if got := resp.Header.Get("X-Correlation-Id"); got != "hop4-ok" {
 		t.Fatalf("expected X-Correlation-Id preserved across 4-hop chain, got %q", got)
+	}
+}
+
+func TestRuntimeProxyRejectsContentLengthOverLimit(t *testing.T) {
+	rfs := &runtimeProxyFakeSandbox{}
+	e := newEnv(t, httpapi.Options{Sandbox: rfs})
+	e.signedIn()
+	seedProject(t, e, "proj-oversize", "backend", `{"id":"proj-oversize","name":"Oversize","kind":"backend","stackId":"nodejs","frameworkId":"express","elements":[]}`)
+	rfs.proxyResp = &http.Response{
+		StatusCode:    http.StatusOK,
+		ContentLength: (64 << 20) + 1,
+		Header:        http.Header{"Content-Type": {"application/octet-stream"}},
+		Body:          io.NopCloser(strings.NewReader("x")),
+	}
+	resp := e.do("GET", "/api/v1/runtime/proj-oversize/big", nil, nil)
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(readBody(resp), "runtime_response_too_large") {
+		t.Fatalf("oversized runtime response must fail 502 runtime_response_too_large, got %d", resp.StatusCode)
 	}
 }

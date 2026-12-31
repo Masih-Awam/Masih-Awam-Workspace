@@ -105,11 +105,18 @@ func registerDelegationTools(s *mcp.Server, deps Dependencies) {
 		}
 		var callerDelID string
 		var callerDepth int
+		taskFilter := strings.TrimSpace(in.TaskID)
 		if scope, ok := AuthScopeFromContext(ctx); ok {
 			callerDelID = scope.DelegationID
 			callerDepth = scope.DelegationDepth
+			if scopeTask := strings.TrimSpace(scope.TaskID); scopeTask != "" {
+				if taskFilter != "" && taskFilter != scopeTask {
+					return nil, delegateStatusOutput{}, governance.ErrDelegationScopeViolation
+				}
+				taskFilter = scopeTask
+			}
 		}
-		list := deps.Governance.ListDelegations(actorID, strings.TrimSpace(in.TaskID))
+		list := deps.Governance.ListDelegations(actorID, taskFilter)
 		return nil, delegateStatusOutput{
 			MaxDelegationDepth: governance.MaxDelegationDepth,
 			CallerDepth:        callerDepth,

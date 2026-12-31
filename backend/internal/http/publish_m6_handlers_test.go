@@ -27,6 +27,15 @@ import (
 
 func startRealSQLiteSandbox(t *testing.T, projectsDir string) *sandbox.Client {
 	t.Helper()
+	return startRealSQLiteSandboxWithPreUpgrade(t, projectsDir, nil)
+}
+
+// startRealSQLiteSandboxWithPreUpgrade seeds encrypted connections before the
+// startup ownership freeze, mirroring an upgrade from a previous release. Any
+// connection API mutation after this helper starts is post-upgrade and cannot
+// grant legacy SQLite ownership.
+func startRealSQLiteSandboxWithPreUpgrade(t *testing.T, projectsDir string, seed func(*sandboxd.Connections)) *sandbox.Client {
+	t.Helper()
 	bundleDir := t.TempDir()
 	sqliteDir := filepath.Join(bundleDir, "sqlite")
 	if err := os.MkdirAll(sqliteDir, 0o755); err != nil {
@@ -51,6 +60,12 @@ func startRealSQLiteSandbox(t *testing.T, projectsDir string) *sandbox.Client {
 	conns, err := sandboxd.NewConnections(stateDir)
 	if err != nil {
 		t.Fatalf("sandboxd.NewConnections: %v", err)
+	}
+	if seed != nil {
+		seed(conns)
+	}
+	if err := conns.FreezeLegacyOwnership(); err != nil {
+		t.Fatalf("freeze legacy SQLite ownership: %v", err)
 	}
 	const sbxToken = "test-real-sandbox-token-32bytes-minimum-len"
 	t.Setenv("PROJECT_DB_DIR", projectsDir)
@@ -101,7 +116,10 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 	// 2. Real connector-sqlite sandboxed SQL inspection & two-project isolation
 	ctx := context.Background()
 	for _, pair := range []struct{ id, val string }{{"hc-sql", "real-connector-proj-a"}, {"hc-sql-b", "real-connector-proj-b"}} {
-		dbPath := filepath.Join(dir, pair.id, "app.db")
+		dbPath := filepath.Join(dir, ".mawam-projects", pair.id, "app.db")
+		if mkErr := os.MkdirAll(filepath.Dir(dbPath), 0o750); mkErr != nil {
+			t.Fatal(mkErr)
+		}
 		dbConn, dErr := sql.Open("sqlite", dbPath)
 		if dErr != nil {
 			t.Fatal(dErr)
@@ -111,7 +129,7 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 		}
 		_ = dbConn.Close()
 		if _, err := sbxClient.SaveConnection(ctx, pair.id, projectdb.SaveConnection{
-			Request: projectdb.Request{Engine: "sqlite", Database: pair.id + "/app.db"},
+			Request: projectdb.Request{Engine: "sqlite", Database: "app.db"},
 			Schema:  "main",
 		}); err != nil {
 			t.Fatalf("SaveConnection %s: %v", pair.id, err)

@@ -35,6 +35,7 @@ type shimSpec struct {
 	ToolchainDir            string         `json:"toolchainDir,omitempty"`
 	ExtraReadPaths          []string       `json:"extraReadPaths,omitempty"`
 	IsolateNet              bool           `json:"isolateNet,omitempty"`
+	RestrictEgress          bool           `json:"restrictEgress,omitempty"`
 	AllowProvisioningEgress bool           `json:"allowProvisioningEgress,omitempty"`
 	BindPort                int            `json:"bindPort,omitempty"`
 	Limits                  WorkloadLimits `json:"limits"`
@@ -83,9 +84,14 @@ func executeSandboxShim() error {
 	if err := applyRlimitsSelf(spec.Limits); err != nil {
 		return fmt.Errorf("apply resource limits: %w", err)
 	}
-	if spec.ApplyLandlock {
+	if spec.ApplyLandlock || spec.RestrictEgress {
 		if err := applyLandlockSelf(spec); err != nil {
 			return fmt.Errorf("apply landlock rules: %w", err)
+		}
+	}
+	if spec.RestrictEgress {
+		if err := applyEgressSocketPolicy(); err != nil {
+			return fmt.Errorf("apply egress socket policy: %w", err)
 		}
 	}
 	return execSandboxTarget(spec)
@@ -133,6 +139,7 @@ func buildShimSpec(workDir string, cmd *exec.Cmd, opts SandboxOptions, applyLand
 		ToolchainDir:            absOrEmpty(opts.ToolchainDir),
 		ExtraReadPaths:          extraRead,
 		IsolateNet:              opts.IsolateNet,
+		RestrictEgress:          opts.RestrictEgress,
 		AllowProvisioningEgress: opts.AllowProvisioningEgress,
 		BindPort:                opts.BindPort,
 		Limits:                  opts.Limits,

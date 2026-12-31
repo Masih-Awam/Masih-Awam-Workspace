@@ -35,20 +35,27 @@ type ResourceCapabilities struct {
 
 // SandboxCapabilities describes the unprivileged OS isolation mechanisms available on this host.
 type SandboxCapabilities struct {
-	ActiveDriver          SandboxDriver        `json:"activeDriver"`
-	BwrapAvailable        bool                 `json:"bwrapAvailable"`
-	LandlockABI           int                  `json:"landlockAbi"`
-	Seatbelt              bool                 `json:"seatbelt"`
-	FilesystemIsolation   bool                 `json:"filesystemIsolation"`
-	ProcessIsolation      bool                 `json:"processIsolation"`
-	NetworkIsolation      bool                 `json:"networkIsolation"`
-	ResourceLimits        bool                 `json:"resourceLimits"`
-	StorageQuotaIsolation bool                 `json:"storageQuotaIsolation"`
-	DegradedMode          bool                 `json:"degradedMode"`
-	SetupRequired         bool                 `json:"setupRequired,omitempty"`
-	SetupCommand          string               `json:"setupCommand,omitempty"`
-	BlockedReason         string               `json:"blockedReason,omitempty"`
-	Resources             ResourceCapabilities `json:"resources"`
+	ActiveDriver        SandboxDriver `json:"activeDriver"`
+	BwrapAvailable      bool          `json:"bwrapAvailable"`
+	LandlockABI         int           `json:"landlockAbi"`
+	Seatbelt            bool          `json:"seatbelt"`
+	FilesystemIsolation bool          `json:"filesystemIsolation"`
+	ProcessIsolation    bool          `json:"processIsolation"`
+	NetworkIsolation    bool          `json:"networkIsolation"`
+	// RuntimeEgressIsolation reports whether the active driver can enforce the
+	// workload runtime egress policy: no outbound TCP/UDP (and no non-loopback
+	// inbound) while keeping the allocated loopback listener reachable from the
+	// host proxy. Linux Landlock and macOS Seatbelt additionally restrict binds
+	// to the allocated port; Windows roleLocal enforces loopback-only egress via
+	// verified firewall/WFP policy with the host reaching the allocated server.
+	RuntimeEgressIsolation bool                 `json:"runtimeEgressIsolation"`
+	ResourceLimits         bool                 `json:"resourceLimits"`
+	StorageQuotaIsolation  bool                 `json:"storageQuotaIsolation"`
+	DegradedMode           bool                 `json:"degradedMode"`
+	SetupRequired          bool                 `json:"setupRequired,omitempty"`
+	SetupCommand           string               `json:"setupCommand,omitempty"`
+	BlockedReason          string               `json:"blockedReason,omitempty"`
+	Resources              ResourceCapabilities `json:"resources"`
 }
 
 func requireOSSandbox() bool {
@@ -73,6 +80,14 @@ func validateWorkloadAdmission(caps SandboxCapabilities, opts SandboxOptions) er
 	if opts.IsolateNet && requireOSSandbox() && !caps.NetworkIsolation {
 		return fmt.Errorf("workload requires network isolation under strict OS sandbox policy, but active driver %q does not enforce network isolation", caps.ActiveDriver)
 	}
+	if opts.RestrictEgress {
+		if opts.BindPort < 0 || opts.BindPort > 65535 {
+			return errors.New("runtime egress isolation requires a valid allocated bind port")
+		}
+		if requireOSSandbox() && !caps.RuntimeEgressIsolation {
+			return fmt.Errorf("runtime requires bind-port-only egress isolation, but active driver %q does not enforce it", caps.ActiveDriver)
+		}
+	}
 	return nil
 }
 
@@ -83,15 +98,18 @@ func (c SandboxCapabilities) StrictReady() bool {
 
 // SandboxOptions configures OS-level isolation for a single workload command.
 type SandboxOptions struct {
-	ToolchainDir            string
-	ExtraReadPaths          []string
-	TmpDir                  string
-	SocketBindDir           string
-	OutputBindDir           string
-	ReadOnlyWorkDir         bool
-	TmpfsSizeBytes          int64
-	QuotaScratchDirs        []string
-	IsolateNet              bool
+	ToolchainDir     string
+	ExtraReadPaths   []string
+	TmpDir           string
+	SocketBindDir    string
+	OutputBindDir    string
+	ReadOnlyWorkDir  bool
+	TmpfsSizeBytes   int64
+	QuotaScratchDirs []string
+	IsolateNet       bool
+	// RestrictEgress denies outbound TCP/UDP and non-allocated binds while
+	// allowing the runtime to listen on BindPort for the host-side proxy.
+	RestrictEgress          bool
 	AllowProvisioningEgress bool
 	BindPort                int
 	Limits                  WorkloadLimits

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ func execBrokerError(c *fiber.Ctx, err error) error {
 	case errors.Is(err, sourcefiles.ErrNotFound):
 		return writeProblem(c, fiber.StatusNotFound, "not_found", err.Error())
 	default:
-		return writeProblem(c, fiber.StatusInternalServerError, "execution_error", err.Error())
+		return writeProblem(c, fiber.StatusInternalServerError, "execution_error", "An internal execution error occurred.")
 	}
 }
 
@@ -222,7 +223,9 @@ func (s *server) streamIDEJob(c *fiber.Ctx) error {
 	}
 	jobID := c.Params("jobId")
 	offset, _ := strconv.Atoi(c.Query("offset"))
-	ch, unsub, err := s.execBroker.SubscribeJobOutput(p.ID, jobID)
+	projectID := p.ID
+	creds := captureStreamCredentials(c)
+	ch, unsub, err := s.execBroker.SubscribeJobOutput(projectID, jobID)
 	if err != nil {
 		return execBrokerError(c, err)
 	}
@@ -251,6 +254,8 @@ func (s *server) streamIDEJob(c *fiber.Ctx) error {
 		}
 		keepalive := time.NewTicker(15 * time.Second)
 		defer keepalive.Stop()
+		revalidate := time.NewTicker(s.eventRevalidateInterval())
+		defer revalidate.Stop()
 		for {
 			select {
 			case <-ch:
@@ -259,6 +264,18 @@ func (s *server) streamIDEJob(c *fiber.Ctx) error {
 				}
 			case <-keepalive.C:
 				if _, err := w.WriteString(": keepalive\n\n"); err != nil || w.Flush() != nil {
+					return
+				}
+			case <-revalidate.C:
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				currentUser, uErr := s.resolveStreamUser(ctx, creds)
+				var current *domain.Project
+				var pErr error
+				if uErr == nil {
+					current, pErr = s.opt.Projects.ProjectByID(ctx, projectID)
+				}
+				cancel()
+				if uErr != nil || pErr != nil || !canAccessProject(currentUser, current) {
 					return
 				}
 			}

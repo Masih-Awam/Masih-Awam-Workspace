@@ -48,9 +48,10 @@ interface Props {
   password: string;
   onChange: (value: DbConnection) => void;
   onPasswordChange: (password: string) => void;
+  projectId?: string;
 }
 
-export function DatabaseForm({ value, password, onChange, onPasswordChange }: Props) {
+export function DatabaseForm({ value, password, onChange, onPasswordChange, projectId }: Props) {
   const [touched, setTouched] = useState<ReadonlySet<ConnectionField>>(new Set());
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ConnectionResult | null>(null);
@@ -91,7 +92,7 @@ export function DatabaseForm({ value, password, onChange, onPasswordChange }: Pr
     setTouched(new Set<ConnectionField>(["host", "port", "database", "username"]));
     setTesting(true);
     setResult(null);
-    const outcome = await testConnection(value, password);
+    const outcome = await testConnection(value, password, projectId);
     setResult(outcome);
     setTesting(false);
   };

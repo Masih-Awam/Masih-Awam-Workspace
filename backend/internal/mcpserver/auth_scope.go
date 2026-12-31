@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
@@ -45,7 +46,14 @@ func AuthorizeProject(ctx context.Context, p *domain.Project) error {
 	if !ok {
 		return nil
 	}
-	if p.OwnerID != "" && scope.UserID != "" && p.OwnerID != scope.UserID {
+	// Local stdio MCP has no remote user identity; keep that explicit local trust lane.
+	if strings.TrimSpace(scope.UserID) == "" && strings.TrimSpace(scope.CredentialID) == "" {
+		if scope.Restricted && !slices.Contains(scope.AllowedProjects, p.ID) {
+			return ErrProjectAccessDenied
+		}
+		return nil
+	}
+	if !domain.CanAccessProject(p.OwnerID, scope.UserID) {
 		return ErrProjectAccessDenied
 	}
 	if scope.Restricted && !slices.Contains(scope.AllowedProjects, p.ID) {

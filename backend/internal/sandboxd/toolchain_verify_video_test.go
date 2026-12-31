@@ -455,6 +455,9 @@ func TestToolchainStoreAndRuntimeEdgeBranches(t *testing.T) {
 
 	// Start a short-lived process that exits before listening
 	work := t.TempDir()
+	if !DetectCapabilities().RuntimeEgressIsolation {
+		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
+	}
 	st, err := rm.launchProcess("p-exit", 1, "nodejs", work, 19999, exec.Command("sh", "-c", "echo bye; exit 1"), DefaultRuntimeLimits())
 	if err != nil {
 		t.Fatalf("launchProcess exited process: %v", err)

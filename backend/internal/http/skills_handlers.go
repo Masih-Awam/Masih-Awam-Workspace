@@ -39,7 +39,7 @@ func (s *server) listSkills(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusInternalServerError, "skills_unavailable", "Built-in skills are unavailable: "+err.Error())
 	}
 
-	origin := s.requestOrigin(c)
+	origin := s.canonicalOrigin(c)
 	out := make([]skillSummary, 0, len(cat.Skills))
 	for _, entry := range cat.Skills {
 		files := make([]skillFileEntry, 0, len(entry.Files))
@@ -64,7 +64,9 @@ func (s *server) listSkills(c *fiber.Ctx) error {
 	}
 
 	_, installerDigest := skills.AgentInstallerScript()
-	c.Set("Cache-Control", "public, max-age=300")
+	// The manifest embeds absolute URLs derived from the request origin/proxy headers, so it
+	// must never be stored in a shared cache or reused across hosts.
+	c.Set("Cache-Control", "private, no-store")
 	c.Set("ETag", `"`+cat.BundleDigest+`"`)
 	return c.JSON(fiber.Map{
 		"manifestVersion":   cat.ManifestVersion,
@@ -141,7 +143,13 @@ func (s *server) getGovernancePolicy(c *fiber.Ctx) error {
 }
 
 func (s *server) requestOrigin(c *fiber.Ctx) string {
-	proto := strings.ToLower(strings.TrimSpace(strings.Split(c.Get("X-Forwarded-Proto"), ",")[0]))
+	trustedProxy := s.isTrustedProxy(s.remoteIP(c))
+	proto := ""
+	host := ""
+	if trustedProxy {
+		proto = strings.ToLower(strings.TrimSpace(strings.Split(c.Get("X-Forwarded-Proto"), ",")[0]))
+		host = strings.TrimSpace(strings.Split(c.Get("X-Forwarded-Host"), ",")[0])
+	}
 	if proto != "http" && proto != "https" {
 		proto = strings.ToLower(strings.TrimSpace(c.Protocol()))
 	}
@@ -152,7 +160,6 @@ func (s *server) requestOrigin(c *fiber.Ctx) string {
 			proto = "http"
 		}
 	}
-	host := strings.TrimSpace(strings.Split(c.Get("X-Forwarded-Host"), ",")[0])
 	if !isSafeOriginHost(host) {
 		host = strings.TrimSpace(c.Get("Host"))
 	}

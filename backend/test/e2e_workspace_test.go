@@ -142,6 +142,12 @@ func TestWorkspaceEndToEndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := conns.FreezeLegacyOwnership(); err != nil {
+		t.Fatalf("freeze legacy SQLite ownership: %v", err)
+	}
+	if err := conns.FreezeLegacyOwnership(); err != nil {
+		t.Fatalf("freeze legacy SQLite ownership: %v", err)
+	}
 	tcStore, err := sandboxd.NewToolchainStore(tmp)
 	if err != nil {
 		t.Fatal(err)

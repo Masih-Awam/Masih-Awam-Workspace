@@ -176,23 +176,30 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 	sort.Strings(preserved)
 	sort.Slice(unresolvedConflicts, func(i, j int) bool { return unresolvedConflicts[i].Path < unresolvedConflicts[j].Path })
 
+	rootDir, err := os.OpenRoot(root)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	defer func() { _ = rootDir.Close() }()
+
 	// Stage all new files in a private directory under root.
 	stageDir, err := os.MkdirTemp(root, ".mawam-skills-stage-")
 	if err != nil {
 		return InstallResult{}, err
 	}
+	stageRel := filepath.Base(stageDir)
 	stageCleanup := true
 	defer func() {
 		if stageCleanup {
-			_ = os.RemoveAll(stageDir)
+			_ = rootDir.RemoveAll(stageRel)
 		}
 	}()
 	for _, rel := range newPaths {
-		stagePath := filepath.Join(stageDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(stagePath), 0o750); err != nil {
+		stagePath := path.Join(stageRel, rel)
+		if err := rootDir.MkdirAll(path.Dir(stagePath), 0o750); err != nil {
 			return InstallResult{}, err
 		}
-		if err := os.WriteFile(stagePath, extracted[rel], 0o644); err != nil {
+		if err := rootDir.WriteFile(stagePath, extracted[rel], 0o644); err != nil {
 			return InstallResult{}, err
 		}
 	}
@@ -200,34 +207,20 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 	type backupEntry struct {
 		rel      string
 		existed  bool
-		abs      string
 		backupTo string
 	}
-	backupDir := filepath.Join(stageDir, ".backup")
-	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+	if err := rootDir.MkdirAll(path.Join(stageRel, ".backup"), 0o700); err != nil {
 		return InstallResult{}, err
 	}
 	var backups []backupEntry
-	backupPath := func(abs string) (string, error) {
-		rel, rErr := filepath.Rel(root, abs)
-		if rErr != nil {
-			return "", rErr
-		}
-		dst := filepath.Join(backupDir, rel)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return "", err
-		}
-		return dst, nil
-	}
 	moveToBackup := func(rel string) (backupEntry, error) {
-		abs := filepath.Join(root, filepath.FromSlash(rel))
-		entry := backupEntry{rel: rel, abs: abs}
-		if _, statErr := os.Lstat(abs); statErr == nil {
-			dst, err := backupPath(abs)
-			if err != nil {
+		entry := backupEntry{rel: rel}
+		dst := path.Join(stageRel, ".backup", rel)
+		if _, statErr := rootDir.Lstat(rel); statErr == nil {
+			if err := rootDir.MkdirAll(path.Dir(dst), 0o700); err != nil {
 				return entry, err
 			}
-			if err := os.Rename(abs, dst); err != nil {
+			if err := rootDir.Rename(rel, dst); err != nil {
 				return entry, err
 			}
 			entry.existed = true
@@ -242,10 +235,10 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 	rollback := func() {
 		for i := len(backups) - 1; i >= 0; i-- {
 			b := backups[i]
-			_ = os.Remove(b.abs)
+			_ = rootDir.Remove(b.rel)
 			if b.existed && b.backupTo != "" {
-				_ = os.MkdirAll(filepath.Dir(b.abs), 0o750)
-				_ = os.Rename(b.backupTo, b.abs)
+				_ = rootDir.MkdirAll(path.Dir(b.rel), 0o750)
+				_ = rootDir.Rename(b.backupTo, b.rel)
 			}
 		}
 	}
@@ -263,8 +256,7 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 				return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 			}
 		}
-		abs := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
+		if err := rootDir.MkdirAll(path.Dir(rel), 0o750); err != nil {
 			rollback()
 			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 		}
@@ -272,7 +264,7 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 			rollback()
 			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 		}
-		if err := os.Rename(filepath.Join(stageDir, filepath.FromSlash(rel)), abs); err != nil {
+		if err := rootDir.Rename(path.Join(stageRel, rel), rel); err != nil {
 			rollback()
 			return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 		}
@@ -309,18 +301,18 @@ func InstallBundle(bundleBytes []byte, expectedDigest, targetDir string) (Instal
 		rollback()
 		return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 	}
-	tmpManifest := filepath.Join(stageDir, "manifest.tmp")
-	if err := os.WriteFile(tmpManifest, manBytes, 0o644); err != nil {
+	tmpManifestRel := path.Join(stageRel, "manifest.tmp")
+	if err := rootDir.WriteFile(tmpManifestRel, manBytes, 0o644); err != nil {
 		rollback()
 		return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 	}
-	if err := os.Rename(tmpManifest, filepath.Join(root, installManifestFile)); err != nil {
+	if err := rootDir.Rename(tmpManifestRel, installManifestFile); err != nil {
 		rollback()
 		return InstallResult{BundleDigest: actualDigest, RolledBack: true}, err
 	}
 
 	// Success: drop backup and stage directory. Empty directories left behind are harmless.
-	_ = os.RemoveAll(stageDir)
+	_ = rootDir.RemoveAll(stageRel)
 	stageCleanup = false
 
 	return InstallResult{
@@ -481,6 +473,28 @@ func checkNoSymlinkComponent(root, rel string) error {
 	return nil
 }
 
+var errBundleDecompressedTooLarge = errors.New("skills bundle exceeds maximum decompressed size")
+
+type cappedBundleReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *cappedBundleReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errBundleDecompressedTooLarge
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	if err == nil && c.left <= 0 {
+		return n, errBundleDecompressedTooLarge
+	}
+	return n, err
+}
+
 func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(bundleBytes))
 	if err != nil {
@@ -488,7 +502,10 @@ func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
 	}
 	defer func() { _ = gz.Close() }()
 
-	tr := tar.NewReader(gz)
+	// Bound decompressed bytes (tar headers + payloads) so a gzip bomb cannot consume
+	// unbounded CPU/memory before the per-entry size checks run.
+	capped := &cappedBundleReader{r: gz, left: maxBundleTotalBytes + 8*1024*1024}
+	tr := tar.NewReader(capped)
 	files := map[string][]byte{}
 	foldSeen := map[string]string{}
 	var totalBytes int64
@@ -498,6 +515,9 @@ func extractSafeTarGz(bundleBytes []byte) (map[string][]byte, error) {
 			break
 		}
 		if err != nil {
+			if errors.Is(err, errBundleDecompressedTooLarge) {
+				return nil, errBundleDecompressedTooLarge
+			}
 			return nil, fmt.Errorf("corrupt tar bundle: %w", err)
 		}
 		if hdr.Typeflag == tar.TypeDir {

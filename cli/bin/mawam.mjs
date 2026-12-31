@@ -25,7 +25,7 @@ export function main(argv = process.argv.slice(2), options = {}) {
     const compatNote = platformCompatibilityMessage(options.platform, options.arch);
     if (compatNote) logError(compatNote);
     logError("Native `mawam` binary not found for this platform.");
-    logError("Install with Go (`go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest`) or set MAWAM_BIN.");
+    logError("Install a verified release binary or build from source (SPA embed required; see docs/cli-and-env.md), or set MAWAM_BIN.");
     return 1;
   }
   const res = spawnFn(resolved.path, argv, { stdio: options.stdio ?? "inherit" });

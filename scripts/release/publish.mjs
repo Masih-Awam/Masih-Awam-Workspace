@@ -177,6 +177,9 @@ export async function verifyPublishedRelease({
   const legacyInventory = JSON.stringify(actualNames) === JSON.stringify(legacyNames) &&
     body.includes(LEGACY_CLI_RELEASE_PHRASE) &&
     !body.includes(NEW_DESKTOP_RELEASE_PHRASE);
+  if (!legacyInventory && release.immutable !== true) {
+    throw new Error(`published release ${release.tag_name} is not immutable; enable GitHub immutable releases before publishing new releases`);
+  }
   const expectedAssetList = legacyInventory ? LEGACY_CLI_ASSETS : EXPECTED_ASSETS;
   const expectedNames = [...expectedAssetList, CHECKSUMS_ASSET].sort();
   if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) {
@@ -240,19 +243,57 @@ export async function publishRelease({
   version,
   revision,
   assetsDir,
+  checksumsFile = "",
   runId,
   ref,
   repository,
   api,
   verifyMainHead,
+  immutablePolicyToken = "",
   log = (line) => process.stdout.write(`${line}\n`),
 }) {
   if (ref !== MAIN_REF) throw new Error(`refusing to publish from ${ref}; releases require ${MAIN_REF}`);
   if (!version || !revision) throw new Error("version and revision are required");
   if (!runId) throw new Error("runId is required to distinguish reruns from fresh dispatches");
 
+  // GitHub's immutable-releases settings endpoint requires repository Administration
+  // read access. The workflow-scoped GITHUB_TOKEN cannot request that permission and
+  // enabling the repository setting alone does not prove what publication will enforce.
+  // Require a read-only policy preflight using a narrowly scoped Administration:read
+  // token supplied only to this job; any missing token, permission error, 404, or
+  // disabled response fails closed before a draft is created.
+  if (!immutablePolicyToken) {
+    throw new Error("GitHub immutable releases preflight blocked: configure a repository-scoped read-only Administration:read MAWAM_IMMUTABLE_RELEASES_TOKEN after enabling immutable releases");
+  }
+  if (typeof api.getImmutableReleasesPolicy !== "function") {
+    throw new Error("GitHub immutable releases policy check is unavailable; refusing to publish");
+  }
+  let immutablePolicy;
+  try {
+    immutablePolicy = await api.getImmutableReleasesPolicy(immutablePolicyToken);
+  } catch (error) {
+    const status = error?.status ?? error?.statusCode;
+    const suffix = status === 403
+      ? " (403: token lacks repository Administration: read permission)"
+      : status === 404
+        ? " (404: immutable releases disabled or repository not accessible to this token)"
+        : status === 401
+          ? " (401: immutable policy token rejected)"
+          : "";
+    throw new Error(`GitHub immutable releases preflight failed${suffix}: ${errorMessage(error)}`);
+  }
+  if (!immutablePolicy || immutablePolicy.enabled !== true) {
+    throw new Error("GitHub immutable releases are disabled for this repository; the owner must enable immutable releases before publication");
+  }
+
   const localAssets = collectLocalAssets(assetsDir);
   const checksumsAsset = buildChecksumsAsset(localAssets);
+  if (checksumsFile) {
+    const supplied = readFileSync(checksumsFile, "utf8");
+    if (supplied !== checksumsAsset.buffer.toString("utf8")) {
+      throw new Error("prepared checksums subject does not exactly match local release assets; refusing to publish");
+    }
+  }
   const localBySha = new Map([
     ...localAssets.map((asset) => [asset.name, asset.sha256]),
     [CHECKSUMS_ASSET, checksumsAsset.sha256],
@@ -332,6 +373,18 @@ export async function publishRelease({
       }
     }
     await assertFreshMain("immediately before publication");
+    if (typeof api.listTags === "function") {
+      const tagsNow = await api.listTags();
+      if (tagsNow.includes(plan.target.tag)) {
+        let sameRevision = false;
+        if (typeof api.getTagCommit === "function") {
+          sameRevision = (await api.getTagCommit(plan.target.tag)) === revision;
+        }
+        if (!sameRevision) {
+          throw new Error(`release tag ${plan.target.tag} was created concurrently at another commit before publication; aborting`);
+        }
+      }
+    }
   } catch (error) {
     log(`Release ${plan.target.tag} remains an unpublished draft after pre-publication failure; rerun safely reuses/recreates the draft.`);
     throw error;
@@ -403,11 +456,11 @@ export function createGithubApi({ token, repository, fetchFn = globalThis.fetch,
   if (!token) throw new Error("GITHUB_TOKEN is required for release publication");
   if (!repository) throw new Error("GITHUB_REPOSITORY is required for release publication");
 
-  async function request(method, urlOrPath, { body, headers = {}, allow404 = false, raw = false } = {}) {
+  async function request(method, urlOrPath, { body, headers = {}, allow404 = false, raw = false, tokenOverride = "" } = {}) {
     const url = urlOrPath.startsWith("http") ? urlOrPath : `${apiBase}${urlOrPath}`;
     const requestHeaders = {
       Accept: raw ? "application/octet-stream" : "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${tokenOverride || token}`,
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "masih-awam-workspace-release",
       ...headers,
@@ -421,7 +474,10 @@ export function createGithubApi({ token, repository, fetchFn = globalThis.fetch,
     if (allow404 && res.status === 404) return null;
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(`GitHub API ${method} ${url} failed with HTTP ${res.status}: ${text.slice(0, 500)}`);
+      const err = new Error(`GitHub API ${method} ${url} failed with HTTP ${res.status}: ${text.slice(0, 500)}`);
+      err.status = res.status;
+      err.statusCode = res.status;
+      throw err;
     }
     if (raw) return res;
     if (res.status === 204) return null;
@@ -479,6 +535,12 @@ export function createGithubApi({ token, repository, fetchFn = globalThis.fetch,
       const res = await request("GET", asset.url, { raw: true, headers: { Accept: "application/octet-stream" } });
       return Buffer.from(await res.arrayBuffer());
     },
+    async getImmutableReleasesPolicy(policyToken = "") {
+      if (!policyToken) {
+        throw new Error("immutable releases policy requires a dedicated Administration:read token, not the workflow GITHUB_TOKEN");
+      }
+      return request("GET", `/repos/${repository}/immutable-releases`, { tokenOverride: policyToken });
+    },
     async getTagCommit(tag) {
       const ref = await request("GET", `/repos/${repository}/git/ref/tags/${encodeURIComponent(tag)}`, { allow404: true });
       if (!ref) return null;
@@ -512,6 +574,8 @@ async function main() {
     version: args.version,
     revision: args.revision,
     assetsDir,
+    checksumsFile: args["checksums-file"] ?? "",
+    immutablePolicyToken: process.env.MAWAM_IMMUTABLE_RELEASES_TOKEN ?? "",
     runId: args["run-id"] ?? process.env.GITHUB_RUN_ID ?? "",
     ref: args.ref ?? process.env.GITHUB_REF ?? "",
     repository: args.repository ?? process.env.GITHUB_REPOSITORY ?? "",

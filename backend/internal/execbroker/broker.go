@@ -242,6 +242,7 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 	var makeROPaths []string
 	var makePathEnv string
 	var caps CapabilityReport
+	var strictAdmissionErr error
 
 	if isMakeTask {
 		makeTarget = strings.TrimPrefix(req.TaskID, "make:")
@@ -286,12 +287,21 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 			return JobRecord{}, err
 		}
 		caps = DiscoverCapabilities()
-		if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
-			return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
+		strictReady, strictReason := StrictExecutionReady(caps.Sandbox)
+		if strictReady {
+			toolProbe, err = VerifyTrustedAdmission(caps, profile.Tool, false)
+			if err != nil {
+				return JobRecord{}, err
+			}
 		}
-		toolProbe, err = VerifyTrustedAdmission(caps, profile.Tool, false)
-		if err != nil {
-			return JobRecord{}, err
+		if !strictReady {
+			if b.grants == nil || (req.IsOwnerSession && strings.TrimSpace(req.GrantID) == "") {
+				return JobRecord{}, fmt.Errorf("%w: %s", ErrSandboxBlocked, strictReason)
+			}
+			// For scoped/MCP callers with a grant store, defer the sandbox availability
+			// error until after grant denial checks so unauthorized callers receive
+			// authorization errors first.
+			strictAdmissionErr = fmt.Errorf("%w: %s", ErrSandboxBlocked, strictReason)
 		}
 	}
 	if err := b.caches.CheckQuota(projectID); err != nil {
@@ -473,6 +483,10 @@ func (b *Broker) StartJob(ctx context.Context, projectID, actor string, req Star
 			return JobRecord{}, aErr
 		}
 		grantID = lease.Grant.ID
+	}
+	if strictAdmissionErr != nil {
+		failCleanup()
+		return JobRecord{}, strictAdmissionErr
 	}
 
 	deadline := time.Now().Add(timeout)

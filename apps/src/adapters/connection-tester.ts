@@ -12,7 +12,7 @@ import { SLOT_LABELS, isEncrypted, slotsToReselect } from "@/domain/database-ssl
  * Asks the backend to open the connection. The backend, not the browser, dials the database, so it can use the
  * shared Docker network and only reaches servers the administrator allowed.
  */
-export const testConnection: ConnectionTester = async (connection, password) => {
+export const testConnection: ConnectionTester = async (connection, password, projectId) => {
   const engine = engineOf(connection.engine);
   if (!engine.available) return { ok: false, message: `${engine.label} support is coming soon.` };
   if (Object.keys(validateConnection(connection)).length > 0) {
@@ -29,7 +29,7 @@ export const testConnection: ConnectionTester = async (connection, password) => 
     const response = await fetch("/api/v1/db/test", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(testPayload(connection, password)),
+      body: JSON.stringify(testPayload(connection, password, projectId)),
     });
     if (!response.ok) return { ok: false, message: testFailureMessage(response.status) };
     const result = (await response.json()) as Partial<ConnectionResult>;

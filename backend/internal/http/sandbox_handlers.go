@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -128,18 +129,25 @@ func (s *server) connectorInstall(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
+	if !s.isInstanceAdmin(user) {
+		return writeProblem(c, fiber.StatusForbidden, "instance_admin_required", "Instance administrator permission is required to install connectors.")
+	}
 	item, err := s.opt.Sandbox.Install(dependency.WithActor(c.UserContext(), user.ID), c.Params("engine"))
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
-	slog.Info("connector installed", "user", user.Email, "engine", item.Engine, "version", item.Installed)
+	slog.Info("connector installed", "userId", user.ID, "engine", item.Engine, "version", item.Installed)
 	return c.JSON(item)
 }
 
 // connectorSkip declines the waiting update; a newer one will ask again.
 func (s *server) connectorSkip(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if !s.isInstanceAdmin(user) {
+		return writeProblem(c, fiber.StatusForbidden, "instance_admin_required", "Instance administrator permission is required to skip connector updates.")
 	}
 	item, err := s.opt.Sandbox.Skip(c.UserContext(), c.Params("engine"))
 	if err != nil {
@@ -149,13 +157,35 @@ func (s *server) connectorSkip(c *fiber.Ctx) error {
 }
 
 // dbTest checks a project's database connection through the sandbox. The password travels in the body only.
+// When projectId is supplied, ownership is verified and the preflight resolves the same
+// project-scoped target as execution; otherwise SQLite preflight uses an isolated probe scope.
 func (s *server) dbTest(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
 	}
 	var req projectdb.Request
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+	}
+	projectID := strings.TrimSpace(req.ProjectID)
+	if projectID != "" {
+		if !domain.ValidProjectID(projectID) {
+			return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
+		}
+		if s.opt.Projects == nil {
+			return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
+		}
+		p, pErr := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
+		if pErr != nil {
+			return projectError(c, pErr)
+		}
+		if !canAccessProject(user, p) {
+			return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+		}
+		req.ProjectID = p.ID
+	} else if strings.EqualFold(strings.TrimSpace(req.Engine), "sqlite") {
+		req.ProjectID = projectdb.ProbeProject
 	}
 	res, err := s.opt.Sandbox.Test(c.UserContext(), req)
 	if err != nil {
@@ -167,14 +197,15 @@ func (s *server) dbTest(c *fiber.Ctx) error {
 // saveConnection stores a project's database connection in the sandbox, encrypted. The password goes in and is never
 // sent back: the answer only says who the connection points at.
 func (s *server) saveConnection(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
 	var in projectdb.SaveConnection
 	if err := c.BodyParser(&in); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
 	}
-	info, err := s.opt.Sandbox.SaveConnection(c.UserContext(), c.Params("project"), in)
+	info, err := s.opt.Sandbox.SaveConnection(c.UserContext(), p.ID, in)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
@@ -183,10 +214,11 @@ func (s *server) saveConnection(c *fiber.Ctx) error {
 
 // connection says who a project's saved connection points at, without any secret.
 func (s *server) connection(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	info, err := s.opt.Sandbox.Connection(c.UserContext(), c.Params("project"))
+	info, err := s.opt.Sandbox.Connection(c.UserContext(), p.ID)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
@@ -195,10 +227,11 @@ func (s *server) connection(c *fiber.Ctx) error {
 
 // deleteConnection forgets a project's saved connection, for example when the project is deleted.
 func (s *server) deleteConnection(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	if err := s.opt.Sandbox.DeleteConnection(c.UserContext(), c.Params("project")); err != nil {
+	if err := s.opt.Sandbox.DeleteConnection(c.UserContext(), p.ID); err != nil {
 		return sandboxProblem(c, err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
@@ -208,7 +241,7 @@ func (s *server) deleteConnection(c *fiber.Ctx) error {
 // tables. The sandbox uses the saved connection; the request cannot bring credentials, and the SQL is built by the
 // connector, never taken from the browser. Creating tables for real is logged (who, which project, how many).
 func (s *server) data(c *fiber.Ctx) error {
-	user, ok, err := s.requireUser(c)
+	p, user, ok, err := s.loadAuthorizedProject(c)
 	if !ok {
 		return err
 	}
@@ -228,12 +261,12 @@ func (s *server) data(c *fiber.Ctx) error {
 	// Whatever the browser put here is ignored by the sandbox; clear it so nothing suggests otherwise.
 	req.Connection = projectdb.Request{}
 	req.RollbackStatements = nil
-	res, err := s.opt.Sandbox.Data(c.UserContext(), c.Params("project"), req)
+	res, err := s.opt.Sandbox.Data(c.UserContext(), p.ID, req)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
 	if req.Action == projectdb.ActionApply && !req.DryRun {
-		slog.Info("tables applied", "user", user.Email, "project", c.Params("project"), "tables", len(req.Tables), "ok", res.OK, "applied", res.Applied)
+		slog.Info("tables applied", "userId", user.ID, "project", p.ID, "tables", len(req.Tables), "ok", res.OK, "applied", res.Applied)
 	}
 	return c.JSON(res)
 }

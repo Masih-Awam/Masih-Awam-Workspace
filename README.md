@@ -77,7 +77,7 @@ chmod +x mawam-cli-linux-amd64
 ./mawam-cli-linux-amd64 start --open
 ```
 
-Or build from source (Go 1.27.5+ and Node.js 26 LTS):
+Or build from source (Go 1.27.5 and Node.js 26.15.1):
 
 ```bash
 npm --prefix apps ci --workspaces=false
@@ -107,8 +107,8 @@ npm run check:boundaries
 ## Documentation
 
 - **Using Workspace:** [Projects & Workflow](docs/projects-and-workflow.md) · [Realtime Sync](docs/realtime-sync.md) · [MCP Architecture](docs/mcp-architecture.md) · [High-Code Dependencies](docs/high-code-dependencies.md) · [Dependency Provisioning](docs/dependency-provisioning.md) · [GitHub Integration](docs/github-integration.md)
-- **Running & building:** [CLI & Environment](docs/cli-and-env.md) · [Desktop](docs/desktop.md) · [Architecture](docs/architecture.md) · [Generated Code Layout](docs/generated-code-layout.md) · [Backend README](backend/README.md)
-- **Contributors & verification:** [Trusted Verification](docs/trusted-verification-provisioning.md) · [CI & Releases](docs/ci-and-releases.md) · [Agent References](docs/agent-references/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
+- **Running & building:** [CLI & Environment](docs/cli-and-env.md) · [Production Deployment & Recovery](docs/production-guide.md) · [Desktop](docs/desktop.md) · [Architecture](docs/architecture.md) · [Generated Code Layout](docs/generated-code-layout.md) · [Backend README](backend/README.md)
+- **Contributors & verification:** [Security Policy](SECURITY.md) · [Trusted Verification](docs/trusted-verification-provisioning.md) · [CI & Releases](docs/ci-and-releases.md) · [Agent References](docs/agent-references/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md)
 
 ## Contributing & License
 

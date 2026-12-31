@@ -107,7 +107,7 @@ func (s *Service) ProjectStatus(ctx context.Context, userID, projectID string) (
 	if err != nil {
 		return ProjectStatusDTO{}, err
 	}
-	if p.OwnerID != "" && p.OwnerID != userID {
+	if !domain.CanAccessProject(p.OwnerID, userID) {
 		return ProjectStatusDTO{}, ErrForbidden
 	}
 
@@ -694,7 +694,7 @@ func (s *Service) loadAuthorizedBoundProject(ctx context.Context, userID, projec
 	if err != nil {
 		return nil, nil, "", 0, 0, err
 	}
-	if p.OwnerID != "" && p.OwnerID != userID {
+	if !domain.CanAccessProject(p.OwnerID, userID) {
 		return nil, nil, "", 0, 0, ErrForbidden
 	}
 	binding, err := s.repo.GetGitHubBinding(ctx, projectID)

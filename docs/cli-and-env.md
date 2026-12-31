@@ -6,7 +6,7 @@ One pure-Go `mawam` binary serves the Studio UI, API, OIDC, MCP server, and isol
 
 ## Verify a Downloaded Release Asset
 
-Pick the release tag you want from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases). The example below pins the published `v0.1.0` tag; replace `VERSION` with your selected tag. Pin both downloads to the **same** tag (do not mix `/latest/` redirects). Set `ASSET` to the single asset you downloaded: a CLI executable, installer, AppImage, or DMG. The recipe only verifies the file and fails closed on a missing, duplicate, malformed, or mismatched entry; it never executes installers, AppImages, DMGs, or binaries.
+Pick the release tag you want from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases). The example below pins the published `v0.1.2` tag; replace `VERSION` with your selected tag. Pin both downloads to the **same** tag (do not mix `/latest/` redirects). Set `ASSET` to the single asset you downloaded: a CLI executable, installer, AppImage, or DMG. The recipe only verifies the file and fails closed on a missing, duplicate, malformed, or mismatched entry; it never executes installers, AppImages, DMGs, or binaries.
 
 | Platform | Example `ASSET` | Tool |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Pick the release tag you want from [Releases](https://github.com/Masih-Awam/Masi
 
 ```bash
 set -eu
-VERSION=v0.1.1   # Example published tag; use the tag you selected from Releases.
+VERSION=v0.1.2   # Example published tag; use the tag you selected from Releases.
 ASSET=mawam-cli-linux-amd64
 BASE="https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$VERSION"
 curl -fL -o "$ASSET" "$BASE/$ASSET"
@@ -54,7 +54,7 @@ echo "Verified $ASSET"
 
 ```powershell
 $ErrorActionPreference = "Stop"
-$Version = "v0.1.1"   # Example published tag; use the tag you selected from Releases.
+$Version = "v0.1.2"   # Example published tag; use the tag you selected from Releases.
 $Asset = "mawam-cli-windows-amd64.exe"
 $Base = "https://github.com/Masih-Awam/Masih-Awam-Workspace/releases/download/$Version"
 Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Asset
@@ -93,13 +93,15 @@ Never run `doctor` or other CLI flags against an installer, AppImage, or DMG. De
 
 ## Other Install Options
 
-```bash
-# Go install
-go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest
+Production binaries embed generated SPA assets, so `go install ...@latest` alone is **not** a supported production install path (module downloads do not build or sync `apps/dist` into the embedded web UI). Use a verified release asset above, or build from source:
 
-# Build from source (Node.js 26 LTS + Go 1.27.5+)
-npm --prefix apps ci --workspaces=false && npm --prefix apps run build
-node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam
+```bash
+# Build from source (Node.js 26.15.1 + Go 1.27.5; builds SPA and syncs embedded assets)
+npm --prefix apps ci --workspaces=false
+npm run build
+# or step by step:
+# npm --prefix apps run build
+# node scripts/sync-webui.mjs && go -C backend build -o ../bin/mawam ./cmd/mawam
 ```
 
 The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binaries against its bundled `cli/release-checksums.json` digests; repository copies ship empty and placeholder digests are rejected. npm publication is manual and owner-authorized only.
@@ -119,6 +121,8 @@ The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binarie
 | `mawam mcp [--projects-dir DIR] [--task-id ID]` | Local `stdio` MCP server |
 | `mawam desktop [serve flags]` | Launch installed native Wails shell |
 | `mawam reset-admin-password` | Reset local admin via hidden prompt/file/stdin |
+| `mawam adopt-unowned-projects (--owner-email EMAIL \| --owner-id ID) (--id ID... \| --all) [--projects-dir DIR]` | Offline explicit assignment of legacy ownerless projects to a verified existing user; requires Workspace stopped (profile lifecycle lock excludes serving/other adoption processes); unknown/invalid IDs fail before mutation, already-owned projects are never reassigned |
+| `mawam adopt-legacy-sqlite --project ID --database REL [--force] [--operator ID] [--reason TEXT]` | Offline explicit adoption of an absent/ambiguous legacy flat SQLite file (or explicit `--force` reassignment); requires Workspace stopped via lifecycle lock, verifies existing project and regular legacy main/sidecars/no existing scoped conflict, records authenticated frozen inventory entry without changing the saved connection or database bytes |
 
 ## Key Environment Variables
 
@@ -127,19 +131,24 @@ The staged `@masih-awam/workspace` npm wrapper verifies downloaded AMD64 binarie
 | `MAWAM_HOME` | XDG dirs | Single root for all state/data/config |
 | `BIND_HOST` / `PORT` | `127.0.0.1` / `8787` | Listen host and port |
 | `ISSUER` | `http://localhost:8787` | Workspace public origin (`https://` required outside loopback; enables `Secure` cookies) |
-| `SESSION_SECRET` | ephemeral | Optional 32-byte hex/base64 key for sealing local session cookies |
-| `OIDC_CLIENTS_FILE` | unset | Optional JSON file of downstream clients for Workspace's own OIDC provider (not upstream Nexus login) |
+| `SESSION_SECRET` | ephemeral | Optional 32-byte hex/base64 key for sealing local session cookies; malformed values fail startup (ephemeral in dev/test only; set in production) |
+| `OIDC_CLIENTS_FILE` | unset | Optional JSON file of downstream clients for Workspace's own OIDC provider (not upstream Nexus device pairing) |
+| `TRUSTED_PROXIES` | unset | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-*` headers are honored for origin/client IP; ignored from untrusted peers |
+| `INSTANCE_ADMINS` | `ADMIN_EMAIL` | Comma-separated user IDs/emails allowed to mutate instance-global connectors and managed toolchains |
 | `WEB_DIR` | unset (embedded SPA) | Override built SPA directory on disk |
 | `MAWAM_DESKTOP_BIN` | unset (sibling/PATH) | Explicit path to installed `mawam-desktop` |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD_FILE` | `admin@masihawam.com` / unset | Optional initial local admin seed (browser sign-in remains Nexus SSO) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD_FILE` | `admin@masihawam.com` / unset | Optional initial local admin seed (browser sign-in remains Nexus device pairing) |
 | `DB_DRIVER` / `DB_DSN` | `sqlite` / XDG DB | Primary store (`sqlite`, `postgres`, `mysql`, `mariadb`) |
 | `SANDBOX_DRIVER` | `auto` | `auto`, `bwrap`, `landlock`, `seatbelt`, `basic` |
 | `WORKLOAD_REQUIRE_OS_SANDBOX` | `true` | Fail closed without OS isolation |
 | `MAWAM_GO_BIN` / `MAWAM_GO_BIN_SHA256` | unset | Explicit host Go compiler opt-in for `gopls` when the managed Go SDK (`go-sdk`) is not installed; verified against SHA-256 when provided |
 | `MAWAM_GO_HOST_OVERRIDE` | unset | Set `true` to permit host Go discovery (`PATH`/standard GOROOT roots) for `gopls` when managed `go-sdk` is absent; never used as a silent fallback |
 | `MAWAM_RUST_HOST_OVERRIDE` | unset | Set `true` to permit verified host Rust (`rustc`/`cargo` + `rust-src`) for `rust-lsp` when managed `rust-sdk` is absent; never used as a silent fallback |
-| `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG project-dbs | Allowed project DB hosts and SQLite root |
+| `PROJECT_DB_HOSTS` / `PROJECT_DB_DIR` | unset / XDG `project-dbs` | Allowed project DB hosts and SQLite root; project-scoped files live under `<PROJECT_DB_DIR>/.mawam-projects/<projectID>/`. Preflight never moves data; execution migrates a legacy flat file only when the startup-frozen immutable pre-upgrade ownership inventory has exactly one owner equal to the project, using hashed journal/crash recovery and fail-closed checks for absent/ambiguous/corrupt/conflicting ownership. Ordinary connection create/edit/delete cannot alter ownership; absent/ambiguous files require offline `mawam adopt-legacy-sqlite`. SQL file-access operations are denied both by the engine-level SQLite authorizer installed in the shared standalone/packaged `RunConnector` path and by the lexical filter; Linux additionally applies Landlock confinement to the project DB directory (engine authorizer remains active where kernel confinement is unavailable) |
+| `PROJECTS_DIR` | XDG `workspace-projects` | Canonical project models, source revisions, assets, published generations and `.execbroker/` receipts (including `verify/receipt.key`) |
 | `MAWAM_TASK_ID` | unset | Governance task ID for `mawam mcp` `stdio` mutations |
+
+See [Production Deployment & Recovery](production-guide.md) for the single-instance topology, proxy/TLS assumptions, backup/restore and upgrade procedure, and [Security Policy](../SECURITY.md) for reporting.
 
 Full pre-redesign environment tables, XDG paths, and sandbox-driver reference details are preserved at the pinned commit linked from [Historical Evidence Archive](agent-references/historical-evidence-archive.md).
 

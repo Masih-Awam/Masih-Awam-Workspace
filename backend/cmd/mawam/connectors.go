@@ -23,7 +23,7 @@ func runBuiltinConnector(engine string, args []string) int {
 			Driver:  "go-sqlite",
 			Version: protocol.ModuleVersion("github.com/glebarez/go-sqlite"),
 		}
-		return protocol.Run(info, sqlite.New(cfg), args, os.Stdin, os.Stdout)
+		return sqlite.RunConnector(info, cfg, args, os.Stdin, os.Stdout)
 	case "postgres":
 		info := protocol.Info{
 			Engine:  "postgres",

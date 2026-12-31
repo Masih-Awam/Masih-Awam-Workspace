@@ -19,19 +19,22 @@ import (
 
 // fakeSandbox stands in for the sandbox service: the app only ever talks to it through this interface.
 type fakeSandbox struct {
-	mu       sync.Mutex
-	err      error
-	items    []projectdb.Item
-	tests    []projectdb.Request
-	saved    []projectdb.SaveConnection
-	forgot   []string
-	datas    []projectdb.DataRequest
-	projects []string
-	result   projectdb.Result
-	dataRes  projectdb.DataResult
-	info     projectdb.ConnectionInfo
-	installs []string
-	skips    []string
+	mu                sync.Mutex
+	err               error
+	items             []projectdb.Item
+	tests             []projectdb.Request
+	saved             []projectdb.SaveConnection
+	forgot            []string
+	datas             []projectdb.DataRequest
+	projects          []string
+	result            projectdb.Result
+	dataRes           projectdb.DataResult
+	info              projectdb.ConnectionInfo
+	installs          []string
+	skips             []string
+	depStarts         []dependency.Request
+	depRetries        []string
+	toolchainInstalls []string
 }
 
 func (f *fakeSandbox) List(context.Context) ([]projectdb.Item, error) { return f.items, f.err }
@@ -42,6 +45,9 @@ func (f *fakeSandbox) RecheckToolchains(ctx context.Context) ([]toolchain.Item, 
 	return f.ListToolchains(ctx)
 }
 func (f *fakeSandbox) StartDependencyOperation(_ context.Context, req dependency.Request) (dependency.Operation, error) {
+	f.mu.Lock()
+	f.depStarts = append(f.depStarts, req)
+	f.mu.Unlock()
 	op := dependency.Operation{ID: "op-fake", Kind: req.Kind, TargetID: req.TargetID, Action: req.Action, RequestedProfiles: req.Profiles, Status: dependency.StatusQueued, Phase: dependency.PhasePreflight, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	return op, f.err
 }
@@ -58,6 +64,9 @@ func (f *fakeSandbox) GetDependencyOperation(_ context.Context, id string, _ int
 	return dependency.Operation{ID: id, Status: dependency.StatusSucceeded, Phase: dependency.PhaseComplete}, nil
 }
 func (f *fakeSandbox) RetryDependencyOperation(ctx context.Context, id string) (dependency.Operation, error) {
+	f.mu.Lock()
+	f.depRetries = append(f.depRetries, id)
+	f.mu.Unlock()
 	op, err := f.StartDependencyOperation(ctx, dependency.Request{Kind: dependency.KindConnector, TargetID: "postgres", Action: dependency.ActionRepair})
 	op.PreviousOperationID = id
 	return op, err
@@ -113,6 +122,9 @@ func (f *fakeSandbox) Readiness(context.Context) (toolchain.ReadinessStatus, err
 	return toolchain.ReadinessStatus{Live: true, Authenticated: true, RunnerConfigured: true, RunnerReady: f.err == nil, Ready: f.err == nil}, f.err
 }
 func (f *fakeSandbox) InstallToolchain(_ context.Context, stack string, profiles ...string) (toolchain.Item, error) {
+	f.mu.Lock()
+	f.toolchainInstalls = append(f.toolchainInstalls, stack)
+	f.mu.Unlock()
 	return toolchain.Item{Stack: stack, Name: "Node.js 26", Bundled: "26.14.0", Installed: "26.14.0", Profiles: profiles, Tools: []string{"node", "biome", "tsc", "vitest"}}, f.err
 }
 func (f *fakeSandbox) VerifyToolchain(_ context.Context, _ string, files []toolchain.File, routes []string) (toolchain.VerifyResult, error) {
@@ -271,6 +283,7 @@ func TestConnectorsListInstallAndSkip(t *testing.T) {
 func TestSandboxFailuresBecomeClearAnswers(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "p1", "backend", `{"id":"p1","name":"P1","kind":"backend","stackId":"nodejs","frameworkId":"express","elements":[]}`)
 	cases := map[error]struct {
 		status int
 		code   string
@@ -323,6 +336,7 @@ func TestDBTestGoesThroughTheSandbox(t *testing.T) {
 func TestSavingAConnectionNeverEchoesTheSecret(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "shared-data", "database", `{"id":"shared-data","name":"Shared Data","kind":"database","stackId":"postgres","elements":[]}`)
 	r := e.apiCall("PUT", "/api/v1/projects/shared-data/connection", saveBody, map[string]string{"Origin": issuer})
 	raw := readBody(r)
 	if r.StatusCode != 200 || strings.Contains(raw, "secret-pw") || !strings.Contains(raw, `"hasPassword":true`) {
@@ -346,6 +360,7 @@ func TestSavingAConnectionNeverEchoesTheSecret(t *testing.T) {
 func TestDataGoesThroughTheSandboxWithoutBrowserCredentials(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "shared-data", "database", `{"id":"shared-data","name":"Shared Data","kind":"database","stackId":"postgres","elements":[]}`)
 	status, res := e.post("/api/v1/projects/shared-data/data", dataBody, nil)
 	if status != 200 || res["ok"] != true || res["total"] != float64(1) {
 		t.Fatalf("%d %v", status, res)
@@ -372,6 +387,7 @@ func TestWithoutASandboxTheAppSaysSo(t *testing.T) {
 func TestSandboxBadRequestReturnsRFC9457Problem(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "shared-data", "database", `{"id":"shared-data","name":"Shared Data","kind":"database","stackId":"postgres","elements":[]}`)
 	fake.err = fmt.Errorf("%w: runtime failed readiness check", sandbox.ErrBadRequest)
 	r := e.apiCall("POST", "/api/v1/projects/shared-data/runtime/stop", "{}", map[string]string{"Origin": issuer})
 	raw := readBody(r)

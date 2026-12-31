@@ -13,7 +13,7 @@ func configureWorkloadCmd(cmd *exec.Cmd, withCancel bool) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 	}
-	if withCancel {
+	if withCancel && cmd.Cancel != nil {
 		cmd.Cancel = func() error {
 			if cmd.Process == nil {
 				return nil

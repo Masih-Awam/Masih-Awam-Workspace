@@ -132,12 +132,12 @@ func emitNestJSHandlers(proj ir.IRProject) string {
 			fn := ir.ToCamel(sa.Name)
 			methodName := fmt.Sprintf("handle%s%d", ir.ToPascal(op.Name), opIdx)
 			authParam := ""
-			authStep := ""
+			rolesStep := "    const roles: readonly string[] = [];\n"
 			if authFn != "" && !op.AllowAnonymous {
 				authParam = ",\n    @Headers(\"authorization\") authHeader?: string"
-				authStep = fmt.Sprintf(`    const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+				rolesStep = fmt.Sprintf(`    const { token, roles } = await verifyBearerToken(authHeader, %s);
     await %s({ request: { token } } as Parameters<typeof %s>[0], { db: this.db, roles%s });
-`, authFn, authFn, wfCtx)
+`, authJWTConfigExpr(proj, h), authFn, authFn, wfCtx)
 			}
 			httpCodeAttr := ""
 			if status, needs := nestNeedsHttpCode(proj, h, op); needs {
@@ -148,14 +148,12 @@ func emitNestJSHandlers(proj ir.IRProject) string {
   async %s(
     @Param() params: Record<string, unknown>,
     @Query() query: Record<string, unknown>,
-    @Body() body: Record<string, unknown>,
-    @Headers("x-roles") rolesHeader?: string%s,
+    @Body() body: Record<string, unknown>%s,
   ) {
-    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s    const payload = { ...params, ...query, ...(body ?? {}) };
     return %s(payload as Parameters<typeof %s>[0], { db: this.db, roles%s });
   }
-`, dec, routePath, httpCodeAttr, methodName, authParam, authStep, fn, fn, wfCtx)
+`, dec, routePath, httpCodeAttr, methodName, authParam, rolesStep, fn, fn, wfCtx)
 		}
 	}
 	if len(proj.Workflows) > 0 {
@@ -267,7 +265,8 @@ export async function buildApp() {
 
 if (process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT ?? 3000);
-  void buildApp().then((app) => app.listen(port));
+  const host = process.env.HOST ?? "127.0.0.1";
+  void buildApp().then((app) => app.listen(port, host));
 }
 `
 }
@@ -330,15 +329,14 @@ func emitHapiHandlers(proj ir.IRProject) string {
 				method = "GET"
 			}
 			fullPath := normalizeHandlerPath(h.BasePath, op.Path)
+			rolesStep := "      const roles: readonly string[] = [];\n"
+			if authFn != "" && !op.AllowAnonymous {
+				rolesStep = fmt.Sprintf(`      const { token, roles } = await verifyBearerToken(request.headers.authorization, %s);
+      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authJWTConfigExpr(proj, h), authFn, authFn, wfCtx)
+			}
 			if sa, ok := proj.FindServerAction(op.ActionID); ok {
 				fn := ir.ToCamel(sa.Name)
-				authStep := ""
-				if authFn != "" && !op.AllowAnonymous {
-					authStep = fmt.Sprintf(`      const authHeader = request.headers.authorization ?? "";
-      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
-`, authFn, authFn, wfCtx)
-				}
 				successStatus := operationSuccessStatus(proj, h, op)
 				if successStatus == 204 {
 					fmt.Fprintf(&b, `
@@ -346,52 +344,37 @@ func emitHapiHandlers(proj ir.IRProject) string {
     method: %q,
     path: %q,
     handler: async (request, h) => {
-      const rolesHeader = request.headers["x-roles"];
-      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s      const payload = { ...request.params, ...request.query, ...((request.payload as Record<string, unknown>) ?? {}) };
       await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
       return h.response().code(204);
     },
   });
-`, method, fullPath, authStep, fn, fn, wfCtx)
+`, method, fullPath, rolesStep, fn, fn, wfCtx)
 				} else if successStatus != 200 {
 					fmt.Fprintf(&b, `
   server.route({
     method: %q,
     path: %q,
     handler: async (request, h) => {
-      const rolesHeader = request.headers["x-roles"];
-      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s      const payload = { ...request.params, ...request.query, ...((request.payload as Record<string, unknown>) ?? {}) };
       const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
       return h.response(result).code(%d);
     },
   });
-`, method, fullPath, authStep, fn, fn, wfCtx, successStatus)
+`, method, fullPath, rolesStep, fn, fn, wfCtx, successStatus)
 				} else {
 					fmt.Fprintf(&b, `
   server.route({
     method: %q,
     path: %q,
     handler: async (request) => {
-      const rolesHeader = request.headers["x-roles"];
-      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s      const payload = { ...request.params, ...request.query, ...((request.payload as Record<string, unknown>) ?? {}) };
       return %s(payload as Parameters<typeof %s>[0], { db, roles%s });
     },
   });
-`, method, fullPath, authStep, fn, fn, wfCtx)
+`, method, fullPath, rolesStep, fn, fn, wfCtx)
 				}
 			} else {
-				authStep := ""
-				if authFn != "" && !op.AllowAnonymous {
-					authStep = fmt.Sprintf(`      const authHeader = request.headers.authorization ?? "";
-      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      const rolesHeader = request.headers["x-roles"];
-      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
-      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
-`, authFn, authFn, wfCtx)
-				}
 				fmt.Fprintf(&b, `
   server.route({
     method: %q,
@@ -404,7 +387,7 @@ func emitHapiHandlers(proj ir.IRProject) string {
       };
     },
   });
-`, method, fullPath, authStep, op.Name)
+`, method, fullPath, rolesStep, op.Name)
 			}
 		}
 	}
@@ -474,7 +457,7 @@ import {
 export function buildApp() {
   const server = Hapi.server({
     port: Number(process.env.PORT ?? 3000),
-    host: "0.0.0.0",
+    host: process.env.HOST ?? "127.0.0.1",
   });
 
   server.ext("onRequest", (request, h) => {

@@ -1,13 +1,17 @@
 package sandboxd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/protocol"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
@@ -110,8 +114,15 @@ func (l *LocalSandbox) Test(ctx context.Context, req projectdb.Request) (project
 	if name, soon := projectdb.ComingSoon[req.Engine]; soon {
 		return projectdb.Result{Message: name + " support is coming soon."}, nil
 	}
-	resp, _, err := l.daemon.run(ctx, req.Engine, protocol.Request{Op: "test", Test: &req}, l.daemon.cfg.TestTimeout)
+	project := strings.TrimSpace(req.ProjectID)
+	if req.Engine == "sqlite" && project == "" {
+		project = projectdb.ProbeProject
+	}
+	resp, _, err := l.daemon.run(ctx, req.Engine, project, protocol.Request{Op: "test", Test: &req}, l.daemon.cfg.TestTimeout)
 	if err != nil {
+		if errors.Is(err, errSQLiteLegacyConflict) {
+			return projectdb.Result{Message: "The legacy database file is ambiguous or shared with another project; resolve it manually before retrying."}, nil
+		}
 		if errors.Is(err, ErrUnknownEngine) {
 			return projectdb.Result{Message: "Unknown database engine."}, nil
 		}
@@ -171,8 +182,11 @@ func (l *LocalSandbox) Data(ctx context.Context, project string, req projectdb.D
 	if req.Action == projectdb.ActionApply || req.Action == projectdb.ActionSync || req.Action == projectdb.ActionRollback {
 		timeout = l.daemon.cfg.ApplyTimeout
 	}
-	resp, _, err := l.daemon.run(ctx, saved.Request.Engine, protocol.Request{Op: "data", Data: &req}, timeout)
+	resp, _, err := l.daemon.run(ctx, saved.Request.Engine, project, protocol.Request{Op: "data", Data: &req}, timeout)
 	if err != nil {
+		if errors.Is(err, errSQLiteLegacyConflict) {
+			return projectdb.DataResult{Message: "The legacy database file is ambiguous or shared with another project; resolve it manually before retrying."}, nil
+		}
 		if errors.Is(err, ErrUnknownEngine) || errors.Is(err, ErrNotInstalled) {
 			return projectdb.DataResult{}, mapLocalErrorClassified(err)
 		}
@@ -398,6 +412,52 @@ func (l *LocalSandbox) ListRuntimeStatuses(_ context.Context) ([]toolchain.Runti
 	return l.daemon.runtime.ListStatuses(), nil
 }
 
+var localRuntimeProxyTransport = &http.Transport{
+	Proxy:                 nil,
+	DisableCompression:    true,
+	ForceAttemptHTTP2:     false,
+	MaxIdleConns:          32,
+	MaxIdleConnsPerHost:   4,
+	IdleConnTimeout:       30 * time.Second,
+	ResponseHeaderTimeout: 0,
+}
+
+var localRuntimeProxyClient = &http.Client{
+	Transport: localRuntimeProxyTransport,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+const defaultLocalRuntimeProxyTimeout = 2 * time.Minute
+
+type cancelOnCloseBody struct {
+	body   io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnCloseBody) Read(p []byte) (int, error) { return b.body.Read(p) }
+func (b *cancelOnCloseBody) Close() error {
+	err := b.body.Close()
+	b.cancel()
+	return err
+}
+
+func localRuntimeJSONResponse(status int, payload string) *http.Response {
+	return &http.Response{
+		StatusCode:    status,
+		Status:        strconv.Itoa(status) + " " + http.StatusText(status),
+		Header:        http.Header{"Content-Type": []string{"application/json"}, "Cache-Control": []string{"no-store"}},
+		Body:          io.NopCloser(strings.NewReader(payload)),
+		ContentLength: int64(len(payload)),
+	}
+}
+
+// ProxyRuntime streams directly to the supervised runtime upstream using the same
+// header/cookie/redirect rules as the external daemon proxy. It never buffers the
+// whole upstream response: the caller's response limits and cancellation apply to
+// the live body. Context timeout/cancellation closes the upstream request; response
+// body Close releases the stream and cancels any owned deadline.
 func (l *LocalSandbox) ProxyRuntime(ctx context.Context, project, method, tailPath, rawQuery string, headers http.Header, body []byte) (*http.Response, error) {
 	if l == nil || l.daemon == nil || l.daemon.runtime == nil {
 		return nil, sandbox.ErrNotConfigured
@@ -405,29 +465,69 @@ func (l *LocalSandbox) ProxyRuntime(ctx context.Context, project, method, tailPa
 	if !domain.ValidProjectID(project) {
 		return nil, fmt.Errorf("%w: invalid project", sandbox.ErrBadRequest)
 	}
+	rm := l.daemon.runtime
+	rm.mu.Lock()
+	p := rm.procs[project]
+	running := p != nil && p.running && p.port > 0
+	port := 0
+	if p != nil {
+		port = p.port
+	}
+	rm.mu.Unlock()
+	if !running {
+		return localRuntimeJSONResponse(http.StatusServiceUnavailable, `{"error":"runtime_stopped","message":"Runtime server is stopped."}`), nil
+	}
 	if !strings.HasPrefix(tailPath, "/") {
 		tailPath = "/" + tailPath
 	}
-	target := tailPath
-	if rawQuery != "" {
-		target += "?" + rawQuery
+	targetURL := (&url.URL{
+		Scheme:   "http",
+		Host:     net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		Path:     tailPath,
+		RawQuery: rawQuery,
+	}).String()
+
+	reqCtx := ctx
+	var ownedCancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		reqCtx, ownedCancel = context.WithTimeout(ctx, defaultLocalRuntimeProxyTimeout)
 	}
 	var bodyReader io.Reader
 	if len(body) > 0 {
-		bodyReader = strings.NewReader(string(body))
+		bodyReader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
+	req, err := http.NewRequestWithContext(reqCtx, method, targetURL, bodyReader)
 	if err != nil {
+		if ownedCancel != nil {
+			ownedCancel()
+		}
 		return nil, err
 	}
+	outHeaders := make(http.Header)
 	for k, vals := range headers {
 		for _, v := range vals {
-			req.Header.Add(k, v)
+			outHeaders.Add(k, v)
 		}
 	}
-	rec := httptest.NewRecorder()
-	l.daemon.runtime.Proxy(rec, req, project, tailPath)
-	return rec.Result(), nil
+	stripHopByHopHeaders(outHeaders)
+	stripInternalProxyHeaders(outHeaders)
+	if filtered := filterAppCookies(outHeaders.Values("Cookie")); filtered != "" {
+		outHeaders.Set("Cookie", filtered)
+	} else {
+		outHeaders.Del("Cookie")
+	}
+	req.Header = outHeaders
+	resp, err := localRuntimeProxyClient.Do(req)
+	if err != nil {
+		if ownedCancel != nil {
+			ownedCancel()
+		}
+		return nil, err
+	}
+	if ownedCancel != nil {
+		resp.Body = &cancelOnCloseBody{body: resp.Body, cancel: ownedCancel}
+	}
+	return resp, nil
 }
 
 // RecheckConnectors performs an explicit bounded connector health recheck.

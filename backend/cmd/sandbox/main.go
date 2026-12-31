@@ -83,6 +83,9 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := conns.FreezeLegacyOwnership(); err != nil {
+		return fmt.Errorf("freeze legacy SQLite ownership: %w", err)
+	}
 	daemon := sandboxd.New(sandboxd.Config{
 		Token:        token,
 		ConnectorEnv: connectorEnv,

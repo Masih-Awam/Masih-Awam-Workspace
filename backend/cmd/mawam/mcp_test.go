@@ -221,8 +221,12 @@ func TestRunMCPCLIIdentityAndGovernance(t *testing.T) {
 	if createdProj.OwnerID != "" {
 		t.Fatalf("expected stdio-created project OwnerID to be empty, got %q", createdProj.OwnerID)
 	}
-	if err := mcpserver.AuthorizeProject(mcpserver.WithAuthScope(context.Background(), mcpserver.AuthScope{UserID: "owner-user-1"}), createdProj); err != nil {
-		t.Fatalf("expected unowned local project to remain accessible to authenticated local user, got: %v", err)
+	if err := mcpserver.AuthorizeProject(mcpserver.WithAuthScope(context.Background(), mcpserver.AuthScope{UserID: "owner-user-1"}), createdProj); !errors.Is(err, mcpserver.ErrProjectAccessDenied) {
+		t.Fatalf("expected unowned legacy project to fail closed for user-scoped MCP access, got: %v", err)
+	}
+	// The explicit local stdio trust lane (no remote user/credential) remains local-only.
+	if err := mcpserver.AuthorizeProject(mcpserver.WithAuthScope(context.Background(), mcpserver.AuthScope{TaskID: "cli-env-task"}), createdProj); err != nil {
+		t.Fatalf("expected local stdio trust lane to access local project, got: %v", err)
 	}
 	if err := mcpserver.AuthorizeProject(mcpserver.WithAuthScope(context.Background(), mcpserver.AuthScope{UserID: "other-user"}), reloadedOwned); !errors.Is(err, mcpserver.ErrProjectAccessDenied) {
 		t.Fatalf("expected ErrProjectAccessDenied for non-owner on owned project, got: %v", err)

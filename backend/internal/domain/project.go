@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -106,4 +107,13 @@ func ValidateAvailableStack(kind, stackID, frameworkID string) error {
 		}
 	}
 	return ErrUnsupportedStack
+}
+
+// CanAccessProject is the single ownership predicate shared by HTTP, MCP, and
+// service layers. Legacy projects without an authoritative owner are fail-closed
+// and require explicit adoption instead of becoming globally accessible.
+func CanAccessProject(ownerID, userID string) bool {
+	ownerID = strings.TrimSpace(ownerID)
+	userID = strings.TrimSpace(userID)
+	return ownerID != "" && userID != "" && ownerID == userID
 }

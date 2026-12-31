@@ -45,6 +45,11 @@ type env struct {
 
 func newEnv(t *testing.T, opt httpapi.Options) *env {
 	t.Helper()
+	return newEnvWithIssuer(t, opt, issuer)
+}
+
+func newEnvWithIssuer(t *testing.T, opt httpapi.Options, configuredIssuer string) *env {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open("sqlite", filepath.Join(t.TempDir(), "idp.db"))
 	if err != nil {
@@ -88,14 +93,19 @@ func newEnv(t *testing.T, opt httpapi.Options) *env {
 	if opt.QueryHistory == nil {
 		opt.QueryHistory = repo
 	}
-	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(issuer))
+	svc := oidc.NewService(repo, keys, oidc.DefaultOptions(configuredIssuer))
 	app := httpapi.New(svc, opt)
 	return &env{t: t, app: app, jar: map[string]string{}, repo: repo, svc: svc}
 }
 
 func seedProject(t *testing.T, e *env, id, kind, data string) {
 	t.Helper()
-	if err := e.repo.CreateProject(context.Background(), &domain.Project{ID: id, Name: "Cafe " + id, Kind: kind, StackID: "html", Data: data}); err != nil {
+	ctx := context.Background()
+	owner, err := e.repo.UserByEmail(ctx, configEmail)
+	if err != nil {
+		t.Fatalf("seedProject admin lookup: %v", err)
+	}
+	if err := e.repo.CreateProject(ctx, &domain.Project{ID: id, Name: "Cafe " + id, Kind: kind, StackID: "html", OwnerID: owner.ID, Data: data}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -107,10 +117,16 @@ func (e *env) do(method, path string, form url.Values, hdr map[string]string) *h
 		body = strings.NewReader(form.Encode())
 	}
 	req := httptest.NewRequest(method, path, body)
+	req.Host = strings.TrimPrefix(issuer, "http://")
+	req.RemoteAddr = "192.0.2.10:1234"
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	for k, v := range hdr {
+		if strings.EqualFold(k, "Host") {
+			req.Host = v
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	for k, v := range e.jar {
@@ -501,10 +517,16 @@ func (e *env) apiCall(method, path, body string, hdr map[string]string) *http.Re
 		r = strings.NewReader(body)
 	}
 	req := httptest.NewRequest(method, path, r)
+	req.Host = strings.TrimPrefix(issuer, "http://")
+	req.RemoteAddr = "192.0.2.10:1234"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range hdr {
+		if strings.EqualFold(k, "Host") {
+			req.Host = v
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	for k, v := range e.jar {

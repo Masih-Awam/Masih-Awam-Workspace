@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/nodejs"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
 )
 
@@ -99,9 +100,17 @@ export async function GET() {
 			opSeg := sanitizeRoutePath(op.Path)
 			routeFile := fmt.Sprintf("src/app/api/%s/%s/route.ts", svcSeg, opSeg)
 			routeFile = strings.ReplaceAll(routeFile, "//", "/")
+			guard := ""
+			if !op.AllowAnonymous {
+				requiredRoles := nodejs.AuthRequiredRoles(proj, svc)
+				if role := strings.TrimSpace(op.AuthRole); role != "" {
+					requiredRoles = append(requiredRoles, role)
+				}
+				guard = nextRouteAuthGuard(proj, svc, requiredRoles)
+			}
 			files = append(files, toolchain.File{
 				Path:    routeFile,
-				Content: emitRouteHandlerTS(svc.Name, op.Name, method),
+				Content: emitRouteHandlerTS(svc.Name, op.Name, method, guard),
 			})
 		}
 	}
@@ -148,13 +157,45 @@ func emitServerActionsTS(proj ir.IRProject) string {
 	return b.String()
 }
 
-func emitRouteHandlerTS(serviceName, opName, method string) string {
+func nextRouteAuthGuard(proj ir.IRProject, svc ir.IRHandler, requiredRoles []string) string {
+	config := nodejs.AuthJWTConfigExpr(proj, svc)
+	quoted := make([]string, 0, len(requiredRoles))
+	for _, role := range requiredRoles {
+		quoted = append(quoted, fmt.Sprintf("%q", role))
+	}
+	return fmt.Sprintf(`  let roles: readonly string[];
+  try {
+    const auth = await verifyBearerToken(request.headers.get("authorization"), %s);
+    roles = auth.roles;
+  } catch {
+    return problemResponse(401, "Unauthorized", "Authentication is required.");
+  }
+  const requiredRoles = [%s];
+  if (!requiredRoles.every((role) => roles.includes(role))) {
+    return problemResponse(403, "Forbidden", "You do not have permission to perform this action.");
+  }
+`, config, strings.Join(quoted, ", "))
+}
+
+func emitRouteHandlerTS(serviceName, opName, method, guard string) string {
+	imports := `import { type NextRequest, NextResponse } from "next/server";
+`
+	if guard != "" {
+		imports += `import { verifyBearerToken } from "@/infra/index.js";
+
+function problemResponse(status: number, title: string, detail: string) {
+  return NextResponse.json(
+    { type: "about:blank", title, status, detail },
+    { status, headers: { "Content-Type": "application/problem+json" } },
+  );
+}
+`
+	}
 	switch method {
 	case "POST", "PUT", "PATCH":
-		return fmt.Sprintf(`import { type NextRequest, NextResponse } from "next/server";
-
+		return imports + fmt.Sprintf(`
 export async function %s(request: NextRequest) {
-  const payload = await request.json().catch(() => ({}));
+%s  const payload = await request.json().catch(() => ({}));
   return NextResponse.json({
     ok: true,
     service: %q,
@@ -162,29 +203,27 @@ export async function %s(request: NextRequest) {
     data: payload,
   });
 }
-`, method, serviceName, opName)
+`, method, guard, serviceName, opName)
 	case "DELETE":
-		return fmt.Sprintf(`import { NextResponse } from "next/server";
-
-export async function DELETE() {
-  return NextResponse.json({
+		return imports + fmt.Sprintf(`
+export async function DELETE(request: NextRequest) {
+%s  return NextResponse.json({
     ok: true,
     service: %q,
     operation: %q,
   });
 }
-`, serviceName, opName)
+`, guard, serviceName, opName)
 	default:
-		return fmt.Sprintf(`import { NextResponse } from "next/server";
-
-export async function GET() {
-  return NextResponse.json({
+		return imports + fmt.Sprintf(`
+export async function GET(request: NextRequest) {
+%s  return NextResponse.json({
     ok: true,
     service: %q,
     operation: %q,
   });
 }
-`, serviceName, opName)
+`, guard, serviceName, opName)
 	}
 }
 

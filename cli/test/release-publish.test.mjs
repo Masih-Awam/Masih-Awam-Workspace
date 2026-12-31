@@ -72,6 +72,7 @@ function publicRelease(release) {
     body: release.body,
     draft: release.draft,
     prerelease: release.prerelease,
+    immutable: release.draft ? false : true,
     html_url: release.html_url,
     upload_url: release.upload_url,
     assets: [...release.assets.entries()].map(([name, asset]) => ({
@@ -88,6 +89,9 @@ function createFakeApi({
   tamperAsset = null,
   throwAfterPublish = false,
   failLatestAfterPublishCount = 0,
+  immutableReleasesEnabled = true,
+  immutablePolicyStatus = 200,
+  createTagOnUpload = null,
 } = {}) {
   let nextReleaseId = 1;
   const state = {
@@ -99,6 +103,9 @@ function createFakeApi({
     tamperAsset,
     throwAfterPublish,
     failLatestAfterPublishCount,
+    immutableReleasesEnabled,
+    immutablePolicyStatus,
+    createTagOnUpload,
     uploadAttempts: 0,
     calls: { listTags: 0, listReleases: 0, deleteRelease: 0, createDraft: 0, upload: 0, publish: 0, download: 0, latest: 0 },
   };
@@ -150,6 +157,11 @@ function createFakeApi({
         size: buffer.length,
         bytes: Buffer.from(buffer),
       });
+      if (state.createTagOnUpload && name === state.createTagOnUpload.asset) {
+        state.tags.add(state.createTagOnUpload.tag);
+        state.tagCommits.set(state.createTagOnUpload.tag, state.createTagOnUpload.commit);
+        state.createTagOnUpload = null;
+      }
     },
     async publishRelease(id, payload) {
       state.calls.publish += 1;
@@ -194,6 +206,16 @@ function createFakeApi({
       const release = state.releases.get(state.latestId);
       return release ? publicRelease(release) : null;
     },
+    async getImmutableReleasesPolicy(policyToken) {
+      if (!policyToken) throw new Error("immutable releases policy requires a dedicated token");
+      if (state.immutablePolicyStatus !== 200) {
+        const err = new Error(`policy HTTP ${state.immutablePolicyStatus}`);
+        err.status = state.immutablePolicyStatus;
+        err.statusCode = state.immutablePolicyStatus;
+        throw err;
+      }
+      return { enabled: state.immutableReleasesEnabled, enforced_by_owner: state.immutableReleasesEnabled };
+    },
     async getTagCommit(tag) {
       return state.tagCommits.get(tag) ?? null;
     },
@@ -210,6 +232,7 @@ function publishOptions(assetsDir, api, overrides = {}) {
     ref: "refs/heads/main",
     repository: "Masih-Awam/Masih-Awam-Workspace",
     api,
+    immutablePolicyToken: "policy-read-only-token",
     verifyMainHead: async () => REVISION,
     log: () => {},
     ...overrides,
@@ -606,7 +629,7 @@ test("validateAssetEnvelope rejects architecture and format spoofing for all six
 });
 
 test("published release verification keeps legacy v0.1.0 three-asset compatibility but requires six assets for new releases", async () => {
-  const makeRelease = async (version, assetNames, { legacyBody = false } = {}) => {
+  const makeRelease = async (version, assetNames, { legacyBody = false, immutable = true } = {}) => {
     const contents = new Map();
     for (const name of assetNames) {
       if (name === CHECKSUMS_ASSET) continue;
@@ -619,6 +642,7 @@ test("published release verification keeps legacy v0.1.0 three-asset compatibili
       tag_name: `v${version}`,
       draft: false,
       prerelease: false,
+      immutable,
       target_commitish: REVISION,
       body: legacyBody
         ? `Native Go \`mawam\` CLI release for AMD64 (x64). First release is \`v0.1.0\`.
@@ -652,4 +676,118 @@ ${releaseMarker("7", REVISION)}`
   await assert.doesNotReject(() => verifyPublishedRelease({ api: complete.api, release: complete.release, expectedVersion: "0.1.1", revision: REVISION }));
   const firstComplete = await makeRelease("0.1.0", [...EXPECTED_ASSETS, CHECKSUMS_ASSET]);
   await assert.doesNotReject(() => verifyPublishedRelease({ api: firstComplete.api, release: firstComplete.release, expectedVersion: "0.1.0", revision: REVISION }));
+  const mutableRelease = await makeRelease("0.1.2", [...EXPECTED_ASSETS, CHECKSUMS_ASSET], { immutable: false });
+  await assert.rejects(
+    () => verifyPublishedRelease({ api: mutableRelease.api, release: mutableRelease.release, expectedVersion: "0.1.2", revision: REVISION }),
+    /not immutable/,
+  );
+});
+
+test("publishRelease fails closed when repository immutable releases are disabled", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-immutable-policy-"));
+  try {
+    writeAssets(tmp);
+    const api = createFakeApi({ immutableReleasesEnabled: false });
+    await assert.rejects(
+      () => publishRelease(publishOptions(tmp, api)),
+      /immutable releases are disabled/i,
+    );
+    assert.equal(api.state.calls.createDraft, 0);
+    assert.equal(api.state.tags.size, 0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("publishRelease aborts before PATCH when the target tag appears concurrently at another commit", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-tag-race-"));
+  try {
+    writeAssets(tmp);
+    const api = createFakeApi({
+      createTagOnUpload: { asset: CHECKSUMS_ASSET, tag: "v0.1.0", commit: "f".repeat(40) },
+    });
+    await assert.rejects(
+      () => publishRelease(publishOptions(tmp, api)),
+      /created concurrently at another commit/,
+    );
+    assert.equal(api.state.calls.publish, 0);
+    const draft = [...api.state.releases.values()][0];
+    assert.equal(draft.draft, true);
+    assert.equal(api.state.tagCommits.get("v0.1.0"), "f".repeat(40));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("planPublication never deletes foreign drafts without this run marker", async () => {
+  const api = createFakeApi();
+  const foreign = await api.createDraftRelease({ tag_name: "v0.1.0", target_commitish: REVISION, name: "v0.1.0", body: "someone else's draft", draft: true, prerelease: false });
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-foreign-draft-"));
+  try {
+    writeAssets(tmp);
+    await assert.rejects(
+      () => publishRelease(publishOptions(tmp, api, { runId: "9001" })),
+      /cannot be published/,
+    );
+    assert.equal(api.state.calls.deleteRelease, 0);
+    assert.ok(api.state.releases.has(foreign.id), "foreign draft must be preserved");
+    assert.equal(api.state.calls.createDraft, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("publishRelease fails closed without read-only immutable policy preflight token", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-policy-confirm-"));
+  try {
+    writeAssets(tmp);
+    const api = createFakeApi();
+    await assert.rejects(
+      () => publishRelease(publishOptions(tmp, api, { immutablePolicyToken: "" })),
+      /immutable releases preflight blocked/i,
+    );
+    assert.equal(api.state.calls.createDraft, 0);
+    assert.equal(api.state.calls.publish, 0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("immutable policy preflight reports 403/404 permission and disabled semantics", async () => {
+  for (const [status, pattern] of [[403, /403/], [404, /404/], [401, /401/]]) {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), `mawam-policy-${status}-`));
+    try {
+      writeAssets(tmp);
+      const api = createFakeApi({ immutablePolicyStatus: status });
+      await assert.rejects(
+        () => publishRelease(publishOptions(tmp, api)),
+        pattern,
+      );
+      assert.equal(api.state.calls.createDraft, 0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+});
+
+test("publishRelease refuses a prepared checksum subject that differs from local asset digests", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "mawam-checksum-mismatch-"));
+  try {
+    writeAssets(tmp);
+    const checksumsFile = path.join(path.dirname(tmp), `${path.basename(tmp)}-checksums.txt`);
+    writeFileSync(checksumsFile, `${"0".repeat(64)}  mawam-cli-linux-amd64\n`);
+    try {
+    const api = createFakeApi();
+    await assert.rejects(
+      () => publishRelease(publishOptions(tmp, api, { checksumsFile })),
+      /prepared checksums subject/i,
+    );
+    assert.equal(api.state.calls.createDraft, 0);
+    assert.equal(api.state.calls.upload, 0);
+    } finally {
+      rmSync(checksumsFile, { force: true });
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

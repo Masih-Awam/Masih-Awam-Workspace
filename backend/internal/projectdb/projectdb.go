@@ -32,7 +32,14 @@ type Request struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	SSL      SSL    `json:"ssl"`
+	// ProjectID scopes SQLite preflight/execution to the authorized project's storage root.
+	// It is never trusted for authorization on its own; callers must verify ownership.
+	ProjectID string `json:"projectId,omitempty"`
 }
+
+// ProbeProject is the isolated scratch scope used for new-project SQLite preflight when
+// no project exists yet. It never migrates or reads legacy/other-project files.
+const ProbeProject = "_probe"
 
 // SSL carries the encryption mode and the PEM text of any certificates the user picked.
 type SSL struct {
@@ -59,6 +66,15 @@ type Config struct {
 	Hosts []string
 	// Dir is the folder SQLite project files live in.
 	Dir string
+	// Project scopes SQLite file resolution to a single project folder below Dir.
+	// When empty, connectors operate directly in Dir for standalone CLI use and legacy tests.
+	Project string
+	// LegacyReadOnly is set only for an authorized read-only preflight of a uniquely
+	// owned legacy SQLite file; it never authorizes migration or writes.
+	LegacyReadOnly bool
+	// ScopeRoot is the single writable project database directory passed by sandboxd
+	// to the SQLite connector for kernel-level confinement.
+	ScopeRoot string
 }
 
 // Column is one attribute of a project table, as the editor models it.
@@ -153,7 +169,12 @@ func CheckHost(cfg Config, host string) *Result {
 
 // ConfigFromEnv reads the limits a connector runs under. The sandbox passes them in the environment.
 func ConfigFromEnv(getenv func(string) string) Config {
-	cfg := Config{Dir: getenv("PROJECT_DB_DIR")}
+	cfg := Config{
+		Dir:            getenv("PROJECT_DB_DIR"),
+		Project:        getenv("PROJECT_DB_PROJECT"),
+		LegacyReadOnly: getenv("PROJECT_DB_ALLOW_LEGACY_READ") == "1",
+		ScopeRoot:      getenv("PROJECT_DB_SCOPE_ROOT"),
+	}
 	for _, h := range strings.Split(getenv("PROJECT_DB_HOSTS"), ",") {
 		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
 			cfg.Hosts = append(cfg.Hosts, h)

@@ -62,6 +62,9 @@ func (c *Connector) query(ctx context.Context, path string, fileExists bool, req
 	if len(req.SQL) > projectdb.MaxQueryLength {
 		return dataFail("SQL query exceeds the %d-byte limit.", projectdb.MaxQueryLength)
 	}
+	if err := validateSQLiteSQLFileIsolation(req.SQL); err != nil {
+		return dataFail("%s", err.Error())
+	}
 	if req.ReadOnly && !fileExists {
 		return dataFail("The SQLite database file does not exist yet.")
 	}
@@ -72,8 +75,15 @@ func (c *Connector) query(ctx context.Context, path string, fileExists bool, req
 	} else if fileExists {
 		mode = "rw"
 	}
+	if !fileExists && mode == "rwc" {
+		parentPath, parentErr := c.ensureDatabaseParent(path)
+		if parentErr != nil {
+			return dataFail("The database folder could not be created.")
+		}
+		path = parentPath
+	}
 
-	db, err := sql.Open("sqlite", fileURI(path, mode))
+	db, err := sql.Open(authorizedDriverName, fileURI(path, mode))
 	if err != nil {
 		return dataFail("The SQLite file cannot be opened.")
 	}

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" width="920" height="520" role="img" aria-labelledby="md-title md-desc">
   <title id="md-title">MCP dual transport paths</title>
-  <desc id="md-desc">Two distinct MCP paths connect AI agents to the shared Workspace domain engine and bundled Agent Skills: Streamable HTTP /mcp with Nexus SSO and Bearer or session credentials with the full verifier wired, and local stdio mawam mcp with OS-user trust and codegen-only mode. HTTP OSV audit start requires user consent and confirmation; local stdio fails closed.</desc>
+  <desc id="md-desc">Two distinct MCP paths connect AI agents to the shared Workspace domain engine and bundled Agent Skills: Streamable HTTP /mcp with Nexus device-pairing session or Bearer credentials with the full verifier wired, and local stdio mawam mcp with OS-user trust and codegen-only mode. HTTP OSV audit start requires user consent and confirmation; local stdio fails closed.</desc>
   <style>
     .bg { fill: #f7faf8; stroke: #d7e2dc; }
     .card { fill: #ffffff; stroke: #c5d4cd; }
@@ -64,13 +64,13 @@
       <text class="muted" x="133" y="198" text-anchor="middle" font-size="16">Cloud or IDE</text>
       <path class="a-line" d="M 200 118 H 242" stroke-width="2.2" marker-end="url(#md-a)"/>
 
-      <!-- Nexus SSO: shield + key -->
+      <!-- Nexus device pairing: shield + key -->
       <g transform="translate(286,74)">
         <path class="accent" d="M 44 2 L 80 16 V 48 C 80 70 64 84 44 92 C 24 84 8 70 8 48 V 16 Z" stroke-width="2"/>
         <circle class="a-line" cx="44" cy="42" r="9" stroke-width="2.4"/>
         <path class="a-line" d="M 44 51 V 68 M 44 60 H 53" stroke-width="2.4" stroke-linecap="round"/>
       </g>
-      <text class="ink" x="330" y="174" text-anchor="middle" font-size="22" font-weight="700">Nexus SSO</text>
+      <text class="ink" x="330" y="174" text-anchor="middle" font-size="22" font-weight="700">Nexus pairing</text>
       <text class="muted" x="330" y="198" text-anchor="middle" font-size="16">Bearer / session</text>
       <path class="a-line" d="M 397 118 H 439" stroke-width="2.2" marker-end="url(#md-a)"/>
 
@@ -180,7 +180,7 @@
       <circle class="a-line" cx="28" cy="26" r="6" stroke-width="2.2"/>
       <path class="a-line" d="M 28 32 V 42 M 28 37 H 34" stroke-width="2.2" stroke-linecap="round"/>
     </g>
-    <text class="ink" x="460" y="158" text-anchor="middle" font-size="28" font-weight="700">Nexus SSO</text>
+    <text class="ink" x="460" y="158" text-anchor="middle" font-size="28" font-weight="700">Nexus pairing</text>
     <text class="muted" x="460" y="186" text-anchor="middle" font-size="22">Bearer / session</text>
     <path class="a-line" d="M 530 98 H 700" stroke-width="2.8" marker-end="url(#md-a)"/>
     <!-- http endpoint -->

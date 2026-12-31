@@ -125,6 +125,9 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 		StackID:     "nodejs",
 		FrameworkID: "express",
 		Roles:       []string{"Admin"},
+		Environments: []ir.IREnvVar{
+			{ID: "env-jwt", Name: "JWT_SECRET", DataType: "Text", Visibility: ir.EnvVisibilitySecret},
+		},
 		ServerActions: []ir.IRFlow{
 			{
 				ID:   "sa-auth",
@@ -195,8 +198,8 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 					},
 					{
 						ID:         "tc-denied",
-						Name:       "Returns403WhenUnauthorized",
-						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "403"}},
+						Name:       "Returns401WhenUnauthenticated",
+						Assertions: []ir.IRTestAssertion{{Kind: "httpStatus", Expected: "401"}},
 					},
 				},
 			},
@@ -246,6 +249,7 @@ func TestGeneratedHandlerSuiteExecutesActualRouteAndDetectsRouteRegression(t *te
 		_ = os.WriteFile(filepath.Join(dir, "node_modules", pkg, "package.json"), []byte(`{"name":"`+pkg+`","type":"module","exports":"./index.mjs"}`), 0o644)
 	}
 	// Callable Express-style Router (NO _routes shim!): res.json() / res.end() must resolve without calling next().
+	writeShim("jose", joseShimSource)
 	writeShim("express", `export function Router() {
   const routes = [];
   const r = function(req, res, next) {
@@ -264,11 +268,12 @@ const tests = [];
 export function describe(_name, fn) { fn(); }
 export function it(name, fn) { tests.push({ name, fn }); }
 export function expect(val, msg) {
+  const failMsg = (fallback) => msg === undefined ? fallback : msg;
   return {
-    toBeDefined() { assert.notEqual(val, undefined, msg); },
-    toBe(exp) { assert.equal(val, exp, msg); },
-    toBeLessThan(n) { assert.ok(val < n, msg || (val + " < " + n)); },
-    toBeGreaterThanOrEqual(n) { assert.ok(val >= n, msg || (val + " >= " + n)); },
+    toBeDefined() { assert.notEqual(val, undefined, failMsg("expected defined")); },
+    toBe(exp) { assert.equal(val, exp, failMsg("expected " + JSON.stringify(exp))); },
+    toBeLessThan(n) { assert.ok(val < n, failMsg(val + " < " + n)); },
+    toBeGreaterThanOrEqual(n) { assert.ok(val >= n, failMsg(val + " >= " + n)); },
     toContain(sub) { assert.ok(String(val).includes(sub), msg); },
     toBeInstanceOf(cls) { assert.ok(val instanceof cls, msg); },
   };
