@@ -128,6 +128,17 @@ test("build matrix contains exactly Linux, Windows, and macOS AMD64 targets", ()
   assert.match(text, /^\s+os: ubuntu-latest$/m);
   assert.match(text, /GOARCH: amd64/);
   assert.match(text, /node scripts\/release\/smoke\.mjs/);
+  for (const required of [
+    "Native runtime egress gate",
+    "if: matrix.platform == 'windows' || matrix.platform == 'darwin'",
+    'MAWAM_NATIVE_SANDBOX_REQUIRED: "1"',
+    "TestNative${{ matrix.platform == 'windows' && 'Windows' || 'Darwin' }}RuntimeEgressGate",
+  ]) {
+    assert.ok(text.includes(required), `workflow missing native runtime egress gate contract: ${required}`);
+  }
+  const nativeGateIndex = text.indexOf("Native runtime egress gate");
+  assert.ok(nativeGateIndex > text.indexOf("Provision native Windows sandbox"));
+  assert.ok(nativeGateIndex < text.indexOf("Upload native release assets"));
 });
 
 test("workflow pins all actions to verified commit SHAs, runtimes, checksum modes, and release provenance", () => {

@@ -1,15 +1,12 @@
 name: CI & Release
-
 on:
   workflow_dispatch:
 
 concurrency:
   group: ci-v2-${{ github.ref }}
   cancel-in-progress: false
-
 permissions:
   contents: read
-
 jobs:
   resolve-version:
     name: Resolve Release Version
@@ -44,7 +41,6 @@ jobs:
             --tags-file "$RUNNER_TEMP/release-tags.txt" \
             --releases-file "$RUNNER_TEMP/release-list.json" \
             --github-output "$GITHUB_OUTPUT"
-
   test-frontend:
     name: Frontend Fast Check
     runs-on: ubuntu-latest
@@ -100,7 +96,6 @@ jobs:
           path: apps/dist
           if-no-files-found: error
           overwrite: true
-
   test-backend:
     name: Backend Fast Check
     needs: [test-frontend, resolve-version]
@@ -210,7 +205,6 @@ jobs:
       - name: Run govulncheck on nested Wails desktop module
         working-directory: backend/cmd/mawam-desktop
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags=production,gtk3 ./...
-
   connector-sqlite:
     name: Connector SQLite
     runs-on: ubuntu-latest
@@ -226,7 +220,6 @@ jobs:
           go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
       - run: go test -v -race ./internal/connector/sqlite/...
-
   connector-postgres:
     name: Connector PostgreSQL 17
     runs-on: ubuntu-latest
@@ -541,6 +534,13 @@ jobs:
         env:
           MAWAM_WINDOWS_SANDBOX_TEST_FIXTURE: "1"
         run: go test -count=1 -v -timeout 10m ./internal/sandboxd -run '^TestWindowsSandbox(RealIsolation|NetworkDenial|ProcessTreeCleanup|CrossWorkloadFilesystemIsolation|StorageQuota)$'
+      - name: Native runtime egress gate
+        if: matrix.platform == 'windows' || matrix.platform == 'darwin'
+        shell: bash
+        working-directory: backend
+        env:
+          MAWAM_NATIVE_SANDBOX_REQUIRED: "1"
+        run: go test -count=1 -v -timeout 10m ./internal/sandboxd -run "^TestNative${{ matrix.platform == 'windows' && 'Windows' || 'Darwin' }}RuntimeEgressGate$"
       - name: Real AMD64 managed dependency provisioning smoke
         if: matrix.platform == 'linux' || matrix.platform == 'darwin' || matrix.platform == 'windows'
         shell: bash
