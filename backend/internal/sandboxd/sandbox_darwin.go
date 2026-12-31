@@ -26,9 +26,9 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 	caps.ActiveDriver = DriverSeatbelt
 	caps.FilesystemIsolation = true
 	caps.NetworkIsolation = true
-	// Runtime bind-port-only egress isolation remains fail-closed until native
-	// macOS enforcement of the generated Seatbelt profile is verified by native gates.
-	caps.RuntimeEgressIsolation = false
+	// Advertise runtime bind-port-only egress only after native sandbox-exec
+	// enforcement of the generated profile passes the on-host behavior probe.
+	caps.RuntimeEgressIsolation = probeSeatbeltRuntimeEgress()
 	caps.ResourceLimits = true
 	caps.Resources = ResourceCapabilities{CPUTime: true, MaxFileSize: true, MaxOpenFiles: true}
 	return caps

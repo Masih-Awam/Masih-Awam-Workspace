@@ -144,9 +144,10 @@ func (d *Daemon) authoritativeSQLiteOwner(refs map[string][]string, clean, proje
 // prepareSQLiteScope is the authoritative storage-migration boundary used before any
 // connector invocation. Preflight is strictly read-only: it never creates directories,
 // claims ownership, writes journals, or moves files. Execution migrates only a legacy
-// database uniquely owned by the caller's saved project connection, using a durable
-// intent journal and crash recovery. Any absent/shared/changed ownership, symlink,
-// orphan sidecar, or conflict fails closed before the connector can open/create data.
+// database uniquely owned by the caller in the startup-frozen immutable pre-upgrade
+// ownership inventory (or explicit offline operator adoption), using a durable intent
+// journal and crash recovery. Any absent/ambiguous ownership, symlink, orphan sidecar,
+// or conflict fails closed before the connector can open/create data.
 func (d *Daemon) prepareSQLiteScope(project, rawDatabase string, preflight bool) (sqliteScopeDecision, error) {
 	var decision sqliteScopeDecision
 	if project == "" {

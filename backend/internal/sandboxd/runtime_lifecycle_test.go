@@ -157,6 +157,9 @@ func TestRuntimeManager_StopKillsDescendantsEvenAfterLeaderExitsOnSIGTERM(t *tes
 	if !DetectCapabilities().RuntimeEgressIsolation {
 		t.Skip("runtime egress isolation is disabled on this platform until native enforcement verification")
 	}
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("flock utility is unavailable on this host")
+	}
 	rm := NewRuntimeManager()
 	workDir := t.TempDir()
 	lockFile := filepath.Join(workDir, "child.lock")

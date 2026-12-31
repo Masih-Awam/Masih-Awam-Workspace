@@ -118,9 +118,11 @@ func detectWindowsCapabilities(requested SandboxDriver) SandboxCapabilities {
 			caps.FilesystemIsolation = true
 			caps.ProcessIsolation = true
 			caps.NetworkIsolation = true
-			// Runtime bind-port-only egress remains fail-closed until native Windows
-			// network enforcement (WFP/firewall runtime role) is verified by native gates.
-			caps.RuntimeEgressIsolation = false
+			// verifyWindowsSandboxState verified the native firewall rules and
+			// persistent WFP filters for the runtime roleLocal account through OS
+			// readback. roleLocal permits the host-reachable loopback listener and
+			// blocks outbound TCP/UDP and non-loopback inbound/outbound traffic.
+			caps.RuntimeEgressIsolation = true
 			caps.ResourceLimits = true
 			caps.StorageQuotaIsolation = true
 			caps.Resources = ResourceCapabilities{

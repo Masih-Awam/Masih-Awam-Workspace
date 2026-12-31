@@ -72,6 +72,9 @@ type Config struct {
 	// LegacyReadOnly is set only for an authorized read-only preflight of a uniquely
 	// owned legacy SQLite file; it never authorizes migration or writes.
 	LegacyReadOnly bool
+	// ScopeRoot is the single writable project database directory passed by sandboxd
+	// to the SQLite connector for kernel-level confinement.
+	ScopeRoot string
 }
 
 // Column is one attribute of a project table, as the editor models it.
@@ -170,6 +173,7 @@ func ConfigFromEnv(getenv func(string) string) Config {
 		Dir:            getenv("PROJECT_DB_DIR"),
 		Project:        getenv("PROJECT_DB_PROJECT"),
 		LegacyReadOnly: getenv("PROJECT_DB_ALLOW_LEGACY_READ") == "1",
+		ScopeRoot:      getenv("PROJECT_DB_SCOPE_ROOT"),
 	}
 	for _, h := range strings.Split(getenv("PROJECT_DB_HOSTS"), ",") {
 		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {

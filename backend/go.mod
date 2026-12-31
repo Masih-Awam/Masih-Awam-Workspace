@@ -6,6 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/sqlite/sqlitedriver v0.0.0-00010101000000-000000000000
 	github.com/adrg/xdg v0.5.3
 	github.com/glebarez/go-sqlite v1.21.2
 	github.com/glebarez/sqlite v1.11.0
@@ -25,6 +26,7 @@ require (
 	gorm.io/driver/mysql v1.6.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
+	modernc.org/sqlite v1.23.1
 )
 
 require (
@@ -58,5 +60,6 @@ require (
 	modernc.org/libc v1.22.5 // indirect
 	modernc.org/mathutil v1.5.0 // indirect
 	modernc.org/memory v1.5.0 // indirect
-	modernc.org/sqlite v1.23.1 // indirect
 )
+
+replace github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/connector/sqlite/sqlitedriver => ./internal/connector/sqlite/sqlitedriver

@@ -54,6 +54,8 @@ func main() {
 		err = runResetAdminPassword(args)
 	case "adopt-unowned-projects":
 		err = runAdoptUnownedProjects(args)
+	case "adopt-legacy-sqlite":
+		err = runAdoptLegacySQLite(args)
 	case "healthcheck":
 		exitFunc(healthcheckCmd(args))
 		return
@@ -95,6 +97,7 @@ Commands:
   sandbox-setup           Provision or repair the native Windows sandbox (same-account administrator UAC approval)
   reset-admin-password    Reset admin password (TTY prompt, --password-file, --password-stdin, or ADMIN_PASSWORD_FILE)
   adopt-unowned-projects  Assign legacy ownerless projects (--owner-email|--owner-id; --id...|--all)
+  adopt-legacy-sqlite     Offline adoption of an absent/ambiguous legacy SQLite database (--project, --database)
   healthcheck             Exit 0 if the local server responds to /healthz
   version                 Print version/revision
 

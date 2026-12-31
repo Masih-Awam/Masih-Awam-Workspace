@@ -35,6 +35,7 @@ type Connections struct {
 	keyPath           string
 	migrationsDir     string
 	migrationLockPath string
+	ownershipPath     string
 }
 
 // NewConnections stores connections under dir and creates the encryption key next to it on first use.
@@ -60,6 +61,7 @@ func NewConnections(stateDir string) (*Connections, error) {
 		keyPath:           filepath.Join(stateDir, "connections.key"),
 		migrationsDir:     migrationsDir,
 		migrationLockPath: lockPath,
+		ownershipPath:     filepath.Join(stateDir, "sqlite-legacy-ownership.enc"),
 	}, nil
 }
 
@@ -248,26 +250,15 @@ func info(s stored) projectdb.ConnectionInfo {
 	}
 }
 
-// DatabaseRefs returns normalized SQLite relative database paths referenced by saved
-// project connections, mapped to their project IDs. Used to refuse ambiguous legacy
-// database migration when multiple projects claim the same old flat path.
+// DatabaseRefs returns normalized SQLite relative database paths captured in the
+// frozen immutable pre-upgrade ownership inventory, mapped to their owners.
 func (c *Connections) DatabaseRefs() (map[string][]string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.databaseRefsLocked()
-}
-
-// withOwnershipSnapshot runs fn while holding the connection store mutex and passes
-// a consistent SQLite database-path -> project ownership snapshot. Save/Delete wait
-// until the callback returns, so ownership cannot change mid-decision.
-func (c *Connections) withOwnershipSnapshot(fn func(map[string][]string) error) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	refs, err := c.databaseRefsLocked()
-	if err != nil {
-		return err
-	}
-	return fn(refs)
+	var out map[string][]string
+	err := c.withOwnershipSnapshot(func(refs map[string][]string) error {
+		out = refs
+		return nil
+	})
+	return out, err
 }
 
 func (c *Connections) databaseRefsLocked() (map[string][]string, error) {

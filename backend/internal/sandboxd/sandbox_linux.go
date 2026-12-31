@@ -223,6 +223,9 @@ func wrapCmdWithBwrap(cmd *exec.Cmd, spec shimSpec) error {
 	}
 	if spec.Target != "" {
 		roBindIfExists(filepath.Dir(spec.Target))
+		if resolved, rerr := filepath.EvalSymlinks(spec.Target); rerr == nil && resolved != spec.Target {
+			roBindIfExists(filepath.Dir(resolved))
+		}
 	}
 	if spec.WorkDir != "" {
 		if spec.ReadOnlyWorkDir {

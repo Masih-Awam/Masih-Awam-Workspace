@@ -42,9 +42,12 @@ type SandboxCapabilities struct {
 	FilesystemIsolation bool          `json:"filesystemIsolation"`
 	ProcessIsolation    bool          `json:"processIsolation"`
 	NetworkIsolation    bool          `json:"networkIsolation"`
-	// RuntimeEgressIsolation reports whether the active driver can enforce a
-	// workload-specific bind-port-only policy while keeping a loopback
-	// listener reachable from the host proxy (no outbound TCP/UDP).
+	// RuntimeEgressIsolation reports whether the active driver can enforce the
+	// workload runtime egress policy: no outbound TCP/UDP (and no non-loopback
+	// inbound) while keeping the allocated loopback listener reachable from the
+	// host proxy. Linux Landlock and macOS Seatbelt additionally restrict binds
+	// to the allocated port; Windows roleLocal enforces loopback-only egress via
+	// verified firewall/WFP policy with the host reaching the allocated server.
 	RuntimeEgressIsolation bool                 `json:"runtimeEgressIsolation"`
 	ResourceLimits         bool                 `json:"resourceLimits"`
 	StorageQuotaIsolation  bool                 `json:"storageQuotaIsolation"`

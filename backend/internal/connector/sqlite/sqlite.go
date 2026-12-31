@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	_ "github.com/glebarez/go-sqlite" // registers the "sqlite" database/sql driver
-
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
 )
@@ -285,7 +283,7 @@ func (c *Connector) Test(ctx context.Context, req projectdb.Request) projectdb.R
 }
 
 func openReadOnly(ctx context.Context, path string) projectdb.Result {
-	db, err := sql.Open("sqlite", readOnlyURI(path))
+	db, err := sql.Open(authorizedDriverName, readOnlyURI(path))
 	if err != nil {
 		return fail("The file cannot be opened.")
 	}
@@ -300,7 +298,7 @@ func openReadOnly(ctx context.Context, path string) projectdb.Result {
 // readOnlyURI is a "file:" URI with mode=ro: nothing is created or written, and characters that are special in
 // a SQLite URI are percent-encoded so the path cannot turn into a different URI.
 func readOnlyURI(path string) string {
-	return "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path) + "?mode=ro"
+	return "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path) + "?mode=ro&_pragma=temp_store(memory)"
 }
 
 // Connector tests SQLite files inside the projects folder.

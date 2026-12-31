@@ -28,6 +28,13 @@ func saveSQLiteConn(t *testing.T, conns *Connections, project, database string) 
 	}
 }
 
+func freezeSQLiteOwnership(t *testing.T, conns *Connections) {
+	t.Helper()
+	if err := conns.FreezeLegacyOwnership(); err != nil {
+		t.Fatalf("FreezeLegacyOwnership: %v", err)
+	}
+}
+
 func writeLegacyFileSet(t *testing.T, main string, content map[string]string) map[string]string {
 	t.Helper()
 	hashes := map[string]string{}
@@ -62,67 +69,98 @@ func assertFileSet(t *testing.T, main string, want map[string]string) {
 	}
 }
 
-func TestPrepareSQLiteScopePreflightIsReadOnlyAndRequiresAuthoritativeOwner(t *testing.T) {
+func TestPrepareSQLiteScopePreflightIsReadOnlyAndUsesFrozenOwnership(t *testing.T) {
+	// Fresh post-upgrade state frozen empty: absent ownership denies and mutates nothing.
 	base := t.TempDir()
 	d, conns, state := newMigrationTestDaemon(t, base)
 	legacy := filepath.Join(base, "app.db")
 	content := writeLegacyFileSet(t, legacy, map[string]string{"": "legacy-main", "-wal": "legacy-wal", "-shm": "legacy-shm"})
-	scopedRoot := filepath.Join(base, sqliteProjectStoreDir, "project-a")
-
-	// Absent ownership: preflight denies and mutates nothing.
+	freezeSQLiteOwnership(t, conns)
 	if _, err := d.prepareSQLiteScope("project-a", "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
-		t.Fatalf("preflight without owner must deny, got %v", err)
+		t.Fatalf("preflight without frozen owner must deny, got %v", err)
 	}
 	assertFileSet(t, legacy, content)
+	if _, err := os.Lstat(filepath.Join(base, sqliteProjectStoreDir)); !os.IsNotExist(err) {
+		t.Fatalf("denied preflight created project storage directory: %v", err)
+	}
 
-	// Shared ownership: denied; changed ownership: denied.
-	saveSQLiteConn(t, conns, "project-a", "app.db")
-	saveSQLiteConn(t, conns, "project-b", "app.db")
-	if _, err := d.prepareSQLiteScope("project-a", "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
-		t.Fatalf("preflight with shared ownership must deny, got %v", err)
-	}
-	assertFileSet(t, legacy, content)
-	if err := conns.Delete("project-b"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conns.Save("project-a", projectdb.SaveConnection{Request: projectdb.Request{Engine: "sqlite", Database: "changed.db"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.prepareSQLiteScope("project-a", "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
-		t.Fatalf("preflight after changed ownership must deny, got %v", err)
-	}
-	assertFileSet(t, legacy, content)
-
-	// Restoring unique ownership permits read-only preflight without moving/claiming.
-	saveSQLiteConn(t, conns, "project-a", "app.db")
-	decision, err := d.prepareSQLiteScope("project-a", "app.db", true)
+	// Pre-upgrade unique owner is frozen; post-upgrade connection mutations never alter it.
+	base2 := t.TempDir()
+	d2, conns2, _ := newMigrationTestDaemon(t, base2)
+	saveSQLiteConn(t, conns2, "project-a", "app.db")
+	freezeSQLiteOwnership(t, conns2)
+	legacy2 := filepath.Join(base2, "app.db")
+	content2 := writeLegacyFileSet(t, legacy2, map[string]string{"": "legacy-main", "-wal": "legacy-wal", "-shm": "legacy-shm"})
+	scopedRoot := filepath.Join(base2, sqliteProjectStoreDir, "project-a")
+	decision, err := d2.prepareSQLiteScope("project-a", "app.db", true)
 	if err != nil || !decision.AllowLegacyRead || decision.ScopedRoot != scopedRoot {
 		t.Fatalf("owned preflight decision = %+v err=%v", decision, err)
 	}
-	assertFileSet(t, legacy, content)
+	assertFileSet(t, legacy2, content2)
 	if _, err := os.Lstat(scopedRoot); !os.IsNotExist(err) {
 		t.Fatalf("preflight created project storage directory: %v", err)
 	}
-	entries, _ := os.ReadDir(conns.migrationsDir)
+	entries, _ := os.ReadDir(conns2.migrationsDir)
 	if len(entries) != 0 {
 		t.Fatalf("preflight created migration journal files: %v", entries)
 	}
-	// No side effects in app state beyond the pre-existing lock file.
 	if _, err := os.Stat(filepath.Join(state, "sqlite-migration.lock")); err != nil {
 		t.Fatalf("expected initialized migration lock file: %v", err)
 	}
+	// A newly created connection for another project cannot claim the legacy file.
+	saveSQLiteConn(t, conns2, "project-b", "app.db")
+	if _, err := d2.prepareSQLiteScope("project-b", "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
+		t.Fatalf("post-freeze connection creation must not grant ownership, got %v", err)
+	}
+	// Editing/deleting the original connection does not revoke or transfer frozen ownership.
+	if _, err := conns2.Save("project-a", projectdb.SaveConnection{Request: projectdb.Request{Engine: "sqlite", Database: "changed.db"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d2.prepareSQLiteScope("project-b", "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
+		t.Fatalf("connection edit must not grant ownership, got %v", err)
+	}
+	if decision, err := d2.prepareSQLiteScope("project-a", "app.db", true); err != nil || !decision.AllowLegacyRead {
+		t.Fatalf("frozen owner lost authority after connection edit: %+v err=%v", decision, err)
+	}
+	if err := conns2.Delete("project-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d2.prepareSQLiteScope("project-b", "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
+		t.Fatalf("connection delete must not transfer ownership, got %v", err)
+	}
+	assertFileSet(t, legacy2, content2)
+
+	// Two pre-upgrade owners freeze as ambiguous and stay denied even after connection edits.
+	base3 := t.TempDir()
+	d3, conns3, _ := newMigrationTestDaemon(t, base3)
+	saveSQLiteConn(t, conns3, "project-a", "app.db")
+	saveSQLiteConn(t, conns3, "project-b", "app.db")
+	freezeSQLiteOwnership(t, conns3)
+	legacy3 := filepath.Join(base3, "app.db")
+	content3 := writeLegacyFileSet(t, legacy3, map[string]string{"": "ambiguous"})
+	for _, project := range []string{"project-a", "project-b"} {
+		if _, err := d3.prepareSQLiteScope(project, "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
+			t.Fatalf("ambiguous preflight for %s must deny, got %v", project, err)
+		}
+	}
+	if err := conns3.Delete("project-b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d3.prepareSQLiteScope("project-a", "app.db", true); !errors.Is(err, errSQLiteLegacyConflict) {
+		t.Fatalf("ambiguous frozen ownership must not resolve by connection delete, got %v", err)
+	}
+	assertFileSet(t, legacy3, content3)
 }
 
 func TestExecuteSQLiteMigrationRequiresUniqueOwnerAndPreservesAllFiles(t *testing.T) {
+	// No frozen owner: denied with zero mutation.
 	base := t.TempDir()
 	d, conns, _ := newMigrationTestDaemon(t, base)
 	legacy := filepath.Join(base, "nested/app.db")
 	content := writeLegacyFileSet(t, legacy, map[string]string{
 		"": "main-data", "-journal": "rollback-journal", "-wal": "wal-data", "-shm": "shm-data",
 	})
-	scopedRoot := filepath.Join(base, sqliteProjectStoreDir, "project-a")
-	scoped := filepath.Join(scopedRoot, "nested/app.db")
-
+	freezeSQLiteOwnership(t, conns)
 	if _, err := d.prepareSQLiteScope("project-a", "nested/app.db", false); !errors.Is(err, errSQLiteLegacyConflict) {
 		t.Fatalf("unowned legacy migration must deny, got %v", err)
 	}
@@ -130,52 +168,53 @@ func TestExecuteSQLiteMigrationRequiresUniqueOwnerAndPreservesAllFiles(t *testin
 	if _, err := os.Lstat(filepath.Join(base, sqliteProjectStoreDir)); !os.IsNotExist(err) {
 		t.Fatalf("denied migration created project store directory: %v", err)
 	}
-	saveSQLiteConn(t, conns, "project-b", "nested/app.db")
-	if _, err := d.prepareSQLiteScope("project-a", "nested/app.db", false); !errors.Is(err, errSQLiteLegacyConflict) {
-		t.Fatalf("other-owner legacy migration must deny, got %v", err)
-	}
-	assertFileSet(t, legacy, content)
-	if _, err := os.Lstat(filepath.Join(base, sqliteProjectStoreDir)); !os.IsNotExist(err) {
-		t.Fatalf("other-owner denial created project store directory: %v", err)
-	}
-	if err := conns.Delete("project-b"); err != nil {
-		t.Fatal(err)
-	}
+	// Connection create after freeze cannot grant ownership.
 	saveSQLiteConn(t, conns, "project-a", "nested/app.db")
-	saveSQLiteConn(t, conns, "project-c", "nested/app.db")
 	if _, err := d.prepareSQLiteScope("project-a", "nested/app.db", false); !errors.Is(err, errSQLiteLegacyConflict) {
-		t.Fatalf("shared-owner legacy migration must deny, got %v", err)
+		t.Fatalf("post-freeze connection must not grant ownership, got %v", err)
 	}
 	assertFileSet(t, legacy, content)
 	if _, err := os.Lstat(filepath.Join(base, sqliteProjectStoreDir)); !os.IsNotExist(err) {
-		t.Fatalf("shared-owner denial created project store directory: %v", err)
-	}
-	if err := conns.Delete("project-c"); err != nil {
-		t.Fatal(err)
+		t.Fatalf("post-freeze denial created project store directory: %v", err)
 	}
 
-	decision, err := d.prepareSQLiteScope("project-a", "nested/app.db", false)
+	// Pre-upgrade unique owner migrates exactly once and preserves every sidecar.
+	base2 := t.TempDir()
+	d2, conns2, _ := newMigrationTestDaemon(t, base2)
+	legacy2 := filepath.Join(base2, "nested/app.db")
+	content2 := writeLegacyFileSet(t, legacy2, map[string]string{
+		"": "main-data", "-journal": "rollback-journal", "-wal": "wal-data", "-shm": "shm-data",
+	})
+	saveSQLiteConn(t, conns2, "project-a", "nested/app.db")
+	freezeSQLiteOwnership(t, conns2)
+	scopedRoot := filepath.Join(base2, sqliteProjectStoreDir, "project-a")
+	scoped := filepath.Join(scopedRoot, "nested/app.db")
+	// Another project connection created after freeze must remain denied.
+	saveSQLiteConn(t, conns2, "project-b", "nested/app.db")
+	if _, err := d2.prepareSQLiteScope("project-b", "nested/app.db", false); !errors.Is(err, errSQLiteLegacyConflict) {
+		t.Fatalf("post-freeze other-owner migration must deny, got %v", err)
+	}
+	assertFileSet(t, legacy2, content2)
+	decision, err := d2.prepareSQLiteScope("project-a", "nested/app.db", false)
 	if err != nil || decision.ScopedRoot != scopedRoot || decision.AllowLegacyRead {
 		t.Fatalf("owned migration decision = %+v err=%v", decision, err)
 	}
-	assertFileSet(t, scoped, content)
+	assertFileSet(t, scoped, content2)
 	for _, suffix := range sqliteSidecarSuffixes {
-		if _, err := os.Lstat(legacy + suffix); !os.IsNotExist(err) {
-			t.Fatalf("legacy file %s still exists after migration", legacy+suffix)
+		if _, err := os.Lstat(legacy2 + suffix); !os.IsNotExist(err) {
+			t.Fatalf("legacy file %s still exists after migration", legacy2+suffix)
 		}
 	}
-	entries, _ := os.ReadDir(conns.migrationsDir)
+	entries, _ := os.ReadDir(conns2.migrationsDir)
 	if len(entries) != 0 {
 		t.Fatalf("completed migration left journal behind: %v", entries)
 	}
-	// Idempotent retry sees scoped DB and does not recreate or move anything.
-	if _, err := d.prepareSQLiteScope("project-a", "nested/app.db", false); err != nil {
+	if _, err := d2.prepareSQLiteScope("project-a", "nested/app.db", false); err != nil {
 		t.Fatalf("idempotent second execution failed: %v", err)
 	}
-	assertFileSet(t, scoped, content)
-	// Preflight now targets the migrated scoped file and never sets legacy read.
-	if d2, err := d.prepareSQLiteScope("project-a", "nested/app.db", true); err != nil || d2.AllowLegacyRead {
-		t.Fatalf("post-migration preflight = %+v err=%v", d2, err)
+	assertFileSet(t, scoped, content2)
+	if d2res, err := d2.prepareSQLiteScope("project-a", "nested/app.db", true); err != nil || d2res.AllowLegacyRead {
+		t.Fatalf("post-migration preflight = %+v err=%v", d2res, err)
 	}
 }
 
@@ -189,6 +228,7 @@ func TestExecuteSQLiteMigrationRollsBackOnInjectedFailure(t *testing.T) {
 				"": "main-data", "-journal": "rollback-journal", "-wal": "wal-data", "-shm": "shm-data",
 			})
 			saveSQLiteConn(t, conns, "project-a", "app.db")
+			freezeSQLiteOwnership(t, conns)
 			d.sqliteMigrationTestHook = func(stage string) error {
 				if stage == failStage {
 					return errors.New("injected migration failure")
@@ -236,6 +276,7 @@ func TestSQLiteMigrationCrashRecoveryScenarios(t *testing.T) {
 				"": "main-data", "-journal": "rollback-journal", "-wal": "wal-data", "-shm": "shm-data",
 			})
 			saveSQLiteConn(t, conns, "project-a", "app.db")
+			freezeSQLiteOwnership(t, conns)
 			scoped := filepath.Join(base, sqliteProjectStoreDir, "project-a", "app.db")
 			if err := os.MkdirAll(filepath.Dir(scoped), 0o750); err != nil {
 				t.Fatal(err)
@@ -302,12 +343,12 @@ func TestSQLiteMigrationCrashRecoveryScenarios(t *testing.T) {
 	}
 }
 
-func TestSQLiteMigrationRecoveryRequiresOwnershipAndRejectsConflictState(t *testing.T) {
+func TestSQLiteMigrationRecoveryRequiresFrozenOwnershipAndRejectsConflictState(t *testing.T) {
 	base := t.TempDir()
 	d, conns, _ := newMigrationTestDaemon(t, base)
 	legacy := filepath.Join(base, "app.db")
 	content := writeLegacyFileSet(t, legacy, map[string]string{"": "main-data"})
-	saveSQLiteConn(t, conns, "project-a", "app.db")
+	freezeSQLiteOwnership(t, conns)
 	scoped := filepath.Join(base, sqliteProjectStoreDir, "project-a", "app.db")
 	if err := os.MkdirAll(filepath.Dir(scoped), 0o750); err != nil {
 		t.Fatal(err)
@@ -320,27 +361,55 @@ func TestSQLiteMigrationRecoveryRequiresOwnershipAndRejectsConflictState(t *test
 	if err := writeSQLiteJournal(conns, journal); err != nil {
 		t.Fatal(err)
 	}
-	// Ownership removed/changed after crash: recovery must deny without moving.
-	if err := conns.Delete("project-a"); err != nil {
-		t.Fatal(err)
-	}
+	// Recovery without frozen ownership denies without moving and retains the journal.
 	if _, err := d.prepareSQLiteScope("project-a", "app.db", false); !errors.Is(err, errSQLiteLegacyConflict) {
-		t.Fatalf("recovery without ownership must deny, got %v", err)
+		t.Fatalf("recovery without frozen ownership must deny, got %v", err)
 	}
 	assertFileSet(t, legacy, content)
 	if _, err := os.Stat(journalPathFor(conns, "app.db")); err != nil {
 		t.Fatalf("denied recovery removed journal: %v", err)
 	}
-	// Both source and scoped exist: fail closed, preserve both, keep journal.
-	saveSQLiteConn(t, conns, "project-a", "app.db")
-	if err := os.WriteFile(scoped, []byte("conflicting-scoped"), 0o600); err != nil {
+	// Explicit offline operator adoption now authorizes recovery.
+	if err := conns.AdoptLegacyOwnership("project-a", "app.db", false, "operator-test", "recover"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.prepareSQLiteScope("project-a", "app.db", false); !errors.Is(err, errSQLiteLegacyConflict) {
+	if _, err := d.prepareSQLiteScope("project-a", "app.db", false); err != nil {
+		t.Fatalf("adopted recovery failed: %v", err)
+	}
+	assertFileSet(t, scoped, content)
+	if _, err := os.Stat(journalPathFor(conns, "app.db")); !os.IsNotExist(err) {
+		t.Fatalf("recovered migration left journal: %v", err)
+	}
+
+	// Both source and scoped exist: fail closed, preserve both, keep journal.
+	base2 := t.TempDir()
+	d2, conns2, _ := newMigrationTestDaemon(t, base2)
+	legacy2 := filepath.Join(base2, "app.db")
+	content2 := writeLegacyFileSet(t, legacy2, map[string]string{"": "main-data"})
+	scoped2 := filepath.Join(base2, sqliteProjectStoreDir, "project-a", "app.db")
+	if err := os.MkdirAll(filepath.Dir(scoped2), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(scoped2, []byte("conflicting-scoped"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	freezeSQLiteOwnership(t, conns2)
+	if err := conns2.AdoptLegacyOwnership("project-a", "app.db", false, "operator-test", "conflict"); err != nil {
+		t.Fatal(err)
+	}
+	hashed2, _ := inspectSQLiteSidecars(legacy2, true)
+	journal2 := sqliteMigrationJournal{
+		Version: 1, Owner: "project-a", Database: "app.db", Source: legacy2, Target: scoped2,
+		Files: []sqliteMigrationFile{{Suffix: "", Size: hashed2[0].Size, SHA256: hashed2[0].SHA256}}, CreatedAt: journalCreatedAt(),
+	}
+	if err := writeSQLiteJournal(conns2, journal2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d2.prepareSQLiteScope("project-a", "app.db", false); !errors.Is(err, errSQLiteLegacyConflict) {
 		t.Fatalf("both-files recovery must deny, got %v", err)
 	}
-	assertFileSet(t, legacy, content)
-	if got, _ := os.ReadFile(scoped); string(got) != "conflicting-scoped" {
+	assertFileSet(t, legacy2, content2)
+	if got, _ := os.ReadFile(scoped2); string(got) != "conflicting-scoped" {
 		t.Fatal("conflict recovery overwrote scoped file")
 	}
 }
@@ -355,6 +424,7 @@ func TestPrepareSQLiteScopeConcurrentSerializationAndPathIdentity(t *testing.T) 
 	legacy := filepath.Join(realBase, "nested", "app.db")
 	content := writeLegacyFileSet(t, legacy, map[string]string{"": "main", "-wal": "wal", "-shm": "shm"})
 	saveSQLiteConn(t, conns, "project-a", "./nested/../nested/app.db")
+	freezeSQLiteOwnership(t, conns)
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
@@ -394,6 +464,7 @@ func TestPrepareSQLiteScopeConcurrentSerializationAndPathIdentity(t *testing.T) 
 	legacy2 := filepath.Join(base2, "other.db")
 	content2 := writeLegacyFileSet(t, legacy2, map[string]string{"": "data"})
 	saveSQLiteConn(t, conns2, "project-a", "other.db")
+	freezeSQLiteOwnership(t, conns2)
 	if err := os.MkdirAll(filepath.Join(base2, sqliteProjectStoreDir), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -414,6 +485,7 @@ func TestPrepareSQLiteScopeConcurrentSerializationAndPathIdentity(t *testing.T) 
 func TestSQLiteProjectIDContractAlignedAcrossLayers(t *testing.T) {
 	base := t.TempDir()
 	d, conns, _ := newMigrationTestDaemon(t, base)
+	freezeSQLiteOwnership(t, conns)
 	// Underscore-leading/probe-only internal IDs are not stored project IDs.
 	for _, bad := range []string{"_project", "-bad", "bad!id", "a/b"} {
 		if _, err := conns.Save(bad, projectdb.SaveConnection{Request: projectdb.Request{Engine: "sqlite", Database: "app.db"}}); !errors.Is(err, ErrBadProject) {

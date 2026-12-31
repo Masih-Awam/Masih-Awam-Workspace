@@ -83,7 +83,7 @@ func (c *Connector) query(ctx context.Context, path string, fileExists bool, req
 		path = parentPath
 	}
 
-	db, err := sql.Open("sqlite", fileURI(path, mode))
+	db, err := sql.Open(authorizedDriverName, fileURI(path, mode))
 	if err != nil {
 		return dataFail("The SQLite file cannot be opened.")
 	}

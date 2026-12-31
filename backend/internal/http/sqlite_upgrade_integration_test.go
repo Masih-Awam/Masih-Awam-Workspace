@@ -13,6 +13,8 @@ import (
 	_ "github.com/glebarez/go-sqlite"
 
 	httpapi "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/http"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/projectdb"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sandboxd"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/store"
 )
 
@@ -56,7 +58,18 @@ func TestSQLiteLegacyUpgradePreflightExecutionAndAmbiguityThroughRealSandbox(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	sbxClient := startRealSQLiteSandbox(t, dir)
+	sbxClient := startRealSQLiteSandboxWithPreUpgrade(t, dir, func(conns *sandboxd.Connections) {
+		for project, database := range map[string]string{
+			"legacy-proj": "app.db",
+			"shared-a":    "shared.db",
+			"shared-b":    "shared.db",
+			"orphan-proj": "other.db",
+		} {
+			if _, err := conns.Save(project, projectdb.SaveConnection{Request: projectdb.Request{Engine: "sqlite", Database: database}}); err != nil {
+				t.Fatalf("seed pre-upgrade connection %s: %v", project, err)
+			}
+		}
+	})
 	e := newEnv(t, httpapi.Options{Projects: projStore, ProjectsDir: dir, Sandbox: sbxClient})
 	e.signedIn()
 	ctx := t.Context()
@@ -192,6 +205,36 @@ func TestSQLiteLegacyUpgradePreflightExecutionAndAmbiguityThroughRealSandbox(t *
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".mawam-projects", "orphan-proj", "orphan.db")); !os.IsNotExist(err) {
 		t.Fatalf("unowned legacy was implicitly claimed: %v", err)
+	}
+
+	// Post-upgrade authenticated connection create/edit/delete cannot grant legacy ownership.
+	createProjectForSQLiteTest(t, e, "post-upgrade-proj")
+	postLegacy := filepath.Join(dir, "post-upgrade.db")
+	seedSQLiteLegacyDB(t, postLegacy, "post-upgrade-value")
+	postBefore, _ := os.ReadFile(postLegacy)
+	saveSQLiteConnectionForTest(t, e, "post-upgrade-proj", "post-upgrade.db")
+	pfPost := e.apiCall(http.MethodPost, "/api/v1/db/test", `{"engine":"sqlite","database":"post-upgrade.db","projectId":"post-upgrade-proj"}`, map[string]string{"Origin": issuer})
+	if strings.Contains(readBody(pfPost), `"ok":true`) {
+		t.Fatal("post-upgrade connection create granted legacy ownership")
+	}
+	exPost := e.apiCall(http.MethodPost, "/api/v1/projects/post-upgrade-proj/query", `{"sql":"SELECT body FROM notes","readOnly":true}`, map[string]string{"Origin": issuer})
+	if strings.Contains(readBody(exPost), `"ok":true`) {
+		t.Fatal("post-upgrade connection create authorized legacy execution")
+	}
+	if after, _ := os.ReadFile(postLegacy); !bytes.Equal(after, postBefore) {
+		t.Fatal("denied post-upgrade ownership attempt modified legacy database")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".mawam-projects", "post-upgrade-proj", "post-upgrade.db")); !os.IsNotExist(err) {
+		t.Fatalf("denied post-upgrade ownership attempt created scoped file: %v", err)
+	}
+	// Edit and delete of the post-upgrade connection still cannot grant ownership.
+	saveSQLiteConnectionForTest(t, e, "post-upgrade-proj", "post-upgrade.db")
+	if r := e.apiCall(http.MethodDelete, "/api/v1/projects/post-upgrade-proj/connection", "{}", map[string]string{"Origin": issuer}); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete post-upgrade connection: %d %s", r.StatusCode, readBody(r))
+	}
+	pfPost2 := e.apiCall(http.MethodPost, "/api/v1/db/test", `{"engine":"sqlite","database":"post-upgrade.db","projectId":"post-upgrade-proj"}`, map[string]string{"Origin": issuer})
+	if strings.Contains(readBody(pfPost2), `"ok":true`) {
+		t.Fatal("post-upgrade connection edit/delete granted legacy ownership")
 	}
 	_ = ctx
 }
