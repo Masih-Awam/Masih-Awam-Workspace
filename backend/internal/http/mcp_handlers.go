@@ -17,6 +17,9 @@ import (
 )
 
 func (s *server) mcpHandler(c *fiber.Ctx) error {
+	if err := s.mcpOriginGuard(c); err != nil {
+		return writeProblem(c, fiber.StatusForbidden, "cross_origin_refused", err.Error())
+	}
 	scope, ok := s.authenticateMCP(c)
 	if !ok {
 		c.Set("WWW-Authenticate", `Bearer realm="mawam-mcp"`)
@@ -32,6 +35,30 @@ func (s *server) mcpHandler(c *fiber.Ctx) error {
 	return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mcpHTTP.ServeHTTP(w, r.WithContext(scopeCtx))
 	}))(c)
+}
+
+// mcpOriginGuard enforces the HTTP MCP origin/host boundary. Non-browser CLI clients
+// authenticate with a Bearer token and no browser Fetch Metadata and may use any Host;
+// browser/form requests and cookie-authenticated sessions must stay on the configured
+// origin, and cross-site Origins are always rejected.
+func (s *server) mcpOriginGuard(c *fiber.Ctx) error {
+	origin := strings.TrimSpace(c.Get("Origin"))
+	browserContext := origin != "" || strings.TrimSpace(c.Get("Sec-Fetch-Site")) != ""
+	if origin != "" && !s.originAllowed(origin) {
+		return errors.New("cross-origin MCP request refused")
+	}
+	if site := strings.ToLower(strings.TrimSpace(c.Get("Sec-Fetch-Site"))); site != "" && site != "same-origin" && site != "none" {
+		return errors.New("cross-site MCP request refused")
+	}
+	auth := strings.TrimSpace(c.Get("Authorization"))
+	isBearer := len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ")
+	hasSessionCookie := strings.TrimSpace(c.Cookies(sessionCookie)) != "" || strings.TrimSpace(c.Cookies(ssoSessionCookie)) != ""
+	if (!isBearer && (browserContext || hasSessionCookie)) || (isBearer && browserContext) {
+		if !s.originAllowed(s.requestOrigin(c)) {
+			return errors.New("MCP Host does not match the configured origin")
+		}
+	}
+	return nil
 }
 
 func (s *server) bindMCPDelegationScope(c *fiber.Ctx, scope *mcpserver.AuthScope) error {
@@ -55,6 +82,30 @@ func (s *server) bindMCPDelegationScope(c *fiber.Ctx, scope *mcpserver.AuthScope
 	rec, err := s.governance.ValidateDelegation(delID, scope.UserID, scope.CredentialID)
 	if err != nil {
 		return err
+	}
+	// Delegation can only narrow (never widen) the parent scope's project allowlist.
+	if rec.Restricted {
+		if scope.Restricted {
+			intersection := make([]string, 0, len(scope.AllowedProjects))
+			for _, p := range scope.AllowedProjects {
+				if slices.Contains(rec.AllowedProjects, p) {
+					intersection = append(intersection, p)
+				}
+			}
+			if len(intersection) == 0 {
+				return errors.New("delegation project scope is outside parent credential scope")
+			}
+			scope.AllowedProjects = intersection
+		} else {
+			scope.AllowedProjects = slices.Clone(rec.AllowedProjects)
+		}
+		scope.Restricted = true
+	}
+	if rec.TaskID != "" {
+		if scope.TaskID != "" && scope.TaskID != rec.TaskID {
+			return errors.New("delegation task scope mismatch")
+		}
+		scope.TaskID = rec.TaskID
 	}
 	scope.DelegationID = rec.ID
 	scope.DelegationDepth = rec.Depth

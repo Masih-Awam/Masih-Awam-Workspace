@@ -110,7 +110,7 @@ func (l *LocalSandbox) Test(ctx context.Context, req projectdb.Request) (project
 	if name, soon := projectdb.ComingSoon[req.Engine]; soon {
 		return projectdb.Result{Message: name + " support is coming soon."}, nil
 	}
-	resp, _, err := l.daemon.run(ctx, req.Engine, protocol.Request{Op: "test", Test: &req}, l.daemon.cfg.TestTimeout)
+	resp, _, err := l.daemon.run(ctx, req.Engine, "", protocol.Request{Op: "test", Test: &req}, l.daemon.cfg.TestTimeout)
 	if err != nil {
 		if errors.Is(err, ErrUnknownEngine) {
 			return projectdb.Result{Message: "Unknown database engine."}, nil
@@ -171,7 +171,7 @@ func (l *LocalSandbox) Data(ctx context.Context, project string, req projectdb.D
 	if req.Action == projectdb.ActionApply || req.Action == projectdb.ActionSync || req.Action == projectdb.ActionRollback {
 		timeout = l.daemon.cfg.ApplyTimeout
 	}
-	resp, _, err := l.daemon.run(ctx, saved.Request.Engine, protocol.Request{Op: "data", Data: &req}, timeout)
+	resp, _, err := l.daemon.run(ctx, saved.Request.Engine, project, protocol.Request{Op: "data", Data: &req}, timeout)
 	if err != nil {
 		if errors.Is(err, ErrUnknownEngine) || errors.Is(err, ErrNotInstalled) {
 			return projectdb.DataResult{}, mapLocalErrorClassified(err)

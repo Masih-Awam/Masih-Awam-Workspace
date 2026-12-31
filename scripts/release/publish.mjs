@@ -177,6 +177,9 @@ export async function verifyPublishedRelease({
   const legacyInventory = JSON.stringify(actualNames) === JSON.stringify(legacyNames) &&
     body.includes(LEGACY_CLI_RELEASE_PHRASE) &&
     !body.includes(NEW_DESKTOP_RELEASE_PHRASE);
+  if (!legacyInventory && release.immutable !== true) {
+    throw new Error(`published release ${release.tag_name} is not immutable; enable GitHub immutable releases before publishing new releases`);
+  }
   const expectedAssetList = legacyInventory ? LEGACY_CLI_ASSETS : EXPECTED_ASSETS;
   const expectedNames = [...expectedAssetList, CHECKSUMS_ASSET].sort();
   if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) {
@@ -250,6 +253,14 @@ export async function publishRelease({
   if (ref !== MAIN_REF) throw new Error(`refusing to publish from ${ref}; releases require ${MAIN_REF}`);
   if (!version || !revision) throw new Error("version and revision are required");
   if (!runId) throw new Error("runId is required to distinguish reruns from fresh dispatches");
+
+  if (typeof api.getImmutableReleasesPolicy !== "function") {
+    throw new Error("GitHub immutable releases policy check is unavailable; refusing to publish");
+  }
+  const immutablePolicy = await api.getImmutableReleasesPolicy();
+  if (!immutablePolicy || immutablePolicy.enabled !== true) {
+    throw new Error("GitHub immutable releases are disabled for this repository; the owner must enable immutable releases before publication");
+  }
 
   const localAssets = collectLocalAssets(assetsDir);
   const checksumsAsset = buildChecksumsAsset(localAssets);
@@ -332,6 +343,18 @@ export async function publishRelease({
       }
     }
     await assertFreshMain("immediately before publication");
+    if (typeof api.listTags === "function") {
+      const tagsNow = await api.listTags();
+      if (tagsNow.includes(plan.target.tag)) {
+        let sameRevision = false;
+        if (typeof api.getTagCommit === "function") {
+          sameRevision = (await api.getTagCommit(plan.target.tag)) === revision;
+        }
+        if (!sameRevision) {
+          throw new Error(`release tag ${plan.target.tag} was created concurrently at another commit before publication; aborting`);
+        }
+      }
+    }
   } catch (error) {
     log(`Release ${plan.target.tag} remains an unpublished draft after pre-publication failure; rerun safely reuses/recreates the draft.`);
     throw error;
@@ -478,6 +501,9 @@ export function createGithubApi({ token, repository, fetchFn = globalThis.fetch,
     async downloadAsset(asset) {
       const res = await request("GET", asset.url, { raw: true, headers: { Accept: "application/octet-stream" } });
       return Buffer.from(await res.arrayBuffer());
+    },
+    async getImmutableReleasesPolicy() {
+      return request("GET", `/repos/${repository}/immutable-releases`);
     },
     async getTagCommit(tag) {
       const ref = await request("GET", `/repos/${repository}/git/ref/tags/${encodeURIComponent(tag)}`, { allow404: true });

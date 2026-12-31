@@ -432,9 +432,6 @@ func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, p
 	defer releaseStartup()
 
 	caps := DiscoverCapabilities()
-	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
-		return nil, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
-	}
 	lspProbe, err := VerifyTrustedAdmission(caps, spec.serverName, true)
 	if err != nil {
 		return nil, err
@@ -518,6 +515,10 @@ func (m *LSPManager) getOrStartSessionAt(ctx context.Context, actorID, credID, p
 			return nil, aErr
 		}
 		gid = lease.Grant.ID
+	}
+	if strict, reason := StrictExecutionReady(caps.Sandbox); !strict {
+		failCleanup()
+		return nil, fmt.Errorf("%w: %s", ErrSandboxBlocked, reason)
 	}
 
 	combinedProbe := lspProbe

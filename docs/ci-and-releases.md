@@ -34,7 +34,9 @@ ARM64 / Apple Silicon builds and code signing are out of scope. Verify the exact
 | --- | --- | --- |
 | Check or build fails | No tag, no draft | Fix root cause, review, retry |
 | Upload or pre-`PATCH` drift | Draft only | Re-run safely replaces draft |
-| Same-run rerun | Pinned run marker | Verifies existing immutable release |
-| Published release | Immutable | Never overwrite tag; next run bumps patch |
+| Same-run rerun | Pinned run marker | Verifies existing release, assets, checksum manifest, tag SHA and latest |
+| Published release | Immutable policy required | Never overwrite tag; publisher fails closed unless repository Immutable Releases is enabled; next run bumps patch |
+
+Release publication also generates a CycloneDX 1.6 SBOM (`scripts/release/sbom.mjs`) and build provenance attestations (`actions/attest-build-provenance`, pinned SHA) for the six assets, checksums subject, and SBOM (`gh attestation verify <asset> --repo Masih-Awam/Masih-Awam-Workspace`).
 
 Detailed job matrix, ruleset IDs (`29077342`, `29078727`), artifact retry internals, and installer trust boundary live in [`docs/agent-references/contribution-and-release-policy.md`](agent-references/contribution-and-release-policy.md).

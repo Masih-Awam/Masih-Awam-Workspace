@@ -78,7 +78,7 @@ func (s *server) setDeviceBrowserCookieValue(c *fiber.Ctx, value string) {
 		MaxAge:   deviceBrowserMaxAge,
 		HTTPOnly: true,
 		Secure:   s.secureCookie(),
-		SameSite: "Lax",
+		SameSite: s.sessionCookieSameSite(),
 	})
 }
 
@@ -103,7 +103,7 @@ func (s *server) clearDeviceBrowserCookie(c *fiber.Ctx) {
 		MaxAge:   -1,
 		HTTPOnly: true,
 		Secure:   s.secureCookie(),
-		SameSite: "Lax",
+		SameSite: s.sessionCookieSameSite(),
 	})
 }
 

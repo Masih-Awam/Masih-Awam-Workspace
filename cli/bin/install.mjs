@@ -296,7 +296,7 @@ export async function runInstall(options = {}) {
 
   logError(`Failed to provision native \`mawam\` binary for ${platform}/${arch}.`);
   logError("Recovery options:");
-  logError("  1. Install from source with Go: go install github.com/Masih-Awam/Masih-Awam-Workspace/backend/cmd/mawam@latest");
+  logError("  1. Download a verified release binary from Releases, or build from source with the SPA embed (Node.js 26.15.1 + Go 1.27.5; see docs/cli-and-env.md).");
   logError("  2. Point to an existing binary with MAWAM_BIN=/path/to/mawam");
   logError("  3. Verify network access and release checksums, or set MAWAM_ALLOW_MISSING_BIN=1 to allow missing binary.");
   return 1;

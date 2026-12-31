@@ -111,7 +111,7 @@ func TestM6VerifyPublishExportAndSandboxedSQL(t *testing.T) {
 		}
 		_ = dbConn.Close()
 		if _, err := sbxClient.SaveConnection(ctx, pair.id, projectdb.SaveConnection{
-			Request: projectdb.Request{Engine: "sqlite", Database: pair.id + "/app.db"},
+			Request: projectdb.Request{Engine: "sqlite", Database: "app.db"},
 			Schema:  "main",
 		}); err != nil {
 			t.Fatalf("SaveConnection %s: %v", pair.id, err)

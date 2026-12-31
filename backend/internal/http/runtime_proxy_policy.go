@@ -151,9 +151,32 @@ func filterRuntimeResponseHeaders(in http.Header, projectID string, secureCookie
 			}
 			continue
 		}
+		if canon == "Location" {
+			for _, v := range vals {
+				if sanitized := sanitizeRuntimeLocation(v, projectID); sanitized != "" {
+					out.Add(canon, sanitized)
+				}
+			}
+			continue
+		}
 		for _, v := range vals {
 			out.Add(canon, v)
 		}
 	}
 	return out
+}
+
+// sanitizeRuntimeLocation keeps redirects inside this project's runtime proxy
+// namespace; absolute, protocol-relative, scheme-changing and malformed values
+// are dropped so generated apps cannot emit open redirects from Workspace origin.
+func sanitizeRuntimeLocation(raw, projectID string) string {
+	loc := strings.TrimSpace(raw)
+	if loc == "" || !strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "//") || strings.ContainsAny(loc, "\\\r\n") || strings.Contains(loc, "://") {
+		return ""
+	}
+	basePath := "/api/v1/runtime/" + projectID
+	if loc == basePath || strings.HasPrefix(loc, basePath+"/") || strings.HasPrefix(loc, basePath+"?") {
+		return loc
+	}
+	return basePath + loc
 }

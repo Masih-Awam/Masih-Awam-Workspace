@@ -64,3 +64,8 @@ func (r *Repo) DeleteProject(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+// AdoptUnownedProjects explicitly assigns legacy unowned projects to ownerID.
+func (r *Repo) AdoptUnownedProjects(ctx context.Context, ownerID string, projectIDs []string) ([]string, []string, error) {
+	return AdoptUnownedProjects(ctx, r, ownerID, projectIDs)
+}

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 260" role="img" aria-labelledby="title desc">
+  <title id="title">Single-instance production deployment</title>
+  <desc id="desc">Clients connect over HTTPS to a TLS reverse proxy, which forwards to one loopback Workspace binary with local storage and outbound Nexus device pairing. Non-loopback HTTP is refused.</desc>
+  <style>
+    .bg { fill: #ffffff; }
+    .card { fill: #f8fafc; stroke: #cbd5e1; }
+    .accent { fill: #ecfdf5; stroke: #10b981; }
+    .warn { fill: #fff7ed; stroke: #f59e0b; }
+    .ink { fill: #0f172a; }
+    .muted { fill: #475569; }
+    .line { stroke: #64748b; stroke-width: 2; fill: none; }
+    .lbl { font: 650 15px system-ui, -apple-system, Segoe UI, sans-serif; }
+    .sub { font: 12px system-ui, -apple-system, Segoe UI, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #09090b; }
+      .card { fill: #18181b; stroke: #3f3f46; }
+      .accent { fill: #052e2b; stroke: #34d399; }
+      .warn { fill: #2a1a08; stroke: #fbbf24; }
+      .ink { fill: #fafafa; }
+      .muted { fill: #a1a1aa; }
+      .line { stroke: #a1a1aa; }
+    }
+  </style>
+  <rect class="bg" width="920" height="260" rx="16"/>
+  <rect class="card" x="24" y="64" width="184" height="116" rx="12"/>
+  <text class="lbl ink" x="116" y="102" text-anchor="middle">Browser / Desktop / Agent</text>
+  <text class="sub muted" x="116" y="128" text-anchor="middle">HTTPS only outside</text>
+  <text class="sub muted" x="116" y="148" text-anchor="middle">loopback</text>
+  <rect class="accent" x="260" y="64" width="196" height="116" rx="12"/>
+  <text class="lbl ink" x="358" y="102" text-anchor="middle">TLS reverse proxy</text>
+  <text class="sub muted" x="358" y="128" text-anchor="middle">ISSUER = public HTTPS</text>
+  <text class="sub muted" x="358" y="148" text-anchor="middle">SSE buffering off</text>
+  <rect class="accent" x="508" y="44" width="190" height="156" rx="12"/>
+  <text class="lbl ink" x="603" y="84" text-anchor="middle">One Workspace binary</text>
+  <text class="sub muted" x="603" y="110" text-anchor="middle">REST + MCP + SSE</text>
+  <text class="sub muted" x="603" y="130" text-anchor="middle">sandboxd workloads</text>
+  <text class="sub muted" x="603" y="150" text-anchor="middle">loopback bind</text>
+  <text class="sub muted" x="603" y="170" text-anchor="middle">single-instance state</text>
+  <rect class="card" x="748" y="64" width="148" height="116" rx="12"/>
+  <text class="lbl ink" x="822" y="102" text-anchor="middle">Local state</text>
+  <text class="sub muted" x="822" y="128" text-anchor="middle">SQLite + projects</text>
+  <text class="sub muted" x="822" y="148" text-anchor="middle">backup when stopped</text>
+  <rect class="warn" x="260" y="206" width="436" height="34" rx="8"/>
+  <text class="sub ink" x="478" y="228" text-anchor="middle">Outbound HTTPS: Nexus official issuer, GitHub/OSV when enabled</text>
+  <path class="line" d="M208 122 H260"/><path class="line" d="M456 122 H508"/><path class="line" d="M698 122 H748"/>
+  <path class="line" d="M603 200 V206"/>
+</svg>

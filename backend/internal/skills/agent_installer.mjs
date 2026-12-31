@@ -12,6 +12,7 @@ import process from "node:process";
 const MANIFEST = ".mawam-skills-manifest.json";
 const MAX_FILE = 1024 * 1024;
 const MAX_TOTAL = 16 * 1024 * 1024;
+const MAX_DECOMPRESSED = MAX_TOTAL + 8 * 1024 * 1024;
 
 function fail(message, code = 1) {
   console.error(`mawam-skills-install: ${message}`);
@@ -54,9 +55,15 @@ function safeRelPath(raw) {
 function parseTarGz(gzBytes) {
   let raw;
   try {
-    raw = gunzipSync(gzBytes);
+    raw = gunzipSync(gzBytes, { maxOutputLength: MAX_DECOMPRESSED });
   } catch (err) {
+    if (err && (err.code === "ERR_BUFFER_TOO_LARGE" || err.code === "ERR_OUT_OF_RANGE")) {
+      throw new Error("skills bundle exceeds maximum decompressed size");
+    }
     throw new Error(`invalid gzip bundle: ${err.message}`);
+  }
+  if (raw.length > MAX_DECOMPRESSED) {
+    throw new Error("skills bundle exceeds maximum decompressed size");
   }
   const files = new Map();
   const fold = new Map();
@@ -326,14 +333,19 @@ async function main() {
       fs.writeFileSync(staged, files.get(rel), { mode: 0o644 });
     }
     for (const rel of paths) {
+      assertNoSymlinkParents(root, rel);
       const abs = path.join(root, ...rel.split("/"));
       fs.mkdirSync(path.dirname(abs), { recursive: true });
+      assertNoSymlinkParents(root, rel);
       moveToBackup(rel);
       fs.renameSync(path.join(stageDir, ...rel.split("/")), abs);
       newManifest.files[rel] = sha256Hex(files.get(rel));
       installed.push(rel);
     }
-    for (const rel of removals) moveToBackup(rel);
+    for (const rel of removals) {
+      assertNoSymlinkParents(root, rel);
+      moveToBackup(rel);
+    }
     moveToBackup(MANIFEST);
     const tmpManifest = path.join(stageDir, "manifest.tmp");
     fs.writeFileSync(tmpManifest, JSON.stringify(newManifest, null, 2), { mode: 0o644 });

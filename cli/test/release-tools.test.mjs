@@ -226,11 +226,12 @@ test("planPublication handles fresh, draft reuse, reruns, conflicts, and stale t
   assert.equal(fresh.action, "publish");
   assert.deepEqual(fresh.draftsToDelete, []);
 
+  const draftMarker = releaseMarker("10", REVISION);
   const draft = planPublication({
     tags: ["v0.1.0"],
     releases: [
-      { id: 7, tag_name: "v0.1.1", draft: true, body: "" },
-      { id: 8, tag_name: "v0.1.1", draft: true, body: "" },
+      { id: 7, tag_name: "v0.1.1", draft: true, body: draftMarker },
+      { id: 8, tag_name: "v0.1.1", draft: true, body: draftMarker },
     ],
     targetVersion: "0.1.1",
     runId: "10",
@@ -238,6 +239,16 @@ test("planPublication handles fresh, draft reuse, reruns, conflicts, and stale t
   });
   assert.equal(draft.action, "publish");
   assert.deepEqual(draft.draftsToDelete, [7, 8]);
+
+  const foreignDraft = planPublication({
+    tags: ["v0.1.0"],
+    releases: [{ id: 12, tag_name: "v0.1.1", draft: true, body: "" }],
+    targetVersion: "0.1.1",
+    runId: "10",
+    revision: REVISION,
+  });
+  assert.equal(foreignDraft.action, "conflict");
+  assert.equal(foreignDraft.reason, "foreign-draft-exists");
 
   const publishedBody = `notes\n${releaseMarker("10", REVISION)}`;
   const sameRun = planPublication({

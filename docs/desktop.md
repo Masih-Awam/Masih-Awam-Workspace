@@ -4,7 +4,7 @@ A thin Wails v3.2.0 native window over the **same** loopback Go runtime and stat
 
 > **Before installing:** choose a release tag and asset from [Releases](https://github.com/Masih-Awam/Masih-Awam-Workspace/releases), then verify the downloaded file with the [fail-closed asset verification recipe](cli-and-env.md#verify-a-downloaded-release-asset). Desktop packages use `mawam-desktop-windows-amd64-setup.exe`, `mawam-desktop-linux-amd64.AppImage`, and `mawam-desktop-macos-amd64.dmg`; download only assets present on your selected tag. Packages are unsigned.
 
-![Desktop Wails shell and CLI sharing one loopback runtime with HMAC attach, while Nexus OIDC and GitHub OAuth run in the system browser](assets/diagrams/desktop-runtime-ownership.svg)
+![Desktop Wails shell and CLI sharing one loopback runtime with HMAC attach, while Nexus device pairing and GitHub OAuth run in the system browser](assets/diagrams/desktop-runtime-ownership.svg)
 
 ## Platform Install, Update &amp; Uninstall
 
@@ -37,7 +37,7 @@ Verify every CLI, installer, AppImage, or DMG with the verification-only recipe 
 
 - **Shared state:** Desktop and CLI share XDG / `MAWAM_HOME` paths, projects, DB, and logs.
 - **Daemon lifetime:** Closing Desktop stops only a desktop-owned daemon. CLI-owned runtimes stay running.
-- **External auth (RFC 8252):** Nexus SSO and GitHub OAuth open in the system browser; no tokens are exposed to desktop JS.
+- **External auth (RFC 8252):** Nexus device pairing and GitHub OAuth open in the system browser; no tokens are exposed to desktop JS.
 - **Replacement access:** `mawam desktop` launches the installed native shell; use `mawam start --open` for browser mode.
 
 ## Troubleshooting

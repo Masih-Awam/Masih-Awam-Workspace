@@ -192,6 +192,11 @@ func (s *FileProjectStore) CreateProject(ctx context.Context, p *domain.Project)
 	if err != nil {
 		return domain.ErrInvalidProject
 	}
+	if strings.TrimSpace(p.OwnerID) != "" {
+		if existing, _ := doc["ownerId"].(string); strings.TrimSpace(existing) == "" {
+			doc["ownerId"] = strings.TrimSpace(p.OwnerID)
+		}
+	}
 	initialVer := studio.VersionOf(doc)
 	doc["version"] = initialVer
 	encoded, err := json.Marshal(doc)
@@ -383,6 +388,11 @@ func (s *FileProjectStore) MutateProject(
 		if err != nil {
 			return domain.ErrInvalidProject
 		}
+		if strings.TrimSpace(next.OwnerID) != "" {
+			if existing, _ := nextDoc["ownerId"].(string); strings.TrimSpace(existing) == "" {
+				nextDoc["ownerId"] = strings.TrimSpace(next.OwnerID)
+			}
+		}
 		nextVer = currentVer + 1
 		nextDoc["version"] = nextVer
 		encoded, err := json.Marshal(nextDoc)
@@ -414,6 +424,11 @@ func (s *FileProjectStore) MutateProject(
 		return domain.Project{}, 0, err
 	}
 	return result, nextVer, nil
+}
+
+// AdoptUnownedProjects explicitly assigns legacy unowned projects to ownerID.
+func (s *FileProjectStore) AdoptUnownedProjects(ctx context.Context, ownerID string, projectIDs []string) ([]string, []string, error) {
+	return AdoptUnownedProjects(ctx, s, ownerID, projectIDs)
 }
 
 // DeleteProject removes a project directory from disk under an exclusive per-project lock.

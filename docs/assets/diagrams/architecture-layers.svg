@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" role="img" aria-labelledby="al-title al-desc">
   <title id="al-title">Layered system architecture and trust boundaries</title>
-  <desc id="al-desc">Horizontal stacked architecture showing Interfaces at the top, Runtime and Services in the middle, Isolated Sandbox and Canonical Storage below, with external Nexus OIDC, GitHub, and OSV trust boundaries on the right.</desc>
+  <desc id="al-desc">Horizontal stacked architecture showing Interfaces at the top, Runtime and Services in the middle, Isolated Sandbox and Canonical Storage below, with external Nexus device pairing, GitHub, and OSV trust boundaries on the right.</desc>
   <style>
     .bg { fill: #f7faf8; stroke: #d7e2dc; }
     .layer { fill: #ffffff; stroke: #c5d4cd; }
@@ -106,7 +106,7 @@
 
   <g transform="translate(690,88)">
     <rect class="layer" width="174" height="72" rx="12" stroke-width="1.5"/>
-    <text class="ink" x="87" y="32" text-anchor="middle" font-size="14" font-weight="650">Nexus OIDC</text>
+    <text class="ink" x="87" y="32" text-anchor="middle" font-size="14" font-weight="650">Nexus pairing</text>
     <text class="muted" x="87" y="54" text-anchor="middle" font-size="12.5">PKCE S256 sign-in</text>
   </g>
 

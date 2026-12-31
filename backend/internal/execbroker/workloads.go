@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/dependency"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/sourcefiles"
 )
 
@@ -79,7 +80,13 @@ type workspaceManifest struct {
 
 // DescribeWorkload inspects the canonical source tree of projectID and derives applicable workload tabs and capabilities.
 func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID string) (WorkloadDescriptor, error) {
-	tree, err := src.Tree(ctx, projectID)
+	return DescribeWorkloadAtRevision(ctx, src, projectID, 0)
+}
+
+// DescribeWorkloadAtRevision derives workload metadata from an explicit immutable revision
+// (0 means current). File reads and tree digest are bound to the same revision snapshot.
+func DescribeWorkloadAtRevision(ctx context.Context, src *sourcefiles.Service, projectID string, revision int64) (WorkloadDescriptor, error) {
+	tree, err := src.TreeAtRevision(ctx, projectID, revision)
 	if err != nil {
 		return WorkloadDescriptor{}, err
 	}
@@ -91,7 +98,7 @@ func DescribeWorkload(ctx context.Context, src *sourcefiles.Service, projectID s
 		if !has[rel] {
 			return nil, false
 		}
-		f, rErr := src.ReadFile(ctx, projectID, rel, 0)
+		f, rErr := src.ReadFile(ctx, projectID, rel, tree.Revision)
 		if rErr != nil {
 			return nil, false
 		}
@@ -373,7 +380,7 @@ func sanitizeWorkDirText(raw, workDir string) string {
 	if workDir != "" {
 		out = strings.ReplaceAll(out, workDir, "/workspace")
 	}
-	return out
+	return dependency.SanitizeText(out)
 }
 
 // LookupDeclaredArtifactTarget parses mawam.workspace.json in workDir and returns

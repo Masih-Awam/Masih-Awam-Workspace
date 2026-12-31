@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/buildinfo"
+	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/config"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/execbroker"
 	githubsvc "github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/github"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/governance"
@@ -59,6 +61,12 @@ type Options struct {
 	DataLimit int
 	// ProjectLimit caps requests to /api/projects* per minute per client IP. Zero picks the default.
 	ProjectLimit int
+	// MCPLimit caps /mcp requests per minute per client IP. Zero picks the default.
+	MCPLimit int
+	// TrustedProxies lists reverse-proxy IPs/CIDRs whose X-Forwarded-* headers are trusted.
+	TrustedProxies []string
+	// InstanceAdmins lists user IDs or emails allowed to mutate instance-global resources.
+	InstanceAdmins []string
 	// Sandbox holds the database connectors. Nil is treated as "not configured".
 	Sandbox Sandbox
 	// Projects holds the persisted workspace projects. Nil is treated as "not configured".
@@ -127,6 +135,7 @@ type server struct {
 	desktopProvisional map[string]provisionalDesktopBinding
 	desktopGitHub      *desktopGitHubManager
 	desktopSessions    *desktopSessionRegistry
+	trustedProxies     []*net.IPNet
 	// deviceSessionMu is a short finalization/cancellation lock only; it is
 	// never held across provider network I/O.
 	deviceSessionMu sync.Mutex
@@ -167,6 +176,12 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 	}
 	if opt.ProjectLimit == 0 {
 		opt.ProjectLimit = 240
+	}
+	if opt.MCPLimit == 0 {
+		opt.MCPLimit = 240
+	}
+	if len(opt.InstanceAdmins) == 0 {
+		opt.InstanceAdmins = []string{config.DefaultAdminEmail}
 	}
 	if opt.Sandbox == nil {
 		opt.Sandbox = sandbox.New("", "", "")
@@ -258,6 +273,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		desktopProvisional: make(map[string]provisionalDesktopBinding),
 		desktopGitHub:      newDesktopGitHubManager(),
 		desktopSessions:    newDesktopSessionRegistry(),
+		trustedProxies:     parseTrustedProxyNets(opt.TrustedProxies),
 	}
 	if opt.Projects != nil {
 		s.mcpHTTP = mcpserver.NewStreamableHTTPHandler(mcpserver.Dependencies{
@@ -321,7 +337,7 @@ func New(svc *oidc.Service, opt Options) *fiber.App {
 		return limiter.New(limiter.Config{
 			Max:          max,
 			Expiration:   time.Minute,
-			KeyGenerator: func(c *fiber.Ctx) string { return c.IP() },
+			KeyGenerator: func(c *fiber.Ctx) string { return s.clientIP(c) },
 			LimitReached: func(c *fiber.Ctx) error {
 				c.Set("Retry-After", "60")
 				return fiber.NewError(fiber.StatusTooManyRequests, "too many requests")
@@ -472,7 +488,7 @@ const (
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; " +
 		"img-src 'self' data: blob: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; " +
 		"frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-	// Scalar API Reference loads its script and styles from jsDelivr.
+	// Scalar API Reference is version-pinned with SRI and loads its script/styles from jsDelivr.
 	docsCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
 		"style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; " +
 		"font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; " +

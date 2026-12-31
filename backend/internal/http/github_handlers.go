@@ -92,7 +92,7 @@ func (s *server) githubOAuthStart(c *fiber.Ctx) error {
 		MaxAge:   githubTxTTLSeconds,
 		HTTPOnly: true,
 		Secure:   s.opt.SecureCookies || s.oidcRP.IsHTTPS(),
-		SameSite: "Lax",
+		SameSite: s.sessionCookieSameSite(),
 	})
 	return c.Redirect(authURL, fiber.StatusSeeOther)
 }

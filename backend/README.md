@@ -10,7 +10,7 @@ One pure-Go binary serving the embedded Studio SPA, REST/OIDC API, SSE live sync
 | --- | --- |
 | `cmd/mawam/` | CLI, HTTP server, daemon, `stdio` MCP, `_connector` multicall |
 | `cmd/mawam-desktop/` | Wails v3.2.0 native shell (separate `go.mod`) |
-| `internal/http/` | Fiber routes, Nexus SSO BFF, CSRF, SSE, OpenAPI |
+| `internal/http/` | Fiber routes, Nexus device-pairing BFF, CSRF, SSE, OpenAPI |
 | `internal/studio/` | Low-Code IR, validators, auto-layout, OCC |
 | `internal/sourcefiles/` | High-Code canonical revisions and diffs |
 | `internal/mcpserver/` | Streamable HTTP `/mcp` and `stdio` adapters |

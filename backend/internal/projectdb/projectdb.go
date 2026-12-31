@@ -59,6 +59,9 @@ type Config struct {
 	Hosts []string
 	// Dir is the folder SQLite project files live in.
 	Dir string
+	// Project scopes SQLite file resolution to a single project folder below Dir.
+	// When empty, connectors operate directly in Dir for standalone CLI use and legacy tests.
+	Project string
 }
 
 // Column is one attribute of a project table, as the editor models it.
@@ -153,7 +156,7 @@ func CheckHost(cfg Config, host string) *Result {
 
 // ConfigFromEnv reads the limits a connector runs under. The sandbox passes them in the environment.
 func ConfigFromEnv(getenv func(string) string) Config {
-	cfg := Config{Dir: getenv("PROJECT_DB_DIR")}
+	cfg := Config{Dir: getenv("PROJECT_DB_DIR"), Project: getenv("PROJECT_DB_PROJECT")}
 	for _, h := range strings.Split(getenv("PROJECT_DB_HOSTS"), ",") {
 		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
 			cfg.Hosts = append(cfg.Hosts, h)

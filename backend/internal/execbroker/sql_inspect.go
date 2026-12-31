@@ -61,8 +61,12 @@ var (
 )
 
 // InspectSQLWorkspace parses committed .sql files at the same revision into static schema/ERD hints and migration plan metadata.
-func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectID string) (SQLWorkspaceInspection, error) {
-	tree, err := src.Tree(ctx, projectID)
+func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectID string, revOpt ...int64) (SQLWorkspaceInspection, error) {
+	var targetRev int64
+	if len(revOpt) > 0 && revOpt[0] > 0 {
+		targetRev = revOpt[0]
+	}
+	tree, err := src.TreeAtRevision(ctx, projectID, targetRev)
 	if err != nil {
 		return SQLWorkspaceInspection{}, err
 	}
@@ -88,7 +92,7 @@ func InspectSQLWorkspace(ctx context.Context, src *sourcefiles.Service, projectI
 	for _, p := range sqlPaths {
 		f, rErr := src.ReadFile(ctx, projectID, p, tree.Revision)
 		if rErr != nil {
-			continue
+			return SQLWorkspaceInspection{}, rErr
 		}
 		sum := sha256.Sum256([]byte(f.Content))
 		var stmts []string

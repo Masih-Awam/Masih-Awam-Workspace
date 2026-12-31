@@ -258,7 +258,7 @@ func (s *Service) ensureProjectUnlinkedForBinding(ctx context.Context, userID, p
 	if err != nil {
 		return err
 	}
-	if p.OwnerID != "" && p.OwnerID != userID {
+	if !domain.CanAccessProject(p.OwnerID, userID) {
 		return ErrForbidden
 	}
 	existing, bErr := s.repo.GetGitHubBinding(ctx, projectID)

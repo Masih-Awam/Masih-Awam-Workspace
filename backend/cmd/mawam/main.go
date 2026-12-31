@@ -52,6 +52,8 @@ func main() {
 		err = sandboxd.RunWindowsSandboxSetupCLI(args)
 	case "reset-admin-password":
 		err = runResetAdminPassword(args)
+	case "adopt-unowned-projects":
+		err = runAdoptUnownedProjects(args)
 	case "healthcheck":
 		exitFunc(healthcheckCmd(args))
 		return
@@ -92,6 +94,7 @@ Commands:
   doctor                  Check OS sandbox drivers, directories, runtime, and health (--json)
   sandbox-setup           Provision or repair the native Windows sandbox (same-account administrator UAC approval)
   reset-admin-password    Reset admin password (TTY prompt, --password-file, --password-stdin, or ADMIN_PASSWORD_FILE)
+  adopt-unowned-projects  Explicitly assign legacy ownerless projects to an existing user (--owner <user-id>)
   healthcheck             Exit 0 if the local server responds to /healthz
   version                 Print version/revision
 

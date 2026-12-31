@@ -249,14 +249,14 @@ const (
 )
 
 func (s *server) executeQuery(c *fiber.Ctx) error {
-	user, ok, err := s.requireQueryHistory(c)
+	if _, ok, err := s.requireQueryHistory(c); !ok {
+		return err
+	}
+	proj, user, ok, err := s.loadAuthorizedProject(c)
 	if !ok {
 		return err
 	}
-	id := c.Params("project")
-	if !domain.ValidProjectID(id) {
-		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
-	}
+	id := proj.ID
 
 	var body struct {
 		SQL                string    `json:"sql"`
@@ -293,10 +293,6 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 		}
 	}
 
-	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
-	if err != nil {
-		return projectError(c, err)
-	}
 	engine, _, _, _, _ := extractModelFromProjectData(proj.Data)
 
 	readOnly := true
@@ -362,7 +358,7 @@ func (s *server) executeQuery(c *fiber.Ctx) error {
 		historyDTO = &dto
 	}
 
-	slog.Info("sql query executed", "user", user.Email, "project", id, "readOnly", readOnly, "status", status, "rows", len(res.Rows), "durationMs", res.DurationMs)
+	slog.Info("sql query executed", "userId", user.ID, "project", id, "readOnly", readOnly, "status", status, "rows", len(res.Rows), "durationMs", res.DurationMs)
 
 	resp := fiber.Map{
 		"ok":           res.OK,
@@ -384,14 +380,11 @@ func (s *server) listQueryHistory(c *fiber.Ctx) error {
 	if _, ok, err := s.requireQueryHistory(c); !ok {
 		return err
 	}
-	id := c.Params("project")
-	if !domain.ValidProjectID(id) {
-		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
+	proj, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
+		return err
 	}
-	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err != nil {
-		return projectError(c, err)
-	}
-	items, err := s.opt.QueryHistory.ListQueryHistory(c.UserContext(), id, 50)
+	items, err := s.opt.QueryHistory.ListQueryHistory(c.UserContext(), proj.ID, 50)
 	if err != nil {
 		return err
 	}
@@ -406,14 +399,11 @@ func (s *server) clearQueryHistory(c *fiber.Ctx) error {
 	if _, ok, err := s.requireQueryHistory(c); !ok {
 		return err
 	}
-	id := c.Params("project")
-	if !domain.ValidProjectID(id) {
-		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
+	proj, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
+		return err
 	}
-	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err != nil {
-		return projectError(c, err)
-	}
-	if err := s.opt.QueryHistory.DeleteProjectQueryHistory(c.UserContext(), id); err != nil {
+	if err := s.opt.QueryHistory.DeleteProjectQueryHistory(c.UserContext(), proj.ID); err != nil {
 		return err
 	}
 	return c.SendStatus(fiber.StatusNoContent)

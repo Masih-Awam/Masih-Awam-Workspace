@@ -64,7 +64,7 @@ func TestHighCodeGovernanceGatesAndStalePolicy(t *testing.T) {
 	oldRec.Status = "passed"
 	oldRec.PublishReady = true
 	oldRec.PolicyVersion = "m6-failclosed-v2"
-	if err := validateReceiptForPromotion("hc-gov", oldRec); err == nil {
+	if err := vs.validateReceiptForPromotion("hc-gov", oldRec); err == nil {
 		t.Fatal("expected stale policy version receipt to be rejected")
 	}
 
@@ -170,12 +170,17 @@ func TestPerPackageGoAndPerFileNodeCoverageStrict90(t *testing.T) {
 		RequiredCheckIDs:        []string{"tests_coverage"},
 		Checks:                  []VerificationCheck{{ID: "tests_coverage", Required: true, Status: "passed"}},
 	}
-	rec.ReceiptDigest = computeReceiptDigest(rec)
-	if err := validateReceiptForPromotion("p1", rec); err != nil {
+	vs := NewVerifyService(nil, t.TempDir(), filepath.Join(t.TempDir(), ".exec"), nil)
+	validDigest, err := vs.computeReceiptDigest(rec)
+	if err != nil {
+		t.Fatalf("computeReceiptDigest: %v", err)
+	}
+	rec.ReceiptDigest = validDigest
+	if err := vs.validateReceiptForPromotion("p1", rec); err != nil {
 		t.Fatalf("expected validateReceiptForPromotion to accept valid receipt without coverage, got %v", err)
 	}
 	rec.PublishReady = false
-	if err := validateReceiptForPromotion("p1", rec); err == nil {
+	if err := vs.validateReceiptForPromotion("p1", rec); err == nil {
 		t.Fatal("expected validateReceiptForPromotion to reject non-publishReady receipt")
 	}
 

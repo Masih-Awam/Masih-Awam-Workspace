@@ -732,7 +732,7 @@ func (s *Service) UnlinkProject(ctx context.Context, userID, projectID string) e
 	if err != nil {
 		return err
 	}
-	if p.OwnerID != "" && p.OwnerID != userID {
+	if !domain.CanAccessProject(p.OwnerID, userID) {
 		return ErrForbidden
 	}
 	stagedCount, pendingCount, uErr := s.repo.HasUnresolvedGitHubScStateForProject(ctx, projectID)

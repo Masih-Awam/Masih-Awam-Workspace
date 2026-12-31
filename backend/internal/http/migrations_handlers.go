@@ -254,14 +254,11 @@ func (s *server) listMigrations(c *fiber.Ctx) error {
 	if _, ok, err := s.requireMigrations(c); !ok {
 		return err
 	}
-	id := c.Params("project")
-	if !domain.ValidProjectID(id) {
-		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
+	proj, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
+		return err
 	}
-	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), id); err != nil {
-		return projectError(c, err)
-	}
-	items, err := s.opt.Migrations.ListMigrations(c.UserContext(), id)
+	items, err := s.opt.Migrations.ListMigrations(c.UserContext(), proj.ID)
 	if err != nil {
 		return err
 	}
@@ -303,6 +300,9 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
 	if err != nil {
 		return projectError(c, err)
+	}
+	if !canAccessProject(user, proj) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
 	}
 	if admitted, aErr := s.admitAgentRESTMutation(c, user, proj.ID, "", proj.AuthoringMode, s.currentProjectOrSourceRevision(c, proj)); !admitted {
 		return aErr
@@ -505,7 +505,7 @@ func (s *server) publishProject(c *fiber.Ctx) error {
 	journal.StatementsJSON = string(finalStmtsJSON)
 	journal.ErrorMessage = errMsg
 
-	slog.Info("project published", "user", user.Email, "project", id, "version", journal.Version, "status", status)
+	slog.Info("project published", "userId", user.ID, "project", id, "version", journal.Version, "status", status)
 	dto := toMigrationDTO(*journal)
 	return c.JSON(fiber.Map{
 		"ok":              res.OK,
@@ -539,6 +539,13 @@ func (s *server) rollbackMigration(c *fiber.Ctx) error {
 		}
 	}
 
+	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), id)
+	if err != nil {
+		return projectError(c, err)
+	}
+	if !canAccessProject(user, proj) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
 	// Share the per-project publish lock so rollback and publish cannot interleave DDL or journal writes.
 	unlock := s.lockProjectPublish(id)
 	defer unlock()
@@ -629,7 +636,7 @@ func (s *server) rollbackMigration(c *fiber.Ctx) error {
 		}
 	}
 
-	slog.Info("migration rolled back", "user", user.Email, "project", id, "version", journal.Version)
+	slog.Info("migration rolled back", "userId", user.ID, "project", id, "version", journal.Version)
 	out := fiber.Map{
 		"ok":         true,
 		"rolledBack": true,

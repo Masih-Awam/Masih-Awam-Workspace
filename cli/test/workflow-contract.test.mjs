@@ -44,7 +44,7 @@ test("workflow preserves validation jobs, explicit release gating, and least-pri
   const publishIndex = text.indexOf("\n  publish-release:\n");
   const publishJob = text.slice(publishIndex);
   assert.match(publishJob, /^    if: github\.ref == 'refs\/heads\/main'$/m);
-  assert.match(publishJob, /^    permissions:\n      contents: write$/m);
+  assert.match(publishJob, /^    permissions:\n      contents: write\n      id-token: write\n      attestations: write$/m);
   assert.match(publishJob, /^      group: mawam-release-publish$/m);
   assert.match(publishJob, /^      cancel-in-progress: false$/m);
   assert.match(publishJob, /scripts\/release\/publish\.mjs/);
@@ -72,7 +72,7 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
   assert.match(text, /--run-id "\$GITHUB_RUN_ID"/);
   assert.match(text, /--releases-file "\$RUNNER_TEMP\/release-list\.json"/);
 
-  const uploadBlocks = text.split("uses: actions/upload-artifact@v7").slice(1);
+  const uploadBlocks = text.split("uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7").slice(1);
   assert.equal(uploadBlocks.length, 3, "expected SPA, Windows screenshot evidence, and native release artifact uploads");
   for (const block of uploadBlocks) {
     assert.match(block.slice(0, 400), /overwrite: true/, "every artifact upload must overwrite on retry");
@@ -99,7 +99,7 @@ test("workflow resolves reruns by run marker and uses attempt-safe exact artifac
   for (const step of [
     "go vet -tags \"production,gtk3\" ./...",
     "go test -race -tags \"production,gtk3\" ./...",
-    "govulncheck@latest -tags=production,gtk3 ./...",
+    "golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags=production,gtk3 ./...",
     "working-directory: backend/cmd/mawam-desktop",
     "--platform windows --artifact \"dist-release/mawam-desktop-windows-amd64-setup.exe\"",
     "--platform darwin --artifact \"dist-release/mawam-desktop-macos-amd64.dmg\"",
@@ -128,4 +128,35 @@ test("build matrix contains exactly Linux, Windows, and macOS AMD64 targets", ()
   assert.match(text, /^\s+os: ubuntu-latest$/m);
   assert.match(text, /GOARCH: amd64/);
   assert.match(text, /node scripts\/release\/smoke\.mjs/);
+});
+
+test("workflow pins all actions to verified commit SHAs, runtimes, checksum modes, and release provenance", () => {
+  const text = readFileSync(path.join(workflowDir, "ci.yml"), "utf8");
+  for (const match of text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)\s*(?:#\s*(.*))?$/gm)) {
+    const [, ref, comment] = match;
+    assert.match(ref, /@[0-9a-f]{40}$/, `action ${ref} must be pinned to a full commit SHA`);
+    assert.match(comment ?? "", /\bv\d+\b/, `pinned action ${ref} must carry a readable version comment`);
+  }
+  assert.equal(/actions\/[^@\s]+@v\d+/.test(text), false, "tag-pinned actions are forbidden");
+  assert.equal(text.includes("govulncheck@latest"), false, "govulncheck must be version-pinned");
+  assert.equal(text.includes("npm install --workspaces=false"), false, "CI must use npm ci");
+  assert.match(text, /npm ci --workspaces=false/);
+  assert.equal(/node-version:\s*26\s*$/m.test(text), false, "Node version must be exact");
+  assert.equal((text.match(/node-version: "26\.15\.1"/g) ?? []).length, 7);
+  assert.equal((text.match(/go-version: "1\.27\.5"/g) ?? []).length, 8);
+  assert.equal((text.match(/toolchain: "1\.101\.0"/g) ?? []).length, 1);
+  assert.equal(text.includes("sh.rustup.rs") || text.includes("win.rustup.rs"), false, "floating Rust installers are forbidden");
+  for (const digest of [
+    "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
+    "mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea",
+    "mariadb:11@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8",
+  ]) {
+    assert.ok(text.includes(digest), `service image must be digest-pinned: ${digest}`);
+  }
+  assert.equal((text.match(/persist-credentials: false/g) ?? []).length, 11, "every checkout step must disable persisted credentials");
+  assert.match(text, /uses: actions\/attest-build-provenance@[0-9a-f]{40}/);
+  assert.match(text, /scripts\/release\/sbom\.mjs/);
+  assert.match(text, /subject-path: \|\n\s+release-assets\/mawam-cli-linux-amd64/);
+  assert.match(text, /attestation-artifacts\/checksums\.txt/);
+  assert.match(text, /attestation-artifacts\/sbom\.cdx\.json/);
 });

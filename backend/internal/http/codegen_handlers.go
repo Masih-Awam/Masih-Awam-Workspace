@@ -57,6 +57,9 @@ func (s *server) installToolchain(c *fiber.Ctx) error {
 	if !ok {
 		return err
 	}
+	if !s.isInstanceAdmin(user) {
+		return writeProblem(c, fiber.StatusForbidden, "instance_admin_required", "Instance administrator permission is required to install managed toolchains.")
+	}
 	var req toolchain.InstallToolchainRequest
 	if len(bytes.TrimSpace(c.Body())) > 0 {
 		if err := json.Unmarshal(c.Body(), &req); err != nil {
@@ -67,7 +70,7 @@ func (s *server) installToolchain(c *fiber.Ctx) error {
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
-	slog.Info("toolchain installed", "user", user.Email, "stack", item.Stack, "version", item.Installed, "profiles", item.Profiles)
+	slog.Info("toolchain installed", "userId", user.ID, "stack", item.Stack, "version", item.Installed, "profiles", item.Profiles)
 	return c.JSON(item)
 }
 
@@ -83,19 +86,19 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 	if !domain.ValidProjectID(projectID) {
 		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
 	}
-	if s.opt.Projects != nil {
-		if proj, pErr := s.opt.Projects.ProjectByID(c.UserContext(), projectID); pErr == nil {
-			if !canAccessProject(user, proj) {
-				return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
-			}
-			var ver int64 = 1
-			if doc, dErr := studio.ParseDocument(proj.Data); dErr == nil {
-				ver = studio.VersionOf(doc)
-			}
-			if admitted, aErr := s.admitAgentRESTMutation(c, user, proj.ID, "", proj.AuthoringMode, strconv.FormatInt(ver, 10)); !admitted {
-				return aErr
-			}
-		}
+	proj, pErr := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
+	if pErr != nil {
+		return projectError(c, pErr)
+	}
+	if !canAccessProject(user, proj) {
+		return writeProblem(c, fiber.StatusForbidden, "project_access_denied", "You do not have permission to access this project.")
+	}
+	var ver int64 = 1
+	if doc, dErr := studio.ParseDocument(proj.Data); dErr == nil {
+		ver = studio.VersionOf(doc)
+	}
+	if admitted, aErr := s.admitAgentRESTMutation(c, user, proj.ID, "", proj.AuthoringMode, strconv.FormatInt(ver, 10)); !admitted {
+		return aErr
 	}
 
 	var bind publish.BindRequest
@@ -133,7 +136,7 @@ func (s *server) runCodegen(c *fiber.Ctx) error {
 		return writeProblem(c, fiber.StatusInternalServerError, "codegen_failed", "Code generation failed.")
 	}
 
-	slog.Info("project codegen completed", "user", user.Email, "project", projectID, "framework", art.Framework, "ok", art.OK, "files", len(art.Files))
+	slog.Info("project codegen completed", "userId", user.ID, "project", projectID, "framework", art.Framework, "ok", art.OK, "files", len(art.Files))
 	return c.JSON(art)
 }
 
@@ -198,13 +201,11 @@ func (s *server) runMCPPublish(ctx context.Context, projectID string) (mcpserver
 }
 
 func (s *server) getLatestCodegen(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
-	}
+	projectID := p.ID
 	svc := s.publishService()
 	art, _, err := svc.Store().LoadLatest(c.UserContext(), projectID, svc.RevalidateFunc(projectID))
 	if err != nil {
@@ -214,13 +215,11 @@ func (s *server) getLatestCodegen(c *fiber.Ctx) error {
 }
 
 func (s *server) downloadCodegen(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
-	}
+	projectID := p.ID
 	zipBytes, err := s.publishService().Store().LoadZip(projectID)
 	if err != nil {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Codegen archive not found.")
@@ -231,13 +230,11 @@ func (s *server) downloadCodegen(c *fiber.Ctx) error {
 }
 
 func (s *server) runGeneratedTests(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
-	}
+	projectID := p.ID
 	store := s.publishService().Store()
 	manifestPath, sourceDir := store.CurrentSourcePaths(projectID)
 	if manifestPath == "" {

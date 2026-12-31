@@ -531,20 +531,40 @@ func validateCargoProfileTable(v any) string {
 	return ""
 }
 
+func cargoLockHasSource(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if strings.EqualFold(strings.TrimSpace(k), "source") {
+				return true
+			}
+			if cargoLockHasSource(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if cargoLockHasSource(child) {
+				return true
+			}
+		}
+	case []map[string]any:
+		for _, child := range v {
+			if cargoLockHasSource(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateCargoLockSemantic(src string) string {
-	for _, rawLine := range strings.Split(src, "\n") {
-		line := strings.TrimSpace(stripTOMLComment(rawLine))
-		if line == "" {
-			continue
-		}
-		eq := strings.IndexByte(line, '=')
-		if eq <= 0 {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSpace(line[:eq]))
-		if key == "source" {
-			return "external/registry crates in Cargo.lock may run transitive build.rs/proc-macros and are denied without owner-approved grant"
-		}
+	var doc map[string]any
+	if _, err := toml.Decode(src, &doc); err != nil {
+		return "Cargo.lock must be valid TOML and is denied without owner-approved grant"
+	}
+	if cargoLockHasSource(doc) {
+		return "external/registry crates in Cargo.lock may run transitive build.rs/proc-macros and are denied without owner-approved grant"
 	}
 	return ""
 }

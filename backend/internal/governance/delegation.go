@@ -298,6 +298,9 @@ func (s *Service) ValidateDelegation(delegationID, actorID, credentialID string)
 	if rec.Status != "active" {
 		return DelegationRecord{}, fmt.Errorf("%w: delegation %q is %s", ErrInvalidDelegationLineage, id, rec.Status)
 	}
+	if rec.ExpiresAt != nil && !s.now().Before(*rec.ExpiresAt) {
+		return DelegationRecord{}, fmt.Errorf("%w: delegation %q is expired", ErrInvalidDelegationLineage, id)
+	}
 	if actorID != "" && rec.RootActorID != "" && rec.RootActorID != actorID {
 		return DelegationRecord{}, fmt.Errorf("%w: delegation %q actor mismatch", ErrDelegationScopeViolation, id)
 	}

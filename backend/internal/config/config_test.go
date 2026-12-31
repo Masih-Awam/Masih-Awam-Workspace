@@ -184,3 +184,60 @@ func TestResolveEffectivePortBindAndHealthcheckHost(t *testing.T) {
 		}
 	}
 }
+
+func TestProductionConfigValidationHardening(t *testing.T) {
+	t.Setenv("ISSUER", "http://localhost:8787")
+	t.Setenv("SESSION_SECRET", "")
+	t.Setenv("TRUSTED_PROXIES", "")
+	t.Setenv("INSTANCE_ADMINS", "")
+	t.Setenv("GITHUB_CONNECTOR_BROKER_URL", "")
+	if _, err := Load(); err != nil {
+		t.Fatalf("baseline local config: %v", err)
+	}
+	for _, bad := range []string{
+		"https://user:pass@workspace.example",
+		"https://workspace.example/subpath",
+		"http://workspace.example",
+	} {
+		t.Setenv("ISSUER", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("ISSUER %q must be rejected", bad)
+		}
+	}
+	t.Setenv("ISSUER", "https://workspace.example")
+	for _, bad := range []string{"http://broker.example", "https://user@broker.example", "ftp://broker.example"} {
+		t.Setenv("GITHUB_CONNECTOR_BROKER_URL", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("broker %q must be rejected", bad)
+		}
+	}
+	t.Setenv("GITHUB_CONNECTOR_BROKER_URL", "http://127.0.0.1:9999")
+	if c, err := Load(); err != nil || !c.GitHub.UseBroker() {
+		t.Fatalf("loopback broker must be accepted: %+v %v", c, err)
+	}
+	t.Setenv("GITHUB_CONNECTOR_BROKER_URL", "")
+	for _, bad := range []string{"not-a-secret", strings.Repeat("a", 63), "zz" + strings.Repeat("a", 62)} {
+		t.Setenv("SESSION_SECRET", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("malformed SESSION_SECRET %q must fail", bad)
+		}
+	}
+	validSecret := strings.Repeat("ab", 32)
+	t.Setenv("SESSION_SECRET", validSecret)
+	if _, err := Load(); err != nil {
+		t.Fatalf("valid SESSION_SECRET rejected: %v", err)
+	}
+	t.Setenv("SESSION_SECRET", "")
+	for _, bad := range []string{"not-an-ip", "10.0.0.0/99", "evil.example"} {
+		t.Setenv("TRUSTED_PROXIES", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("trusted proxy %q must be rejected", bad)
+		}
+	}
+	t.Setenv("TRUSTED_PROXIES", "127.0.0.1,10.0.0.0/8")
+	t.Setenv("INSTANCE_ADMINS", "admin@example.com")
+	c, err := Load()
+	if err != nil || len(c.TrustedProxies) != 2 || len(c.InstanceAdmins) != 1 {
+		t.Fatalf("valid proxy/admin config rejected: %+v %v", c, err)
+	}
+}

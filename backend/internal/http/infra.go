@@ -186,7 +186,7 @@ func writeProblemWithExtensions(c *fiber.Ctx, status int, code, detail string, e
 	payload["title"] = title
 	payload["status"] = status
 	payload["detail"] = detail
-	payload["instance"] = c.OriginalURL()
+	payload["instance"] = c.Path()
 	payload["code"] = code
 	payload["error"] = code
 	payload["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
@@ -236,7 +236,7 @@ func writeProblemWithErrors(c *fiber.Ctx, status int, code, detail string, errs 
 		Title:     title,
 		Status:    status,
 		Detail:    detail,
-		Instance:  c.OriginalURL(),
+		Instance:  c.Path(),
 		Code:      code,
 		Error:     code,
 		TraceID:   traceID,

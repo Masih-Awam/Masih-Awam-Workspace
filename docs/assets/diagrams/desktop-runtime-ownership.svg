@@ -79,7 +79,7 @@
     <rect class="zone" width="232" height="188" rx="16" stroke-width="1.5" stroke-dasharray="6 4"/>
     <text class="muted" x="116" y="34" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="0.05em">EXTERNAL BROWSER</text>
     <rect class="card" x="22" y="54" width="188" height="50" rx="10" stroke-width="1.4"/>
-    <text class="ink" x="116" y="76" text-anchor="middle" font-size="14" font-weight="650">Nexus OIDC SSO</text>
+    <text class="ink" x="116" y="76" text-anchor="middle" font-size="14" font-weight="650">Nexus device pairing</text>
     <text class="muted" x="116" y="94" text-anchor="middle" font-size="12">RFC 8252 handoff</text>
     <rect class="card" x="22" y="118" width="188" height="50" rx="10" stroke-width="1.4"/>
     <text class="ink" x="116" y="140" text-anchor="middle" font-size="14" font-weight="650">GitHub OAuth</text>

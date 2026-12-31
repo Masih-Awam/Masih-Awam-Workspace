@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
 const (
@@ -271,19 +270,14 @@ func (s *server) projectAssetsDir(projectID string) string {
 }
 
 func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
 	if s.opt.ProjectsDir == "" {
 		return writeProblem(c, fiber.StatusServiceUnavailable, "storage_not_configured", "Asset storage is not configured on this server.")
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
-	}
-	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
-		return projectError(c, err)
-	}
+	projectID := p.ID
 
 	mediaType, params, err := mime.ParseMediaType(c.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
@@ -324,7 +318,7 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "failed to read upload")
 	}
 	sniffBuf = sniffBuf[:n]
-	partMime, ok := classifyAsset(partMime, filePart.FileName(), sniffBuf)
+	partMime, ok = classifyAsset(partMime, filePart.FileName(), sniffBuf)
 	if !ok {
 		msg := "Unsupported asset file type."
 		return writeProblemWithExtensions(c, fiber.StatusUnsupportedMediaType, "unsupported_asset_type", msg, map[string]any{"message": msg})
@@ -396,19 +390,14 @@ func (s *server) uploadProjectAsset(c *fiber.Ctx) error {
 }
 
 func (s *server) getProjectAsset(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
 	if s.opt.ProjectsDir == "" {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Asset not found.")
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
-	}
-	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
-		return projectError(c, err)
-	}
+	projectID := p.ID
 	key, ok := safeAssetStorageKey(c.Params("file"))
 	if !ok {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid asset filename.")
@@ -418,28 +407,20 @@ func (s *server) getProjectAsset(c *fiber.Ctx) error {
 	if err != nil || info.IsDir() {
 		return writeProblem(c, fiber.StatusNotFound, "not_found", "Asset not found.")
 	}
+	c.Set("Content-Type", servedType(key))
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Cache-Control", "private, max-age=3600")
 	c.Set("Content-Security-Policy", "sandbox")
 	c.Set("Cross-Origin-Resource-Policy", "same-site")
-	if err := c.SendFile(fullPath, false); err != nil {
-		return err
-	}
-	c.Set("Content-Type", servedType(key))
-	return nil
+	return c.SendFile(fullPath, false)
 }
 
 func (s *server) deleteProjectAsset(c *fiber.Ctx) error {
-	if ok, err := s.requireProjects(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier.")
-	}
-	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
-		return projectError(c, err)
-	}
+	projectID := p.ID
 	key, ok := safeAssetStorageKey(c.Params("file"))
 	if !ok {
 		return writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid asset filename.")

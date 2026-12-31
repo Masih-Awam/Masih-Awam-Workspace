@@ -23,7 +23,7 @@ const scalarDocsHTML = `<!doctype html>
   </head>
   <body>
     <div id="app"></div>
-    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0/dist/browser/standalone.min.js" integrity="sha384-HkBK/keLJl0c711z4zIUmlOw7hgS55VX9jFSoEgQ1uw/xyj1jq83pifrl2r0XkNj" crossorigin="anonymous"></script>
     <script>
       Scalar.createApiReference('#app', {
         url: '/openapi.json',

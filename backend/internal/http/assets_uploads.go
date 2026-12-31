@@ -14,8 +14,6 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
-
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 )
 
 // Resumable, chunked asset upload. A video is up to 50 MiB, which a person on an ordinary connection cannot send inside
@@ -119,20 +117,14 @@ func (s *server) purgeStaleUploads(assetsDir string) int {
 
 // uploadProject finds the project an upload request is for: the signed-in checks every asset route makes.
 func (s *server) uploadProject(c *fiber.Ctx) (assetsDir string, errResp error, ok bool) {
-	if good, err := s.requireProjects(c); !good {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return "", err, false
 	}
 	if s.opt.ProjectsDir == "" {
 		return "", writeProblem(c, fiber.StatusServiceUnavailable, "storage_not_configured", "Asset storage is not configured on this server."), false
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return "", writeProblem(c, fiber.StatusBadRequest, "bad_request", "Invalid project identifier."), false
-	}
-	if _, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID); err != nil {
-		return "", projectError(c, err), false
-	}
-	return s.projectAssetsDir(projectID), nil, true
+	return s.projectAssetsDir(p.ID), nil, true
 }
 
 // uploadSession finds the session of a request, or answers 404.

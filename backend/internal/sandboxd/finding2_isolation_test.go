@@ -21,6 +21,9 @@ import (
 func r74WriteFakeGoToolchain(t *testing.T, script string) (bin, goroot string) {
 	t.Helper()
 	goroot = t.TempDir()
+	if err := os.Chmod(goroot, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(goroot, "src", "runtime"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -271,6 +271,7 @@ func TestConnectorsListInstallAndSkip(t *testing.T) {
 func TestSandboxFailuresBecomeClearAnswers(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "p1", "backend", `{"id":"p1","name":"P1","kind":"backend","stackId":"nodejs","frameworkId":"express","elements":[]}`)
 	cases := map[error]struct {
 		status int
 		code   string
@@ -323,6 +324,7 @@ func TestDBTestGoesThroughTheSandbox(t *testing.T) {
 func TestSavingAConnectionNeverEchoesTheSecret(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "shared-data", "database", `{"id":"shared-data","name":"Shared Data","kind":"database","stackId":"postgres","elements":[]}`)
 	r := e.apiCall("PUT", "/api/v1/projects/shared-data/connection", saveBody, map[string]string{"Origin": issuer})
 	raw := readBody(r)
 	if r.StatusCode != 200 || strings.Contains(raw, "secret-pw") || !strings.Contains(raw, `"hasPassword":true`) {
@@ -346,6 +348,7 @@ func TestSavingAConnectionNeverEchoesTheSecret(t *testing.T) {
 func TestDataGoesThroughTheSandboxWithoutBrowserCredentials(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "shared-data", "database", `{"id":"shared-data","name":"Shared Data","kind":"database","stackId":"postgres","elements":[]}`)
 	status, res := e.post("/api/v1/projects/shared-data/data", dataBody, nil)
 	if status != 200 || res["ok"] != true || res["total"] != float64(1) {
 		t.Fatalf("%d %v", status, res)
@@ -372,6 +375,7 @@ func TestWithoutASandboxTheAppSaysSo(t *testing.T) {
 func TestSandboxBadRequestReturnsRFC9457Problem(t *testing.T) {
 	e, fake := newSandboxEnv(t)
 	e.signedIn()
+	seedProject(t, e, "shared-data", "database", `{"id":"shared-data","name":"Shared Data","kind":"database","stackId":"postgres","elements":[]}`)
 	fake.err = fmt.Errorf("%w: runtime failed readiness check", sandbox.ErrBadRequest)
 	r := e.apiCall("POST", "/api/v1/projects/shared-data/runtime/stop", "{}", map[string]string{"Origin": issuer})
 	raw := readBody(r)

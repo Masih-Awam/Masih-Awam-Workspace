@@ -42,12 +42,23 @@ func TestDetectCapabilitiesAndStrictMode(t *testing.T) {
 		t.Setenv("SANDBOX_DRIVER", "landlock")
 		llCaps := DetectCapabilities()
 		if llCaps.ActiveDriver == DriverLandlock {
-			if !llCaps.FilesystemIsolation || llCaps.NetworkIsolation || llCaps.ProcessIsolation {
+			if !llCaps.FilesystemIsolation || llCaps.ProcessIsolation {
 				t.Fatalf("unexpected landlock capability flags: %+v", llCaps)
 			}
+			if llCaps.LandlockABI >= 4 && !llCaps.NetworkIsolation {
+				t.Fatalf("expected Landlock ABI >=4 to advertise network isolation: %+v", llCaps)
+			}
 			cmd := exec.Command("true")
-			if _, err := prepareIsolatedWorkloadWithOptions("net-test", t.TempDir(), cmd, SandboxOptions{IsolateNet: true, Driver: DriverLandlock}); err == nil {
-				t.Fatal("expected IsolateNet=true to fail closed under Landlock when WORKLOAD_REQUIRE_OS_SANDBOX=true")
+			cleanup, err := prepareIsolatedWorkloadWithOptions("net-test", t.TempDir(), cmd, SandboxOptions{IsolateNet: true, Driver: DriverLandlock})
+			if llCaps.NetworkIsolation {
+				if err != nil {
+					t.Fatalf("expected IsolateNet=true to be admitted under Landlock with network isolation, got %v", err)
+				}
+				if cleanup != nil {
+					cleanup()
+				}
+			} else if err == nil {
+				t.Fatal("expected IsolateNet=true to fail closed under Landlock without network isolation")
 			}
 		}
 	}

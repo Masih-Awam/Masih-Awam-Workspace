@@ -60,7 +60,7 @@ func writeDependencyProblem(c *fiber.Ctx, de *dependency.Error, operationID stri
 		"title":       title,
 		"status":      status,
 		"detail":      detail,
-		"instance":    c.OriginalURL(),
+		"instance":    c.Path(),
 		"code":        de.Code,
 		"error":       legacyDependencyCode(de.Code),
 		"retryable":   de.Retryable,

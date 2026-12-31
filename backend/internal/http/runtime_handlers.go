@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,8 +12,12 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/codegen/ir"
-	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/domain"
 	"github.com/Masih-Awam/Masih-Awam-Workspace/backend/internal/toolchain"
+)
+
+const (
+	maxRuntimeProxyRequestBodyBytes  = 16 << 20
+	maxRuntimeProxyResponseBodyBytes = 64 << 20
 )
 
 func extractRuntimeEnvs(raw string) (allEnv map[string]string, publicEnv map[string]string) {
@@ -52,23 +57,11 @@ func (s *server) withProxyURL(st toolchain.RuntimeStatus) toolchain.RuntimeStatu
 }
 
 func (s *server) startRuntime(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	proj, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
-	}
-	if s.opt.Projects == nil {
-		return writeProblem(c, fiber.StatusServiceUnavailable, "projects_not_configured", "Projects are not configured on this server.")
-	}
-	proj, err := s.opt.Projects.ProjectByID(c.UserContext(), projectID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return writeProblem(c, fiber.StatusNotFound, "not_found", "Project not found.")
-	}
-	if err != nil {
-		return err
-	}
+	projectID := proj.ID
 
 	svc := s.publishService()
 	store := svc.Store()
@@ -127,14 +120,11 @@ func (s *server) startRuntime(c *fiber.Ctx) error {
 }
 
 func (s *server) stopRuntime(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
-	}
-	st, err := s.opt.Sandbox.StopRuntime(c.UserContext(), projectID)
+	st, err := s.opt.Sandbox.StopRuntime(c.UserContext(), p.ID)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
@@ -142,14 +132,11 @@ func (s *server) stopRuntime(c *fiber.Ctx) error {
 }
 
 func (s *server) getRuntimeStatus(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
-	}
-	st, err := s.opt.Sandbox.RuntimeStatus(c.UserContext(), projectID)
+	st, err := s.opt.Sandbox.RuntimeStatus(c.UserContext(), p.ID)
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
@@ -157,55 +144,135 @@ func (s *server) getRuntimeStatus(c *fiber.Ctx) error {
 }
 
 func (s *server) listRuntimeStatuses(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	user, ok, err := s.requireUser(c)
+	if !ok {
 		return err
+	}
+	if s.opt.Projects == nil {
+		return c.JSON([]any{})
+	}
+	projects, err := s.opt.Projects.ListProjects(c.UserContext())
+	if err != nil {
+		return err
+	}
+	allowed := make(map[string]bool, len(projects))
+	for i := range projects {
+		if canAccessProject(user, &projects[i]) {
+			allowed[projects[i].ID] = true
+		}
 	}
 	items, err := s.opt.Sandbox.ListRuntimeStatuses(c.UserContext())
 	if err != nil {
 		return sandboxProblem(c, err)
 	}
+	out := make([]any, 0, len(items))
 	for i := range items {
+		if !allowed[items[i].ProjectID] {
+			continue
+		}
 		items[i] = s.withProxyURL(items[i])
+		// Instance-wide listing never returns generated-app logs; callers use
+		// the project-scoped status endpoint for authorized log details.
+		items[i].Logs = nil
+		out = append(out, items[i])
 	}
-	return c.JSON(items)
+	return c.JSON(out)
+}
+
+type cancelOnCloseReadCloser struct {
+	rc        io.ReadCloser
+	cancel    context.CancelFunc
+	remaining int64
+}
+
+func (b *cancelOnCloseReadCloser) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		return 0, errors.New("runtime proxy response exceeded size limit")
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.rc.Read(p)
+	b.remaining -= int64(n)
+	if b.remaining == 0 {
+		// Probe for an additional byte so exact-limit responses still EOF cleanly.
+		var extra [1]byte
+		m, probeErr := b.rc.Read(extra[:])
+		if m > 0 {
+			b.cancel()
+			_ = b.rc.Close()
+			return 0, errors.New("runtime proxy response exceeded size limit")
+		}
+		if probeErr != nil && !errors.Is(probeErr, io.EOF) {
+			b.cancel()
+			_ = b.rc.Close()
+			return n, probeErr
+		}
+		if n > 0 {
+			return n, nil
+		}
+		return 0, io.EOF
+	}
+	return n, err
+}
+
+func (b *cancelOnCloseReadCloser) Close() error {
+	b.cancel()
+	return b.rc.Close()
 }
 
 func (s *server) proxyRuntime(c *fiber.Ctx) error {
-	if _, ok, err := s.requireUser(c); !ok {
+	p, _, ok, err := s.loadAuthorizedProject(c)
+	if !ok {
 		return err
 	}
-	projectID := c.Params("project")
-	if !domain.ValidProjectID(projectID) {
-		return writeProblem(c, fiber.StatusBadRequest, "invalid_project", "Invalid project identifier.")
-	}
+	projectID := p.ID
 	tail := "/" + strings.TrimPrefix(c.Params("*"), "/")
+	body := c.Body()
+	if len(body) > maxRuntimeProxyRequestBodyBytes {
+		return writeProblem(c, fiber.StatusRequestEntityTooLarge, "runtime_request_too_large", "Runtime proxy request body exceeds the configured limit.")
+	}
 	hdrs := make(http.Header)
 	for k, v := range c.Request().Header.All() {
 		hdrs.Add(string(k), string(v))
 	}
+	upstreamCtx, cancel := context.WithCancel(c.UserContext())
 	resp, err := s.opt.Sandbox.ProxyRuntime(
-		c.UserContext(),
+		upstreamCtx,
 		projectID,
 		c.Method(),
 		tail,
 		string(c.Request().URI().QueryString()),
 		filterRuntimeRequestHeaders(hdrs),
-		c.Body(),
+		body,
 	)
 	if err != nil {
+		cancel()
 		return sandboxProblem(c, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
+	if resp.ContentLength > maxRuntimeProxyResponseBodyBytes {
+		cancel()
+		_ = resp.Body.Close()
+		return writeProblem(c, fiber.StatusBadGateway, "runtime_response_too_large", "Runtime response exceeds the configured size limit.")
+	}
 	for k, vals := range filterRuntimeResponseHeaders(resp.Header, projectID, s.opt.SecureCookies) {
 		for _, v := range vals {
 			c.Response().Header.Add(k, v)
 		}
 	}
+	// Workspace API responses are never shared-cacheable; generated backends
+	// cannot relax this via their own Cache-Control header.
+	c.Set("Cache-Control", "no-store")
 	c.Status(resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	stream := &cancelOnCloseReadCloser{rc: resp.Body, cancel: cancel, remaining: maxRuntimeProxyResponseBodyBytes}
+	streamSize := int(resp.ContentLength)
+	if streamSize <= 0 {
+		// Unknown/chunked or omitted Content-Length: stream until EOF while enforcing the bound.
+		streamSize = -1
+	}
+	if err := c.SendStream(stream, streamSize); err != nil {
+		_ = stream.Close()
 		return err
 	}
-	return c.Send(body)
+	return nil
 }

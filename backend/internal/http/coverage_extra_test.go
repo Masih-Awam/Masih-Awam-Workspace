@@ -143,7 +143,7 @@ func TestCodegenToolchainsArchiveAndTestRunnerEndpoints(t *testing.T) {
 	if code, _ := e.post("/api/v1/projects/bad!id/tests/run", "{}", nil); code != 400 {
 		t.Fatalf("runGeneratedTests bad id: %d", code)
 	}
-	if code, _ := e.post("/api/v1/projects/missing/tests/run", "{}", nil); code != 409 {
+	if code, _ := e.post("/api/v1/projects/missing/tests/run", "{}", nil); code != 404 {
 		t.Fatalf("runGeneratedTests missing: %d", code)
 	}
 

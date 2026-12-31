@@ -207,6 +207,8 @@ func Run(ctx context.Context, opts ServeOptions) error {
 		WebDir:             opts.WebDir,
 		WebFS:              opts.WebFS,
 		FrameAncestors:     cfg.FrameAncestors,
+		TrustedProxies:     cfg.TrustedProxies,
+		InstanceAdmins:     cfg.InstanceAdmins,
 		Sandbox:            sbx,
 		Projects:           fileProjects,
 		Events:             events,

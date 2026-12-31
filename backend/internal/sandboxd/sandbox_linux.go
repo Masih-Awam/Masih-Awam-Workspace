@@ -106,7 +106,11 @@ func detectOSCapabilities(requested SandboxDriver) SandboxCapabilities {
 		caps.FilesystemIsolation = true
 		caps.ResourceLimits = true
 		caps.Resources = ResourceCapabilities{CPUTime: true, MaxProcesses: true, MaxFileSize: true, MaxOpenFiles: true}
-		caps.BlockedReason = "Landlock provides filesystem isolation only; bwrap is required for PID/network namespace isolation."
+		if cachedLLABI >= 4 {
+			caps.NetworkIsolation = true
+		} else {
+			caps.BlockedReason = "Landlock filesystem isolation is active; network isolation requires Landlock ABI v4+ or bwrap."
+		}
 	default:
 		caps.ResourceLimits = true
 		caps.Resources = ResourceCapabilities{CPUTime: true, MaxProcesses: true, MaxFileSize: true, MaxOpenFiles: true}
@@ -377,7 +381,13 @@ func applyLandlockSelf(spec shimSpec) error {
 	}
 	if spec.IsolateNet {
 		// Restrict TCP bind/connect when Landlock ABI V4+ is available on the kernel.
-		_ = landlock.V4.BestEffort().RestrictNet()
+		// A runtime listener is allowed to bind only its allocated port; outbound connect
+		// remains denied by the Landlock network ruleset.
+		if spec.BindPort > 0 && spec.BindPort <= 65535 {
+			_ = landlock.V4.BestEffort().RestrictNet(landlock.BindTCP(uint16(spec.BindPort)))
+		} else {
+			_ = landlock.V4.BestEffort().RestrictNet()
+		}
 	} else if spec.BindPort > 0 && spec.BindPort <= 65535 {
 		_ = landlock.V4.BestEffort().RestrictNet(landlock.BindTCP(uint16(spec.BindPort)))
 	}

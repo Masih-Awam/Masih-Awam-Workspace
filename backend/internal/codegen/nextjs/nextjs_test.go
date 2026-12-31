@@ -166,3 +166,47 @@ func TestNextScreenRegistryDoesNotCreatePagesRouter(t *testing.T) {
 		}
 	}
 }
+
+func TestNextJSProtectedRoutesFailClosedWithVerifiedBearerAndRoles(t *testing.T) {
+	proj := ir.IRProject{
+		ID: "next-auth", Name: "Next Auth", Kind: "fullstack", StackID: "nextjs",
+		Roles:        []string{"Admin"},
+		Environments: []ir.IREnvVar{{ID: "env-jwt", Name: "JWT_SECRET", Visibility: ir.EnvVisibilitySecret}},
+		ServerActions: []ir.IRFlow{{
+			ID: "sa-auth", Name: "RequireAdmin",
+			Nodes: []ir.IRNode{{ID: "n1", Type: "start"}, {ID: "n2", Type: "checkRole", Props: map[string]string{"roleId": "Admin"}}, {ID: "n3", Type: "end"}},
+			Edges: []ir.IREdge{{ID: "e1", From: "n1", Port: "out", To: "n2"}, {ID: "e2", From: "n2", Port: "granted", To: "n3"}},
+		}},
+		Handlers: []ir.IRHandler{{
+			ID: "svc", Name: "OrdersApi", AuthType: "action", AuthActionID: "sa-auth",
+			Ops: []ir.IRHandlerOp{
+				{ID: "op-get", Name: "List", Method: "GET", Path: "/list"},
+				{ID: "op-pub", Name: "Ping", Method: "GET", Path: "/ping", AllowAnonymous: true},
+			},
+		}},
+	}
+	files, err := Generate(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]string{}
+	for _, f := range files {
+		byPath[f.Path] = f.Content
+	}
+	prot := byPath["src/app/api/orders-api/list/route.ts"]
+	if prot == "" {
+		t.Fatal("missing protected Next.js route")
+	}
+	for _, want := range []string{"verifyBearerToken", "problemResponse(401", "problemResponse(403", `const requiredRoles = ["Admin"]`, "request.headers.get(\"authorization\")"} {
+		if !strings.Contains(prot, want) {
+			t.Fatalf("protected Next.js route missing %q:\n%s", want, prot)
+		}
+	}
+	if strings.Contains(prot, "x-roles") {
+		t.Fatal("Next.js route must not trust client x-roles")
+	}
+	pub := byPath["src/app/api/orders-api/ping/route.ts"]
+	if pub == "" || strings.Contains(pub, "verifyBearerToken") {
+		t.Fatalf("explicit anonymous Next.js route should not require auth:\n%s", pub)
+	}
+}

@@ -155,10 +155,15 @@ func emitHandlerDomainImports(proj ir.IRProject) string {
 }
 
 func infraHandlerImportLine(proj ir.IRProject) string {
+	imports := []string{"DOCS_CSP", "OPENAPI_SPEC", "renderScalarDocsHtml"}
 	if len(proj.Workflows) > 0 {
-		return "import { DOCS_CSP, NotFoundError, OPENAPI_SPEC, renderScalarDocsHtml } from \"../infra/index.js\";\n"
+		imports = append(imports, "NotFoundError")
 	}
-	return "import { DOCS_CSP, OPENAPI_SPEC, renderScalarDocsHtml } from \"../infra/index.js\";\n"
+	if hasProtectedAuthHandler(proj) {
+		imports = append(imports, "verifyBearerToken")
+	}
+	sort.Strings(imports)
+	return fmt.Sprintf("import { %s } from \"../infra/index.js\";\n", strings.Join(imports, ", "))
 }
 
 func operationSuccessStatus(proj ir.IRProject, h ir.IRHandler, op ir.IRHandlerOp) int {
@@ -248,15 +253,14 @@ func emitExpressHandlers(proj ir.IRProject) string {
 				method = "get"
 			}
 			fullPath := expressStylePath(normalizeHandlerPath(h.BasePath, op.Path))
+			rolesStep := "      const roles: readonly string[] = [];\n"
+			if authFn != "" && !op.AllowAnonymous {
+				rolesStep = fmt.Sprintf(`      const { token, roles } = await verifyBearerToken(req.headers.authorization, %s);
+      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authJWTConfigExpr(proj, h), authFn, authFn, wfCtx)
+			}
 			if sa, ok := proj.FindServerAction(op.ActionID); ok {
 				fn := ir.ToCamel(sa.Name)
-				authStep := ""
-				if authFn != "" && !op.AllowAnonymous {
-					authStep = fmt.Sprintf(`      const authHeader = req.headers.authorization ?? "";
-      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
-`, authFn, authFn, wfCtx)
-				}
 				successStatus := operationSuccessStatus(proj, h, op)
 				var sendResult string
 				if successStatus == 204 {
@@ -272,25 +276,14 @@ func emitExpressHandlers(proj ir.IRProject) string {
 				fmt.Fprintf(&b, `
   router.%s(%q, async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const rolesHeader = req.headers["x-roles"];
-      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s      const payload = { ...req.params, ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
       %s
     } catch (err) {
       next(err);
     }
   });
-`, method, fullPath, authStep, sendResult)
+`, method, fullPath, rolesStep, sendResult)
 			} else {
-				authStep := ""
-				if authFn != "" && !op.AllowAnonymous {
-					authStep = fmt.Sprintf(`      const authHeader = req.headers.authorization ?? "";
-      const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      const rolesHeader = req.headers["x-roles"];
-      const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
-      await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
-`, authFn, authFn, wfCtx)
-				}
 				fmt.Fprintf(&b, `
   router.%s(%q, async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -299,7 +292,7 @@ func emitExpressHandlers(proj ir.IRProject) string {
       next(err);
     }
   });
-`, method, fullPath, authStep, op.Name)
+`, method, fullPath, rolesStep, op.Name)
 			}
 		}
 	}
@@ -392,8 +385,9 @@ export function buildApp() {
 
 if (process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT ?? 3000);
-  buildApp().listen(port, () => {
-    logger.info("Express server listening", { port });
+  const host = process.env.HOST ?? "127.0.0.1";
+  buildApp().listen(port, host, () => {
+    logger.info("Express server listening", { port, host });
   });
 }
 `
@@ -446,56 +440,40 @@ func emitFastifyHandlers(proj ir.IRProject) string {
 				method = "get"
 			}
 			fullPath := expressStylePath(normalizeHandlerPath(h.BasePath, op.Path))
+			rolesStep := "    const roles: readonly string[] = [];\n"
+			if authFn != "" && !op.AllowAnonymous {
+				rolesStep = fmt.Sprintf(`    const { token, roles } = await verifyBearerToken(req.headers.authorization, %s);
+    await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
+`, authJWTConfigExpr(proj, h), authFn, authFn, wfCtx)
+			}
 			if sa, ok := proj.FindServerAction(op.ActionID); ok {
 				fn := ir.ToCamel(sa.Name)
-				authStep := ""
-				if authFn != "" && !op.AllowAnonymous {
-					authStep = fmt.Sprintf(`    const authHeader = req.headers.authorization ?? "";
-    const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
-`, authFn, authFn, wfCtx)
-				}
 				successStatus := operationSuccessStatus(proj, h, op)
 				if successStatus == 204 {
 					fmt.Fprintf(&b, `
   app.%s(%q, async (req, reply) => {
-    const rolesHeader = req.headers["x-roles"];
-    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s    const payload = { ...(req.params as Record<string, unknown>), ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
     await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
     return reply.code(204).send();
   });
-`, method, fullPath, authStep, fn, fn, wfCtx)
+`, method, fullPath, rolesStep, fn, fn, wfCtx)
 				} else if successStatus != 200 {
 					fmt.Fprintf(&b, `
   app.%s(%q, async (req, reply) => {
-    const rolesHeader = req.headers["x-roles"];
-    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s    const payload = { ...(req.params as Record<string, unknown>), ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
     const result = await %s(payload as Parameters<typeof %s>[0], { db, roles%s });
     return reply.code(%d).send(result);
   });
-`, method, fullPath, authStep, fn, fn, wfCtx, successStatus)
+`, method, fullPath, rolesStep, fn, fn, wfCtx, successStatus)
 				} else {
 					fmt.Fprintf(&b, `
   app.%s(%q, async (req) => {
-    const rolesHeader = req.headers["x-roles"];
-    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
 %s    const payload = { ...(req.params as Record<string, unknown>), ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) ?? {}) };
     return %s(payload as Parameters<typeof %s>[0], { db, roles%s });
   });
-`, method, fullPath, authStep, fn, fn, wfCtx)
+`, method, fullPath, rolesStep, fn, fn, wfCtx)
 				}
 			} else {
-				authStep := ""
-				if authFn != "" && !op.AllowAnonymous {
-					authStep = fmt.Sprintf(`    const authHeader = req.headers.authorization ?? "";
-    const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const rolesHeader = req.headers["x-roles"];
-    const roles = typeof rolesHeader === "string" ? rolesHeader.split(",").map((s) => s.trim()).filter(Boolean) : [];
-    await %s({ request: { token } } as Parameters<typeof %s>[0], { db, roles%s });
-`, authFn, authFn, wfCtx)
-				}
 				fmt.Fprintf(&b, `
   app.%s(%q, async (req) => {
 %s    return {
@@ -504,7 +482,7 @@ func emitFastifyHandlers(proj ir.IRProject) string {
       params: req.params,
     };
   });
-`, method, fullPath, authStep, op.Name)
+`, method, fullPath, rolesStep, op.Name)
 			}
 		}
 	}
@@ -590,7 +568,8 @@ export async function buildApp() {
 
 if (process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT ?? 3000);
-  void buildApp().then((app) => app.listen({ port, host: "0.0.0.0" }));
+  const host = process.env.HOST ?? "127.0.0.1";
+  void buildApp().then((app) => app.listen({ port, host }));
 }
 `
 }
